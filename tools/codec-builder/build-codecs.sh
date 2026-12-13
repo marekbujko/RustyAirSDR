@@ -11,6 +11,13 @@ set -u
 REPO_URL="https://github.com/arancormonk/mbelib-neo"
 # Pinned upstream commit (mbelib-neo 2.6.2, GPL-2.0-or-later). The script refuses to build any other commit.
 PIN_COMMIT="a3c7bbdae9eb21cbfab57006c1a5daca7bdcba7f"
+# PFFFT, which mbelib-neo needs. Its build downloads commit 77a7ecda from arancormonk/pffft, which was renamed
+# pffft-neo with a new history in December 2026, so that commit is gone. The mirror has a commit with the same
+# tree (the same files); docs/CODECS.md, "Where the source comes from".
+PFFFT_PIN="77a7ecda1f58f041168636c99be3e6e968d984d7"
+PFFFT_URL="https://github.com/ruslanjan/pffft"
+PFFFT_COMMIT="b59626585a4e1e5f40cbfdfdead545eb3d7d8023"
+PFFFT_TREE="56d27654d291daace894cd9ec2a1205f6f7b5ce9"
 
 # Non-interactive use (you have read the notice below and accept it):
 #   bash build-codecs.sh --ids all --yes [--src <mbelib-neo source dir you already downloaded>] [--out <codecs folder>]
@@ -152,7 +159,8 @@ IMPORTANT, please read.
 EOF
 if [ -n "$LIST" ]; then
   echo " -$LIST: the script will download mbelib-neo from $REPO_URL"
-  echo "   at commit $PIN_COMMIT (GPL-2.0-or-later)."
+  echo "   at commit $PIN_COMMIT (GPL-2.0-or-later), and the PFFFT library it needs from $PFFFT_URL"
+  echo "   (BSD-style licence)."
 fi
 for id in $EXTRA; do extra_notice "$id"; done
 [ -z "$RUSTLIST" ] || rust_notice "$RUSTLIST"
@@ -166,7 +174,7 @@ fi
 MISSING=""
 if [ -n "$ARG_WEB" ]; then need cmake; need emcc; need emcmake; elif [ -n "$ARG_ANDROID" ]; then [ -z "$LIST" ] || need cmake; else [ -z "$LIST" ] || need cmake; need cc; fi
 NEEDGIT=""
-[ -n "$LIST" ] && [ -z "$ARG_SRC" ] && NEEDGIT="yes"
+[ -n "$LIST" ] && NEEDGIT="yes"   # mbelib-neo and its PFFFT come from git
 case " $EXTRA " in *" aeroambe "*|*" iridium "*) NEEDGIT="yes" ;; esac
 [ -z "$RUSTLIST" ] || { NEEDGIT="yes"; need cargo; }
 [ -z "$NEEDGIT" ] || need git
@@ -198,10 +206,23 @@ git -C "$WORK/src" checkout --quiet "$PIN_COMMIT" || die "pinned commit not foun
 [ "$(git -C "$WORK/src" rev-parse HEAD)" = "$PIN_COMMIT" ] || die "commit check failed"
 fi
 
+# PFFFT from the mirror when the source pins 77a7ecda and does not bundle it (third_party/pffft-<sha>.tar.gz)
+PFFFT_SHA="$(sed -n 's/^PFFFT_SHA=//p' "$WORK/src/tools/ci-dependency-pins.env" 2>/dev/null)"
+PFFFT_ARG=""
+if [ "$PFFFT_SHA" = "$PFFFT_PIN" ] && [ ! -f "$WORK/src/third_party/pffft-$PFFFT_SHA.tar.gz" ]; then
+  echo "Fetching PFFFT source ..."
+  git init -q "$WORK/pffft" || die "git init failed"
+  GIT_TERMINAL_PROMPT=0 git -C "$WORK/pffft" fetch -q --depth 1 "$PFFFT_URL" "$PFFFT_COMMIT" \
+    || GIT_TERMINAL_PROMPT=0 git -C "$WORK/pffft" fetch -q --depth 1 "$PFFFT_URL" "$PFFFT_COMMIT" || die "PFFFT download failed ($PFFFT_URL)"
+  git -C "$WORK/pffft" checkout -q FETCH_HEAD || die "PFFFT checkout failed"
+  [ "$(git -C "$WORK/pffft" rev-parse 'HEAD^{tree}')" = "$PFFFT_TREE" ] || die "PFFFT check failed: not the files of $PFFFT_PIN"
+  PFFFT_ARG="-DFETCHCONTENT_SOURCE_DIR_MBELIB_PFFFT=$WORK/pffft"
+fi
+
 echo "Building mbelib-neo ..."
 CMK="cmake"; [ -n "$ARG_WEB" ] && CMK="emcmake cmake -DBUILD_SHARED_LIBS=OFF"   # the browser: static only
 # shellcheck disable=SC2086
-$CMK $CMAKE_ANDROID -S "$WORK/src" -B "$WORK/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+$CMK $CMAKE_ANDROID $PFFFT_ARG -S "$WORK/src" -B "$WORK/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
   -DMBELIB_BUILD_TESTS=OFF -DMBELIB_BUILD_EXAMPLES=OFF -DMBELIB_WARNINGS_AS_ERRORS=OFF >"$WORK/cmake.log" 2>&1 \
   || { tail -n 30 "$WORK/cmake.log"; die "cmake configure failed (log: $WORK/cmake.log)"; }
 cmake --build "$WORK/build" >"$WORK/build.log" 2>&1 || { tail -n 30 "$WORK/build.log"; die "build failed (log: $WORK/build.log)"; }

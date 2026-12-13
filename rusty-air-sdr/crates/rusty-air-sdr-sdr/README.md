@@ -10,10 +10,15 @@ Platform package `sdr`: see [docs/PLATFORM_PLAN.md](../../docs/PLATFORM_PLAN.md)
 |---|---|---|
 | `hackrf` | HackRF One, Jawbreaker, rad1o | RX and TX (`open_sink`). With no gain set, a software AGC sets the LNA and VGA. |
 | `airspy` | Airspy R2 and Mini | Real 12-bit samples to IQ (fs/4 shift, half-band filter). Gain modes: linearity, sensitivity, or by stage. |
+| `hydrasdr` | HydraSDR RFOne | The Airspy driver with the RFOne's requests (64-bit frequency, antenna power, three inputs `port=ant\|cable1\|cable2`, filter bandwidth). 12-bit real rates only. |
+| `hydrasdr` + `use=vendor` | HydraSDR RFOne | The vendor's libhydrasdr, loaded at run time when installed (crate `rusty-air-sdr-hydrasdr`): the Driver list of the Source section, so that the user can fall back on it. |
 | `airspyhf` | Airspy HF+ Dual, Discovery | Low-IF tuning with a software mixer. |
 | `rx888` | RX888 MkII | FX3 firmware upload (the user gives `firmware=SDDC_FX3.img`), HF and VHF inputs, real 16-bit DDC. |
 | `bladerf` | bladeRF 1 (x40, x115), bladeRF 2.0 micro (xA4, xA9) | Through Nuand's libbladeRF, loaded at run time when installed (crate `rusty-air-sdr-bladerf`); FPGA image loaded when the radio has none (`fpga=` or `~/RustyAirSDR/Data/bladeRF`); `port=0\|1` (RX1/RX2), `gainmode=`, `xb200=on`, `bias=on`. Receive only. Not tested on a real bladeRF. |
 | `mirics` | SDRplay RSP1 (and clones, USB id 1df7:2500) and MSi2500 + MSi001 TV sticks | Bulk USB, 14/12/10/8-bit formats. On Windows the radio needs the WinUSB driver (Zadig). Not the RSP1A, RSP1B, RSP2, RSPduo or RSPdx: those need SDRplay's API (use them through `sdrpp`). |
+| `usrp` | Ettus USRP: B200, B210, B200mini, B205mini on USB (listed when found); USRP2, N2xx, X3xx, N3xx, E3xx by `addr=` | Through UHD, which the user installs (crate `rusty-air-sdr-uhd`, loaded at run time, not shipped); run `uhd_images_downloader` once. Receive only. `channel=` (B210: 0 = RF A, 1 = RF B), `antenna=RX2` or `TX/RX`, `bw=`, `wire=sc8`, `clock=external` or `gpsdo`, `time=`; other keys go to UHD as device arguments. With no gain set, the B2xx AGC. A channel with several gain elements shows one slider each. Without UHD the radio is not listed and opening it says what to install. |
+| `limesdr` | LimeSDR-USB, LimeSDR Mini, LimeSDR Mini 2.0 | Through the LimeSuite library, loaded at run time (the user installs LimeSuite, or LimeSuiteNG's `limesuiteng-legacyapi`; the Mini 2.0 needs LimeSuite 23.11 or LimeSuiteNG). Code in the crate `rusty-air-sdr-lime`. Receive only. Gain 0-73 dB or LNA / TIA / PGA one by one; input by frequency or `port=LNAL/LNAH/LNAW`; HF below the LO through the NCO; `extref=` on the LimeSDR-USB. Without the library it is not listed, and opening it says what to install. |
+| `funcube` | FUNcube Dongle Pro+ and Pro | Samples from the dongle's sound card (`cpal`, 192 / 96 kHz), commands over HID. Driver list (`use=`): our HID path over `nusb` (Windows: WinUSB on its Interface 2) or the system's HID driver (`hidapi`). Only safe commands are sent (no boot loader, flash or I2C). |
 | `spyserver` | SpyServer | IQ in 8, 16 or float format. Sequence gaps are counted. |
 | `kiwisdr` | KiwiSDR | 12 kHz IQ over WebSocket. |
 | `openwebrx` | OpenWebRX | Audio (IMA ADPCM) to IQ. |
@@ -23,6 +28,11 @@ Platform package `sdr`: see [docs/PLATFORM_PLAN.md](../../docs/PLATFORM_PLAN.md)
 | `iqstream` | Raw or framed IQ over TCP or UDP (multicast also) | cu8, cs8, cs16, cf32, little or big endian. |
 | `bluefile` | An X-Midas BLUE file (type 1000 and 2000) | Source (`path=`, `loop=on`, `freq=`) and sink (`path=`, `kind=` B, I, L, F or D, `big=on`). Not a radio: the engine paces it. |
 | `audio` | A sound card | Stereo IQ, or a real IF / AF output made IQ (USB, LSB). Optional feature `audio` (default on). |
+| `perseus` | Microtelecom Perseus | Through libperseus-sdr, loaded at run time. `atten=` (dB, 10 dB steps), `dither=`, `presel=`, `preamp=on` (user only). |
+| `rsa` | Tektronix RSA306B, RSA500A, RSA600A | Through Tektronix's RSA API, loaded at run time. Gain sets the reference level; the preamp stays off unless `preamp=on`. |
+| `signalhound-bb`, `signalhound-sp`, `signalhound-sm` | Signal Hound BB60C/D, SP145, SM200/435 | Through Signal Hound's bb/sp/sm API, loaded at run time. Receive only. `clock=external` for a 10 MHz reference. |
+| `g33ddc` | WiNRADiO G33DDC (Excalibur Pro) | Windows only, through G33DDCAPI.dll. DDC1 only; gain sets the attenuator in 3 dB steps, `preamp=on` (user only). |
+| `soapy` | Any radio with a SoapySDR 0.8 module (LimeSDR, USRP, bladeRF, PlutoSDR ...) | The crate `rusty-air-sdr-soapy` loads SoapySDR at run time (not shipped). The arguments are SoapySDR's own (`driver=lime,serial=...`, `driver=remote,remote=tcp://host`) with `rate=`, `gain=`, `freq=`, `ppm=`, `antenna=`, `bias=on`, `amp=on`, `channel=`, `bw=` among them. Receive only. A gain element that is an amplifier (HackRF `AMP`) starts off and is switched only by the user. Radios with a driver of their own here are listed a second time, "... via SoapySDR", as the other driver to choose. Listing does not search the network (SoapyRemote is not asked). |
 
 The arguments are `key=value` pairs, split by `,` or `;` (see `args.rs` and the module documentation of each driver). Examples:
 
@@ -39,7 +49,7 @@ Other parts:
 
 ## C++ folders replaced
 
-- `core/src/source`: `hackrf_usb.cpp`, `source_airspy.cpp`, `source_airspyhf.cpp`, `rx888_usb.h`, `source_rx888.cpp`, `native_realddc.h`, `mirics_usb.cpp`, `mirics_regs.cpp`, `source_spyserver.cpp`, `kiwisdr_proto.h`, `source_kiwisdr.cpp`, `openwebrx_proto.h`, `source_openwebrx.cpp`, `source_sdrpp.cpp`, `source_tci.cpp`, `source_hermeslite2.cpp`, `source_iqstream.cpp`, `source_audio.cpp`, `audio_if.cpp`, `gain.cpp`, `optimise.cpp`, `bluefile.cpp`.
+- `core/src/source`: `hackrf_usb.cpp`, `source_airspy.cpp`, `source_airspyhf.cpp`, `rx888_usb.h`, `source_rx888.cpp`, `native_realddc.h`, `mirics_usb.cpp`, `mirics_regs.cpp`, `source_spyserver.cpp`, `kiwisdr_proto.h`, `source_kiwisdr.cpp`, `openwebrx_proto.h`, `source_openwebrx.cpp`, `source_sdrpp.cpp`, `source_tci.cpp`, `source_hermeslite2.cpp`, `source_iqstream.cpp`, `source_audio.cpp`, `audio_if.cpp`, `gain.cpp`, `optimise.cpp`, `bluefile.cpp`, `source_usrp.cpp` (receive side, in `rusty-air-sdr-uhd`), `source_limesdr.cpp`, `lime_board.h` (in `rusty-air-sdr-lime`).
 - `core/src/engine/device_claims.cpp`.
 
 ## Tests
@@ -58,6 +68,7 @@ All drivers are untested on real radios.
 - HPSDR protocol 2 (`source_hpsdr2.cpp`) and more than one receiver on the Hermes-Lite 2.
 - Airspy: the packed 12-bit transfer mode and the 10 Msps rate of the Mini.
 - Airspy HF+: IQ balance correction.
+- HydraSDR (own driver): the newer firmware's non-12-bit and direct-IQ rates, and the host decimated rates below 2.5 Msps (both in `libhydrasdr`).
 - SDR++ server: changing the rate and gain through its menu (UI_ACTION).
 - KiwiSDR waterfall stream. OpenWebRX waterfall.
 - `autogain*.cpp` per-mode targets, `margin.cpp`, `agc.cpp`, `gain_cal.cpp`, `gain_meter.cpp`, `gain_opt.cpp`.
@@ -66,13 +77,15 @@ All drivers are untested on real radios.
 - Combined sources: `synth_group.cpp` (several radios joined into one wide span) and `diversity_source.cpp` (two radios aligned and combined). They need the wide-span stitcher of the engine; they fit better in the `wide` package.
 - `synth_media.cpp` (pictures and sound for the test signal generator): not a radio.
 - `core/src/esp32` (ESP32 Wi-Fi / nRF24 sensor link).
-- Vendor-SDK radios (see the plan, section 4).
+- Vendor-SDK radios (see the plan, section 4); until then, those with a SoapySDR module work through `soapy`.
+- SoapySDR: transmitting, the driver's own settings (`getSettingInfo`), clock and time sources, the 8-bit wire format of the PlutoSDR, and the per-antenna list entries of `source_soapy.cpp`.
 
 ## Third-party facts
 
 These were used as facts, not as code:
 
 - The vendor requests and gain tables of the Airspy and Airspy HF+ come from libairspy and libairspyhf (BSD-3-Clause, Airspy).
+- The HydraSDR RFOne requests follow rfone_host (libhydrasdr, MIT, Benjamin Vernoux).
 - The KiwiSDR protocol follows kiwiclient (MIT).
 - The OpenWebRX protocol follows OpenWebRX.
 - The RX888 protocol follows SDDC_Driver / ExtIO_sddc (MIT).

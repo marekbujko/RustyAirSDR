@@ -41,6 +41,11 @@ impl Args {
             .filter(|v| !v.is_empty())
     }
 
+    /// Every `key=value`, in order (keys lower case).
+    pub fn pairs(&self) -> &[(String, String)] {
+        &self.pairs
+    }
+
     /// The value of `key` or `default`.
     pub fn str_or<'a>(&'a self, key: &str, default: &'a str) -> &'a str {
         self.get(key).unwrap_or(default)

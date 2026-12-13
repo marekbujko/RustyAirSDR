@@ -2,7 +2,11 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 //! Radio drivers that are not in `rusty-air-sdr-source`: USB radios (HackRF, Airspy,
-//! Airspy HF+, RX888, Mirics) over `nusb`, and network radios (SpyServer,
+//! HydraSDR RFOne, Airspy HF+, RX888, Mirics, FUNcube Dongle, Fobos SDR, PlutoSDR)
+//! over `nusb`, radios through their makers' libraries loaded at run time
+//! (USRP through UHD, LimeSDR through LimeSuite in `rusty-air-sdr-lime`,
+//! libhydrasdr, libiio and libfobos with `use=vendor`, lab receivers in
+//! `rusty-air-sdr-vendor`, any radio through SoapySDR), and network radios (SpyServer,
 //! KiwiSDR, OpenWebRX, SDR++ server, TCI, HPSDR, IQ streams), and the SimTX game world. A radio is
 //! named by a [`SourceKind::Device`]: a driver key and an argument text
 //! (see [`args::Args`]).
@@ -19,27 +23,37 @@ pub mod args;
 pub mod audioif;
 pub mod bladerf;
 pub mod bluefile;
+pub mod choice;
 pub mod claims;
 pub mod feed;
+pub mod funcube;
+pub mod fobos;
 pub mod gain;
 pub mod hackrf;
 pub mod hpsdr;
+pub mod hydrasdr;
 pub mod iqstream;
 pub mod kiwisdr;
+pub mod limesdr;
 pub mod mirics;
 pub mod net;
 pub mod openwebrx;
+pub mod pluto;
 pub mod realiq;
 pub mod rx888;
 pub mod sdrplay;
 pub mod sdrpp;
 pub mod simtx;
+pub mod soapy;
 pub mod soundcard;
 pub mod spyserver;
 pub mod tci;
 pub mod usb;
+pub mod vendor;
+pub mod usrp;
 
 use args::Args;
+pub use choice::{DriverChoice, driver_choices};
 use rusty_air_sdr_core::{Error, Result, Sink, Source};
 
 /// A radio that [`list_devices`] found.
@@ -58,6 +72,7 @@ pub fn drivers() -> &'static [&'static str] {
     &[
         "hackrf",
         "airspy",
+        "hydrasdr",
         "airspyhf",
         "spyserver",
         "kiwisdr",
@@ -69,10 +84,22 @@ pub fn drivers() -> &'static [&'static str] {
         "audio",
         "rx888",
         "mirics",
+        "funcube",
         "bladerf",
         "sdrplay",
+        "usrp",
+        "limesdr",
+        "fobos",
+        "soapy",
         "bluefile",
         "bandsim",
+        "perseus",
+        "rsa",
+        "signalhound-bb",
+        "signalhound-sp",
+        "signalhound-sm",
+        "g33ddc",
+        "pluto",
         "simtx",
     ]
 }
@@ -85,7 +112,16 @@ pub fn list_devices() -> Vec<DeviceInfo> {
         v.push(usb_info("hackrf", "HackRF", &f));
     }
     for f in usb::find(&airspy::IDS) {
-        v.push(usb_info("airspy", "Airspy", &f));
+        if !airspy::hydra::is_hydra(&f) {
+            v.push(usb_info("airspy", "Airspy", &f));
+        }
+    }
+    // the HydraSDR RFOne: our driver, or the vendor's library with use=vendor
+    // (the Driver list of the Source section)
+    for f in airspy::hydra::find() {
+        let mut d = usb_info("hydrasdr", "HydraSDR RFOne", &f);
+        d.name = hydrasdr::picker_name(&f);
+        v.push(d);
     }
     for f in usb::find(&airspyhf::IDS) {
         v.push(usb_info("airspyhf", "Airspy HF+", &f));
@@ -114,8 +150,30 @@ pub fn list_devices() -> Vec<DeviceInfo> {
             name: format!("{name} (not supported here)"),
         });
     }
+    // the FUNcube Dongle (its Driver list picks our control path or the system's HID driver)
+    for f in usb::find(&funcube::IDS) {
+        let model = funcube::Model::from_pid(f.pid).name();
+        let bare = usb::Found {
+            product: String::new(),
+            ..f.clone()
+        };
+        v.push(usb_info("funcube", model, &bare));
+    }
+    for f in usb::find(&pluto::link::USB_IDS) {
+        v.push(usb_info("pluto", "PlutoSDR", &f));
+    }
+    if !v.iter().any(|d| d.driver == "pluto")
+        && let Some(d) = pluto_on_network()
+    {
+        v.push(d);
+    }
     // bladeRFs through libbladeRF (or, without it, listed with what is missing)
     v.extend(bladerf::list());
+    // lab and specialist receivers through their makers' libraries
+    v.extend(vendor::list());
+    // LimeSDRs through the LimeSuite library, when it is installed
+    v.extend(limesdr::list());
+    v.extend(fobos::list());
     for f in rx888::list() {
         let mut d = usb_info("rx888", "RX888 MkII", &f);
         if f.pid == rx888::PID_BOOT {
@@ -123,7 +181,40 @@ pub fn list_devices() -> Vec<DeviceInfo> {
         }
         v.push(d);
     }
+    // USRPs through UHD when it is installed
+    v.extend(usrp::list());
+    // radios through SoapySDR, when it is installed: the others first, then
+    // the ones listed above again, as the alternative driver
+    v.extend(soapy::list());
     v
+}
+
+/// A Pluto that answers at its USB network address (192.168.2.1:30431)
+/// while its IIO USB interface is not usable (Windows without the driver).
+/// Never waits: the answer is the last probe's, and a new probe (300 ms at
+/// most) runs on its own thread, so a Pluto shows from the next look on.
+fn pluto_on_network() -> Option<DeviceInfo> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static FOUND: AtomicBool = AtomicBool::new(false);
+    static PROBING: AtomicBool = AtomicBool::new(false);
+    if !PROBING.swap(true, Ordering::AcqRel) {
+        let spawned = std::thread::Builder::new()
+            .name("rusty-air-sdr-pluto-probe".into())
+            .spawn(|| {
+                let addr = std::net::SocketAddr::from(([192, 168, 2, 1], pluto::iiod::PORT));
+                let ok = std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(300)).is_ok();
+                FOUND.store(ok, Ordering::Release);
+                PROBING.store(false, Ordering::Release);
+            });
+        if spawned.is_err() {
+            PROBING.store(false, Ordering::Release);
+        }
+    }
+    FOUND.load(Ordering::Acquire).then(|| DeviceInfo {
+        driver: "pluto".into(),
+        args: format!("host={}", pluto::DEFAULT_HOST),
+        name: format!("PlutoSDR ({})", pluto::DEFAULT_HOST),
+    })
 }
 
 fn usb_info(driver: &str, kind: &str, f: &usb::Found) -> DeviceInfo {
@@ -156,6 +247,10 @@ pub fn open(driver: &str, args: &str, rate: f64) -> Result<Box<dyn Source>> {
     Ok(match driver {
         "hackrf" => Box::new(hackrf::HackRfSource::open(&a, rate)?),
         "airspy" => Box::new(airspy::AirspySource::open(&a, rate)?),
+        "hydrasdr" => match choice::chosen(&a)? {
+            choice::VENDOR => Box::new(hydrasdr::open(&a, rate)?),
+            _ => Box::new(airspy::AirspySource::open_hydra(&a, rate)?),
+        },
         "airspyhf" => Box::new(airspyhf::AirspyHfSource::open(&a, rate)?),
         "spyserver" => Box::new(spyserver::SpyServerSource::open(&a, rate)?),
         "kiwisdr" => Box::new(kiwisdr::KiwiSource::open(&a, rate)?),
@@ -166,11 +261,18 @@ pub fn open(driver: &str, args: &str, rate: f64) -> Result<Box<dyn Source>> {
         "hermeslite2" | "hpsdr" => Box::new(hpsdr::HpsdrSource::open(&a, rate)?),
         "mirics" => Box::new(mirics::MiricsSource::open(&a, rate)?),
         "sdrplay" => Box::new(sdrplay::open(&a, rate)?),
+        "soapy" => Box::new(soapy::open(args, rate)?),
         "rx888" => Box::new(rx888::Rx888Source::open(&a, rate)?),
+        "funcube" => Box::new(funcube::FunCubeSource::open(&a, rate)?),
         "bladerf" => Box::new(bladerf::open(&a, rate)?),
+        "usrp" => Box::new(usrp::open(&a, rate)?),
+        "limesdr" => Box::new(limesdr::open(&a, rate)?),
+        "fobos" => Box::new(fobos::open(&a, rate)?),
         "audio" => Box::new(soundcard::SoundCardSource::open(&a, rate)?),
         "bluefile" => Box::new(bluefile::BlueFileSource::open(&a, rate)?),
         "bandsim" => Box::new(open_band_sim(&a, rate)?),
+        d if vendor::DRIVERS.contains(&d) => vendor::open(d, args, rate)?,
+        "pluto" => Box::new(pluto::PlutoSource::open(&a, rate)?),
         "simtx" => Box::new(simtx::SimTxSource::open(&a, rate)?),
         _ => {
             return Err(Error::Unsupported(format!(

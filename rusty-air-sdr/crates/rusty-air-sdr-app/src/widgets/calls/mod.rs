@@ -10,7 +10,11 @@
 //! (the keys the voice modes use: `source`, `destination`, `talkgroup` ...)
 //! or the call identifier of the network (`call_id`: TETRA shows no
 //! addresses). The decode with `duration_s`, or with `released`, ends the
-//! call. A call with no event for [`IDLE`] is ended by the list itself.
+//! call. A call with no event for [`IDLE`] is ended by the list itself, unless
+//! the receiver said that it hears the call's voice (`voice` "on", or `audio`
+//! "start"): such a receiver (DMR, TETRA) tells a call only at its start and
+//! its end, so the call stays on the air until its end comes (at most
+//! [`VOICE_MAX`] without an event).
 //!
 //! A decode of `kind` "control" or "data" names two ends but is no call (a DMR aloha, acknowledgement or text
 //! message). A decode of `type` "grant" is the set-up of a call on the `channel` it names, which a trunked network
@@ -25,6 +29,7 @@
 pub mod desk;
 mod listen;
 mod ui;
+mod view;
 
 #[cfg(test)]
 mod tests;
@@ -39,6 +44,9 @@ use std::time::{Duration, SystemTime};
 pub const MAX_CALLS: usize = 2000;
 /// A call with no event for this long has ended.
 pub const IDLE: Duration = Duration::from_secs(5);
+/// A call whose voice the receiver said it hears, and whose end it will tell, ends after this long without an event
+/// only when that end never came (a lost decode).
+pub const VOICE_MAX: Duration = Duration::from_secs(5 * 60);
 
 /// A call that has a call identifier and went silent goes on when an event of it comes within this time.
 pub const REJOIN: Duration = Duration::from_secs(60);
@@ -94,6 +102,9 @@ pub struct Call {
     pub end: End,
     /// True when a set-up event of the call came: the next one is another call.
     pub setup: bool,
+    /// The receiver said it hears the voice of the call (`voice` "on") and will tell its end: no event in between
+    /// is no end (see [`Call::idle_after`]).
+    pub voice: bool,
     /// The channel a grant gave the call (the network's channel number), when one came.
     pub channel: String,
     /// The frequency of that channel, when the grant said it (Hz).
@@ -152,6 +163,12 @@ impl Call {
             _ if known(&self.call_id) => format!("{mode} call {}", self.call_id),
             _ => format!("{mode} voice"),
         }
+    }
+
+    /// How long the call stays on the air without an event: [`IDLE`], or [`VOICE_MAX`] while the receiver hears
+    /// its voice and will tell its end.
+    pub fn idle_after(&self) -> Duration {
+        if self.voice { VOICE_MAX } else { IDLE }
     }
 
     /// True when only grants of the call came: its voice is on a channel the receiver does not hear.
@@ -271,7 +288,7 @@ impl CallsPanel {
     /// End the calls that have been silent; `now` is the wall clock.
     pub fn tick(&mut self, now: SystemTime) {
         for c in self.calls.iter_mut().filter(|c| c.active) {
-            if now.duration_since(c.last).is_ok_and(|d| d > IDLE) {
+            if now.duration_since(c.last).is_ok_and(|d| d > c.idle_after()) {
                 c.active = false;
             }
         }
@@ -290,6 +307,8 @@ impl CallsPanel {
         let dur = ended.and_then(|s| s.parse::<f64>().ok()).filter(|v| v.is_finite() && *v >= 0.0);
         // the network released the call: an end without a length
         let released = ended.is_none() && yes("released");
+        // the receiver hears the call's voice and will tell its end
+        let voice_on = get(d, "voice") == Some("on") || get(d, "audio") == Some("start");
         // the end of a call whose IDs never came still belongs to the list
         if from.is_none() && to.is_none() && call_id.is_empty() && (ended.is_none() || get(d, "voice_frames").is_none()) {
             return;
@@ -305,8 +324,9 @@ impl CallsPanel {
         let setup = get(d, "event") == Some("set-up");
         let same = |a: &str, b: &str| !known(a) || !known(b) || a == b;
         let gap = |c: &Call| d.time.duration_since(c.last).unwrap_or_default();
-        // the list ended the call after IDLE, but the receiver's end event covers the time since: it is the same call
-        let covers = |c: &Call| !c.active && c.end == End::Open && dur.is_some_and(|s| gap(c).as_secs_f64() <= s + IDLE.as_secs_f64());
+        // the receiver's end event covers the time since the last event (the list may have ended the call after
+        // IDLE meanwhile): it is the same call
+        let covers = |c: &Call| c.end == End::Open && dur.is_some_and(|s| gap(c).as_secs_f64() <= s + IDLE.as_secs_f64());
         let session = self.session;
         let found = self.calls.iter().rposition(|c| {
             if c.mode != d.mode || c.session != session || !same(&c.network, network) {
@@ -324,7 +344,11 @@ impl CallsPanel {
                         End::Open => covers(c) || gap(c) <= REJOIN,
                     }
             } else {
-                (c.active || covers(c)) && c.slot == slot && same(&c.to, to_v) && same(&c.from, from_v) && (covers(c) || gap(c) <= IDLE * 2)
+                (c.active || covers(c))
+                    && c.slot == slot
+                    && same(&c.to, to_v)
+                    && same(&c.from, from_v)
+                    && (covers(c) || gap(c) <= c.idle_after().max(IDLE * 2))
             }
         });
         // the release of a call that is not in the list (its voice ended it already) is no call
@@ -350,6 +374,7 @@ impl CallsPanel {
                     session,
                     end: End::Open,
                     setup: false,
+                    voice: false,
                     channel: String::new(),
                     channel_hz: None,
                     heard: false,
@@ -381,6 +406,7 @@ impl CallsPanel {
             c.network = network.to_owned();
         }
         c.setup |= setup;
+        c.voice |= voice_on;
         // a grant on the carrier the receiver hears (TETRA `this_carrier`) is a call heard here
         c.heard |= !grant || yes("this_carrier");
         if grant && let Some(ch) = get(d, "channel").filter(|v| known(v)) {
@@ -408,11 +434,13 @@ impl CallsPanel {
         c.details = d.fields.iter().filter(|f| !FROM_KEYS.contains(&f.0.as_str()) && !TO_KEYS.contains(&f.0.as_str())).cloned().collect();
         if released {
             c.active = false;
+            c.voice = false;
             c.end = End::Released(d.time);
             c.duration_s = c.last.duration_since(c.start).ok().map(|t| t.as_secs_f64());
         }
         if ended.is_some() {
             c.active = false;
+            c.voice = false;
             c.playing = false;
             c.end = End::Done;
             c.duration_s = dur;
@@ -443,60 +471,11 @@ impl CallsPanel {
         }
     }
 
-    /// The ids of the calls to show, in the order of the list.
-    pub fn visible(&self) -> Vec<u64> {
-        let tokens: Vec<String> = self.search.split_whitespace().map(str::to_lowercase).collect();
-        let mut v: Vec<&Call> = self
-            .calls
-            .iter()
-            .filter(|c| (!self.only_active || c.active) && (!self.only_kept || c.keep))
-            .filter(|c| {
-                tokens.is_empty() || {
-                    let t = c.search_text();
-                    tokens.iter().all(|k| t.contains(k))
-                }
-            })
-            .collect();
-        match self.sort {
-            Sort::Newest => v.sort_by_key(|c| std::cmp::Reverse(c.start)),
-            Sort::ActiveNewest => v.sort_by(|a, b| b.active.cmp(&a.active).then(b.start.cmp(&a.start))),
-            Sort::Longest => v.sort_by(|a, b| b.length_s().total_cmp(&a.length_s())),
-        }
-        v.into_iter().map(|c| c.id).collect()
-    }
-
     pub fn find(&self, id: u64) -> Option<&Call> {
         self.calls.iter().find(|c| c.id == id)
     }
 
     fn find_mut(&mut self, id: u64) -> Option<&mut Call> {
         self.calls.iter_mut().find(|c| c.id == id)
-    }
-
-    /// The shown calls as CSV.
-    pub fn csv(&self) -> String {
-        fn cell(t: &str) -> String {
-            if t.contains([',', '"', '\n', '\r']) { format!("\"{}\"", t.replace('"', "\"\"")) } else { t.to_owned() }
-        }
-        let mut out = String::from("start_utc,mode,name,from,to,length_s,events,state,errors_pct,keep,note,tags\n");
-        for c in self.visible().into_iter().filter_map(|id| self.find(id)) {
-            let row = [
-                crate::format::iso_utc(c.start),
-                c.mode.0.to_owned(),
-                c.name(),
-                c.from.clone(),
-                c.to.clone(),
-                format!("{:.2}", c.length_s()),
-                c.events.to_string(),
-                c.state().to_owned(),
-                c.errors_pct.map_or(String::new(), |e| format!("{e:.1}")),
-                c.keep.to_string(),
-                c.note.clone(),
-                c.tags.clone(),
-            ];
-            out.push_str(&row.iter().map(|v| cell(v)).collect::<Vec<_>>().join(","));
-            out.push('\n');
-        }
-        out
     }
 }

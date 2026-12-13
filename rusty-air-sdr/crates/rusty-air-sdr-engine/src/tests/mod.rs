@@ -13,6 +13,7 @@ use rusty_air_sdr_modes::registry;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+mod amp;
 mod audio;
 mod commands;
 mod counts;

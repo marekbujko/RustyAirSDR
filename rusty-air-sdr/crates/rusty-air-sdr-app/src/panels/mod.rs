@@ -139,6 +139,12 @@ pub trait Panel {
         let _ = (section, ui, cx);
         false
     }
+    /// The app hands its Calls tab's desk (one per receiver) to the panels that save or show calls.
+    fn share_calls(&mut self, desk: &crate::widgets::calls::desk::CallDesk) {
+        let _ = desk;
+    }
+    /// The app or this receiver closes: finish what must not be lost (files being written). Must not wait long.
+    fn exit(&mut self) {}
     /// True while the panel records something (the "rec" light of the top bar).
     fn recording(&self) -> bool {
         false

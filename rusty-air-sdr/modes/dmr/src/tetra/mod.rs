@@ -29,6 +29,8 @@ mod sds_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod voice_hold_tests;
+#[cfg(test)]
 mod voice_tests;
 
 use rusty_air_sdr_core::{

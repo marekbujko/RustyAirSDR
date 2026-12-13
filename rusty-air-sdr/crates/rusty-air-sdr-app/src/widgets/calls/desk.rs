@@ -11,7 +11,7 @@
 use super::Call;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
 /// The calls that ended longer ago than this are not published: their sound is gone from memory by then, mostly.
@@ -46,15 +46,15 @@ pub struct Desk {
     pub want_auto: Option<bool>,
 }
 
-/// The desk, shared.
+/// The desk, shared by the Calls tab and the recorder of one receiver (each receiver of the window has its own).
 #[derive(Debug, Clone, Default)]
 pub struct CallDesk(Arc<Mutex<Desk>>);
 
 impl CallDesk {
-    /// The desk of the app (one Calls tab, one recorder).
-    pub fn global() -> CallDesk {
-        static D: OnceLock<CallDesk> = OnceLock::new();
-        D.get_or_init(CallDesk::default).clone()
+    /// The same desk (a clone of it) (tests).
+    #[cfg(test)]
+    pub fn same(&self, other: &CallDesk) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
     }
 
     pub fn lock(&self) -> MutexGuard<'_, Desk> {

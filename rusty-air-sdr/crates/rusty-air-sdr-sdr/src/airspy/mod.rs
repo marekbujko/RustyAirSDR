@@ -2,7 +2,8 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 //! Airspy R2 / Mini over USB without libairspy (replaces
-//! `core/src/source/source_airspy.cpp`, which loaded libairspy).
+//! `core/src/source/source_airspy.cpp`, which loaded libairspy), and the
+//! HydraSDR RFOne, which speaks the same protocol (see `hydra.rs`).
 //!
 //! The vendor requests and the gain tables are those of the open-source
 //! Airspy firmware and host library (`airspy_commands.h`, `airspy.c`,
@@ -12,7 +13,7 @@
 //!
 //! Arguments: `serial=`, `index=`, `gain=` (0..21, a step of the linearity
 //! table), `gainmode=sensitivity`, `lna=`, `mixer=`, `vga=` (0..15, a stage
-//! by hand), `bias=on`, `ppm=`.
+//! by hand), `bias=on`, `ppm=`; on a HydraSDR also `port=ant|cable1|cable2`.
 
 use crate::args::Args;
 use crate::feed::{self, Feed, Reader, lock};
@@ -99,84 +100,14 @@ fn dev_err(what: &str, e: String) -> Error {
     Error::Device(format!("Airspy: {what}: {e}"))
 }
 
-/// The protocol requests.
-pub mod proto {
-    use super::*;
+pub mod hydra;
+pub mod proto;
 
-    fn one(c: &mut dyn Control, what: &str, r: u8, index: u16) -> Result<()> {
-        c.vendor_in(r, 0, index, 1)
-            .map(|_| ())
-            .map_err(|e| dev_err(what, e))
-    }
-
-    pub fn set_receiver(c: &mut dyn Control, on: bool) -> Result<()> {
-        c.vendor_out(req::RECEIVER_MODE, u16::from(on), 0, &[])
-            .map_err(|e| dev_err("receiver mode", e))
-    }
-
-    pub fn version(c: &mut dyn Control) -> String {
-        c.vendor_in(req::VERSION_STRING_READ, 0, 0, 127)
-            .map(|v| {
-                String::from_utf8_lossy(&v)
-                    .trim_end_matches('\0')
-                    .to_owned()
-            })
-            .unwrap_or_default()
-    }
-
-    pub fn samplerates(c: &mut dyn Control) -> Result<Vec<u32>> {
-        let n = c
-            .vendor_in(req::GET_SAMPLERATES, 0, 0, 4)
-            .map_err(|e| dev_err("sample rate list", e))?;
-        if n.len() < 4 {
-            return Err(Error::Device("Airspy: short sample rate count".into()));
-        }
-        let count = u32::from_le_bytes([n[0], n[1], n[2], n[3]]).min(16) as usize;
-        let v = c
-            .vendor_in(req::GET_SAMPLERATES, 0, count as u16, count * 4)
-            .map_err(|e| dev_err("sample rate list", e))?;
-        Ok(v.chunks_exact(4)
-            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-            .collect())
-    }
-
-    pub fn set_samplerate_index(c: &mut dyn Control, index: u16) -> Result<()> {
-        one(c, "set sample rate", req::SET_SAMPLERATE, index)
-    }
-
-    pub fn set_freq(c: &mut dyn Control, hz: u32) -> Result<()> {
-        c.vendor_out(req::SET_FREQ, 0, 0, &hz.to_le_bytes())
-            .map_err(|e| dev_err("set frequency", e))
-    }
-
-    pub fn set_stages(c: &mut dyn Control, lna: u8, mixer: u8, vga: u8) -> Result<()> {
-        one(c, "mixer AGC", req::SET_MIXER_AGC, 0)?;
-        one(c, "LNA AGC", req::SET_LNA_AGC, 0)?;
-        one(c, "VGA gain", req::SET_VGA_GAIN, u16::from(vga.min(15)))?;
-        one(
-            c,
-            "mixer gain",
-            req::SET_MIXER_GAIN,
-            u16::from(mixer.min(15)),
-        )?;
-        one(c, "LNA gain", req::SET_LNA_GAIN, u16::from(lna.min(14)))
-    }
-
-    /// The radio's own AGC on the LNA and the mixer.
-    pub fn set_agc(c: &mut dyn Control, vga: u8) -> Result<()> {
-        one(c, "VGA gain", req::SET_VGA_GAIN, u16::from(vga.min(15)))?;
-        one(c, "LNA AGC", req::SET_LNA_AGC, 1)?;
-        one(c, "mixer AGC", req::SET_MIXER_AGC, 1)
-    }
-
-    pub fn set_bias(c: &mut dyn Control, on: bool) -> Result<()> {
-        c.vendor_out(req::GPIO_WRITE, u16::from(on), BIAS_GPIO, &[])
-            .map_err(|e| dev_err("antenna power", e))
-    }
-
-    pub fn set_packing(c: &mut dyn Control, on: bool) -> Result<()> {
-        one(c, "packing", req::SET_PACKING, u16::from(on))
-    }
+/// Which radio speaks the protocol.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Board {
+    Airspy,
+    HydraSdr,
 }
 
 /// Gain of the Airspy.
@@ -190,7 +121,7 @@ pub enum AirspyGain {
     Stages { lna: u8, mixer: u8, vga: u8 },
 }
 
-fn apply_gain(c: &mut dyn Control, g: AirspyGain) -> Result<()> {
+pub(crate) fn apply_gain(c: &mut dyn Control, g: AirspyGain) -> Result<()> {
     match g {
         AirspyGain::Auto => proto::set_agc(c, 5),
         AirspyGain::Step { step, sensitivity } => {
@@ -209,6 +140,9 @@ pub struct AirspyConfig {
     pub gain: AirspyGain,
     pub bias: bool,
     pub ppm: f64,
+    pub board: Board,
+    /// The RF input of a HydraSDR (0 = ANT, 1 = CABLE1, 2 = CABLE2).
+    pub port: u8,
 }
 
 impl AirspyConfig {
@@ -243,14 +177,16 @@ impl AirspyConfig {
             gain,
             bias: a.flag_or("bias", false)?,
             ppm: a.num_or("ppm", 0.0)?,
+            board: Board::Airspy,
+            port: a.get("port").map_or(Ok(0), hydra::parse_port)?,
         })
     }
 }
 
-fn freq_word(hz: f64, ppm: f64) -> u32 {
+pub(crate) fn freq_word(hz: f64, ppm: f64) -> u64 {
     let f = crate::hackrf::ppm_corrected(hz, ppm);
     if f.is_finite() {
-        f.round().clamp(0.0, 4.29e9) as u32
+        f.round().clamp(0.0, 10e9) as u64
     } else {
         0
     }
@@ -291,7 +227,7 @@ pub fn real12_converter() -> feed::Converter {
 
 type SharedCtl = Arc<Mutex<Box<dyn Control>>>;
 
-/// An Airspy R2 or Mini receiving.
+/// An Airspy R2 or Mini, or a HydraSDR RFOne, receiving.
 pub struct AirspySource {
     ctl: SharedCtl,
     reader: Reader,
@@ -305,7 +241,10 @@ pub struct AirspySource {
 impl AirspySource {
     pub fn open(args: &Args, rate: f64) -> Result<AirspySource> {
         let cfg = AirspyConfig::from_args(args, rate)?;
-        let found = crate::usb::find(&IDS);
+        let found: Vec<_> = crate::usb::find(&IDS)
+            .into_iter()
+            .filter(|f| !hydra::is_hydra(f))
+            .collect();
         let f = crate::usb::pick(
             &found,
             args.get("serial"),
@@ -319,43 +258,82 @@ impl AirspySource {
         Self::start(Box::new(dev), stream, name, cfg)
     }
 
+    /// A HydraSDR RFOne (driver "hydrasdr").
+    pub fn open_hydra(args: &Args, rate: f64) -> Result<AirspySource> {
+        let mut cfg = AirspyConfig::from_args(args, rate)?;
+        cfg.board = Board::HydraSdr;
+        let found = hydra::find();
+        let f = crate::usb::pick(
+            &found,
+            args.get("serial"),
+            args.num_or("index", 0.0)? as usize,
+            "HydraSDR",
+        )?;
+        let sn = f.serial.trim_start_matches("HYDRASDR SN:");
+        let name = format!("HydraSDR {}", &sn[sn.len().saturating_sub(4)..]);
+        let dev = UsbDev::open(f, 0, &name)?;
+        let stream = dev.bulk_in(RX_ENDPOINT, 8, 262_144)?;
+        Self::start(Box::new(dev), stream, name, cfg)
+    }
+
     pub fn start(
         mut ctl: Box<dyn Control>,
         stream: Box<dyn feed::ByteStream>,
         name: String,
-        cfg: AirspyConfig,
+        mut cfg: AirspyConfig,
     ) -> Result<AirspySource> {
+        let board = cfg.board;
         let c = ctl.as_mut();
         let version = proto::version(c);
-        let model = if version.to_ascii_uppercase().contains("MINI") {
+        let model = if board == Board::HydraSdr {
+            "RFOne"
+        } else if version.to_ascii_uppercase().contains("MINI") {
             "Mini"
         } else {
             "R2"
         };
-        let rates = proto::samplerates(c)?;
-        // the radio lists the IQ rates (10 / 2.5 Msps on an R2, 6 / 3 Msps on a Mini)
-        let (idx, r) = pick_rate(&rates, cfg.rate)
-            .ok_or_else(|| Error::Device("Airspy: the radio lists no sample rates".into()))?;
-        let _ = proto::set_receiver(c, false);
-        proto::set_samplerate_index(c, idx as u16)?;
-        // unpacked transfers (packing is a quarter less USB traffic but not ported)
-        let _ = proto::set_packing(c, false);
-        proto::set_freq(c, freq_word(cfg.center, cfg.ppm))?;
-        apply_gain(c, cfg.gain)?;
-        if cfg.bias {
-            proto::set_bias(c, true)?;
+        let caps = if board == Board::HydraSdr {
+            hydra::capabilities(c)
+        } else {
+            0
+        };
+        let rates = match board {
+            Board::Airspy => proto::samplerates(c),
+            Board::HydraSdr => hydra::usable_rates(c, caps),
         }
+        .map_err(|e| board.relabel(e))?;
+        // the radio lists the IQ rates (10 / 2.5 Msps on an R2, 6 / 3 Msps on a Mini)
+        let (idx, r) = pick_rate(&rates, cfg.rate).ok_or_else(|| {
+            Error::Device(format!(
+                "{}: the radio lists no sample rates",
+                board.label()
+            ))
+        })?;
+        if board == Board::HydraSdr && cfg.bias && cfg.port != 0 {
+            // the bias tee is on ANT only
+            log::warn!("HydraSDR: antenna power is on the ANT input only; left off");
+            cfg.bias = false;
+        }
+        Self::setup(c, &cfg, idx as u16).map_err(|e| board.relabel(e))?;
         if let Err(e) = proto::set_receiver(c, true) {
             if cfg.bias {
-                let _ = proto::set_bias(c, false);
+                let _ = proto::set_bias(c, board, false);
             }
-            return Err(e);
+            return Err(board.relabel(e));
         }
-        let name = name.replacen("Airspy", &format!("Airspy {model}"), 1);
+        if board == Board::HydraSdr {
+            hydra::auto_bandwidth(c, caps, r);
+        }
+        let label = board.label();
+        let name = name.replacen(label, &format!("{label} {model}"), 1);
         let feed = Feed::new(name, feed::DEFAULT_QUEUE);
         let reader = Reader::bytes(
             feed,
-            "rusty-air-sdr-airspy",
+            if board == Board::HydraSdr {
+                "rusty-air-sdr-hydrasdr"
+            } else {
+                "rusty-air-sdr-airspy"
+            },
             stream,
             real12_converter(),
             Duration::from_secs(3),
@@ -371,19 +349,47 @@ impl AirspySource {
         })
     }
 
-    /// "R2" or "Mini".
+    /// The settings before the receiver starts.
+    fn setup(c: &mut dyn Control, cfg: &AirspyConfig, rate_index: u16) -> Result<()> {
+        let _ = proto::set_receiver(c, false);
+        proto::set_samplerate_index(c, rate_index)?;
+        // unpacked transfers (packing is a quarter less USB traffic but not ported)
+        let _ = proto::set_packing(c, false);
+        if cfg.board == Board::HydraSdr {
+            // firmware without inputs to choose may refuse ANT, its only one
+            if let Err(e) = hydra::set_port(c, cfg.port)
+                && cfg.port != 0
+            {
+                return Err(e);
+            }
+        }
+        proto::set_freq(c, cfg.board, freq_word(cfg.center, cfg.ppm))?;
+        apply_gain(c, cfg.gain)?;
+        if cfg.bias {
+            proto::set_bias(c, cfg.board, true)?;
+        }
+        Ok(())
+    }
+
+    /// "R2", "Mini" or "RFOne".
     pub fn model(&self) -> &str {
         &self.model
     }
 
+    pub fn board(&self) -> Board {
+        self.cfg.board
+    }
+
     pub fn set_bias_tee(&mut self, on: bool) -> Result<()> {
-        proto::set_bias(lock(&self.ctl).as_mut(), on)?;
+        let b = self.cfg.board;
+        proto::set_bias(lock(&self.ctl).as_mut(), b, on).map_err(|e| b.relabel(e))?;
         self.bias_on = on;
         Ok(())
     }
 
     pub fn set_airspy_gain(&mut self, g: AirspyGain) -> Result<()> {
-        apply_gain(lock(&self.ctl).as_mut(), g)?;
+        let b = self.cfg.board;
+        apply_gain(lock(&self.ctl).as_mut(), g).map_err(|e| b.relabel(e))?;
         self.cfg.gain = g;
         Ok(())
     }
@@ -403,9 +409,11 @@ impl Source for AirspySource {
     }
 
     fn set_center_frequency(&mut self, f: Hz) -> Result<Hz> {
-        proto::set_freq(lock(&self.ctl).as_mut(), freq_word(f, self.cfg.ppm))?;
+        let b = self.cfg.board;
+        proto::set_freq(lock(&self.ctl).as_mut(), b, freq_word(f, self.cfg.ppm))
+            .map_err(|e| b.relabel(e))?;
         self.center = if self.cfg.ppm == 0.0 {
-            f64::from(freq_word(f, 0.0))
+            freq_word(f, 0.0) as f64
         } else {
             f
         };
@@ -455,9 +463,13 @@ impl Source for AirspySource {
             }
             AirspyGain::Stages { lna, mixer, vga } => format!("LNA {lna} mixer {mixer} VGA {vga}"),
         };
+        let port = match self.cfg.board {
+            Board::HydraSdr => format!(", {}", hydra::PORTS[usize::from(self.cfg.port.min(2))]),
+            Board::Airspy => String::new(),
+        };
         self.reader
             .feed
-            .describe(&format!("{} Msps, {g}", self.rate / 1e6))
+            .describe(&format!("{} Msps, {g}{port}", self.rate / 1e6))
     }
 }
 
@@ -467,7 +479,7 @@ impl Drop for AirspySource {
         let mut c = lock(&self.ctl);
         let _ = proto::set_receiver(c.as_mut(), false);
         if self.bias_on {
-            let _ = proto::set_bias(c.as_mut(), false);
+            let _ = proto::set_bias(c.as_mut(), self.cfg.board, false);
         }
     }
 }
@@ -476,3 +488,6 @@ mod stages;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod hydra_tests;

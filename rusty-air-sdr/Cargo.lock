@@ -271,6 +271,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
+name = "basic-udev"
+version = "0.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "868a8681ed3a19fae3e302c705b1cabf5be53278cc8720a9b82e9805c9ab171d"
+
+[[package]]
 name = "bit-set"
 version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1924,6 +1930,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e17592d60ebacc7d5e169f4663c5f84f9161cc90328abcfe8456f41e4dfcb284"
 
 [[package]]
+name = "hidapi"
+version = "2.6.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "818c0e1d27887aaf76fe737042e27a66b796a7b099e6d2e1a72d106c2dff3fa6"
+dependencies = [
+ "basic-udev",
+ "cc",
+ "cfg-if",
+ "libc",
+ "nix 0.30.1",
+ "pkg-config",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "hmac"
 version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2606,6 +2627,18 @@ checksum = "598beaf3cc6fdd9a5dfb1630c2800c7acd31df7aaf0f565796fba2b53ca1af1b"
 dependencies = [
  "bitflags 1.3.2",
  "cfg-if",
+ "libc",
+]
+
+[[package]]
+name = "nix"
+version = "0.30.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "74523f3a35e05aba87a1d978330aef40f67b0304ac79c1c00b294c9830543db6"
+dependencies = [
+ "bitflags 2.13.2",
+ "cfg-if",
+ "cfg_aliases",
  "libc",
 ]
 
@@ -3894,6 +3927,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rusty-air-sdr-fobos"
+version = "0.2.0"
+dependencies = [
+ "libloading 0.9.1",
+ "log",
+]
+
+[[package]]
 name = "rusty-air-sdr-geo"
 version = "0.2.0"
 dependencies = [
@@ -3915,6 +3956,33 @@ dependencies = [
  "rusty_air_sdr_ax25",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "rusty-air-sdr-hydrasdr"
+version = "0.2.0"
+dependencies = [
+ "libloading 0.9.1",
+ "log",
+ "rusty-air-sdr-core",
+]
+
+[[package]]
+name = "rusty-air-sdr-libiio"
+version = "0.2.0"
+dependencies = [
+ "libloading 0.9.1",
+ "log",
+]
+
+[[package]]
+name = "rusty-air-sdr-lime"
+version = "0.2.0"
+dependencies = [
+ "libloading 0.9.1",
+ "log",
+ "rusty-air-sdr-core",
+ "rusty-air-sdr-source",
 ]
 
 [[package]]
@@ -4914,19 +4982,37 @@ name = "rusty-air-sdr-sdr"
 version = "0.2.0"
 dependencies = [
  "cpal",
+ "hidapi",
  "log",
  "nusb",
  "rustls",
  "rusty-air-sdr-bladerf",
  "rusty-air-sdr-core",
+ "rusty-air-sdr-fobos",
+ "rusty-air-sdr-hydrasdr",
+ "rusty-air-sdr-libiio",
+ "rusty-air-sdr-lime",
  "rusty-air-sdr-sdrplay",
+ "rusty-air-sdr-soapy",
  "rusty-air-sdr-source",
+ "rusty-air-sdr-uhd",
+ "rusty-air-sdr-vendor",
  "rusty_air_sdr_net",
  "webpki-roots",
 ]
 
 [[package]]
 name = "rusty-air-sdr-sdrplay"
+version = "0.2.0"
+dependencies = [
+ "libloading 0.9.1",
+ "log",
+ "rusty-air-sdr-core",
+ "rusty-air-sdr-source",
+]
+
+[[package]]
+name = "rusty-air-sdr-soapy"
 version = "0.2.0"
 dependencies = [
  "libloading 0.9.1",
@@ -4996,6 +5082,26 @@ dependencies = [
  "rusty_air_sdr_pager",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "rusty-air-sdr-uhd"
+version = "0.2.0"
+dependencies = [
+ "libloading 0.9.1",
+ "log",
+ "rusty-air-sdr-core",
+ "rusty-air-sdr-source",
+]
+
+[[package]]
+name = "rusty-air-sdr-vendor"
+version = "0.2.0"
+dependencies = [
+ "libloading 0.8.9",
+ "log",
+ "rusty-air-sdr-core",
+ "rusty-air-sdr-source",
 ]
 
 [[package]]
@@ -5340,7 +5446,7 @@ dependencies = [
  "core-foundation-sys",
  "io-kit-sys 0.4.1",
  "mach2 0.4.3",
- "nix",
+ "nix 0.26.4",
  "scopeguard",
  "unescaper",
  "windows-sys 0.52.0",

@@ -85,10 +85,12 @@ All modes, by group, are in [MODES.md](MODES.md). How far each mode is proven in
 The design decisions of the first slice are in [rusty-air-sdr/PLAN.md](rusty-air-sdr/PLAN.md).
 
 Sources: the built-in test signal of each mode, IQ files (`.cu8 .cs8 .cs16 .cu16 .cf32`, two-channel WAV, SigMF), and radios:
-RTL-SDR on USB (own driver, no librtlsdr), HackRF, Airspy R2 / Mini and HF+, SDRplay RSP1 and MSi2500 sticks, RX888 MkII, bladeRF 1 / 2.0 (through Nuand's libbladeRF),
-Hermes-Lite 2, a sound card, and network sources (rtl_tcp, SpyServer, SDR++ server, KiwiSDR, OpenWebRX, TCI, raw IQ over TCP or UDP).
+RTL-SDR on USB (own driver, no librtlsdr), HackRF, Airspy R2 / Mini and HF+, SDRplay RSP1 and MSi2500 sticks, RX888 MkII, bladeRF 1 / 2.0 (through Nuand's libbladeRF), LimeSDR (through LimeSuite),
+Ettus USRP (B200/B210 and network models, through UHD when it is installed), Hermes-Lite 2, a sound card, and network sources (rtl_tcp, SpyServer, SDR++ server, KiwiSDR, OpenWebRX, TCI, raw IQ over TCP or UDP).
+Any other radio with a SoapySDR module (LimeSDR, USRP, bladeRF, PlutoSDR ...) works through SoapySDR 0.8 when it is installed; SoapySDR is loaded at run time and not shipped.
 The list with the options of each driver is in [crates/rusty-air-sdr-sdr](rusty-air-sdr/crates/rusty-air-sdr-sdr/README.md).
 The RF amplifier of a radio is only ever switched by you: it is off at each start and the app never turns it on.
+Lab receivers work through their makers' libraries, loaded when the app starts: Perseus, Tektronix RSA, Signal Hound BB/SP/SM and WiNRADiO G33DDC. Without the library the radio is simply not listed.
 
 ## What is new
 

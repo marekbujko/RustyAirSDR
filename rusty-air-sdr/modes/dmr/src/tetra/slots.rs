@@ -103,7 +103,9 @@ impl TetraReceiver {
         }
         let mut d = match e {
             VoiceEvent::Start { .. } => {
-                Decode::new(super::ID, format!("TETRA clear voice on timeslot {tn} (not played)")).field("timeslot", tn)
+                Decode::new(super::ID, format!("TETRA clear voice on timeslot {tn} (not played)"))
+                    .field("timeslot", tn)
+                    .field("voice", "on")
             }
             VoiceEvent::End { sec, frames, .. } => Decode::new(
                 super::ID,

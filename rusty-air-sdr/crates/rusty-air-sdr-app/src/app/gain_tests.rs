@@ -72,3 +72,55 @@ fn stage_sliders_draw() {
     // drawing alone changes no stage
     assert!(app.s.stage_gains.is_empty());
 }
+
+/// A snapshot of a radio with an amp, on or off.
+fn amp_snap(on: bool) -> Arc<Snapshot> {
+    let controls = rusty_air_sdr_core::SourceControls { amp: true, amp_on: on, ..Default::default() };
+    Arc::new(Snapshot { running: true, controls: Some(controls), ..Snapshot::default() })
+}
+
+#[test]
+fn the_amp_switch_goes_off_for_another_radio() {
+    let mut app = app_with_stages();
+    app.sent.source = Some(rusty_air_sdr_core::SourceKind::Device { driver: "hackrf".into(), args: String::new() });
+    // the user switched the HackRF's amp on
+    (app.s.rf_amp, app.sent.rf_amp) = (true, Some(true));
+    // the same radio again (Start): the switch stays
+    app.s.source.kind = crate::settings::SourceType::Device;
+    app.s.source.device_driver = "hackrf".into();
+    app.s.source.device_args = String::new();
+    assert_eq!(app.s.source.to_kind().ok(), app.sent.source);
+    app.apply_source();
+    assert!(app.s.rf_amp);
+    // another radio: off, and no "off" is sent over its own arguments
+    app.s.source.kind = crate::settings::SourceType::TestSignal;
+    app.apply_source();
+    assert!(!app.s.rf_amp);
+    assert_eq!(app.sent.rf_amp, None);
+}
+
+#[test]
+fn the_amp_switch_shows_what_the_radio_has() {
+    let mut app = app_with_stages();
+    // `amp=on` in the device arguments: the switch shows it on
+    let snap = amp_snap(true);
+    app.follow_amp(&snap);
+    app.snap = snap;
+    assert!(app.s.rf_amp);
+    assert_eq!(app.sent.rf_amp, Some(true));
+    // the user's click off is not undone by a snapshot that has not seen it yet
+    app.s.rf_amp = false;
+    let snap = amp_snap(true);
+    app.follow_amp(&snap);
+    assert!(!app.s.rf_amp);
+    // a radio closed: nothing known, the switch stays
+    let closed = Arc::new(Snapshot::default());
+    app.follow_amp(&closed);
+    app.snap = closed;
+    assert!(!app.s.rf_amp);
+    // a radio opens with its amp off
+    app.s.rf_amp = true;
+    let snap = amp_snap(false);
+    app.follow_amp(&snap);
+    assert!(!app.s.rf_amp);
+}

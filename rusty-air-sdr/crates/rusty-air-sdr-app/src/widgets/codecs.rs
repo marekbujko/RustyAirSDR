@@ -48,6 +48,10 @@ pub fn reveal(ctx: &egui::Context, p: &Path) {
     }
 }
 
+/// What the Build column means.
+const BUILD_HOVER: &str = "Rust: the Rust plug-in (rusty-air-sdr-codecs), its version and commit. C: a plug-in built from C \
+(mbelib-neo). The build helper switches between them: --use c or --use rust (Windows: -Use c / -Use rust), see docs/CODECS.md.";
+
 /// The status text of one id for the table (also tested).
 pub fn status_text(s: &Status) -> String {
     match s {
@@ -100,14 +104,18 @@ impl CodecsWindow {
             ui.horizontal_wrapped(|ui| {
                 ui.monospace(st.id);
                 ui.label(RichText::new(status_text(&st.status)).color(status_color(ui, &st.status)));
+                if let Some(b) = &st.build {
+                    ui.label(b.label()).on_hover_text(BUILD_HOVER);
+                }
                 ui.weak(modes);
             });
         }
         let table = |ui: &mut egui::Ui| {
-            Grid::new("codec-table").striped(true).num_columns(4).show(ui, |ui| {
+            Grid::new("codec-table").striped(true).num_columns(5).show(ui, |ui| {
                 ui.strong("Id");
                 ui.strong("Modes");
                 ui.strong("Status");
+                ui.strong("Build").on_hover_text(BUILD_HOVER);
                 ui.strong("File");
                 ui.end_row();
                 for st in &states {
@@ -117,6 +125,7 @@ impl CodecsWindow {
                     let t = status_text(&st.status);
                     let col = status_color(ui, &st.status);
                     ui.label(RichText::new(t).color(col)).on_hover_text(st.line());
+                    ui.label(st.build.as_ref().map(|b| b.label()).unwrap_or_default()).on_hover_text(BUILD_HOVER);
                     let file = st.path.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| rusty_air_sdr_codecs::file_name(st.id));
                     ui.label(file).on_hover_text(st.searched.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join("\n"));
                     ui.end_row();

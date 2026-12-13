@@ -96,13 +96,20 @@ bash tools/codec-builder/build-codecs.sh --ids all [--yes] [--out <folder>] [--s
 
 After the build, press Rescan in Help > Voice codecs. A restart is not necessary.
 
+### Where the source comes from
+
+The helpers download mbelib-neo from `github.com/arancormonk/mbelib-neo` at commit `a3c7bbda`, and the PFFFT library
+that it needs from the mirror `github.com/ruslanjan/pffft`: the PFFFT commit that mbelib-neo pins (`77a7ecda`) is
+gone from its original repository since December 2026, and the mirror has the same files (the helpers check them).
+A move to a newer mbelib-neo, which no longer needs the mirror, is discussed in [MBELIB_NEO_UPGRADE.md](MBELIB_NEO_UPGRADE.md).
+
 ## Rust plug-ins (optional)
 
 Some plug-ins also exist as a Rust port of the same mbelib-neo code
 ([rusty-air-sdr-codecs](https://github.com/ruslanjan/rusty-air-sdr-codecs), GPL-2.0-or-later). For now those are
-`ambe2` and `tetra`. A Rust plug-in has the same file name and the same C interface as the C one, so the app needs no
+`ambe2`, `tetra` and `ysf`. A Rust plug-in has the same file name and the same C interface as the C one, so the app needs no
 setting. It gives the same sound, sample for sample, as mbelib-neo built without SIMD, host tuning and fused
-multiply-add. For `ambe2` the C plug-ins of the helpers use those, so on real speech they differ from the Rust plug-in
+multiply-add. For `ambe2` and `ysf` the C plug-ins of the helpers use those, so on real speech they differ from the Rust plug-in
 by 1 or 2 steps (of 32768) in some samples. The TETRA codec is integer arithmetic only: the C and the Rust `tetra`
 plug-ins give the same sound on every computer. (Its codebooks are ETSI numeric data that mbelib-neo carries under its
 own terms, `LicenseRef-ETSI-EN-300-395-2-data`, in the C and in the Rust plug-in alike.)
@@ -133,6 +140,10 @@ powershell -ExecutionPolicy Bypass -File rusty-air-sdr\tools\codecs\build-codecs
 `--use rust` (`-Use rust`) switches back to the Rust plug-in. Press Rescan in Help > Voice codecs afterwards; if the
 app has the file open on Windows, close the app first. You can also copy the file from `c/` or `rust/` by hand.
 `--rust` and `--use` are not for `--android` or `--web`.
+
+To see which one is in use, open Help > Voice codecs: the Build column says `Rust <version> (<commit>)` for a Rust
+plug-in and `C` for one built from C. `rustyairsdr-cli --list-codecs` prints the same on each working line. A Rust
+plug-in built before this tag existed (December 2026, the first ambe2 builds) is shown as `C`: build it again.
 
 ## Build the plug-ins for Android
 
