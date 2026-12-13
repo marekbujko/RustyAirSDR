@@ -75,6 +75,9 @@ pub fn drivers() -> &'static [&'static str] {
         "bandsim",
         "perseus",
         "rsa",
+        "signalhound-bb",
+        "signalhound-sp",
+        "signalhound-sm",
     ]
 }
 

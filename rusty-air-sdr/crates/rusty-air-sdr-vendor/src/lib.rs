@@ -14,6 +14,7 @@ pub mod feed;
 pub mod load;
 pub mod perseus;
 pub mod rsa;
+pub mod signalhound;
 
 /// A radio a library offers: the driver key and arguments that open it,
 /// and its name for the picker.
@@ -29,11 +30,12 @@ pub fn list() -> Vec<Radio> {
     let mut v = Vec::new();
     v.extend(perseus::list());
     v.extend(rsa::list());
+    v.extend(signalhound::list());
     v
 }
 
 /// The driver keys of this crate.
-pub const DRIVERS: &[&str] = &["perseus", "rsa"];
+pub const DRIVERS: &[&str] = &["perseus", "rsa", "signalhound-bb", "signalhound-sp", "signalhound-sm"];
 
 use rusty_air_sdr_core::{Error, Result, Source};
 
@@ -55,18 +57,11 @@ impl Args {
         )
     }
     pub fn get(&self, key: &str) -> Option<&str> {
-        self.0
-            .iter()
-            .rev()
-            .find(|(k, _)| k == key)
-            .map(|(_, v)| v.as_str())
+        self.0.iter().rev().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
     }
     pub fn num(&self, key: &str) -> Result<Option<f64>> {
         self.get(key)
-            .map(|v| {
-                v.parse::<f64>()
-                    .map_err(|_| Error::Format(format!("{key}={v} is not a number")))
-            })
+            .map(|v| v.parse::<f64>().map_err(|_| Error::Format(format!("{key}={v} is not a number"))))
             .transpose()
     }
     pub fn num_or(&self, key: &str, default: f64) -> Result<f64> {
@@ -86,11 +81,16 @@ impl Args {
 pub fn open(driver: &str, args: &str, rate: f64) -> Result<Box<dyn Source>> {
     let a = Args::parse(args);
     Ok(match driver {
-        "perseus" => Box::new(perseus::PerseusSource::open(
-            &perseus::Options::from_args(&a)?,
-            rate,
-        )?),
+        "perseus" => Box::new(perseus::PerseusSource::open(&perseus::Options::from_args(&a)?, rate)?),
         "rsa" => Box::new(rsa::RsaSource::open(&rsa::Options::from_args(&a)?, rate)?),
+        "signalhound-bb" | "signalhound-sp" | "signalhound-sm" => {
+            let fam = match driver {
+                "signalhound-bb" => signalhound::Family::Bb,
+                "signalhound-sp" => signalhound::Family::Sp,
+                _ => signalhound::Family::Sm,
+            };
+            Box::new(signalhound::SignalHoundSource::open(fam, &signalhound::Options::from_args(&a)?, rate)?)
+        }
         _ => return Err(Error::Unsupported(format!("radio driver \"{driver}\""))),
     })
 }

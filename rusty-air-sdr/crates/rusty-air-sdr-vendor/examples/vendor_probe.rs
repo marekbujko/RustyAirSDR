@@ -16,10 +16,7 @@ fn main() {
     for r in &radios {
         println!("found: {} [{} {}]", r.name, r.driver, r.args);
     }
-    let driver = a
-        .first()
-        .cloned()
-        .or_else(|| radios.first().map(|r| r.driver.to_owned()));
+    let driver = a.first().cloned().or_else(|| radios.first().map(|r| r.driver.to_owned()));
     let Some(driver) = driver else {
         println!("no radio found");
         return;
@@ -48,10 +45,7 @@ fn main() {
             Ok(0) => std::thread::sleep(Duration::from_millis(5)),
             Ok(n) => {
                 total += n;
-                power += buf[..n]
-                    .iter()
-                    .map(|c| f64::from(c.norm_sqr()))
-                    .sum::<f64>();
+                power += buf[..n].iter().map(|c| f64::from(c.norm_sqr())).sum::<f64>();
             }
             Err(e) => {
                 println!("read failed: {e}");
@@ -61,8 +55,5 @@ fn main() {
     }
     let secs = t0.elapsed().as_secs_f64();
     let db = 10.0 * (power / total.max(1) as f64).max(1e-20).log10();
-    println!(
-        "{total} samples in {secs:.1} s ({:.3} MS/s), level {db:.1} dBFS",
-        total as f64 / secs / 1e6
-    );
+    println!("{total} samples in {secs:.1} s ({:.3} MS/s), level {db:.1} dBFS", total as f64 / secs / 1e6);
 }

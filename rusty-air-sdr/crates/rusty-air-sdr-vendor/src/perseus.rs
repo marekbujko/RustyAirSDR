@@ -23,9 +23,7 @@ use std::time::Duration;
 
 pub const MIN_HZ: f64 = 10e3;
 pub const MAX_HZ: f64 = 40e6;
-const DEFAULT_RATES: [f64; 10] = [
-    48e3, 95e3, 96e3, 125e3, 192e3, 250e3, 500e3, 1e6, 1.6e6, 2e6,
-];
+const DEFAULT_RATES: [f64; 10] = [48e3, 95e3, 96e3, 125e3, 192e3, 250e3, 500e3, 1e6, 1.6e6, 2e6];
 /// The library suggests 6 * 1024 bytes; a multiple of one sample (6 bytes).
 const BUF_BYTES: u32 = 6 * 1024 * 6;
 
@@ -65,11 +63,7 @@ fn state() -> std::sync::MutexGuard<'static, State> {
 fn api() -> Option<&'static Api> {
     static API: OnceLock<Option<Api>> = OnceLock::new();
     API.get_or_init(|| {
-        let names = load::names(
-            "perseus-sdr",
-            &[".0"],
-            &["perseus-sdr.dll", "libperseus-sdr.dll"],
-        );
+        let names = load::names("perseus-sdr", &[".0"], &["perseus-sdr.dll", "libperseus-sdr.dll"]);
         let (lib, name) = load::open("RUSTY_AIR_SDR_PERSEUS_LIB", &names)?;
         macro_rules! req {
             ($n:literal) => {
@@ -109,14 +103,9 @@ impl Api {
         let t = self.error_str.and_then(|f| {
             // SAFETY: the library returns its last error text or null
             let p = unsafe { f() };
-            (!p.is_null()).then(|| {
-                unsafe { std::ffi::CStr::from_ptr(p) }
-                    .to_string_lossy()
-                    .into_owned()
-            })
+            (!p.is_null()).then(|| unsafe { std::ffi::CStr::from_ptr(p) }.to_string_lossy().into_owned())
         });
-        t.filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "unknown error".into())
+        t.filter(|s| !s.is_empty()).unwrap_or_else(|| "unknown error".into())
     }
 }
 
@@ -144,11 +133,7 @@ pub fn list() -> Vec<Radio> {
         .map(|i| Radio {
             driver: "perseus",
             args: format!("index={i}"),
-            name: if n > 1 {
-                format!("Perseus {}", i + 1)
-            } else {
-                "Perseus".into()
-            },
+            name: if n > 1 { format!("Perseus {}", i + 1) } else { "Perseus".into() },
         })
         .collect()
 }
@@ -166,10 +151,7 @@ pub fn convert(buf: &[u8], out: &mut Vec<Complex32>) {
     const K: f32 = 1.0 / 8_388_608.0;
     let v = |p: &[u8]| (i32::from_le_bytes([0, p[0], p[1], p[2]]) >> 8) as f32 * K;
     out.clear();
-    out.extend(
-        buf.chunks_exact(6)
-            .map(|s| Complex32::new(v(&s[..3]), v(&s[3..]))),
-    );
+    out.extend(buf.chunks_exact(6).map(|s| Complex32::new(v(&s[..3]), v(&s[3..]))));
 }
 
 /// What the driver arguments ask for.
@@ -211,12 +193,7 @@ unsafe extern "C" fn callback(buf: *mut c_void, bytes: c_int, extra: *mut c_void
     }
     // SAFETY: extra is the Ctx kept alive until the stream has stopped
     // (or leaked when it does not stop); buf holds `bytes` for the call
-    let (c, b) = unsafe {
-        (
-            &*(extra as *const Ctx),
-            std::slice::from_raw_parts(buf as *const u8, bytes as usize),
-        )
-    };
+    let (c, b) = unsafe { (&*(extra as *const Ctx), std::slice::from_raw_parts(buf as *const u8, bytes as usize)) };
     let mut conv = c.conv.lock().unwrap_or_else(|e| e.into_inner());
     convert(b, &mut conv);
     c.feed.push(&conv);
@@ -250,14 +227,10 @@ pub struct PerseusSource {
 impl PerseusSource {
     pub fn open(o: &Options, rate: f64) -> Result<PerseusSource> {
         let Some(api) = api() else {
-            return Err(Error::Unsupported(format!(
-                "A Perseus needs its library: {INSTALL_HINT}"
-            )));
+            return Err(Error::Unsupported(format!("A Perseus needs its library: {INSTALL_HINT}")));
         };
         if scan(api) <= o.index {
-            return Err(Error::Device(
-                "Perseus: the radio is not connected (or has no USB access)".into(),
-            ));
+            return Err(Error::Device("Perseus: the radio is not connected (or has no USB access)".into()));
         }
         let mut st = state();
         // SAFETY: index is below the library's count
@@ -285,19 +258,12 @@ impl PerseusSource {
         // SAFETY: d is open; null asks for the library's own firmware
         let r = unsafe { (api.firmware_download)(d, std::ptr::null_mut()) };
         if r != 0 {
-            return Err(Error::Device(format!(
-                "Perseus: the firmware could not be loaded ({})",
-                api.err()
-            )));
+            return Err(Error::Device(format!("Perseus: the firmware could not be loaded ({})", api.err())));
         }
         let mut buf = [0 as c_int; 32];
         // SAFETY: buf holds 32 entries
         if unsafe { (api.get_sampling_rates)(d, buf.as_mut_ptr(), 32) } == 0 {
-            let mut v: Vec<f64> = buf
-                .iter()
-                .filter(|&&r| r > 0)
-                .map(|&r| f64::from(r))
-                .collect();
+            let mut v: Vec<f64> = buf.iter().filter(|&&r| r > 0).map(|&r| f64::from(r)).collect();
             v.sort_by(f64::total_cmp);
             v.dedup();
             if !v.is_empty() {
@@ -306,25 +272,14 @@ impl PerseusSource {
         }
         let want = o.rate.unwrap_or(if rate > 0.0 { rate } else { 192e3 });
         let top = *s.rates.last().unwrap_or(&2e6);
-        let pick = s
-            .rates
-            .iter()
-            .copied()
-            .find(|&r| r >= want * 0.999)
-            .unwrap_or(top);
+        let pick = s.rates.iter().copied().find(|&r| r >= want * 0.999).unwrap_or(top);
         if want > top * 1.001 {
-            s.notes.push(format!(
-                "Perseus runs at {:.1} MS/s at most ({:.3} MS/s was asked for)",
-                top / 1e6,
-                want / 1e6
-            ));
+            s.notes
+                .push(format!("Perseus runs at {:.1} MS/s at most ({:.3} MS/s was asked for)", top / 1e6, want / 1e6));
         }
         // SAFETY: d is open
         if unsafe { (api.set_sampling_rate)(d, pick as c_int) } != 0 {
-            return Err(Error::Device(format!(
-                "Perseus: the radio does not accept {pick} S/s ({})",
-                api.err()
-            )));
+            return Err(Error::Device(format!("Perseus: the radio does not accept {pick} S/s ({})", api.err())));
         }
         s.rate = pick;
         // SAFETY: d is open; the switches are the user's (`preamp=`, `dither=`)
@@ -333,19 +288,11 @@ impl PerseusSource {
             (api.set_attenuator_n)(d, att_step(o.atten_db));
         }
         s.set_center_frequency(o.center.unwrap_or(7.1e6))?;
-        let ctx = Arc::new(Ctx {
-            feed: Arc::clone(&s.feed),
-            conv: Mutex::new(Vec::new()),
-        });
+        let ctx = Arc::new(Ctx { feed: Arc::clone(&s.feed), conv: Mutex::new(Vec::new()) });
         // SAFETY: d is open; ctx outlives the stream (see drop)
-        let r = unsafe {
-            (api.start_async_input)(d, BUF_BYTES, callback, Arc::as_ptr(&ctx) as *mut c_void)
-        };
+        let r = unsafe { (api.start_async_input)(d, BUF_BYTES, callback, Arc::as_ptr(&ctx) as *mut c_void) };
         if r != 0 {
-            return Err(Error::Device(format!(
-                "Perseus: the sample stream did not start ({})",
-                api.err()
-            )));
+            return Err(Error::Device(format!("Perseus: the sample stream did not start ({})", api.err())));
         }
         s.ctx = Some(ctx);
         Ok(s)
@@ -391,20 +338,10 @@ impl Source for PerseusSource {
 
     fn set_center_frequency(&mut self, f: Hz) -> Result<Hz> {
         let f = f.max(0.0);
-        let hz = if self.o.ppm == 0.0 {
-            f
-        } else {
-            f / (1.0 + self.o.ppm * 1e-6)
-        };
+        let hz = if self.o.ppm == 0.0 { f } else { f / (1.0 + self.o.ppm * 1e-6) };
         // SAFETY: dev is open
-        if unsafe { (self.api.set_ddc_center_freq)(self.dev.0, hz, c_int::from(self.o.presel)) }
-            != 0
-        {
-            return Err(Error::Device(format!(
-                "Perseus: the library refused {:.6} MHz ({})",
-                f / 1e6,
-                self.api.err()
-            )));
+        if unsafe { (self.api.set_ddc_center_freq)(self.dev.0, hz, c_int::from(self.o.presel)) } != 0 {
+            return Err(Error::Device(format!("Perseus: the library refused {:.6} MHz ({})", f / 1e6, self.api.err())));
         }
         self.center = f;
         Ok(f)
@@ -434,23 +371,14 @@ impl Source for PerseusSource {
     }
 
     fn controls(&self) -> SourceControls {
-        SourceControls {
-            ppm: true,
-            amp: true,
-            ..Default::default()
-        }
+        SourceControls { ppm: true, amp: true, ..Default::default() }
     }
 
     /// The +10 dB preamp: only the user's own switch calls this.
     fn set_amp(&mut self, on: bool) -> Result<()> {
         // SAFETY: dev is open
-        if unsafe { (self.api.set_adc)(self.dev.0, c_int::from(self.o.dither), c_int::from(on)) }
-            != 0
-        {
-            return Err(Error::Device(format!(
-                "Perseus: the preamp switch was refused ({})",
-                self.api.err()
-            )));
+        if unsafe { (self.api.set_adc)(self.dev.0, c_int::from(self.o.dither), c_int::from(on)) } != 0 {
+            return Err(Error::Device(format!("Perseus: the preamp switch was refused ({})", self.api.err())));
         }
         self.o.preamp = on;
         Ok(())
@@ -468,10 +396,7 @@ impl Source for PerseusSource {
     fn notes(&self) -> Vec<String> {
         let mut v = self.notes.clone();
         if !(MIN_HZ..=MAX_HZ).contains(&self.center) {
-            v.push(
-                "the Perseus is specified for 10 kHz to 40 MHz; the signal may be weak or absent"
-                    .into(),
-            );
+            v.push("the Perseus is specified for 10 kHz to 40 MHz; the signal may be weak or absent".into());
         }
         v
     }

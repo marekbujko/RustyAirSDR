@@ -19,12 +19,7 @@ pub struct Feed {
 
 impl Feed {
     pub fn new(name: impl Into<String>) -> Feed {
-        Feed {
-            name: name.into(),
-            queue: SampleQueue::new(1 << 22),
-            down: Mutex::new(None),
-            stopping: AtomicBool::new(false),
-        }
+        Feed { name: name.into(), queue: SampleQueue::new(1 << 22), down: Mutex::new(None), stopping: AtomicBool::new(false) }
     }
 
     pub fn push(&self, s: &[Complex32]) {
