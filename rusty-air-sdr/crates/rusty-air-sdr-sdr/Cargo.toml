@@ -12,6 +12,7 @@ rusty-air-sdr-core.workspace = true
 rusty-air-sdr-source.workspace = true
 nusb.workspace = true
 rusty-air-sdr-hydrasdr.workspace = true
+rusty-air-sdr-sdrplay.workspace = true
 log.workspace = true
 rusty_air_sdr_net = { path = "../../../rust/rusty_air_sdr_net" }
 cpal = { workspace = true, optional = true }
