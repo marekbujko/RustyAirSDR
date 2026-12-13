@@ -368,6 +368,8 @@ fn overlapping_tetra_calls_can_be_picked_and_held() {
     // the slot stays held while it is busy, and for LISTEN_LINGER after it went quiet
     p.tick(t0 + Duration::from_secs(4));
     assert!(sent(&mut p).is_empty());
+    // the receiver tells the end of the voice on timeslot 3 (a call it hears stays on the air until then)
+    p.push(&[at(8, tetra("TETRA end of voice").field("timeslot", 3).field("audio", "end").field("duration_s", "6.00").field("voice_frames", 96).field("call_id", 2))]);
     p.tick(t0 + Duration::from_secs(9));
     p.tick(t0 + Duration::from_secs(9) + LISTEN_LINGER);
     assert_eq!(sent(&mut p), [("timeslot".into(), "0".into(), false)]);
@@ -381,4 +383,55 @@ fn overlapping_tetra_calls_can_be_picked_and_held() {
     // a hold kept from an earlier run shows from the receiver's settings; a receiver without them has no picks
     assert_eq!(p.held(&caps("2", "0")), Listen::Slot("2".into()));
     assert!(!ListenCaps { mode: Some(ModeId("p25")), slot: None, group: None }.any());
+}
+
+/// TETRA tells a transmission only at its voice start and end (a repeated set-up is shown once): both overlapping
+/// calls stay on the air in between, the played one keeps its marker, and the other can still be picked with Listen.
+#[test]
+fn a_long_tetra_transmission_stays_on_the_air_and_listenable() {
+    let mut p = CallsPanel::default();
+    let t0 = UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+    p.scope(true, Some(ModeId("tetra")), 392.775e6);
+    let setup = |id: u32, tg: u32| tetra("set-up").field("call_id", id).field("event", "set-up").field("encrypted", "no").field("talkgroup", tg);
+    p.push(&[at(0, setup(1, 100)), at(0, setup(2, 200))]);
+    p.push(&[at(0, tetra("TETRA clear voice on timeslot 2").field("timeslot", 2).field("audio", "start").field("voice", "on").field("call_id", 1))]);
+    p.push(&[at(0, tetra("TETRA clear voice on timeslot 3 (not played)").field("timeslot", 3).field("voice", "on").field("call_id", 2))]);
+    p.tick(t0 + Duration::from_secs(7));
+    let rows: Vec<_> = p.calls().map(|c| (c.name(), c.active, c.playing, c.state())).collect();
+    assert_eq!(rows, [("TETRA TG 100".to_owned(), true, true, "active"), ("TETRA TG 200".to_owned(), true, false, "active")]);
+    assert_eq!(p.playing().map(|c| c.to.as_str()), Some("100"));
+    let other = p.calls().nth(1).unwrap();
+    assert!(super::ui::listenable(other, &caps("0", "0")), "the call not played can be picked 7 s in");
+    // a minute in, still on the air; the end of the voice ends each call
+    p.tick(t0 + Duration::from_secs(60));
+    assert!(p.calls().all(|c| c.active) && p.playing().is_some());
+    p.push(&[at(61, tetra("TETRA end of voice").field("timeslot", 2).field("audio", "end").field("duration_s", "61.0").field("voice_frames", 999).field("call_id", 1))]);
+    p.push(&[at(62, tetra("TETRA end of voice (not played)").field("timeslot", 3).field("duration_s", "62.0").field("voice_frames", 999).field("call_id", 2))]);
+    p.tick(t0 + Duration::from_secs(63));
+    assert_eq!(p.len(), 2, "the ends join their calls");
+    assert!(p.calls().all(|c| !c.active && !c.playing && c.end == End::Done));
+    assert!(p.playing().is_none());
+}
+
+/// DMR tells a call at its start and at its end only: a 30 s call is active all along and its end joins its row.
+/// A call whose end never comes is ended after VOICE_MAX; a decode without `voice` still ends after IDLE.
+#[test]
+fn a_long_dmr_call_lasts_until_its_end() {
+    let mut p = CallsPanel::default();
+    let t0 = UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+    p.scope(true, Some(ModeId("dmr")), 403.774e6);
+    let dmr = |slot: u8, tg: u32| Decode::new(ModeId("dmr"), "call").field("slot", slot).field("kind", "group").field("source", 7).field("destination", tg);
+    p.push(&[at(0, dmr(1, 9).field("voice", "on")), at(0, dmr(2, 10))]);
+    p.tick(t0 + Duration::from_secs(20));
+    assert_eq!(p.calls().map(|c| c.active).collect::<Vec<_>>(), [true, false], "the call with voice on goes on");
+    p.push(&[at(30, dmr(1, 9).field("duration_s", "30.03").field("voice_frames", 1500))]);
+    assert_eq!(p.len(), 2, "the end joins the call");
+    let c = p.calls().next().unwrap();
+    assert_eq!((c.active, c.end, c.duration_s), (false, End::Done, Some(30.03)));
+    // a lost end
+    p.push(&[at(100, dmr(1, 11).field("voice", "on"))]);
+    p.tick(t0 + Duration::from_secs(100) + VOICE_MAX - Duration::from_secs(1));
+    assert!(p.calls().last().unwrap().active);
+    p.tick(t0 + Duration::from_secs(101) + VOICE_MAX);
+    assert!(!p.calls().last().unwrap().active);
 }

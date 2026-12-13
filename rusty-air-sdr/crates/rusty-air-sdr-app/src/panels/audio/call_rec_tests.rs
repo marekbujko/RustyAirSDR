@@ -168,6 +168,60 @@ fn encrypted_and_silent_calls_leave_no_file() {
     assert!(wavs(&r.dir).is_empty(), "{:?}", wavs(&r.dir));
 }
 
+/// A decode of `ago` before now: a call that started that long ago.
+fn ago(d: Decode, ago: Duration) -> Decode {
+    Decode { time: SystemTime::now() - ago, ..d }
+}
+
+/// Feeds `secs` of sound to `stream` in pieces, a frame after each, as the engine and the app do in real time.
+fn talk(r: &mut Rig, auto: bool, stream: &str, secs: f64) {
+    for _ in 0..(secs / 0.1).round() as usize {
+        r.rec.feed(stream, &sound(0.1));
+        r.frame(auto, &[]);
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// DMR tells a call at its start and its end only. A call longer than the list's idle time (5 s) is saved whole,
+/// when its end comes, as one file: not cut where the list would have let it go silent.
+#[test]
+fn a_call_longer_than_the_idle_time_is_saved_whole() {
+    let mut r = Rig::new("long");
+    // the call started 4.5 s ago (its start decode then), its sound goes on past 5 s
+    r.frame(true, &[ago(dmr(1, 2620001, 9).field("voice", "on"), Duration::from_millis(4500))]);
+    r.rec.feed("1", &sound(4.5));
+    talk(&mut r, true, "1", 1.5);
+    assert!(r.rec.busy(), "6 s in, the call is still on the air");
+    assert!(wavs(&r.dir).is_empty(), "nothing saved before the end: {:?}", wavs(&r.dir));
+    r.frame(true, &[end(1, 2620001, 9, 6.0)]);
+    r.wait_end(true);
+    let w = wavs(&r.dir);
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert!((secs_of(&w[0]) - 6.0).abs() < 0.05, "the whole call: {} s", secs_of(&w[0]));
+    assert!(matches!(r.row(9), RowAudio::Saved(_)));
+}
+
+/// A mode that does not say it hears the voice: the list lets the call go silent 5 s after its decode, but the
+/// recorder keeps it while its sound goes on, and ends it 2 s after the sound stops.
+#[test]
+fn a_call_goes_on_while_its_sound_does() {
+    let mut r = Rig::new("sound");
+    r.frame(false, &[ago(dmr(1, 5, 77), Duration::from_millis(4500))]);
+    let id = r.id_of(77);
+    r.calls.desk.as_ref().unwrap().lock().save.insert(id);
+    r.rec.feed("1", &sound(4.5));
+    talk(&mut r, false, "1", 1.5);
+    assert!(!r.calls.find(id).unwrap().active, "the list let it go silent");
+    assert!(r.rec.busy() && wavs(&r.dir).is_empty(), "the recorder did not: {:?}", wavs(&r.dir));
+    // the sound stops: saved after the quiet time, with all its sound
+    std::thread::sleep(Duration::from_millis(2100));
+    r.frame(false, &[]);
+    r.wait_end(false);
+    let w = wavs(&r.dir);
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert!((secs_of(&w[0]) - 6.0).abs() < 0.05, "the whole call: {} s", secs_of(&w[0]));
+}
+
 /// A real recording (or the test signal), paced as the radio would give it:
 /// `CALLREC_FILE=x.sigmf-data CALLREC_OFFSET=<Hz> CALLREC_CODECS=<folder of rusty-air-sdr-codec-ambe2>
 /// RUSTYAIRSDR_CODEC_HOST=<rusty-air-sdr-codec-host> cargo test -p rusty-air-sdr-app --lib on_a_recording -- --ignored --nocapture`

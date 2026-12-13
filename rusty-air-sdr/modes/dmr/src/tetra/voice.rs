@@ -13,7 +13,8 @@
 //!
 //! One timeslot is played at a time: the first one with clear voice, or the one the user holds (a timeslot, or the
 //! timeslot that carries a talkgroup). A hold that no longer covers the played timeslot ends it at once and drops the
-//! sound still queued, so a switch to another call is heard without waiting for the first one to end. Its TDMA frames go to
+//! sound still queued, so a switch to another call is heard without waiting for the first one to end. The release of a
+//! held talkgroup's call is no such switch: its call ends when its voice stops, and its last words are played. Its TDMA frames go to
 //! the codec in the order of the air, and each frame gives 60 ms of sound, so the pauses keep their length:
 //!  - a frame of a slot that has no traffic (a pause) gives silence;
 //!  - a frame that was lost inside speech (the network took the burst for signalling, the burst failed its check or
@@ -186,6 +187,21 @@ impl Voice {
                     == Some(self.want_group))
     }
 
+    /// True when the played timeslot `tn` goes on. It ends at once only when the user's choice no longer covers it:
+    /// another timeslot held, or its talkgroup known to be another than the held one. A talkgroup that is no longer
+    /// known (the release of the call, the tracker forgot the call) is the end of the held call itself: it ends the
+    /// normal way, when its voice stops, and the sound still queued (its last words) is played.
+    fn keeps(&self, tn: usize) -> bool {
+        (self.want_tn == 0 || self.want_tn == tn)
+            && (self.want_group == 0
+                || self
+                    .slot_group
+                    .get(tn.wrapping_sub(1))
+                    .copied()
+                    .flatten()
+                    .is_none_or(|g| g == self.want_group))
+    }
+
     /// True when a clear burst came but the codec plug-in is not installed.
     pub fn codec_missing(&self) -> bool {
         self.codec.missing()
@@ -234,7 +250,7 @@ impl Voice {
     ) -> Option<VoiceEvent> {
         let mut ev = None;
         // the user moved to another call or group: the played timeslot ends now, and its queued sound is dropped
-        if self.tn == tn && !self.allowed(tn) {
+        if self.tn == tn && !self.keeps(tn) {
             ev = Some(self.stop());
             self.queue.clear();
             self.playing = false;
