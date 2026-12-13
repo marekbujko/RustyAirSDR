@@ -492,7 +492,7 @@ mod mp3;
 mod options;
 mod sink;
 pub use options::audio_file_name;
-pub use mp3::{MP3_KBPS, mp3_available};
+pub use mp3::{MP3_KBPS, Mp3Writer, mp3_available};
 pub use sink::AudioFormat;
 use sink::Sink;
 #[cfg(test)]

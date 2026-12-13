@@ -21,7 +21,7 @@ impl SpeechDecoder for Tone {
         vec![1000; 240]
     }
 }
-struct Set;
+pub(super) struct Set;
 impl SpeechCodecs for Set {
     fn decoder(&self, id: &str) -> Option<Box<dyn SpeechDecoder>> {
         (id == "tetra").then(|| Box::new(Tone) as Box<dyn SpeechDecoder>)
@@ -31,9 +31,9 @@ impl SpeechCodecs for Set {
     }
 }
 
-const SCR: u32 = 0x1234_5677;
+pub(super) const SCR: u32 = 0x1234_5677;
 
-fn burst() -> Vec<f32> {
+pub(super) fn burst() -> Vec<f32> {
     let a: Vec<u8> = (0..FRAME_BITS).map(|i| (i % 3 == 0) as u8).collect();
     let b: Vec<u8> = (0..FRAME_BITS).map(|i| (i % 5 == 0) as u8).collect();
     let mut t = encode_tch_s(&a, &b);
@@ -52,7 +52,7 @@ fn setup(call_id: i32, enc: i32, slots: i32) -> CallInfo {
     }
 }
 
-const CLEAR: CallEncryption = CallEncryption {
+pub(super) const CLEAR: CallEncryption = CallEncryption {
     known: true,
     enc: false,
 };
@@ -269,28 +269,15 @@ fn lost_speech_is_concealed_and_a_pause_is_silent() {
     let level = 1000.0 / 32768.0;
     let near = |x: f32, want: f32| (x - want).abs() < 0.01 * level;
     let smooth = |f: &[f32]| f.windows(2).all(|w| (w[1] - w[0]).abs() < 0.01 * level);
-    // each lost burst repeats the last good frame through the codec and gets quieter smoothly (to 70 % after 30 ms,
-    // 35 % after 60 ms); it is not a hole
-    for i in [1, 3, 5, 7] {
-        let f = fr(i);
-        assert!(
-            near(f[0], level) && near(f[239], 0.7 * level) && near(f[479], 0.35 * level),
-            "frame {i}"
-        );
-        assert!(smooth(f) && f.windows(2).all(|w| w[1] <= w[0]), "frame {i}");
+    // a lost burst (two frames) repeats the last good frame through the codec at its full level: it is not a hole
+    // and not a dip, and the speech after it goes on at the same level
+    for i in [1, 2, 3, 4, 5, 6, 7] {
+        assert!(fr(i).iter().all(|&x| near(x, level)), "frame {i}");
     }
-    // the speech after it comes back to its full level over 30 ms, without a step
-    for i in [2, 4, 6] {
-        let f = fr(i);
-        assert!(
-            near(f[0], 0.35 * level) && smooth(&f[..240]) && f[240..].iter().all(|&s| s == level),
-            "frame {i}"
-        );
-    }
-    // a long loss goes on getting quieter and is silent after 120 ms; a pause is silence, and a stolen burst after a
-    // pause too
-    assert!(near(fr(8)[0], 0.35 * level) && near(fr(8)[239], 0.15 * level) && smooth(fr(8)));
-    assert!(fr(8)[479] == 0.0);
+    // a longer loss gets quieter smoothly from its third lost frame (35 % after 120 ms) and is silent after 180 ms;
+    // a pause is silence, and a stolen burst after a pause too
+    let f = fr(8);
+    assert!(near(f[0], level) && near(f[239], level) && near(f[479], 0.35 * level) && smooth(f));
     assert!([9, 10].iter().all(|&i| fr(i).iter().all(|&s| s == 0.0)));
 }
 
@@ -318,11 +305,9 @@ fn a_stolen_first_half_keeps_the_speech_of_the_second_half() {
     let lead = au.samples.len() - 4 * 480;
     let fr = |i: usize| &au.samples[lead + i * 480..lead + (i + 1) * 480];
     let level = 1000.0 / 32768.0;
-    // 30 ms of concealment (the frame before repeated, to 70 %), then the speech frame, back to its full level
+    // 30 ms of concealment (the frame before repeated at its full level), then the speech frame
     let near = |x: f32, want: f32| (x - want).abs() < 0.01 * level;
-    assert!(near(fr(1)[0], level) && near(fr(1)[239], 0.7 * level));
-    assert!(near(fr(1)[240], 0.7 * level) && fr(1)[479] == level);
-    assert!(fr(1).windows(2).all(|w| (w[1] - w[0]).abs() < 0.01 * level));
+    assert!(fr(1).iter().all(|&x| near(x, level)));
     assert!(fr(2).iter().all(|&s| s == level));
     // an encrypted call: the half slot is not decoded
     let mut v = Voice::default();

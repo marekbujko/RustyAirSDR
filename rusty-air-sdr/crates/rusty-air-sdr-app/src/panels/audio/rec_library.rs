@@ -131,6 +131,9 @@ impl Panel for LibraryPanel {
                 self.reload();
                 crate::notice::show(ui.ctx(), format!("{} recordings in the folder", self.rows.len()));
             }
+            if ui.button("Open folder").on_hover_text("Open the recordings folder in the file manager").clicked() {
+                crate::widgets::codecs::reveal(ui.ctx(), Path::new(&self.shown_dir));
+            }
             ui.weak(&self.shown_dir);
         });
         let search = ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search the file names and the notes").desired_width(300.0));

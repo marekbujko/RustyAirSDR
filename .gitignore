@@ -65,3 +65,5 @@ codecs/
 apk/
 target/
 v022/
+*.jks
+dist/

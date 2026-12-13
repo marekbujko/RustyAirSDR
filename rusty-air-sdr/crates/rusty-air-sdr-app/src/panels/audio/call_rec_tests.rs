@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-//! "Record each call" from the decodes and the sound of a receiver.
+//! Saving calls (Record each call, Record / Save on a row) from the decodes and the sound of a receiver.
 
+use super::call_file::MAIN;
 use super::call_rec::CallRecorder;
+use crate::widgets::calls::CallsPanel;
+use crate::widgets::calls::desk::{CallDesk, RowAudio};
 use rusty_air_sdr_audio::read_wav;
 use rusty_air_sdr_core::{AudioBlock, Decode, ModeId};
-use rusty_air_sdr_engine::Snapshot;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 fn tmp(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("rusty-call-rec-{}-{name}", std::process::id()));
@@ -16,21 +18,65 @@ fn tmp(name: &str) -> PathBuf {
     d
 }
 
-fn snap() -> Snapshot {
-    Snapshot { running: true, mode: Some(ModeId("dmr")), center: 403_700_000.0, offset: 74_000.0, ..Default::default() }
+/// The app's list of calls and the recorder of its desk.
+struct Rig {
+    calls: CallsPanel,
+    rec: CallRecorder,
+    dir: String,
 }
 
-fn dmr(src: u32, tg: u32) -> Decode {
-    Decode::new(ModeId("dmr"), "group call").field("slot", 1).field("kind", "group").field("source", src).field("destination", tg)
+const FREQ: f64 = 403_774_000.0;
+
+impl Rig {
+    fn new(name: &str) -> Rig {
+        let mut calls = CallsPanel::with_desk(CallDesk::default());
+        calls.scope(true, Some(ModeId("dmr")), FREQ);
+        let rec = CallRecorder::with_desk(calls.desk.clone().unwrap());
+        Rig { calls, rec, dir: tmp(name).to_string_lossy().into_owned() }
+    }
+
+    /// A frame: the decodes go to the list, the list to the recorder.
+    fn frame(&mut self, auto: bool, decodes: &[Decode]) {
+        self.calls.push(decodes);
+        self.calls.tick(SystemTime::now());
+        self.calls.publish(SystemTime::now());
+        self.rec.flush();
+        self.rec.tick(auto, &self.dir, false, FREQ);
+        self.rec.flush();
+    }
+
+    fn id_of(&self, tg: u32) -> u64 {
+        self.calls.calls().find(|c| c.to == tg.to_string()).expect("the call is listed").id
+    }
+
+    fn row(&self, tg: u32) -> RowAudio {
+        let d = self.calls.desk.as_ref().unwrap();
+        let c = self.calls.find(self.id_of(tg)).unwrap();
+        d.lock().row(c)
+    }
+
+    fn wait_end(&mut self, auto: bool) {
+        std::thread::sleep(Duration::from_millis(600));
+        self.frame(auto, &[]);
+        self.frame(auto, &[]);
+    }
 }
 
-fn voice(rec: &CallRecorder, secs: f64) {
+fn dmr(slot: u32, src: u32, tg: u32) -> Decode {
+    Decode::new(ModeId("dmr"), "group call").field("slot", slot).field("kind", "group").field("source", src).field("destination", tg)
+}
+
+fn end(slot: u32, src: u32, tg: u32, secs: f64) -> Decode {
+    dmr(slot, src, tg).field("voice_frames", 25).field("duration_s", format!("{secs:.2}")).field("errors_pct", "0.4")
+}
+
+fn sound(secs: f64) -> AudioBlock {
     let samples = (0..(secs * 8000.0) as usize).map(|i| 0.4 * (i as f32 * 0.2).sin()).collect();
-    rec.feed(&AudioBlock { rate: 8000, channels: 1, samples });
+    AudioBlock { rate: 8000, channels: 1, samples }
 }
 
-fn wavs(dir: &PathBuf) -> Vec<PathBuf> {
-    let mut v: Vec<PathBuf> = walk(dir).into_iter().filter(|p| p.extension().is_some_and(|e| e == "wav")).collect();
+fn wavs(dir: &str) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = walk(&PathBuf::from(dir)).into_iter().filter(|p| p.extension().is_some_and(|e| e == "wav")).collect();
     v.sort();
     v
 }
@@ -40,71 +86,86 @@ fn walk(dir: &PathBuf) -> Vec<PathBuf> {
     rd.flatten().flat_map(|e| if e.path().is_dir() { walk(&e.path()) } else { vec![e.path()] }).collect()
 }
 
-#[test]
-fn each_call_gets_its_own_file_with_its_details() {
-    let dir = tmp("two");
-    let d = dir.to_string_lossy().into_owned();
-    let mut rec = CallRecorder::default();
-    let s = snap();
-    rec.tick(true, &d, &s, &[dmr(2620001, 9)]);
-    let (mode, path) = rec.current().expect("the call records");
-    assert_eq!(mode, ModeId("dmr"));
-    let name = path.file_name().unwrap().to_string_lossy().into_owned();
-    assert!(name.ends_with("_dmr_403.774MHz_TG9_from_2620001.wav"), "{name}");
-    assert_eq!(path.parent().unwrap().parent().unwrap().file_name().unwrap(), "Calls");
-    voice(&rec, 1.5);
-    // the end of the call; the file closes a moment later, with the sound still in the pipeline
-    rec.tick(true, &d, &s, &[dmr(2620001, 9).field("voice_frames", 25).field("duration_s", "1.50").field("errors_pct", "0.4")]);
-    assert!(rec.busy());
-    std::thread::sleep(Duration::from_millis(600));
-    rec.tick(true, &d, &s, &[]);
-    assert!(!rec.busy());
-    // a text message on the other slot is no call to record
-    let msg = Decode::new(ModeId("dmr"), "message").field("slot", 2).field("source", 7).field("destination", 91).field("format", "short data").field("text", "hi");
-    rec.tick(true, &d, &s, &[msg]);
-    assert!(!rec.busy());
-    // the next call, another talkgroup
-    rec.tick(true, &d, &s, &[dmr(2620002, 262)]);
-    voice(&rec, 0.5);
-    rec.tick(true, &d, &s, &[dmr(2620002, 262).field("voice_frames", 8).field("duration_s", "0.50")]);
-    std::thread::sleep(Duration::from_millis(600));
-    rec.tick(true, &d, &s, &[]);
-    rec.flush();
-    let w = wavs(&dir);
-    assert_eq!(w.len(), 2, "{w:?}");
-    let first = w.iter().find(|p| p.to_string_lossy().contains("TG9_")).unwrap();
-    let a = read_wav(first).unwrap();
-    assert!((a.frames() as f64 / 8000.0 - 1.5).abs() < 0.01, "{} s", a.frames() as f64 / 8000.0);
-    let j = std::fs::read_to_string(first.with_extension("json")).unwrap();
-    for want in ["\"mode\": \"dmr\"", "\"frequency_hz\": 403774000", "\"to\": \"9\"", "\"from\": \"2620001\"", "\"group\": true", "\"slot\": \"1\"", "\"errors_pct\": 0.4", "\"audio_s\": 1.50"] {
-        assert!(j.contains(want), "{want} not in {j}");
-    }
-    assert_eq!(rec.status().0, 2);
+fn secs_of(p: &PathBuf) -> f64 {
+    let a = read_wav(p).unwrap();
+    a.frames() as f64 / 8000.0
 }
 
 #[test]
-fn encrypted_and_silent_calls_leave_no_file_and_off_records_nothing() {
-    let dir = tmp("none");
-    let d = dir.to_string_lossy().into_owned();
-    let mut rec = CallRecorder::default();
-    let s = snap();
-    // off: the call is seen, nothing is recorded
-    rec.tick(false, &d, &s, &[dmr(1, 2)]);
-    assert!(!rec.busy());
-    // encrypted from the start: never recorded
-    rec.tick(true, &d, &s, &[dmr(1, 2).field("encrypted", "yes").field("slot", 2)]);
-    assert!(rec.current().is_none_or(|c| !c.1.to_string_lossy().contains("TG2_")));
-    // a call with no sound (no codec): its file goes at the end
-    let mut stop = s.clone();
-    stop.running = false;
-    rec.tick(true, &d, &stop, &[]);
-    rec.tick(true, &d, &s, &[dmr(5, 6)]);
-    assert!(rec.busy());
-    rec.tick(true, &d, &s, &[dmr(5, 6).field("voice_frames", 8).field("duration_s", "0.50")]);
-    std::thread::sleep(Duration::from_millis(600));
-    rec.tick(true, &d, &s, &[]);
-    rec.flush();
-    assert!(wavs(&dir).is_empty(), "{:?}", wavs(&dir));
+fn two_calls_at_once_on_two_slots_each_get_their_own_file() {
+    let mut r = Rig::new("slots");
+    r.frame(true, &[dmr(1, 2620001, 9), dmr(2, 2620002, 262)]);
+    assert!(r.rec.busy());
+    assert_eq!(r.row(9), RowAudio::Recording);
+    // slot 1 plays (the one sound) and both slots give their own
+    for _ in 0..10 {
+        r.rec.feed("1", &sound(0.15));
+        r.rec.feed("2", &sound(0.1));
+        r.rec.feed(MAIN, &sound(0.15));
+    }
+    r.frame(true, &[end(1, 2620001, 9, 1.5), end(2, 2620002, 262, 1.0)]);
+    r.wait_end(true);
+    assert!(!r.rec.busy());
+    let w = wavs(&r.dir);
+    assert_eq!(w.len(), 2, "{w:?}");
+    let a = w.iter().find(|p| p.to_string_lossy().contains("TG9_")).unwrap();
+    let b = w.iter().find(|p| p.to_string_lossy().contains("TG262_")).unwrap();
+    assert!((secs_of(a) - 1.5).abs() < 0.02 && (secs_of(b) - 1.0).abs() < 0.02, "{} {}", secs_of(a), secs_of(b));
+    let name = a.file_name().unwrap().to_string_lossy().into_owned();
+    assert!(name.ends_with("_dmr_403.774MHz_TG9_from_2620001.wav"), "{name}");
+    assert_eq!(a.parent().unwrap().parent().unwrap().file_name().unwrap(), "Calls");
+    let j = std::fs::read_to_string(a.with_extension("json")).unwrap();
+    for want in ["\"mode\": \"dmr\"", "\"frequency_hz\": 403774000", "\"to\": \"9\"", "\"from\": \"2620001\"", "\"group\": true", "\"slot\": \"1\"", "\"errors_pct\": 0.4", "\"audio_s\": 1.50"] {
+        assert!(j.contains(want), "{want} not in {j}");
+    }
+    assert_eq!(r.rec.status().0, 2);
+    assert!(matches!(r.row(262), RowAudio::Saved(_)));
+}
+
+#[test]
+fn a_call_is_saved_from_its_row_after_it_ended() {
+    let mut r = Rig::new("row");
+    r.frame(false, &[dmr(1, 7, 91)]);
+    assert_eq!(r.row(91), RowAudio::Record);
+    assert!(!r.rec.busy());
+    r.rec.feed(MAIN, &sound(0.8));
+    r.frame(false, &[end(1, 7, 91, 0.8)]);
+    r.wait_end(false);
+    assert!(wavs(&r.dir).is_empty(), "nothing is saved unasked");
+    let RowAudio::Save(secs) = r.row(91) else { panic!("{:?}", r.row(91)) };
+    assert!((secs - 0.8).abs() < 0.01, "{secs}");
+    // Save on the row
+    let id = r.id_of(91);
+    r.calls.desk.as_ref().unwrap().lock().save.insert(id);
+    r.frame(false, &[]);
+    r.frame(false, &[]);
+    assert_eq!(wavs(&r.dir).len(), 1);
+    assert!(matches!(r.row(91), RowAudio::Saved(_)));
+    // Record on the row of a call on the air: saved when it ends
+    r.frame(false, &[dmr(2, 8, 92)]);
+    let id = r.id_of(92);
+    r.calls.desk.as_ref().unwrap().lock().save.insert(id);
+    r.frame(false, &[]);
+    assert_eq!(r.row(92), RowAudio::Recording);
+    r.rec.feed("2", &sound(0.5));
+    r.frame(false, &[end(2, 8, 92, 0.5)]);
+    r.wait_end(false);
+    assert_eq!(wavs(&r.dir).len(), 2);
+}
+
+#[test]
+fn encrypted_and_silent_calls_leave_no_file() {
+    let mut r = Rig::new("none");
+    r.frame(true, &[dmr(2, 1, 2).field("encrypted", "yes")]);
+    assert_eq!(r.row(2), RowAudio::None);
+    r.rec.feed("2", &sound(0.5));
+    r.frame(true, &[end(2, 1, 2, 0.5).field("encrypted", "yes")]);
+    // a call with no sound (no codec)
+    r.frame(true, &[dmr(1, 5, 6)]);
+    r.rec.feed(MAIN, &AudioBlock { rate: 8000, channels: 1, samples: vec![0.0; 4000] });
+    r.frame(true, &[end(1, 5, 6, 0.5)]);
+    r.wait_end(true);
+    assert!(wavs(&r.dir).is_empty(), "{:?}", wavs(&r.dir));
 }
 
 /// A real recording (or the test signal), paced as the radio would give it:
@@ -133,7 +194,8 @@ fn on_a_recording() {
         ..EngineConfig::default()
     };
     let engine = Engine::spawn(cfg, true);
-    let mut rec = CallRecorder::default();
+    let mut list = CallsPanel::with_desk(CallDesk::default());
+    let mut rec = CallRecorder::with_desk(list.desk.clone().unwrap());
     engine.add_tap(rec.tap());
     let mut calls = 0;
     loop {
@@ -144,23 +206,29 @@ fn on_a_recording() {
             println!("{:>6.2} s  {}", engine.stream_seconds(), x.summary);
         }
         let snap = engine.snapshot();
-        let was = rec.busy();
-        rec.tick(true, &d, &snap, &decodes);
-        if was != rec.busy() {
-            println!("{:>6.2} s  recording {}", engine.stream_seconds(), rec.status().1.unwrap_or_else(|| "ends".into()));
+        list.scope(snap.running, snap.mode, snap.center + snap.offset);
+        list.push(&decodes);
+        list.tick(SystemTime::now());
+        list.publish(SystemTime::now());
+        let was = rec.status().1;
+        rec.tick(true, &d, false, snap.center + snap.offset);
+        if was != rec.status().1 {
+            println!("{:>6.2} s  recording {:?}", engine.stream_seconds(), rec.status().1);
         }
         if idle {
             break;
         }
         std::thread::sleep(Duration::from_millis(16));
     }
-    // the receiver stopped: the last call ends
-    let mut s = (*engine.snapshot()).clone();
-    s.running = false;
-    rec.tick(true, &d, &s, &[]);
+    // the receiver stopped: the last calls end
+    list.scope(false, None, 0.0);
+    list.publish(SystemTime::now());
+    rec.tick(true, &d, false, 0.0);
+    std::thread::sleep(Duration::from_millis(600));
+    rec.tick(true, &d, false, 0.0);
     rec.flush();
     println!("{calls} call decodes");
-    for w in wavs(&dir) {
+    for w in wavs(&d) {
         let a = read_wav(&w).unwrap();
         println!("{}  {:.2} s", w.display(), a.frames() as f64 / f64::from(a.rate.max(1)));
         println!("{}", std::fs::read_to_string(w.with_extension("json")).unwrap_or_default());

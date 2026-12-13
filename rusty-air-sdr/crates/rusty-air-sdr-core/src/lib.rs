@@ -351,6 +351,8 @@ pub struct RxOutput {
     pub tables: Vec<TableOut>,
     /// A request to tune (see [`RetuneRequest`]); the last one of a block wins.
     pub retune: Option<RetuneRequest>,
+    /// The sound of each call of a receiver that hears several at once, the played one too ([`codec::StreamAudio`]).
+    pub streams: Vec<codec::StreamAudio>,
 }
 
 /// A test-signal generator: makes complex baseband at `ModeInfo::sample_rate`

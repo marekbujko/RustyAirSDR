@@ -3,10 +3,20 @@
 
 //! The Calls tab: the tool row, the list and the details pane.
 
+use super::desk::RowAudio;
 use super::{Call, CallsPanel, Listen, ListenCaps, Sort, known};
 use crate::format::iso_utc;
 use egui::{Color32, RichText, Ui};
 use std::time::SystemTime;
+
+const TIP_AUTO: &str = "Save every call that is heard, as its own WAV or MP3 file (the format of Record audio) with a JSON \
+                        file of its details, in Calls/<date> of the recordings folder. Calls on the air at the same time \
+                        (the two DMR time slots) each get their own file. Encrypted calls are not decoded, so not saved.";
+
+/// The folder of the saved calls.
+fn calls_dir(dir: &str) -> std::path::PathBuf {
+    std::path::Path::new(dir).join("Calls")
+}
 
 /// "12-10 12:47:35" (UTC) of a time.
 pub fn start_text(t: SystemTime) -> String {
@@ -72,6 +82,7 @@ impl CallsPanel {
             if ui.add_enabled(!self.is_empty(), egui::Button::new("Clear")).on_hover_text("Remove the calls that are not marked Keep").clicked() {
                 self.clear();
             }
+            self.recorder_tools(ui);
         });
         if caps.any() {
             self.listen_row(ui, caps);
@@ -103,10 +114,10 @@ impl CallsPanel {
             row_h,
             shown.len() + 1,
             |ui, range| {
-                egui::Grid::new("calls-grid").num_columns(6).striped(true).min_row_height(row_h - 4.0).show(ui, |ui| {
+                egui::Grid::new("calls-grid").num_columns(7).striped(true).min_row_height(row_h - 4.0).show(ui, |ui| {
                     for r in range {
                         if r == 0 {
-                            for h in ["Start (UTC)", "Name", "Length", "Events", "State", "Listen"] {
+                            for h in ["Start (UTC)", "Name", "Length", "Events", "State", "Listen", "Sound"] {
                                 ui.label(RichText::new(h).strong());
                             }
                             ui.end_row();
@@ -136,6 +147,8 @@ impl CallsPanel {
                         } else {
                             ui.label("");
                         }
+                        let row = self.desk.as_ref().map_or(RowAudio::None, |d| d.lock().row(c));
+                        self.sound_cell(ui, id, &row);
                         ui.end_row();
                         if clicked {
                             self.selected = Some(id);
@@ -151,6 +164,68 @@ impl CallsPanel {
         if let Some(id) = self.selected {
             ui.separator();
             self.details(ui, id, caps);
+        }
+    }
+
+    /// "Record each call" and the recordings folder, when a recorder is there.
+    fn recorder_tools(&mut self, ui: &mut Ui) {
+        let Some(desk) = &self.desk else { return };
+        let (attached, mut auto, dir) = {
+            let d = desk.lock();
+            (d.attached, d.auto, d.dir.clone())
+        };
+        if !attached {
+            return;
+        }
+        ui.separator();
+        if ui.checkbox(&mut auto, "Record each call").on_hover_text(TIP_AUTO).changed() {
+            desk.lock().want_auto = Some(auto);
+        }
+        if ui.button("Open recordings").on_hover_text(format!("Open the folder of the saved calls: {}", calls_dir(&dir).display())).clicked() {
+            crate::widgets::codecs::reveal(ui.ctx(), &calls_dir(&dir));
+        }
+    }
+
+    /// The Record / Save button of a row.
+    fn sound_cell(&mut self, ui: &mut Ui, id: u64, row: &RowAudio) {
+        let Some(desk) = &self.desk else {
+            ui.label("");
+            return;
+        };
+        let red = Color32::from_rgb(220, 60, 50);
+        match row {
+            RowAudio::None => {
+                ui.weak("-");
+            }
+            RowAudio::Record => {
+                if ui.small_button("Record").on_hover_text("Save this call when it ends (from its start)").clicked() {
+                    desk.lock().save.insert(id);
+                }
+            }
+            RowAudio::Recording => {
+                let auto = desk.lock().auto;
+                let b = ui.add(egui::Button::new(RichText::new("Recording").color(red)).small());
+                if auto {
+                    b.on_hover_text("Record each call is on: this call is saved when it ends");
+                } else if b.on_hover_text("Saved when it ends. Click to not save it.").clicked() {
+                    desk.lock().save.remove(&id);
+                }
+            }
+            RowAudio::Save(secs) => {
+                if ui.small_button("Save").on_hover_text(format!("Save the {secs:.0} s of sound of this call (it is kept in memory for a while)")).clicked() {
+                    desk.lock().save.insert(id);
+                }
+            }
+            RowAudio::Saved(p) => {
+                if ui.small_button("Saved").on_hover_text(format!("{}\nClick to open its folder", p.display())).clicked()
+                    && let Some(dir) = p.parent()
+                {
+                    crate::widgets::codecs::reveal(ui.ctx(), dir);
+                }
+            }
+            RowAudio::Failed(e) => {
+                ui.weak(e.as_str());
+            }
         }
     }
 
@@ -184,6 +259,7 @@ impl CallsPanel {
     fn details(&mut self, ui: &mut Ui, id: u64, caps: &ListenCaps) {
         let held = self.held(caps);
         let mut pick: Option<fn(&mut CallsPanel, u64, &ListenCaps)> = None;
+        let desk = self.desk.clone();
         let Some(c) = self.find_mut(id) else {
             return;
         };
@@ -244,6 +320,16 @@ impl CallsPanel {
                 ui.label(format!("Errors {e:.1} %")).on_hover_text("Bit errors that the receiver found in the frames of this call");
             }
             ui.label(format!("Events: {}", c.events));
+            if let Some(RowAudio::Saved(p)) = desk.as_ref().map(|d| d.lock().row(c)) {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(format!("Saved: {}", p.display()));
+                    if ui.small_button("Open folder").on_hover_text("Open the folder of this file").clicked()
+                        && let Some(dir) = p.parent()
+                    {
+                        crate::widgets::codecs::reveal(ui.ctx(), dir);
+                    }
+                });
+            }
             if c.encrypted {
                 ui.colored_label(Color32::from_rgb(230, 170, 60), "Encrypted: the call is listed but never decoded.");
             }

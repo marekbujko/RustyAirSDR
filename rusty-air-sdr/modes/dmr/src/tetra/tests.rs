@@ -100,6 +100,10 @@ fn clean() {
     let (d, rx) = run(GenOptions::default(), 5.0, 30.0, 4096);
     check(&d, &rx);
     assert_eq!(rx.counts().1, 0, "{:?}", rx.counts());
+    // every signalling decode carries the bytes of its block
+    for x in &d {
+        assert!(!x.raw.is_empty(), "no raw bytes: {}", x.summary);
+    }
 }
 
 /// A mirrored spectrum (I and Q swapped) decodes as well as the right one, with the carrier off tune; a signal the

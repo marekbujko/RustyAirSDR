@@ -33,6 +33,14 @@ API int rusty_air_sdr_speech_decode(void* state, const uint8_t* coded, size_t nb
     return MBE_TETRA_FRAME_SAMPLES;
 }
 
+/* Optional export: a frame that was lost (stolen for signalling, or its CRC failed). The codec conceals it as
+ * EN 300 395-2 clause 4.2.3.2 describes; before the first good frame the output is silence. 240 samples out. */
+API int rusty_air_sdr_speech_conceal(void* state, int16_t* pcm, size_t max_samples) {
+    if (!state || !pcm || max_samples < MBE_TETRA_FRAME_SAMPLES) return -1;
+    if (mbe_tetraDecodeFrame((mbe_tetra_decoder*)state, NULL, 1, pcm) != 0) return -1;
+    return MBE_TETRA_FRAME_SAMPLES;
+}
+
 #elif defined(CODEC_AMBE2) || defined(CODEC_AMBE) || defined(CODEC_IMBE) || defined(CODEC_YSF)
 
 typedef struct { mbe_parms cur, prev, prevEnh; } State;

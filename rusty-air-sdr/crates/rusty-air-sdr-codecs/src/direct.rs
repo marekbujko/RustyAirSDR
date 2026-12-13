@@ -64,6 +64,10 @@ impl SpeechDecoder for DirectDecoder {
     fn decode(&mut self, coded: &[u8]) -> Vec<i16> {
         self.d.decode(coded)
     }
+
+    fn conceal(&mut self) -> Option<Vec<i16>> {
+        self.d.conceal()
+    }
 }
 
 /// An mbelib file that was found: its path, and the library or the reason

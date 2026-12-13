@@ -27,6 +27,12 @@ The interface is the C ABI of `core/include/dect2/codec/speech_codec.h` (`rusty_
 `rusty_air_sdr_speech_sample_rate`, `rusty_air_sdr_speech_decode`, and `rusty_air_sdr_speech_abi`, which must return 1).
 `crates/rusty-air-sdr-codecs` loads the files. A mode crate uses only `rusty_air_sdr_core::codec`.
 
+A plug-in may also export `int rusty_air_sdr_speech_conceal(void* state, int16_t* pcm, size_t max_samples)`: the
+sound of a frame that the receiver lost, made by the codec's own concealment (returns the number of samples, or -1).
+The `tetra` plug-ins have it (the C one from the helper's wrapper, which calls mbelib-neo's
+`mbe_tetraDecodeFrame` with its bad-frame flag, and the Rust one); see "TETRA voice". A plug-in without it works as
+before.
+
 ## Codecs as plugins
 
 A speech codec can also be a plugin: a WebAssembly module with a manifest ([`PLUGINS.md`](PLUGINS.md), "Write a speech
@@ -89,6 +95,44 @@ bash tools/codec-builder/build-codecs.sh --ids all [--yes] [--out <folder>] [--s
 ```
 
 After the build, press Rescan in Help > Voice codecs. A restart is not necessary.
+
+## Rust plug-ins (optional)
+
+Some plug-ins also exist as a Rust port of the same mbelib-neo code
+([rusty-air-sdr-codecs](https://github.com/ruslanjan/rusty-air-sdr-codecs), GPL-2.0-or-later). For now those are
+`ambe2` and `tetra`. A Rust plug-in has the same file name and the same C interface as the C one, so the app needs no
+setting. It gives the same sound, sample for sample, as mbelib-neo built without SIMD, host tuning and fused
+multiply-add. For `ambe2` the C plug-ins of the helpers use those, so on real speech they differ from the Rust plug-in
+by 1 or 2 steps (of 32768) in some samples. The TETRA codec is integer arithmetic only: the C and the Rust `tetra`
+plug-ins give the same sound on every computer. (Its codebooks are ETSI numeric data that mbelib-neo carries under its
+own terms, `LicenseRef-ETSI-EN-300-395-2-data`, in the C and in the Rust plug-in alike.)
+
+The helpers still build the C plug-ins as before. Add the Rust option to also build the Rust plug-ins and put them
+in use:
+
+```
+bash tools/codec-builder/build-codecs.sh --ids all --rust                                        # Linux, macOS
+powershell -ExecutionPolicy Bypass -File rusty-air-sdr\tools\codecs\build-codecs.ps1 -Ids all -Rust   # Windows
+```
+
+This needs Rust (<https://rustup.rs>). On Windows it also needs MSYS2's MINGW64 compiler
+(`pacman -S mingw-w64-x86_64-gcc`): the Rust plug-in is linked with it, so that its math functions are those of the
+reference (mbelib-neo built by MINGW64 gcc). The helper's own C plug-ins are built with UCRT64 gcc when it is
+installed, whose math functions round a few results differently, so on Windows the C and Rust plug-ins can differ by
+1 step in some samples even on synthetic test frames.
+
+Both builds are kept in the codecs folder: `c/` holds the C plug-ins and `rust/` the Rust ones. The app does not look
+in these two folders. The plug-in directly in the codecs folder is the one in use. To go back to the C plug-in, for
+example if a Rust plug-in sounds wrong, switch without building:
+
+```
+bash tools/codec-builder/build-codecs.sh --use c --ids ambe2                                     # Linux, macOS
+powershell -ExecutionPolicy Bypass -File rusty-air-sdr\tools\codecs\build-codecs.ps1 -Use c -Ids ambe2  # Windows
+```
+
+`--use rust` (`-Use rust`) switches back to the Rust plug-in. Press Rescan in Help > Voice codecs afterwards; if the
+app has the file open on Windows, close the app first. You can also copy the file from `c/` or `rust/` by hand.
+`--rust` and `--use` are not for `--android` or `--web`.
 
 ## Build the plug-ins for Android
 
@@ -169,6 +213,15 @@ The TETRA mode plays a clear call on the carrier that it receives:
   "Play calls whose set-up was not heard" changes that; an encrypted call then gives noise, and nothing is decrypted.
 - One timeslot is played at a time. The setting "Voice timeslot" selects it (0: the first timeslot with clear voice).
 - A call on another carrier of the cell is not played. Tune to that carrier.
+
+A frame that was lost inside a call (a half or whole slot stolen for signalling, or a frame whose check failed) is
+first filled with the last good frame again, through the codec, at its full level for up to 3 frames in a row (90 ms).
+Some networks steal many slots of a call, at times every other slot, to repeat the set-up of other calls; a
+fade in each of those holes makes the voice pump. A longer loss then fades out: through the codec's own concealment
+(EN 300 395-2 clause 4.2.3.2: the last good frame's parameters, 6 dB quieter each frame), at most 16 frames in all,
+when the `tetra` plug-in has `rusty_air_sdr_speech_conceal` (the C plug-in built by the helper from now on, and the
+Rust one); with an older plug-in by the app, quieter frame by frame and silent after 6 frames. A loss at the start of
+a call or after a pause is silent either way.
 
 The cell table shows the row "Voice": the timeslot that is played, why a call is not played, or that the codec is missing.
 

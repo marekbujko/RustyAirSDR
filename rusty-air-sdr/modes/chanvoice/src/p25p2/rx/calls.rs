@@ -151,9 +151,8 @@ impl P25p2Rx {
         if !c.crypto_known || c.encrypted {
             return;
         }
-        if *self.audio_slot.get_or_insert(ci) != ci {
-            return;
-        }
+        // the other slot is decoded too: it is not played, but its call can be recorded (RxOutput::streams)
+        self.audio_slot.get_or_insert(ci);
         let fr = ambe_frame(v);
         self.voice[ci].frame(&rusty_air_sdr_core::codec::pack_code_words(&fr));
     }

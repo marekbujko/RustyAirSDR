@@ -472,8 +472,10 @@ impl Reassembler {
 pub(super) fn join(mut parts: Vec<Msg>, incomplete: bool) -> Msg {
     let n = parts.len() as u32;
     let text: String = parts.iter().map(|p| p.acars_text.as_str()).collect();
+    let raw: Vec<u8> = parts.iter().flat_map(|p| p.raw.iter().copied()).collect();
     let mut m = parts.pop().unwrap_or_default();
     m.acars_text = text;
+    m.raw = raw;
     m.acars_blocks = n;
     m.acars_incomplete = incomplete;
     m.acars_final = true;

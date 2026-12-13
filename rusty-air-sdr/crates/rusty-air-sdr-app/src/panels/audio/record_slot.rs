@@ -8,7 +8,7 @@
 use super::*;
 
 const TIP_FORMAT: &str = "WAV: 16-bit, large. MP3: small (needs the LAME library, libmp3lame: see Troubleshooting). FM stereo stays stereo.";
-const TIP_CALLS: &str = "Digital voice modes (DMR, P25, NXDN, dPMR, TETRA ...): each call that is played is saved as its own WAV file with a JSON file of its details, in the folder Calls/<date> of the recordings folder. The file name has the time (UTC), the mode, the frequency, the talkgroup and the source. Encrypted calls are not decoded, so not recorded.";
+const TIP_CALLS: &str = "Digital voice modes (DMR, P25, NXDN, dPMR, TETRA ...): each call that is heard is saved as its own file (WAV, or MP3 when that is the audio format) with a JSON file of its details, in the folder Calls/<date> of the recordings folder. Calls at the same time (the two DMR time slots) each get their own file. The file name has the time (UTC), the mode, the frequency, the talkgroup and the source. Encrypted calls are not decoded, so not recorded. Without this, the Calls tab saves single calls: Record or Save on a row.";
 const TIP_KEEP: &str = "Audio recording continues when you change the mode or the frequency, or stop the receiver. Off: it stops by itself then. The Stop button always works.";
 
 impl RecorderPanel {
@@ -92,8 +92,8 @@ impl RecorderPanel {
         if self.s.calls {
             let (files, now, last, err) = self.calls.status();
             let mut t = format!("calls: {files} saved");
-            if let Some(n) = now {
-                t += &format!(", recording {n}");
+            if !now.is_empty() {
+                t += &format!(", recording {}", now.join(", "));
             } else if !last.is_empty() {
                 t += &format!(", last {last}");
             }
@@ -117,6 +117,9 @@ impl RecorderPanel {
         ui.horizontal(|ui| {
             if ui.small_button("Library").on_hover_text("The recordings in the recordings folder: open one as the source").clicked() {
                 cx.open_panel(LIBRARY_PANEL);
+            }
+            if ui.small_button("Open folder").on_hover_text(format!("Open the recordings folder: {}", self.s.dir)).clicked() {
+                crate::widgets::codecs::reveal(ui.ctx(), Path::new(&self.s.dir));
             }
             if ui.small_button("Recorder…").on_hover_text("Folder, names and the other recorder settings").clicked() {
                 cx.open_panel("audio_recorder");

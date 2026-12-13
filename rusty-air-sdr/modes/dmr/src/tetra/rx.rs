@@ -74,6 +74,8 @@ pub struct TetraReceiver {
     pub(super) dirty: bool,
     pub(super) out: Vec<Decode>,
     pub(super) voice: Voice,
+    /// The voice of every timeslot, for recording (slots.rs).
+    pub(super) slots: super::slots::SlotVoices,
     pub(super) calls: CallTracker,
     /// The call identifier of the voice that is played, when the set-up PDU of its timeslot was heard.
     pub(super) voice_call: Option<i32>,
@@ -85,6 +87,11 @@ pub struct TetraReceiver {
     pub(super) mirrored: bool,
     /// The encryption state of the calls whose set-up was heard (`grant`).
     pub(super) call_enc: HashMap<i32, i32>,
+    /// The bytes of the block being parsed: its decodes carry them (`emit_once`). Empty outside a block, and for a
+    /// block with an encrypted call (its addresses stay hidden, as in the fields).
+    pub(super) raw: Vec<u8>,
+    /// Short data shown lately, to drop the network's repeats (`sds`).
+    pub(super) sds_seen: super::sds::SdsSeen,
 }
 
 impl Default for TetraReceiver {
@@ -116,12 +123,15 @@ impl TetraReceiver {
             dirty: false,
             out: Vec::new(),
             voice: Voice::default(),
+            slots: Default::default(),
             calls: CallTracker::default(),
             voice_call: None,
             frags: Default::default(),
             block_pdus: (0, 0),
             mirrored: false,
             call_enc: HashMap::new(),
+            raw: Vec::new(),
+            sds_seen: Default::default(),
         }
     }
 
@@ -138,6 +148,7 @@ impl TetraReceiver {
         if let Some(a) = self.voice.take_audio(iq.len() as f64 / RATE) {
             append_audio(&mut out.audio, a);
         }
+        self.slots.take_audio(iq.len() as f64 / RATE, out);
         if self.dirty {
             self.dirty = false;
             out.tables.push(self.cell_table());
@@ -156,6 +167,7 @@ impl TetraReceiver {
             self.voice_event(e, f64::MAX);
         }
         out.audio = audio;
+        self.slots_flush(&mut out);
         out.decodes.append(&mut self.out);
         out
     }
@@ -219,6 +231,11 @@ impl TetraReceiver {
         }
         if self.seen.insert(key) {
             self.decodes += 1;
+            let d = if d.raw.is_empty() && !self.raw.is_empty() {
+                d.with_raw(self.raw.clone())
+            } else {
+                d
+            };
             self.out.push(d);
         }
     }
@@ -349,7 +366,9 @@ impl TetraReceiver {
             let abs =
                 ((i64::from(sy.mn) - 1) * 18 + i64::from(sy.fn_) - 1) * 4 + i64::from(sy.tn) - 1;
             self.cell.sync_ref = Some((self.buf_start as i64 + sl.start, abs));
+            self.raw = rusty_air_sdr_core::rawhex::pack_bits(&t1);
             self.on_sync(sy);
+            self.raw.clear();
         }
         let Some(sy) = self.cell.sync else { return };
         let scr = scrambler_init(sy.mcc, sy.mnc, sy.colour_code);
@@ -389,7 +408,7 @@ impl TetraReceiver {
                 }
             }
             // a burst of the played timeslot whose access assignment was not read is taken as traffic (its CRC decides)
-            if usage.is_none() && tn >= 1 && tn == self.voice.timeslot() && fn_ != 18 {
+            if usage.is_none() && tn >= 1 && (tn == self.voice.timeslot() || self.slots.followed(tn)) && fn_ != 18 {
                 usage = Some(4);
             }
             let traffic = sl.kind == Burst::Full && usage.is_some_and(|u| u >= 4);
@@ -465,10 +484,13 @@ impl TetraReceiver {
             if let Some(e) = ev {
                 self.voice_event(e, f.now);
             }
+            // after the played voice: a timeslot it took now is not told again as not played
+            self.slot_frame(f.tn, f.speech, slot, ce, scr, f.now);
             last = f.now;
         }
         if let Some(e) = self.voice.end_of_block(last) {
             self.voice_event(e, last);
         }
+        self.slots_end_of_block(last);
     }
 }

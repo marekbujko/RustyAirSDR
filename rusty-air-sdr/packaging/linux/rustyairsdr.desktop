@@ -7,5 +7,5 @@ Exec=rustyairsdr
 Icon=rustyairsdr
 Terminal=false
 StartupWMClass=rustyairsdr
-Categories=AudioVideo;Audio;HamRadio;Network;
-Keywords=SDR;radio;RTL-SDR;HackRF;Airspy;SDRplay;DMR;TETRA;ADS-B;ACARS;AIS;APRS;
+Categories=AudioVideo;Audio;HamRadio;
+Keywords=SDR;radio;receiver;scanner;software defined radio;RTL-SDR;HackRF;Airspy;SDRplay;DMR;TETRA;ADS-B;ACARS;AIS;APRS;

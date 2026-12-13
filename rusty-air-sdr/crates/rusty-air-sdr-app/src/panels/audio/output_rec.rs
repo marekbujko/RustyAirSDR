@@ -312,7 +312,11 @@ impl Panel for RecorderPanel {
     }
     fn tick(&mut self, cx: &mut PanelCtx<'_>) {
         self.keep_or_stop(cx);
-        self.calls.tick(self.s.calls, &self.s.dir, cx.snapshot, cx.new_decodes);
+        if let Some(on) = self.calls.desk().lock().want_auto.take() {
+            self.s.calls = on;
+        }
+        let mp3 = self.s.format == AudioFormat::Mp3 && mp3_available();
+        self.calls.tick(self.s.calls, &self.s.dir, mp3, cx.center + cx.offset);
     }
     fn slot_ui(&mut self, slot: Slot, ui: &mut Ui, cx: &mut PanelCtx<'_>) -> bool {
         if slot != Slot::Record {

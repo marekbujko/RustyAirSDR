@@ -70,7 +70,7 @@ impl TileLayer {
     pub fn set_download(&mut self, on: bool) {
         self.download = on;
         if let Some(s) = &self.service {
-            s.set_download(on);
+            s.set_download(on && !cfg!(test));
         }
         if on {
             self.missing.clear();
@@ -95,7 +95,8 @@ impl TileLayer {
         if self.service.is_none() {
             let mut c = TileConfig::new(default_cache_root());
             c.cap_bytes = self.cap_mb.saturating_mul(1024 * 1024);
-            self.service = Some(TileService::start(c, self.download));
+            // the tests never reach the network
+            self.service = Some(TileService::start(c, self.download && !cfg!(test)));
         }
         self.service.as_ref().expect("started above")
     }

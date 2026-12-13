@@ -24,6 +24,7 @@ pub fn parse_frame(f: &[u8]) -> Option<Msg> {
         summary: s(p.summary.as_bytes()),
         detail: s(p.detail.as_bytes()),
         pos_kind: s(p.pos_kind.as_bytes()),
+        raw: f.to_vec(),
         ..Msg::default()
     };
     if p.has_pos != 0 {

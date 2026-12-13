@@ -31,7 +31,7 @@ done
 [ -f rusty-air-sdr/THIRD_PARTY.md ] && cp rusty-air-sdr/THIRD_PARTY.md "dist/$name/THIRD_PARTY-rust.md"
 [ -n "$suffix" ] && [ -f rusty-air-sdr/docs/BUILD_FEATURES.md ] && cp rusty-air-sdr/docs/BUILD_FEATURES.md "dist/$name/"
 [ -d LICENSES ] && cp -r LICENSES "dist/$name/"
-# Linux: the menu entry, the icon, the udev rules and the kernel driver blacklists (rusty-air-sdr/packaging/linux).
+# Linux: the menu entry, the icons, an install script for the archive, the udev rules and the kernel driver blacklists (rusty-air-sdr/packaging/linux).
 # tools/package_deb.sh and tools/package_arch.sh make the .deb and Arch packages from this archive.
 case "$target" in
     *linux*)
@@ -40,6 +40,16 @@ case "$target" in
            rusty-air-sdr/packaging/linux/rustyairsdr-*-blacklist.conf rusty-air-sdr/packaging/linux/README.md "dist/$name/linux/"
         cp rusty-air-sdr/assets/logo.svg "dist/$name/linux/rustyairsdr.svg"
         cp rusty-air-sdr/assets/logo-256.png "dist/$name/linux/rustyairsdr.png"
+        cp rusty-air-sdr/packaging/linux/install.sh "dist/$name/linux/install.sh"
+        chmod 755 "dist/$name/linux/install.sh"
+        # the icon in the layout of the hicolor icon theme: a PNG in each size and the SVG, so that every desktop finds one
+        for f in rusty-air-sdr/assets/icons/rustyairsdr-*.png; do
+            n=${f##*-}; n=${n%.png}
+            mkdir -p "dist/$name/linux/icons/hicolor/${n}x${n}/apps"
+            cp "$f" "dist/$name/linux/icons/hicolor/${n}x${n}/apps/rustyairsdr.png"
+        done
+        mkdir -p "dist/$name/linux/icons/hicolor/scalable/apps"
+        cp rusty-air-sdr/assets/logo.svg "dist/$name/linux/icons/hicolor/scalable/apps/rustyairsdr.svg"
         ;;
 esac
 cd dist

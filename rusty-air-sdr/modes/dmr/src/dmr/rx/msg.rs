@@ -32,6 +32,7 @@ impl DmrReceiver {
             return;
         }
         self.confirm_polarity();
+        self.raw = m.bytes.clone();
         let dst = if h.group {
             format!("TG {}", id_text(h.dst))
         } else {

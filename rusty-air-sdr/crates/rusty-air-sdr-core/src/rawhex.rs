@@ -35,6 +35,18 @@ pub fn to_hex(b: &[u8]) -> String {
     s
 }
 
+/// Bits (one per byte, 0 or 1) packed into bytes, the first bit as the top
+/// bit of the first byte; a last byte that is not full is padded with zeros.
+pub fn pack_bits(bits: &[u8]) -> Vec<u8> {
+    bits.chunks(8)
+        .map(|c| {
+            c.iter()
+                .enumerate()
+                .fold(0u8, |a, (i, &b)| a | (b & 1) << (7 - i))
+        })
+        .collect()
+}
+
 /// Hex text as bytes. Spaces, `:`, `-` and `_` between digits and a leading
 /// `0x` are allowed. None: not hex, an odd digit count, or empty.
 pub fn parse_hex(s: &str) -> Option<Vec<u8>> {
@@ -145,6 +157,12 @@ mod tests {
         assert_eq!(parse_hex("true"), None);
         assert_eq!(parse_hex(""), None);
         assert_eq!(parse_hex("8:D48"), None);
+    }
+
+    #[test]
+    fn bits_packed() {
+        assert_eq!(pack_bits(&[1, 0, 0, 0, 1, 1, 0, 1, 1, 1]), vec![0x8d, 0xc0]);
+        assert!(pack_bits(&[]).is_empty());
     }
 
     #[test]

@@ -14,7 +14,7 @@ use crate::common::{
     Cal, FmFront, RATE48, Ring, SPS, SyncHit, SyncSearch, buf_text, cstr, dmr_burst_frames,
     fit_sync, hard_level, id_text, rrc_taps,
 };
-use rusty_air_sdr_core::codec::{CallVoice, append_audio};
+use rusty_air_sdr_core::codec::{CallVoice, slot_audio};
 use rusty_air_sdr_core::{Complex32, Decode, Param, RxOutput, RxStatus, TableOut};
 use rusty_air_sdr_dmr::burst::{
     burst_emb, data_type_name, match_sync, sync_direct_slot, sync_symbols,
@@ -166,6 +166,8 @@ pub struct DmrReceiver {
     snr_db: Option<f32>,
     last_good: u64,
     decodes: u64,
+    /// The bytes of the block or message being read: its decodes carry them (`emit`). Empty outside one.
+    raw: Vec<u8>,
     bursts_ok: u64,
     bursts_bad: u64,
     /// Bursts read without a bit error whose CRC is not the standard's (data.rs `bad_check`).
@@ -284,6 +286,7 @@ impl DmrReceiver {
             snr_db: None,
             last_good: 0,
             decodes: 0,
+            raw: Vec::new(),
             bursts_ok: 0,
             bursts_bad: 0,
             bursts_marked: 0,
@@ -326,8 +329,8 @@ impl DmrReceiver {
                 || self.slots[slot].call.as_ref().is_some_and(|c| c.kind == 0 && c.ids && c.dst == self.want_group))
     }
 
-    /// Decodes the three AMBE+2 frames of a voice burst on `slot` through the codec plug-in. One slot is played at a
-    /// time: the first one heard, until it has had no voice for 8 bursts of either slot (as the C++ app), or the one
+    /// Decodes the three AMBE+2 frames of a voice burst on `slot` through the codec plug-in. Both slots are decoded
+    /// (the other one for recording, RxOutput::streams); one is played at a time: the first one heard, until it has had no voice for 8 bursts of either slot (as the C++ app), or the one
     /// the user holds (`want_slot`, `want_group`): a hold that no longer covers the played slot ends it at once. An
     /// encrypted call is never decoded.
     fn voice_audio(&mut self, slot: usize, burst: &[u8; 264]) {
@@ -349,11 +352,9 @@ impl DmrReceiver {
             }
         }
         self.last_tick[slot] = self.voice_tick;
-        if !self.listen_allows(slot) {
-            return;
-        }
-        if *self.audio_slot.get_or_insert(slot) != slot {
-            return;
+        // the other slot is decoded too: it is not played, but its call can be recorded (RxOutput::streams)
+        if self.listen_allows(slot) {
+            self.audio_slot.get_or_insert(slot);
         }
         for f in dmr_burst_frames(burst) {
             if !self.voice[slot].frame(&f) {
@@ -387,6 +388,11 @@ impl DmrReceiver {
 
     fn emit(&mut self, d: Decode) {
         self.decodes += 1;
+        let d = if d.raw.is_empty() && !self.raw.is_empty() {
+            d.with_raw(self.raw.clone())
+        } else {
+            d
+        };
         self.out.push(d);
     }
 
@@ -427,10 +433,6 @@ impl DmrReceiver {
             out.tables.push(self.quality_table());
         }
         out.decodes.append(&mut self.out);
-        for v in &mut self.voice {
-            if let Some(a) = v.take_audio() {
-                append_audio(&mut out.audio, a);
-            }
-        }
+        slot_audio(out, &mut self.voice, self.audio_slot);
     }
 }

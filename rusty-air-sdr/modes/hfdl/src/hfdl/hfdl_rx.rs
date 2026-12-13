@@ -246,7 +246,7 @@ impl HfdlRx {
             m.bps = r.bps;
             m.slots = if r.two_slots != 0 { 2 } else { 1 };
             self.note(&mut m);
-            out.decodes.push(self.decode_of(&m));
+            out.decodes.push(self.decode_of(&m).with_raw(b.pdu.clone()));
             self.decodes += 1;
             self.messages.push_front(m);
             self.messages.truncate(MAX_MESSAGES);

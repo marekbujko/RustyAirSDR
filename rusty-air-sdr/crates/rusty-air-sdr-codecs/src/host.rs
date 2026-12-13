@@ -108,6 +108,13 @@ pub fn serve(path: &Path) -> i32 {
                 }
                 None => wire::write_reply(&mut out, wire::FAIL, &[]),
             },
+            wire::OP_CONCEAL => match decoders.get_mut(&handle).and_then(PluginDecoder::conceal) {
+                Some(pcm) => {
+                    let bytes: Vec<u8> = pcm.iter().flat_map(|s| s.to_le_bytes()).collect();
+                    wire::write_reply(&mut out, wire::OK, &bytes)
+                }
+                None => wire::write_reply(&mut out, wire::FAIL, &[]),
+            },
             wire::OP_CLOSE => {
                 decoders.remove(&handle);
                 wire::write_reply(&mut out, wire::OK, &[])

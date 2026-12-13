@@ -246,6 +246,7 @@ impl RxOutput {
         self.text.clear();
         self.tables.clear();
         self.retune = None;
+        self.streams.clear();
     }
 
     /// True when the block gave nothing.
@@ -256,5 +257,6 @@ impl RxOutput {
             && self.text.is_empty()
             && self.tables.is_empty()
             && self.retune.is_none()
+            && self.streams.is_empty()
     }
 }

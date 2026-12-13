@@ -4,7 +4,7 @@
 //! TETRA (ETSI EN 300 392-2) downlink network information: the cell (MCC, MNC, colour code, location area, carrier),
 //! its services and security class, neighbour cells, network time, timeslot usage and the count of encrypted signalling.
 //! Clear voice calls on the received carrier are played through the user's `tetra` codec plug-in (`voice`, `traffic`);
-//! encrypted calls are never decoded.
+//! encrypted calls are never decoded. Clear short data (status, text, LIP location reports with a position for the map) is `sds`.
 //! The PDU layer is `rusty_air_sdr_tetra`; the physical layer (pi/4-DQPSK, RCPC, interleaving, scrambling, Reed-Muller) is `phy`.
 
 mod aach;
@@ -14,13 +14,18 @@ mod coherent;
 mod demod;
 mod frag;
 mod grant;
+mod lip;
 pub mod phy;
 pub mod rx;
+mod sds;
 pub mod signal;
+mod slots;
 pub mod traffic;
 mod turbo;
 pub mod voice;
 
+#[cfg(test)]
+mod sds_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

@@ -77,8 +77,6 @@ pub enum SourceType {
 }
 
 impl SourceType {
-    pub const ALL: [SourceType; 5] = [SourceType::TestSignal, SourceType::File, SourceType::RtlUsb, SourceType::RtlTcp, SourceType::Device];
-
     pub fn name(self) -> &'static str {
         match self {
             SourceType::TestSignal => "Test signal",

@@ -42,16 +42,16 @@ pub const MODES: &[ModeDef] = &[
     ModeDef {
         info: ModeInfo {
             id: receiver::DVB,
-            name: "DVB",
+            name: "DVB-T / DVB-T2",
             group: "TV",
-            blurb: "DVB-T2 and DVB-T, automatic (Europe, Middle East, Africa, Asia, Australia)",
+            blurb: "DVB-T and DVB-T2 terrestrial TV, picks the one the channel carries (Europe, Middle East, Africa, Asia, Australia)",
             default_frequency: 522e6,
             sample_rate: receiver::RATE,
             source_rate: receiver::RATE,
             bandwidth: 7.61e6,
             band_center: 0.0,
             audio: true,
-            keys: "dvb dvb-t dvb-t2 t2 digital terrestrial television tv freeview hd ofdm ldpc plp",
+            keys: "dvb dvb-t dvb-t2 dvbt dvbt2 dvb t t2 terrestrial digital terrestrial television tv freeview hd ofdm ldpc plp",
         },
         receiver: dvb_rx,
         generator: Some(dvb_gen),
@@ -59,9 +59,9 @@ pub const MODES: &[ModeDef] = &[
     ModeDef {
         info: ModeInfo {
             id: receiver::TV_AUTO,
-            name: "TV (auto)",
+            name: "TV standard detector",
             group: "TV",
-            blurb: "TV, automatic: the standard and its parameters are measured from the signal",
+            blurb: "Which TV standard is this? Measures it from the signal, then decodes DVB-T / DVB-T2",
             default_frequency: 522e6,
             sample_rate: receiver::RATE,
             source_rate: receiver::RATE,
