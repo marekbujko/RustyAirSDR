@@ -131,7 +131,8 @@ impl RustyAirSdrApp {
         self.apply_source();
     }
 
-    fn simtx_switch(&mut self, ui: &mut Ui) {
+    /// Every frame, in either layout: the transmitter list runs while the source is SimTX.
+    pub(super) fn simtx_tick(&mut self) {
         let on = self.simtx_on();
         if !on && self.extras.simtx.poller.running() {
             // another radio was picked by hand: back to Real
@@ -141,6 +142,10 @@ impl RustyAirSdrApp {
         if on && !self.extras.simtx.poller.running() {
             self.simtx_poll(); // SimTX from the saved settings, or chosen in the radio list
         }
+    }
+
+    fn simtx_switch(&mut self, ui: &mut Ui) {
+        let on = self.simtx_on();
         ui.add_space(10.0);
         ui.separator();
         let h = 34.0;
@@ -164,6 +169,37 @@ impl RustyAirSdrApp {
         egui::Popup::from_toggle_button_response(&list).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| self.simtx_list_ui(ui));
         let set = ui.add(egui::Button::new("SimTX settings").min_size(egui::vec2(0.0, h))).on_hover_text("The SimTX server and where your receiver stands in the SimTX world.");
         egui::Popup::from_toggle_button_response(&set).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| self.simtx_settings_ui(ui));
+    }
+
+    /// The SimTX part of the phone layout's More tab: the switch as two big buttons, then (in SimTX)
+    /// who transmits (a tap tunes and shows the spectrum) and the settings.
+    pub(super) fn simtx_phone(&mut self, ui: &mut Ui) {
+        use crate::widgets::phone_bar::{PhoneTab, TOUCH_H};
+        let on = self.simtx_on();
+        let w = ui.available_width();
+        ui.horizontal(|ui| {
+            for (i, label) in ["Real", "SimTX"].into_iter().enumerate() {
+                let sel = (i == 1) == on;
+                let b = egui::Button::selectable(sel, egui::RichText::new(label).size(16.0)).min_size(egui::vec2((w - 8.0) / 2.0, TOUCH_H));
+                if ui.add(b).clicked() && !sel {
+                    if i == 1 { self.simtx_turn_on() } else { self.simtx_turn_off() }
+                }
+            }
+        });
+        if !self.simtx_on() {
+            ui.weak("SimTX (simtx.net), a free multiplayer radio simulator: hear its game world, see who transmits there. Nothing goes on the air.");
+            return;
+        }
+        ui.weak(self.extras.simtx.poller.status());
+        for m in self.extras.simtx.poller.marks().iter().take(50) {
+            let call = if m.callsign.is_empty() { "?" } else { &m.callsign };
+            let text = egui::RichText::new(format!("{:.4} MHz  {call}  {}", m.frequency_hz / 1e6, m.modulation)).size(15.0);
+            if ui.add(egui::Button::new(text).min_size(egui::vec2(w, TOUCH_H))).clicked() {
+                self.tune_to(m.frequency_hz, false);
+                self.show_phone_tab(PhoneTab::Spectrum);
+            }
+        }
+        egui::CollapsingHeader::new("SimTX settings").id_salt("simtx-phone-settings").show(ui, |ui| self.simtx_settings_ui(ui));
     }
 
     fn simtx_list_ui(&mut self, ui: &mut Ui) {

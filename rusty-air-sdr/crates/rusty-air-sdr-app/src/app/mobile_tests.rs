@@ -250,3 +250,20 @@ fn a_pinch_zooms_and_does_not_tune() {
     assert!(r.app.s.zoom > 1.8 && r.app.s.zoom < 3.2, "zoom {}", r.app.s.zoom);
     assert_eq!(r.app.s.offset, 0.0, "a pinch does not tune");
 }
+
+#[test]
+fn simtx_switch_is_on_the_more_tab() {
+    let mut h = harness(new_app(), PHONE);
+    h.run();
+    h.get_by_label("More").click();
+    h.run();
+    let real = h.get_by_label("Real").rect();
+    assert!(real.height() >= 44.0, "a finger needs 44 points: {real:?}");
+    h.get_by_label("SimTX").click();
+    h.run();
+    assert!(h.state().0.simtx_on());
+    assert!(h.query_by_label("SimTX settings").is_some());
+    h.get_by_label("Real").click();
+    h.run();
+    assert!(!h.state().0.simtx_on());
+}
