@@ -12,7 +12,7 @@
 # The main script sets: WORK OUTDIR EXT DONE ARG_RUST, and the function die.
 
 RUST_URL="https://github.com/ruslanjan/rusty-air-sdr-codecs"
-RUST_PIN="b434219d331a9beff1bb9ffea094ad7d88fd91ea"   # GPL-2.0-or-later
+RUST_PIN="16cfaf63e9c00fd053a5829ed5089bfcebfec062"   # GPL-2.0-or-later
 RUST_IDS="ambe2 tetra"   # ids that have a Rust plug-in at RUST_PIN; the others stay C
 
 # Ids of the list in $1 that have a Rust plug-in.

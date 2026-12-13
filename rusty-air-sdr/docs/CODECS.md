@@ -134,6 +134,10 @@ powershell -ExecutionPolicy Bypass -File rusty-air-sdr\tools\codecs\build-codecs
 app has the file open on Windows, close the app first. You can also copy the file from `c/` or `rust/` by hand.
 `--rust` and `--use` are not for `--android` or `--web`.
 
+To see which one is in use, open Help > Voice codecs: the Build column says `Rust <version> (<commit>)` for a Rust
+plug-in and `C` for one built from C. `rustyairsdr-cli --list-codecs` prints the same on each working line. A Rust
+plug-in built before this tag existed (December 2026, the first ambe2 builds) is shown as `C`: build it again.
+
 ## Build the plug-ins for Android
 
 A phone cannot build the plug-ins. Build them on a computer (Linux or macOS) and import them in the app.
