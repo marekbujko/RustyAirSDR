@@ -96,6 +96,13 @@ bash tools/codec-builder/build-codecs.sh --ids all [--yes] [--out <folder>] [--s
 
 After the build, press Rescan in Help > Voice codecs. A restart is not necessary.
 
+### Where the source comes from
+
+The helpers download mbelib-neo from `github.com/arancormonk/mbelib-neo` at commit `a3c7bbda`, and the PFFFT library
+that it needs from the mirror `github.com/ruslanjan/pffft`: the PFFFT commit that mbelib-neo pins (`77a7ecda`) is
+gone from its original repository since December 2026, and the mirror has the same files (the helpers check them).
+A move to a newer mbelib-neo, which no longer needs the mirror, is discussed in [MBELIB_NEO_UPGRADE.md](MBELIB_NEO_UPGRADE.md).
+
 ## Rust plug-ins (optional)
 
 Some plug-ins also exist as a Rust port of the same mbelib-neo code

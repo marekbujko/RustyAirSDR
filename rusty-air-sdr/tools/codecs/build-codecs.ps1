@@ -37,6 +37,12 @@ $RepoUrl = 'https://github.com/arancormonk/mbelib-neo'
 # Pinned upstream commit (mbelib-neo 2.6.2, GPL-2.0-or-later), the same as tools\codec-builder. No other commit is built.
 $PinCommit = 'a3c7bbdae9eb21cbfab57006c1a5daca7bdcba7f'
 $AllIds = @('tetra', 'ambe2', 'ambe', 'imbe', 'ysf')
+# PFFFT, which mbelib-neo needs. Its build downloads commit 77a7ecda from arancormonk/pffft, which is gone since
+# December 2026 (the author moved to pffft-neo, a new history). The mirror has a commit with the same tree (the same files).
+$PffftPin = '77a7ecda1f58f041168636c99be3e6e968d984d7'
+$PffftUrl = 'https://github.com/ruslanjan/pffft'
+$PffftCommit = 'b59626585a4e1e5f40cbfdfdead545eb3d7d8023'
+$PffftTree = '56d27654d291daace894cd9ec2a1205f6f7b5ce9'
 # The Rust plug-ins (same file names and C interface as the C ones). GPL-2.0-or-later. No other commit is built.
 $RustUrl = 'https://github.com/ruslanjan/rusty-air-sdr-codecs'
 $RustPin = '16cfaf63e9c00fd053a5829ed5089bfcebfec062'
@@ -111,6 +117,7 @@ if ($Src -eq '') {
     Write-Host ' - If you continue, THIS script (on your computer, at your request) downloads the source of mbelib-neo from'
     Write-Host "   $RepoUrl"
     Write-Host "   at commit $PinCommit. That source is GPL-2.0-or-later: you get it from its authors under their licence."
+    Write-Host "   It also downloads the PFFFT library that mbelib-neo needs (BSD-style licence) from $PffftUrl"
 } else {
     Write-Host " - If you continue, THIS script uses the mbelib-neo source that you gave: $Src"
     Write-Host '   The mbelib-neo build can download one small library (PFFFT) when the source does not include it.'
@@ -203,9 +210,30 @@ if ($Src -eq '') {
     Stop-Here "-Src $Src not found"
 }
 
+# PFFFT from the mirror when the source pins 77a7ecda and does not bundle it (third_party\pffft-<sha>.tar.gz)
+$pffftArgs = @()
+$pins = Join-Path $SrcDir 'tools\ci-dependency-pins.env'
+$pffftSha = ''
+if (Test-Path $pins) {
+    $line = Select-String -Path $pins -Pattern '^PFFFT_SHA=' | Select-Object -First 1
+    if ($line) { $pffftSha = $line.Line.Substring(10).Trim() }
+}
+if ($pffftSha -eq $PffftPin -and -not (Test-Path (Join-Path $SrcDir "third_party\pffft-$pffftSha.tar.gz"))) {
+    Write-Host 'Fetching PFFFT source ...'
+    $PffftDir = Join-Path $Work 'pffft'
+    Run-Checked 'git' @('init', '-q', $PffftDir) 'git init'
+    $env:GIT_TERMINAL_PROMPT = '0'
+    & git -C $PffftDir fetch -q --depth 1 $PffftUrl $PffftCommit
+    if ($LASTEXITCODE -ne 0) { Run-Checked 'git' @('-C', $PffftDir, 'fetch', '-q', '--depth', '1', $PffftUrl, $PffftCommit) "PFFFT download ($PffftUrl)" }
+    Run-Checked 'git' @('-C', $PffftDir, 'checkout', '-q', 'FETCH_HEAD') 'PFFFT checkout'
+    $tree = (& git -C $PffftDir rev-parse 'HEAD^{tree}').Trim()
+    if ($tree -ne $PffftTree) { Stop-Here "PFFFT check failed: not the files of $PffftPin" }
+    $pffftArgs = @("-DFETCHCONTENT_SOURCE_DIR_MBELIB_PFFFT=$PffftDir")
+}
+
 Write-Host "Building mbelib-neo ($generator) ..."
-Run-Checked 'cmake' @('-S', $SrcDir, '-B', $Build, '-G', $generator, '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_C_COMPILER=gcc',
-    '-DBUILD_SHARED_LIBS=OFF', '-DMBELIB_BUILD_TESTS=OFF', '-DMBELIB_BUILD_EXAMPLES=OFF', '-DMBELIB_WARNINGS_AS_ERRORS=OFF') 'cmake configure'
+Run-Checked 'cmake' (@('-S', $SrcDir, '-B', $Build, '-G', $generator, '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_C_COMPILER=gcc',
+    '-DBUILD_SHARED_LIBS=OFF', '-DMBELIB_BUILD_TESTS=OFF', '-DMBELIB_BUILD_EXAMPLES=OFF', '-DMBELIB_WARNINGS_AS_ERRORS=OFF') + $pffftArgs) 'cmake configure'
 Run-Checked 'cmake' @('--build', $Build) 'build'
 
 $lib = Get-ChildItem -Path $Build -Recurse -Filter 'libmbe*static*.a' | Select-Object -First 1
