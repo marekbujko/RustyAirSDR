@@ -126,6 +126,7 @@ fn usb_name(driver: &str) -> &str {
         "airspy" => "Airspy",
         "airspyhf" => "Airspy HF+",
         "rx888" => "RX888",
+        "limesdr" => "LimeSDR",
         "mirics" => "SDRplay / Mirics",
         d => d,
     }

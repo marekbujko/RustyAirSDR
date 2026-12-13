@@ -13,6 +13,7 @@ Platform package `sdr`: see [docs/PLATFORM_PLAN.md](../../docs/PLATFORM_PLAN.md)
 | `airspyhf` | Airspy HF+ Dual, Discovery | Low-IF tuning with a software mixer. |
 | `rx888` | RX888 MkII | FX3 firmware upload (the user gives `firmware=SDDC_FX3.img`), HF and VHF inputs, real 16-bit DDC. |
 | `mirics` | SDRplay RSP1 (and clones, USB id 1df7:2500) and MSi2500 + MSi001 TV sticks | Bulk USB, 14/12/10/8-bit formats. On Windows the radio needs the WinUSB driver (Zadig). Not the RSP1A, RSP1B, RSP2, RSPduo or RSPdx: those need SDRplay's API (use them through `sdrpp`). |
+| `limesdr` | LimeSDR-USB, LimeSDR Mini, LimeSDR Mini 2.0 | Through the LimeSuite library, loaded at run time (the user installs LimeSuite, or LimeSuiteNG's `limesuiteng-legacyapi`; the Mini 2.0 needs LimeSuite 23.11 or LimeSuiteNG). Code in the crate `rusty-air-sdr-lime`. Receive only. Gain 0-73 dB or LNA / TIA / PGA one by one; input by frequency or `port=LNAL/LNAH/LNAW`; HF below the LO through the NCO; `extref=` on the LimeSDR-USB. Without the library it is not listed, and opening it says what to install. |
 | `spyserver` | SpyServer | IQ in 8, 16 or float format. Sequence gaps are counted. |
 | `kiwisdr` | KiwiSDR | 12 kHz IQ over WebSocket. |
 | `openwebrx` | OpenWebRX | Audio (IMA ADPCM) to IQ. |
@@ -38,7 +39,7 @@ Other parts:
 
 ## C++ folders replaced
 
-- `core/src/source`: `hackrf_usb.cpp`, `source_airspy.cpp`, `source_airspyhf.cpp`, `rx888_usb.h`, `source_rx888.cpp`, `native_realddc.h`, `mirics_usb.cpp`, `mirics_regs.cpp`, `source_spyserver.cpp`, `kiwisdr_proto.h`, `source_kiwisdr.cpp`, `openwebrx_proto.h`, `source_openwebrx.cpp`, `source_sdrpp.cpp`, `source_tci.cpp`, `source_hermeslite2.cpp`, `source_iqstream.cpp`, `source_audio.cpp`, `audio_if.cpp`, `gain.cpp`, `optimise.cpp`, `bluefile.cpp`.
+- `core/src/source`: `hackrf_usb.cpp`, `source_airspy.cpp`, `source_airspyhf.cpp`, `rx888_usb.h`, `source_rx888.cpp`, `native_realddc.h`, `mirics_usb.cpp`, `mirics_regs.cpp`, `source_spyserver.cpp`, `kiwisdr_proto.h`, `source_kiwisdr.cpp`, `openwebrx_proto.h`, `source_openwebrx.cpp`, `source_sdrpp.cpp`, `source_tci.cpp`, `source_hermeslite2.cpp`, `source_iqstream.cpp`, `source_audio.cpp`, `audio_if.cpp`, `gain.cpp`, `optimise.cpp`, `bluefile.cpp`, `source_limesdr.cpp`, `lime_board.h` (in `rusty-air-sdr-lime`).
 - `core/src/engine/device_claims.cpp`.
 
 ## Tests
