@@ -33,6 +33,7 @@ rusty-air-sdr-sdr = { path = "crates/rusty-air-sdr-sdr" }
 rusty-air-sdr-bladerf = { path = "crates/rusty-air-sdr-bladerf" }
 rusty-air-sdr-sdrplay = { path = "crates/rusty-air-sdr-sdrplay" }
 rusty-air-sdr-vendor = { path = "crates/rusty-air-sdr-vendor" }
+rusty-air-sdr-uhd = { path = "crates/rusty-air-sdr-uhd" }
 rusty-air-sdr-rig = { path = "crates/rusty-air-sdr-rig" }
 rusty-air-sdr-tools = { path = "crates/rusty-air-sdr-tools" }
 rusty-air-sdr-ham = { path = "crates/rusty-air-sdr-ham" }
@@ -160,9 +161,9 @@ ctr = "0.10.1"
 ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 
-# No crate has `unsafe` code, except the seven that call C libraries (rusty-air-sdr-codecs, rusty-air-sdr-audio, rusty-air-sdr-app,
-# rusty-air-sdr-codec-fake, rusty-air-sdr-sdrplay, rusty-air-sdr-bladerf,
-# rusty-air-sdr-vendor): those do not take the workspace lints. New unsafe code thus needs a decision.
+# No crate has `unsafe` code, except the ones that call C libraries (the codecs, audio, app, codec-fake
+# and radio driver crates that load vendor libraries): those do not take the workspace lints.
+# New unsafe code thus needs a decision.
 [workspace.lints.rust]
 unsafe_code = "forbid"
 

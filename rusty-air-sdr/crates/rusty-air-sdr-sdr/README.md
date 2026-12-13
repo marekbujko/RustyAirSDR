@@ -14,6 +14,7 @@ Platform package `sdr`: see [docs/PLATFORM_PLAN.md](../../docs/PLATFORM_PLAN.md)
 | `rx888` | RX888 MkII | FX3 firmware upload (the user gives `firmware=SDDC_FX3.img`), HF and VHF inputs, real 16-bit DDC. |
 | `bladerf` | bladeRF 1 (x40, x115), bladeRF 2.0 micro (xA4, xA9) | Through Nuand's libbladeRF, loaded at run time when installed (crate `rusty-air-sdr-bladerf`); FPGA image loaded when the radio has none (`fpga=` or `~/RustyAirSDR/Data/bladeRF`); `port=0\|1` (RX1/RX2), `gainmode=`, `xb200=on`, `bias=on`. Receive only. Not tested on a real bladeRF. |
 | `mirics` | SDRplay RSP1 (and clones, USB id 1df7:2500) and MSi2500 + MSi001 TV sticks | Bulk USB, 14/12/10/8-bit formats. On Windows the radio needs the WinUSB driver (Zadig). Not the RSP1A, RSP1B, RSP2, RSPduo or RSPdx: those need SDRplay's API (use them through `sdrpp`). |
+| `usrp` | Ettus USRP: B200, B210, B200mini, B205mini on USB (listed when found); USRP2, N2xx, X3xx, N3xx, E3xx by `addr=` | Through UHD, which the user installs (crate `rusty-air-sdr-uhd`, loaded at run time, not shipped); run `uhd_images_downloader` once. Receive only. `channel=` (B210: 0 = RF A, 1 = RF B), `antenna=RX2` or `TX/RX`, `bw=`, `wire=sc8`, `clock=external` or `gpsdo`, `time=`; other keys go to UHD as device arguments. With no gain set, the B2xx AGC. A channel with several gain elements shows one slider each. Without UHD the radio is not listed and opening it says what to install. |
 | `spyserver` | SpyServer | IQ in 8, 16 or float format. Sequence gaps are counted. |
 | `kiwisdr` | KiwiSDR | 12 kHz IQ over WebSocket. |
 | `openwebrx` | OpenWebRX | Audio (IMA ADPCM) to IQ. |
@@ -43,7 +44,7 @@ Other parts:
 
 ## C++ folders replaced
 
-- `core/src/source`: `hackrf_usb.cpp`, `source_airspy.cpp`, `source_airspyhf.cpp`, `rx888_usb.h`, `source_rx888.cpp`, `native_realddc.h`, `mirics_usb.cpp`, `mirics_regs.cpp`, `source_spyserver.cpp`, `kiwisdr_proto.h`, `source_kiwisdr.cpp`, `openwebrx_proto.h`, `source_openwebrx.cpp`, `source_sdrpp.cpp`, `source_tci.cpp`, `source_hermeslite2.cpp`, `source_iqstream.cpp`, `source_audio.cpp`, `audio_if.cpp`, `gain.cpp`, `optimise.cpp`, `bluefile.cpp`.
+- `core/src/source`: `hackrf_usb.cpp`, `source_airspy.cpp`, `source_airspyhf.cpp`, `rx888_usb.h`, `source_rx888.cpp`, `native_realddc.h`, `mirics_usb.cpp`, `mirics_regs.cpp`, `source_spyserver.cpp`, `kiwisdr_proto.h`, `source_kiwisdr.cpp`, `openwebrx_proto.h`, `source_openwebrx.cpp`, `source_sdrpp.cpp`, `source_tci.cpp`, `source_hermeslite2.cpp`, `source_iqstream.cpp`, `source_audio.cpp`, `audio_if.cpp`, `source_usrp.cpp` (receive side, in `rusty-air-sdr-uhd`), `gain.cpp`, `optimise.cpp`, `bluefile.cpp`.
 - `core/src/engine/device_claims.cpp`.
 
 ## Tests

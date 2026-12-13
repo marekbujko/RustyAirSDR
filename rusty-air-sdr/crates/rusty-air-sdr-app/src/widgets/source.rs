@@ -104,7 +104,7 @@ pub struct SourceUi {
 
 /// Radios reached over the network, or not found by a USB search: driver
 /// key, name in the list, hint for the arguments.
-const NETWORK: [(&str, &str, &str); 7] = [
+const NETWORK: [(&str, &str, &str); 8] = [
     ("spyserver", "SpyServer", "host=name:5555"),
     ("kiwisdr", "KiwiSDR", "host=name:8073"),
     ("openwebrx", "OpenWebRX", "host=name:8073"),
@@ -112,6 +112,7 @@ const NETWORK: [(&str, &str, &str); 7] = [
     ("tci", "TCI (ExpertSDR, SunSDR)", "host=127.0.0.1:40001"),
     ("hermeslite2", "Hermes Lite 2 / HPSDR", "host=name"),
     ("iqstream", "IQ stream", "host=name:port"),
+    ("usrp", "USRP by address (UHD)", "addr=192.168.10.2"),
 ];
 const OTHER: [(&str, &str, &str); 3] = [
     ("audio", "Sound card (IQ)", "device=part of its name"),
@@ -132,6 +133,7 @@ fn usb_name(driver: &str) -> &str {
         "rsa" => "Tektronix RSA",
         "signalhound-bb" | "signalhound-sp" | "signalhound-sm" => "Signal Hound",
         "g33ddc" => "WiNRADiO G33DDC",
+        "usrp" => "USRP",
         d => d,
     }
 }
