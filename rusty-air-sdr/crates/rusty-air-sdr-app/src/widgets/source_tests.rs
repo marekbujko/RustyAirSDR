@@ -47,8 +47,8 @@ fn found_radios_are_listed_and_pick_their_driver() {
     let (s, _, out) = h.state();
     assert_eq!((s.source.kind, s.source.device_driver.as_str()), (SourceType::Device, "mirics"));
     assert!(out.apply_source);
-    // a found radio needs no arguments typed
-    assert!(h.query_by_label("options").is_none());
+    // its options stay visible and editable
+    h.get_by(|n| n.role() == Role::TextInput);
     combo(&h, "SDRplay RSP1B");
     // a dongle
     combo(&h, "SDRplay RSP1B").click();

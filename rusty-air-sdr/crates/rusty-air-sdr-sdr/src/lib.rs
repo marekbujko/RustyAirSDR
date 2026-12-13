@@ -91,6 +91,15 @@ pub fn list_devices() -> Vec<DeviceInfo> {
             .map_or("Mirics", |m| m.2);
         v.push(usb_info("mirics", model, &f));
     }
+    // an SDRplay model this driver cannot run: listed, so that choosing it
+    // tells what it needs
+    for name in mirics::unsupported_sdrplay() {
+        v.push(DeviceInfo {
+            driver: "mirics".into(),
+            args: "unsupported=1".into(),
+            name: format!("{name} (not supported here)"),
+        });
+    }
     for f in rx888::list() {
         let mut d = usb_info("rx888", "RX888 MkII", &f);
         if f.pid == rx888::PID_BOOT {

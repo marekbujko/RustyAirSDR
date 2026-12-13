@@ -113,7 +113,11 @@ const NETWORK: [(&str, &str, &str); 7] = [
     ("hermeslite2", "Hermes Lite 2 / HPSDR", "host=name"),
     ("iqstream", "IQ stream", "host=name:port"),
 ];
-const OTHER: [(&str, &str, &str); 2] = [("audio", "Sound card (IQ)", "device=part of its name"), ("bandsim", "Simulated band", "signals=MHz:dBFS/...")];
+const OTHER: [(&str, &str, &str); 3] = [
+    ("audio", "Sound card (IQ)", "device=part of its name"),
+    ("bluefile", "BLUE file (Midas)", "path=file"),
+    ("bandsim", "Simulated band", "signals=MHz:dBFS/..."),
+];
 
 /// The name of a USB radio's driver, for one that is not plugged in now.
 fn usb_name(driver: &str) -> &str {
@@ -265,14 +269,14 @@ fn source_fields(ui: &mut Ui, s: &mut Settings, out: &mut SourceOut, text: &mut 
     let enter = |r: &egui::Response| r.lost_focus() && r.ctx.input(|i| i.key_pressed(egui::Key::Enter));
     match f.kind {
         SourceType::Device => {
-            // a radio found on USB needs nothing typed; the others their address
-            let found = text.lists.sdr.as_ref().is_some_and(|v| v.iter().any(|d| same_device(d, &f.device_driver, &f.device_args)));
+            // always shown: a network radio's address, a USB radio's options
+            // (amp=, bias=, firmware= ...), which apply at every start
             let hint = listed(&f.device_driver).map_or("options", |n| n.2);
-            if !found || listed(&f.device_driver).is_some() {
-                let r = ui.add(egui::TextEdit::singleline(&mut f.device_args).id_salt("sdr-device-args").hint_text(hint).desired_width(180.0));
-                text.typed |= r.changed();
-                out.apply_source |= enter(&r);
-            }
+            let r = ui
+                .add(egui::TextEdit::singleline(&mut f.device_args).id_salt("sdr-device-args").hint_text(hint).desired_width(180.0))
+                .on_hover_text("Options of the radio, comma separated (serial=..., amp=on, bias=on ...)");
+            text.typed |= r.changed();
+            out.apply_source |= enter(&r);
         }
         SourceType::TestSignal => {
             ui.checkbox(&mut f.test_follows_mode, "of the mode").on_hover_text("The test signal follows the selected mode");

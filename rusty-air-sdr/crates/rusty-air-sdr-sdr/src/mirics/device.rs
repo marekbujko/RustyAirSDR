@@ -238,7 +238,7 @@ fn send(c: &mut dyn Control, x: Write, what: &str) -> Result<()> {
 impl MiricsSource {
     pub fn open(args: &Args, rate: f64) -> Result<MiricsSource> {
         let found = crate::usb::find(&ids());
-        if found.is_empty()
+        if (found.is_empty() || args.get("unsupported").is_some())
             && let Some(name) = unsupported_sdrplay().first()
         {
             return Err(Error::Unsupported(unsupported_note(name)));
@@ -274,6 +274,12 @@ impl MiricsSource {
         let c = ctl.as_mut();
         send(c, ADC_STOP, "stop")?;
         for x in INIT_REGS {
+            // an expander board keeps register 8 at its own word: MISO an
+            // input, the expander's chip select high
+            let x = match (cfg.flavour, x.reg) {
+                (Flavour::Rsp1b, 8) => w(8, super::rsp1b::GPIO),
+                _ => x,
+            };
             send(c, x, "start")?;
         }
         let rr = rate_regs(cfg.rate, cfg.format);
@@ -344,7 +350,7 @@ impl MiricsSource {
 impl Drop for MiricsSource {
     fn drop(&mut self) {
         let _ = self.ctl.vendor_out(REQ_STOP, 0, 0, &[]);
-        if self.fe.sent.is_some() {
+        if self.cfg.flavour == Flavour::Rsp1b {
             // bias-T and amplifier off when the radio is let go
             let off = self.fe.off_word();
             let _ = super::rsp1b::send_word(self.ctl.as_mut(), &mut self.fe, off);
@@ -378,6 +384,8 @@ impl Source for MiricsSource {
     fn set_gain(&mut self, db: Option<f32>) -> Result<()> {
         self.cfg.gain = db.map_or(40.0, f64::from);
         self.stages = None;
+        // the overall gain rules every stage again, the RSP1B's pad too
+        self.fe.att = 0;
         self.program()
     }
 

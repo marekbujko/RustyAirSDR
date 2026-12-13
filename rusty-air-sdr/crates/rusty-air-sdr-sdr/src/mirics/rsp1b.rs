@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+// Copyright (C) 2026 Bertold Van den Bergh (libmirisdr-6, from which this is ported)
 
 //! The SDRplay RSP1B's front end and band plan. The MSi2500 runs its ROM, as
 //! on the RSP1; the board adds one MCP23S18 I/O expander on the bridge's SPI
 //! master (registers 0x0B-0x0D), chip select GPIO_3 in register 8. Its pins
 //! are open drain: a 0 bit in IODIR pulls the pin low, OLAT stays 0.
 //!
-//! Pin map and plan as measured by libmirisdr-6 (Bertold Van den Bergh,
-//! GPL-2.0-or-later, `src/sdrplay.c` and `src/soft.c`, 2026-10): B7 B6 A7
+//! Ported and adapted from libmirisdr-6 (Bertold Van den Bergh,
+//! GPL-2.0-or-later, commit 134a7e9: `src/sdrplay.c`, `src/soft.c`,
+//! `src/tuner.c`, `src/gain.c`): the expander set-up and words, the plan,
+//! the DC word, the filter hold and the readback follow its code. Pin map: B7 B6 A7
 //! pick the path (VHF/B45 inputs, B3/L inputs, the HF bank, the 250-420 MHz
 //! bank), B1 B0 the filter in a bank, A4 the FM and MW notch, A6 the DAB
 //! notch, A5 the amplifier (low: on, released: bypassed), A1 the bias-T,
@@ -245,17 +248,28 @@ fn exp_write(c: &mut dyn Control, reg: u8, val: u8) -> Result<()> {
     put(c, w(0x0d, u32::from(reg) | u32::from(EXP_WRITE) << 8))?;
     // the bytes take microseconds; a bridge that cannot answer reads is
     // given the time instead
+    let mut done = false;
     for _ in 0..200 {
         match read_reg(c, 5) {
-            Ok(b) if b[0] & SPI_READY == SPI_READY => break,
+            Ok(b) if b[0] & SPI_READY == SPI_READY => {
+                done = true;
+                break;
+            }
             Ok(_) => {}
             Err(_) => {
                 std::thread::sleep(Duration::from_micros(200));
+                done = true;
                 break;
             }
         }
     }
     put(c, w(0x0b, 0))?;
+    if !done {
+        let _ = put(c, w(8, GPIO));
+        return Err(Error::Device(
+            "Mirics: RSP1B front end: the SPI master did not finish".into(),
+        ));
+    }
     put(c, w(8, GPIO))
 }
 
@@ -325,6 +339,11 @@ impl MiricsSource {
         }
         let before = self.fe.clone();
         f(&mut self.fe);
-        self.program().inspect_err(|_| self.fe = before)
+        // on a failure the switches go back; `sent` stays what the
+        // expander really holds
+        self.program().inspect_err(|_| {
+            let sent = self.fe.sent;
+            self.fe = FrontEnd { sent, ..before };
+        })
     }
 }

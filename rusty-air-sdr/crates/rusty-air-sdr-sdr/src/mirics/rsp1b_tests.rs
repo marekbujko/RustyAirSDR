@@ -129,6 +129,13 @@ fn rsp1b_start_switches_and_close() {
     let (mut src, log, _tx) = open("rate=2M,freq=392.775M,gain=50");
     let l = log_of(&log);
     assert_eq!(l.last().unwrap().request, REQ_START);
+    // register 8 never leaves the expander board's word (MISO an input)
+    assert!(
+        regs(&l)
+            .iter()
+            .filter(|x| x.reg == 8)
+            .all(|x| x.value == GPIO || x.value == GPIO & !(1 << 11))
+    );
     // the filter code was read on a normal band and is held on the low side row
     assert_eq!(src.fe.filter_cal, Some(19));
     assert!(regs(&l).contains(&filter_hold(true, Some(19))));

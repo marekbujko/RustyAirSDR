@@ -22,10 +22,9 @@
 //!
 //! The SDRplay RSP1B is the same two chips, started from the MSi2500's ROM
 //! with SDRplay's USB ids, and a front end of filters, an amplifier, notches,
-//! pads and a bias-T on an SPI I/O expander ([`rsp1b`]). The pin map and the
-//! band plan come from libmirisdr-6 (Bertold Van den Bergh,
-//! GPL-2.0-or-later), measured there on a real RSP1B; none of its code is
-//! copied. Its amplifier starts off and only the user's switch turns it on.
+//! pads and a bias-T on an SPI I/O expander ([`rsp1b`]), ported and adapted
+//! from libmirisdr-6 (Bertold Van den Bergh, GPL-2.0-or-later), whose pin
+//! map and band plan were measured on a real RSP1B. Its amplifier starts off and only the user's switch turns it on.
 //!
 //! Other SDRplay radios (RSP1A, RSP2, RSPduo, RSPdx) keep 1df7 as the
 //! vendor id but are not mapped here; [`UNSUPPORTED_SDRPLAY`] names them
@@ -264,9 +263,10 @@ impl MiricsSource {
             GainStage::new("mirics.if", "IF gain", (0.0, 59.0), 1.0, "dB", g.if_db as f32),
         ];
         if self.cfg.flavour == Flavour::Rsp1b {
-            // the pads: 0, -6, -13 or -19 dB
+            // the pads: 0, -6, -13 or -19 dB, four slider steps
             let pad = -f32::from(self.fe.att);
-            v.push(GainStage::new("mirics.pad", "RF pad", (-19.0, 0.0), 1.0, "dB", pad));
+            let step = 19.0 / 3.0;
+            v.push(GainStage::new("mirics.pad", "RF pad", (-19.0, 0.0), step, "dB", pad));
         }
         v
     }
