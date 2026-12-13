@@ -17,6 +17,7 @@ pub mod airspy;
 pub mod airspyhf;
 pub mod args;
 pub mod audioif;
+pub mod bladerf;
 pub mod bluefile;
 pub mod choice;
 pub mod claims;
@@ -71,6 +72,7 @@ pub fn drivers() -> &'static [&'static str] {
         "rx888",
         "mirics",
         "funcube",
+        "bladerf",
         "sdrplay",
         "bluefile",
         "bandsim",
@@ -123,6 +125,8 @@ pub fn list_devices() -> Vec<DeviceInfo> {
         };
         v.push(usb_info("funcube", model, &bare));
     }
+    // bladeRFs through libbladeRF (or, without it, listed with what is missing)
+    v.extend(bladerf::list());
     for f in rx888::list() {
         let mut d = usb_info("rx888", "RX888 MkII", &f);
         if f.pid == rx888::PID_BOOT {
@@ -175,6 +179,7 @@ pub fn open(driver: &str, args: &str, rate: f64) -> Result<Box<dyn Source>> {
         "sdrplay" => Box::new(sdrplay::open(&a, rate)?),
         "rx888" => Box::new(rx888::Rx888Source::open(&a, rate)?),
         "funcube" => Box::new(funcube::FunCubeSource::open(&a, rate)?),
+        "bladerf" => Box::new(bladerf::open(&a, rate)?),
         "audio" => Box::new(soundcard::SoundCardSource::open(&a, rate)?),
         "bluefile" => Box::new(bluefile::BlueFileSource::open(&a, rate)?),
         "bandsim" => Box::new(open_band_sim(&a, rate)?),

@@ -12,6 +12,7 @@ Platform package `sdr`: see [docs/PLATFORM_PLAN.md](../../docs/PLATFORM_PLAN.md)
 | `airspy` | Airspy R2 and Mini | Real 12-bit samples to IQ (fs/4 shift, half-band filter). Gain modes: linearity, sensitivity, or by stage. |
 | `airspyhf` | Airspy HF+ Dual, Discovery | Low-IF tuning with a software mixer. |
 | `rx888` | RX888 MkII | FX3 firmware upload (the user gives `firmware=SDDC_FX3.img`), HF and VHF inputs, real 16-bit DDC. |
+| `bladerf` | bladeRF 1 (x40, x115), bladeRF 2.0 micro (xA4, xA9) | Through Nuand's libbladeRF, loaded at run time when installed (crate `rusty-air-sdr-bladerf`); FPGA image loaded when the radio has none (`fpga=` or `~/RustyAirSDR/Data/bladeRF`); `port=0\|1` (RX1/RX2), `gainmode=`, `xb200=on`, `bias=on`. Receive only. Not tested on a real bladeRF. |
 | `mirics` | SDRplay RSP1 (and clones, USB id 1df7:2500) and MSi2500 + MSi001 TV sticks | Bulk USB, 14/12/10/8-bit formats. On Windows the radio needs the WinUSB driver (Zadig). Not the RSP1A, RSP1B, RSP2, RSPduo or RSPdx: those need SDRplay's API (use them through `sdrpp`). |
 | `funcube` | FUNcube Dongle Pro+ and Pro | Samples from the dongle's sound card (`cpal`, 192 / 96 kHz), commands over HID. Driver list (`use=`): our HID path over `nusb` (Windows: WinUSB on its Interface 2) or the system's HID driver (`hidapi`). Only safe commands are sent (no boot loader, flash or I2C). |
 | `spyserver` | SpyServer | IQ in 8, 16 or float format. Sequence gaps are counted. |
