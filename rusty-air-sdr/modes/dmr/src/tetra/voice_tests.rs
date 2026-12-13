@@ -291,8 +291,7 @@ fn lost_speech_is_concealed_and_a_pause_is_silent() {
     // pause too
     assert!(near(fr(8)[0], 0.35 * level) && near(fr(8)[239], 0.15 * level) && smooth(fr(8)));
     assert!(fr(8)[479] == 0.0);
-    assert!(fr(9).iter().all(|&s| s == 0.0));
-    assert!(fr(10).iter().all(|&s| s == 0.0));
+    assert!([9, 10].iter().all(|&i| fr(i).iter().all(|&s| s == 0.0)));
 }
 
 #[test]
