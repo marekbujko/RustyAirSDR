@@ -46,7 +46,11 @@ pub struct TwoDrivers {
 }
 
 /// The radios that offer the choice.
-pub const TWO_DRIVERS: &[TwoDrivers] = &[];
+pub const TWO_DRIVERS: &[TwoDrivers] = &[TwoDrivers {
+    driver: "fobos",
+    vendor_label: "RigExpert library",
+    vendor_status: crate::fobos::vendor_status,
+}];
 
 /// The drivers that `driver` can run on: empty for a radio with one only.
 pub fn driver_choices(driver: &str) -> Vec<DriverChoice> {
@@ -122,6 +126,7 @@ mod tests {
     #[test]
     fn choices_only_for_listed_radios() {
         assert!(driver_choices("hackrf").is_empty());
+        assert_eq!(driver_choices("fobos").len(), 2);
         let t = [TwoDrivers {
             driver: "x",
             vendor_label: "X library",

@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 //! Radio drivers that are not in `rusty-air-sdr-source`: USB radios (HackRF, Airspy,
-//! Airspy HF+, RX888, Mirics) over `nusb`, and network radios (SpyServer,
+//! Airspy HF+, RX888, Mirics, Fobos SDR) over `nusb`, and network radios (SpyServer,
 //! KiwiSDR, OpenWebRX, SDR++ server, TCI, HPSDR, IQ streams). A radio is
 //! named by a [`SourceKind::Device`]: a driver key and an argument text
 //! (see [`args::Args`]).
@@ -21,6 +21,7 @@ pub mod bluefile;
 pub mod choice;
 pub mod claims;
 pub mod feed;
+pub mod fobos;
 pub mod gain;
 pub mod hackrf;
 pub mod hpsdr;
@@ -68,6 +69,7 @@ pub fn drivers() -> &'static [&'static str] {
         "audio",
         "rx888",
         "mirics",
+        "fobos",
         "bluefile",
         "bandsim",
     ]
@@ -102,6 +104,7 @@ pub fn list_devices() -> Vec<DeviceInfo> {
             name: format!("{name} (not supported here)"),
         });
     }
+    v.extend(fobos::list());
     for f in rx888::list() {
         let mut d = usb_info("rx888", "RX888 MkII", &f);
         if f.pid == rx888::PID_BOOT {
@@ -152,6 +155,7 @@ pub fn open(driver: &str, args: &str, rate: f64) -> Result<Box<dyn Source>> {
         "hermeslite2" | "hpsdr" => Box::new(hpsdr::HpsdrSource::open(&a, rate)?),
         "mirics" => Box::new(mirics::MiricsSource::open(&a, rate)?),
         "rx888" => Box::new(rx888::Rx888Source::open(&a, rate)?),
+        "fobos" => Box::new(fobos::open(&a, rate)?),
         "audio" => Box::new(soundcard::SoundCardSource::open(&a, rate)?),
         "bluefile" => Box::new(bluefile::BlueFileSource::open(&a, rate)?),
         "bandsim" => Box::new(open_band_sim(&a, rate)?),
