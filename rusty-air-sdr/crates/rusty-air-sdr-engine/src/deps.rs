@@ -45,28 +45,27 @@ impl OpenRequest {
 /// Highest rate asked of an RTL-SDR (USB or rtl_tcp).
 pub const RTL_MAX_RATE: f64 = 3_200_000.0;
 
-/// Highest rate an RTL-SDR is set to for a mode that wants more: 2.4 MS/s is
-/// the fastest rate the dongles give without dropping samples on USB.
+/// Highest rate an RTL-SDR is set to on "Auto" for a mode that wants more
+/// than [`RTL_MAX_RATE`]: 2.4 MS/s is the fastest rate the dongles give
+/// without dropping samples on USB.
 pub const RTL_WIDE_RATE: f64 = 2_400_000.0;
 
 /// The rate to ask of a radio: the rate chosen ("Auto": the mode's
 /// `source_rate`) times the decimation in RustyAirSDR. An RTL-SDR only takes
 /// 225 001..300 000 and 900 001..3 200 000 S/s, so its rate is moved into
 /// those ranges ([`fit_rtl_rate`]); the engine resamples to the mode's rate.
+/// A rate the dongle takes is kept, also one above 2.4 MS/s that the user
+/// chose or that the mode asks; only a mode that wants more than the dongle
+/// has gets [`RTL_WIDE_RATE`] on "Auto" (the full 3.2 MS/s with decimation).
 pub fn wanted_rate(kind: &SourceKind, mode: ModeId, chosen: Option<f64>, decim: u32) -> f64 {
-    let base = chosen
-        .filter(|r| r.is_finite() && *r > 0.0)
-        .unwrap_or_else(|| source_rate(mode));
+    let chosen = chosen.filter(|r| r.is_finite() && *r > 0.0);
+    let base = chosen.unwrap_or_else(|| source_rate(mode));
     let r = base * f64::from(decim.max(1));
     match kind {
-        SourceKind::RtlTcp { .. } | SourceKind::RtlUsb { .. } => fit_rtl_rate(
-            r,
-            if decim > 1 {
-                RTL_MAX_RATE
-            } else {
-                RTL_WIDE_RATE
-            },
-        ),
+        SourceKind::RtlTcp { .. } | SourceKind::RtlUsb { .. } => {
+            let wide = chosen.is_none() && decim <= 1 && r > RTL_MAX_RATE;
+            fit_rtl_rate(r, if wide { RTL_WIDE_RATE } else { RTL_MAX_RATE })
+        }
         _ => r,
     }
 }
@@ -353,6 +352,21 @@ mod tests {
             wanted_rate(&usb, ModeId("mpt1327_trunking"), None, 1),
             240_000.0
         );
+        // a rate the dongle takes is kept, above 2.4 MS/s too: chosen in
+        // the RATE list, or asked by the mode on Auto
+        for chosen in [2.56e6, 2.88e6, 3.2e6] {
+            assert_eq!(wanted_rate(&usb, ModeId("adsb"), Some(chosen), 1), chosen);
+        }
+        assert_eq!(
+            wanted_rate(&usb, ModeId("adsb"), Some(9e6), 1),
+            RTL_MAX_RATE
+        );
+        for d in registry::all() {
+            let want = d.info.source_rate;
+            if (900_001.0..=RTL_MAX_RATE).contains(&want) {
+                assert_eq!(wanted_rate(&usb, d.info.id, None, 1), want, "{}", d.info.id);
+            }
+        }
         // other radios get the mode's rate
         let dev = SourceKind::Device {
             driver: "hackrf".into(),
