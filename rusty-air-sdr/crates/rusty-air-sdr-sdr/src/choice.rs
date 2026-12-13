@@ -46,7 +46,11 @@ pub struct TwoDrivers {
 }
 
 /// The radios that offer the choice.
-pub const TWO_DRIVERS: &[TwoDrivers] = &[];
+pub const TWO_DRIVERS: &[TwoDrivers] = &[TwoDrivers {
+    driver: "hydrasdr",
+    vendor_label: "HydraSDR library (libhydrasdr)",
+    vendor_status: crate::hydrasdr::vendor_status,
+}];
 
 /// The drivers that `driver` can run on: empty for a radio with one only.
 pub fn driver_choices(driver: &str) -> Vec<DriverChoice> {

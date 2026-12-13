@@ -124,6 +124,7 @@ fn usb_name(driver: &str) -> &str {
     match driver {
         "hackrf" => "HackRF",
         "airspy" => "Airspy",
+        "hydrasdr" => "HydraSDR RFOne",
         "airspyhf" => "Airspy HF+",
         "rx888" => "RX888",
         "mirics" => "SDRplay / Mirics",

@@ -3908,6 +3908,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rusty-air-sdr-hydrasdr"
+version = "0.2.0"
+dependencies = [
+ "libloading 0.9.1",
+ "log",
+ "rusty-air-sdr-core",
+]
+
+[[package]]
 name = "rusty-air-sdr-mode-airband"
 version = "0.2.0"
 dependencies = [
@@ -4907,6 +4916,7 @@ dependencies = [
  "log",
  "nusb",
  "rusty-air-sdr-core",
+ "rusty-air-sdr-hydrasdr",
  "rusty-air-sdr-source",
  "rusty_air_sdr_net",
 ]

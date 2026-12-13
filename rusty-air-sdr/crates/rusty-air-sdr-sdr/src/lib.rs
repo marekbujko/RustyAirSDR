@@ -2,7 +2,8 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 //! Radio drivers that are not in `rusty-air-sdr-source`: USB radios (HackRF, Airspy,
-//! Airspy HF+, RX888, Mirics) over `nusb`, and network radios (SpyServer,
+//! HydraSDR RFOne, Airspy HF+, RX888, Mirics) over `nusb`, the vendor's
+//! libhydrasdr for the RFOne with `use=vendor` (crate `rusty-air-sdr-hydrasdr`), and network radios (SpyServer,
 //! KiwiSDR, OpenWebRX, SDR++ server, TCI, HPSDR, IQ streams). A radio is
 //! named by a [`SourceKind::Device`]: a driver key and an argument text
 //! (see [`args::Args`]).
@@ -24,6 +25,7 @@ pub mod feed;
 pub mod gain;
 pub mod hackrf;
 pub mod hpsdr;
+pub mod hydrasdr;
 pub mod iqstream;
 pub mod kiwisdr;
 pub mod mirics;
@@ -57,6 +59,7 @@ pub fn drivers() -> &'static [&'static str] {
     &[
         "hackrf",
         "airspy",
+        "hydrasdr",
         "airspyhf",
         "spyserver",
         "kiwisdr",
@@ -81,7 +84,16 @@ pub fn list_devices() -> Vec<DeviceInfo> {
         v.push(usb_info("hackrf", "HackRF", &f));
     }
     for f in usb::find(&airspy::IDS) {
-        v.push(usb_info("airspy", "Airspy", &f));
+        if !airspy::hydra::is_hydra(&f) {
+            v.push(usb_info("airspy", "Airspy", &f));
+        }
+    }
+    // the HydraSDR RFOne: our driver, or the vendor's library with use=vendor
+    // (the Driver list of the Source section)
+    for f in airspy::hydra::find() {
+        let mut d = usb_info("hydrasdr", "HydraSDR RFOne", &f);
+        d.name = hydrasdr::picker_name(&f);
+        v.push(d);
     }
     for f in usb::find(&airspyhf::IDS) {
         v.push(usb_info("airspyhf", "Airspy HF+", &f));
@@ -142,6 +154,10 @@ pub fn open(driver: &str, args: &str, rate: f64) -> Result<Box<dyn Source>> {
     Ok(match driver {
         "hackrf" => Box::new(hackrf::HackRfSource::open(&a, rate)?),
         "airspy" => Box::new(airspy::AirspySource::open(&a, rate)?),
+        "hydrasdr" => match choice::chosen(&a)? {
+            choice::VENDOR => Box::new(hydrasdr::open(&a, rate)?),
+            _ => Box::new(airspy::AirspySource::open_hydra(&a, rate)?),
+        },
         "airspyhf" => Box::new(airspyhf::AirspyHfSource::open(&a, rate)?),
         "spyserver" => Box::new(spyserver::SpyServerSource::open(&a, rate)?),
         "kiwisdr" => Box::new(kiwisdr::KiwiSource::open(&a, rate)?),

@@ -224,7 +224,8 @@ pub fn profile_for_board(board: &str, max_rate_hz: f64) -> RadioProfile {
         "rx888"
     } else if has("airspyhf") || has("airspy hf") {
         "airspyhf"
-    } else if has("airspy") {
+    } else if has("airspy") || has("hydra") {
+        // the HydraSDR RFOne: an Airspy R2's tuner, rate and range
         "airspy"
     } else if has("sdrplay") || has("rsp") || has("mirics") {
         "sdrplay"
