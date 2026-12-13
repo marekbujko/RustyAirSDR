@@ -175,3 +175,25 @@ fn draws() {
         }
     }
 }
+
+/// The phone layout: the map and the list draw, the options fold away.
+#[test]
+fn draws_on_a_phone() {
+    crate::widgets::tile_map::with(|t| t.set_download(false));
+    let mut p = AircraftPanel { phone: true, ..Default::default() };
+    let now = now_unix();
+    p.feed(&[adsb("4CA1B2", now - 1.0)]);
+    let ctx = egui::Context::default();
+    let mut s = AircraftSettings::default();
+    for view in [AcView::Map, AcView::Table] {
+        p.phone_view = view;
+        let out = ctx.run_ui(
+            egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(390.0, 700.0))), ..Default::default() },
+            |ui| p.ui(ui, &mut s, Some((51.5, -0.1)), false),
+        );
+        let mut td = out.textures_delta;
+        td.clear();
+    }
+    assert!(s.map.is_some());
+    assert_eq!(phone::PHONE_COLS[0], Col::Name);
+}

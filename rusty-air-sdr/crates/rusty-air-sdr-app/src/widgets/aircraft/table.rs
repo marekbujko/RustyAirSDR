@@ -96,24 +96,24 @@ impl AircraftPanel {
         }
     }
 
-    pub(super) fn table(&mut self, ui: &mut Ui, s: &AircraftSettings, station: Option<(f64, f64)>, now: f64) {
+    pub(super) fn table(&mut self, ui: &mut Ui, s: &AircraftSettings, station: Option<(f64, f64)>, now: f64, cols: &[Col]) {
         let u = s.units;
         let rows = self.rows(station, now);
         let row_h = ui.text_style_height(&egui::TextStyle::Body) + 4.0;
         let mut pick: Option<String> = None;
         let mut sort = self.sort;
         let selected = self.selected.clone();
-        let total_w: f32 = Col::ALL.iter().map(|c| c.width()).sum();
+        let total_w: f32 = cols.iter().map(|c| c.width()).sum();
         egui::ScrollArea::horizontal().id_salt("ac_table_h").show(ui, |ui| {
             ui.set_min_width(total_w);
             // the header: a click sorts, a second click turns the order round
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
-                for c in Col::ALL {
+                for &c in cols {
                     let mark = if sort.0 == c { if sort.1 { " ^" } else { " v" } } else { "" };
                     let r = ui.add_sized([c.width(), row_h], egui::Button::new(RichText::new(format!("{}{mark}", c.title())).strong()).frame(false));
                     if r.clicked() {
-                        sort = if sort.0 == c { (c, !sort.1) } else { (c, matches!(c, Col::Icao | Col::Callsign | Col::Reg | Col::Squawk | Col::Dist | Col::Seen | Col::Modes)) };
+                        sort = if sort.0 == c { (c, !sort.1) } else { (c, matches!(c, Col::Name | Col::Icao | Col::Callsign | Col::Reg | Col::Squawk | Col::Dist | Col::Seen | Col::Modes)) };
                     }
                 }
             });
@@ -141,28 +141,34 @@ impl AircraftPanel {
                         ui.visuals().weak_text_color()
                     };
                     let fix = a.last_fix();
-                    let cells: [String; 14] = [
-                        a.icao.clone().unwrap_or_else(|| "-".into()),
-                        a.callsign.clone().unwrap_or_else(|| "-".into()),
-                        a.registration.clone().unwrap_or_else(|| "-".into()),
-                        if a.on_ground { "ground".into() } else { a.alt_ft.map(|x| u.alt(x)).unwrap_or_else(|| "-".into()) },
-                        a.speed_kt.map(|x| u.speed(x)).unwrap_or_else(|| "-".into()),
-                        a.track_deg.map(|x| format!("{x:.0}°")).unwrap_or_else(|| "-".into()),
-                        a.vrate_fpm.map(|x| u.vrate(x)).unwrap_or_else(|| "-".into()),
-                        a.squawk.clone().unwrap_or_else(|| "-".into()),
-                        fix.map(|p| format!("{:.4}", p.lat)).unwrap_or_else(|| "-".into()),
-                        fix.map(|p| format!("{:.4}", p.lon)).unwrap_or_else(|| "-".into()),
-                        match (station, fix) {
-                            (Some((sla, slo)), Some(p)) => u.dist(great_circle(sla, slo, p.lat, p.lon).0),
-                            _ => "-".into(),
-                        },
-                        a.count.to_string(),
-                        age_text(now - a.last_seen),
-                        a.modes.join(" "),
-                    ];
+                    let cell = |c: Col| -> String {
+                        let dash = || "-".to_owned();
+                        match c {
+                            Col::Icao => a.icao.clone().unwrap_or_else(dash),
+                            Col::Name => a.name().to_owned(),
+                            Col::Callsign => a.callsign.clone().unwrap_or_else(dash),
+                            Col::Reg => a.registration.clone().unwrap_or_else(dash),
+                            Col::Alt if a.on_ground => "ground".into(),
+                            Col::Alt => a.alt_ft.map(|x| u.alt(x)).unwrap_or_else(dash),
+                            Col::Speed => a.speed_kt.map(|x| u.speed(x)).unwrap_or_else(dash),
+                            Col::Track => a.track_deg.map(|x| format!("{x:.0}°")).unwrap_or_else(dash),
+                            Col::VRate => a.vrate_fpm.map(|x| u.vrate(x)).unwrap_or_else(dash),
+                            Col::Squawk => a.squawk.clone().unwrap_or_else(dash),
+                            Col::Lat => fix.map(|p| format!("{:.4}", p.lat)).unwrap_or_else(dash),
+                            Col::Lon => fix.map(|p| format!("{:.4}", p.lon)).unwrap_or_else(dash),
+                            Col::Dist => match (station, fix) {
+                                (Some((sla, slo)), Some(p)) => u.dist(great_circle(sla, slo, p.lat, p.lon).0),
+                                _ => dash(),
+                            },
+                            Col::Msgs => a.count.to_string(),
+                            Col::Seen => age_text(now - a.last_seen),
+                            Col::Modes => a.modes.join(" "),
+                        }
+                    };
                     let font = egui::TextStyle::Monospace.resolve(ui.style());
                     let mut x = rect.left();
-                    for (c, text) in Col::ALL.iter().zip(cells) {
+                    for &c in cols {
+                        let text = cell(c);
                         let clip = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(c.width() - 4.0, row_h));
                         ui.painter().with_clip_rect(clip).text(egui::pos2(x + 2.0, rect.center().y), egui::Align2::LEFT_CENTER, text, font.clone(), color);
                         x += c.width();

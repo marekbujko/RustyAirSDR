@@ -132,6 +132,8 @@ impl AircraftPanel {
         let any = !list.is_empty();
         let mouse = resp.hover_pos();
         let mut hover: Option<(f32, &Aircraft, Pos2)> = None;
+        // where each aircraft is drawn, for a tap (a touch has no hover)
+        let mut drawn: Vec<(String, Pos2)> = Vec::new();
         for a in &list {
             let sel = self.selected.as_deref() == Some(a.key.as_str());
             let last = *a.last_fix().expect("filtered on a position");
@@ -188,6 +190,7 @@ impl AircraftPanel {
                 painter.rect(bg, 2.0, bg_fill, Stroke::new(0.8, border), egui::StrokeKind::Outside);
                 painter.galley(pos, galley, Color32::BLACK);
             }
+            drawn.push((a.key.clone(), at));
             if let Some(m) = mouse {
                 let d = m.distance(at);
                 if d < 12.0 && hover.as_ref().is_none_or(|h| d < h.0) {
@@ -215,7 +218,6 @@ impl AircraftPanel {
             painter.rect_filled(g.expand(2.0), 2.0, Color32::from_white_alpha(190));
             painter.text(rect.left_top() + Vec2::new(4.0, 4.0), Align2::LEFT_TOP, t, FontId::monospace(11.0), Color32::BLACK);
         }
-        let picked = hover.map(|(_, a, _)| a.key.clone());
         let tip = hover.map(|(_, a, _)| {
             let mut l = label_lines(a, &AircraftSettings { labels: Labels::Full, ..s.clone() });
             if let Some(x) = &a.icao {
@@ -230,9 +232,17 @@ impl AircraftPanel {
             l.push(format!("heard on {}", a.modes.join(", ")));
             l.join("\n")
         });
-        if resp.clicked() {
-            // a click on an aircraft picks it, a click beside them unpicks
-            self.selected = picked.clone();
+        if resp.clicked()
+            && let Some(p) = resp.interact_pointer_pos()
+        {
+            // a click on an aircraft picks it, a click beside them unpicks; a finger gets more room
+            let reach = if self.phone { 26.0 } else { 12.0 };
+            self.selected = drawn
+                .iter()
+                .map(|(k, at)| (at.distance(p), k))
+                .filter(|(d, _)| *d < reach)
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+                .map(|(_, k)| k.clone());
         }
         if let Some(t) = tip {
             resp.on_hover_text(t);

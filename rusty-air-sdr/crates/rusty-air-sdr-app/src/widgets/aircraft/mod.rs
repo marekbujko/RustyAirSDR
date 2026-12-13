@@ -11,6 +11,7 @@
 //! and the like).
 
 mod map;
+mod phone;
 pub mod store;
 mod table;
 #[cfg(test)]
@@ -148,6 +149,8 @@ pub const PREDICT_MAX_S: f64 = 60.0;
 /// The columns of the table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Col {
+    /// Callsign, else registration, else address (the phone's one column).
+    Name,
     Icao,
     Callsign,
     Reg,
@@ -165,7 +168,7 @@ pub enum Col {
 }
 
 impl Col {
-    const ALL: [Col; 14] = [
+    pub(crate) const ALL: [Col; 14] = [
         Col::Icao,
         Col::Callsign,
         Col::Reg,
@@ -181,8 +184,9 @@ impl Col {
         Col::Seen,
         Col::Modes,
     ];
-    fn title(self) -> &'static str {
+    pub(crate) fn title(self) -> &'static str {
         match self {
+            Col::Name => "Aircraft",
             Col::Icao => "ICAO",
             Col::Callsign => "Callsign",
             Col::Reg => "Reg",
@@ -199,10 +203,10 @@ impl Col {
             Col::Modes => "Heard on",
         }
     }
-    fn width(self) -> f32 {
+    pub(crate) fn width(self) -> f32 {
         match self {
             Col::Icao | Col::Reg | Col::Alt | Col::Lat | Col::Dist => 62.0,
-            Col::Callsign | Col::Speed | Col::Lon | Col::VRate => 72.0,
+            Col::Name | Col::Callsign | Col::Speed | Col::Lon | Col::VRate => 72.0,
             Col::Track | Col::Squawk | Col::Msgs | Col::Seen => 42.0,
             Col::Modes => 120.0,
         }
@@ -224,6 +228,10 @@ pub struct AircraftPanel {
     pub want_station: bool,
     /// Centre the map on the picked aircraft at the next frame.
     center_on_pick: bool,
+    /// The phone layout: one view at a time, the options folded away.
+    pub phone: bool,
+    phone_view: AcView,
+    phone_options: bool,
 }
 
 impl Default for AircraftPanel {
@@ -239,6 +247,9 @@ impl Default for AircraftPanel {
             popped: false,
             want_station: false,
             center_on_pick: false,
+            phone: false,
+            phone_view: AcView::Map,
+            phone_options: false,
         }
     }
 }
@@ -299,6 +310,7 @@ impl AircraftPanel {
         };
         let key_text = |a: &Aircraft| -> String {
             match col {
+                Col::Name => a.name().to_owned(),
                 Col::Icao => a.icao.clone().unwrap_or_default(),
                 Col::Callsign => a.callsign.clone().unwrap_or_default(),
                 Col::Reg => a.registration.clone().unwrap_or_default(),
@@ -307,7 +319,7 @@ impl AircraftPanel {
                 _ => String::new(),
             }
         };
-        let numeric = !matches!(col, Col::Icao | Col::Callsign | Col::Reg | Col::Squawk | Col::Modes);
+        let numeric = !matches!(col, Col::Name | Col::Icao | Col::Callsign | Col::Reg | Col::Squawk | Col::Modes);
         v.sort_by(|a, b| {
             let o = if numeric {
                 key_num(a).total_cmp(&key_num(b))
@@ -351,6 +363,10 @@ impl AircraftPanel {
                 }
             }
         }
+        if self.phone && !popped_out {
+            self.phone_ui(ui, s, station, now);
+            return;
+        }
         self.toolbar(ui, s, station, popped_out);
         if self.popped && !popped_out {
             ui.add_space(8.0);
@@ -364,15 +380,20 @@ impl AircraftPanel {
         let avail = ui.available_size();
         match s.view {
             AcView::Map => self.map_ui(ui, s, station, avail),
-            AcView::Table => self.table(ui, s, station, now),
+            AcView::Table => self.table(ui, s, station, now, &Col::ALL),
             AcView::MapAndTable => {
                 let h = (avail.y * 0.58).max(220.0);
                 self.map_ui(ui, s, station, egui::vec2(avail.x, h));
                 ui.add_space(4.0);
-                self.table(ui, s, station, now);
+                self.table(ui, s, station, now, &Col::ALL);
             }
         }
-        if self.view_ready && matches!(s.view, AcView::Map | AcView::MapAndTable) {
+        self.save_view(s);
+    }
+
+    /// Keep the map's centre and zoom in the settings.
+    fn save_view(&self, s: &mut AircraftSettings) {
+        if self.view_ready {
             let m = [self.view.lat, self.view.lon, self.view.zoom];
             if s.map != Some(m) {
                 s.map = Some(m);
@@ -400,6 +421,12 @@ impl AircraftPanel {
                 self.popped = !self.popped;
             }
         });
+        self.options_row(ui, s, station);
+        self.count_row(ui, station);
+    }
+
+    /// Units, labels, trails, prediction, rings, online map, how long to keep, Clear.
+    fn options_row(&mut self, ui: &mut Ui, s: &mut AircraftSettings, station: Option<(f64, f64)>) {
         ui.horizontal_wrapped(|ui| {
             egui::ComboBox::from_id_salt("ac_units").selected_text(s.units.name()).show_ui(ui, |ui| {
                 for u in Units::ALL {
@@ -438,6 +465,10 @@ impl AircraftPanel {
                 self.selected = None;
             }
         });
+    }
+
+    /// The count of aircraft, the emergencies, "Set your position".
+    fn count_row(&mut self, ui: &mut Ui, station: Option<(f64, f64)>) {
         let with_pos = self.store.iter().filter(|a| !a.trail.is_empty()).count();
         ui.horizontal_wrapped(|ui| {
             ui.label(format!("{} aircraft, {with_pos} with a position", self.store.len()));

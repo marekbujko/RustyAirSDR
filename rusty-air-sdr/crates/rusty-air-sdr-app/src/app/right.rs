@@ -61,6 +61,8 @@ impl RustyAirSdrApp {
             }
             _ => return,
         };
+        // on a phone the right panel is the Decodes tab
+        self.mobile.tab = crate::widgets::phone_bar::PhoneTab::Decodes;
         if let Some(def) = registry::lookup(mode) {
             self.s.mode = def.info.id;
             self.s.center = def.info.default_frequency;
@@ -235,6 +237,7 @@ impl RustyAirSdrApp {
             Tab::Tables => self.tables.ui(ui, &tables),
             Tab::Aircraft => {
                 let station = self.s.station.position;
+                self.aircraft.phone = self.mobile.on;
                 self.aircraft.ui(ui, &mut self.s.aircraft, station, false);
                 if std::mem::take(&mut self.aircraft.want_station) {
                     self.station_open = true;
