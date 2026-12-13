@@ -32,6 +32,7 @@ pub mod net;
 pub mod openwebrx;
 pub mod realiq;
 pub mod rx888;
+pub mod sdrplay;
 pub mod sdrpp;
 pub mod soundcard;
 pub mod spyserver;
@@ -70,6 +71,7 @@ pub fn drivers() -> &'static [&'static str] {
         "rx888",
         "mirics",
         "funcube",
+        "sdrplay",
         "bluefile",
         "bandsim",
     ]
@@ -88,7 +90,15 @@ pub fn list_devices() -> Vec<DeviceInfo> {
     for f in usb::find(&airspyhf::IDS) {
         v.push(usb_info("airspyhf", "Airspy HF+", &f));
     }
+    // SDRplay radios through SDRplay's API when it is installed; the
+    // built-in Mirics driver then leaves them to it
+    let rsps = sdrplay::list();
+    let api_has_rsps = !rsps.is_empty();
+    v.extend(rsps);
     for f in usb::find(&mirics::ids()) {
+        if api_has_rsps && f.vid == mirics::SDRPLAY_VID {
+            continue;
+        }
         let model = mirics::MODELS
             .iter()
             .find(|m| m.0 == f.vid && m.1 == f.pid)
@@ -97,7 +107,7 @@ pub fn list_devices() -> Vec<DeviceInfo> {
     }
     // an SDRplay model this driver cannot run: listed, so that choosing it
     // tells what it needs
-    for name in mirics::unsupported_sdrplay() {
+    for name in mirics::unsupported_sdrplay().into_iter().filter(|_| !api_has_rsps) {
         v.push(DeviceInfo {
             driver: "mirics".into(),
             args: "unsupported=1".into(),
@@ -162,6 +172,7 @@ pub fn open(driver: &str, args: &str, rate: f64) -> Result<Box<dyn Source>> {
         "iqstream" => Box::new(iqstream::IqStreamSource::open(&a, rate)?),
         "hermeslite2" | "hpsdr" => Box::new(hpsdr::HpsdrSource::open(&a, rate)?),
         "mirics" => Box::new(mirics::MiricsSource::open(&a, rate)?),
+        "sdrplay" => Box::new(sdrplay::open(&a, rate)?),
         "rx888" => Box::new(rx888::Rx888Source::open(&a, rate)?),
         "funcube" => Box::new(funcube::FunCubeSource::open(&a, rate)?),
         "audio" => Box::new(soundcard::SoundCardSource::open(&a, rate)?),
