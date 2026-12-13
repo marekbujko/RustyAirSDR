@@ -277,6 +277,7 @@ impl RustyAirSdrApp {
             // a stop, another mode or another frequency: the calls of before are over
             self.calls.scope(self.snap.running, self.snap.mode, self.snap.center + self.snap.offset);
             self.calls.push(&d);
+            self.aircraft.feed(&d);
             self.decode_count += d.len() as u64;
             self.decodes.log.set_cap(self.s.prefs.decode_rows());
             self.decodes.log.extend(d);
