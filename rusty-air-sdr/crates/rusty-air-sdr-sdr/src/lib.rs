@@ -18,6 +18,7 @@ pub mod airspyhf;
 pub mod args;
 pub mod audioif;
 pub mod bluefile;
+pub mod choice;
 pub mod claims;
 pub mod feed;
 pub mod gain;
@@ -37,6 +38,7 @@ pub mod tci;
 pub mod usb;
 
 use args::Args;
+pub use choice::{DriverChoice, driver_choices};
 use rusty_air_sdr_core::{Error, Result, Sink, Source};
 
 /// A radio that [`list_devices`] found.
