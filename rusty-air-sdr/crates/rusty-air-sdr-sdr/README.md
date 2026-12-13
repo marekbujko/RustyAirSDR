@@ -22,6 +22,7 @@ Platform package `sdr`: see [docs/PLATFORM_PLAN.md](../../docs/PLATFORM_PLAN.md)
 | `iqstream` | Raw or framed IQ over TCP or UDP (multicast also) | cu8, cs8, cs16, cf32, little or big endian. |
 | `bluefile` | An X-Midas BLUE file (type 1000 and 2000) | Source (`path=`, `loop=on`, `freq=`) and sink (`path=`, `kind=` B, I, L, F or D, `big=on`). Not a radio: the engine paces it. |
 | `audio` | A sound card | Stereo IQ, or a real IF / AF output made IQ (USB, LSB). Optional feature `audio` (default on). |
+| `soapy` | Any radio with a SoapySDR 0.8 module (LimeSDR, USRP, bladeRF, PlutoSDR ...) | The crate `rusty-air-sdr-soapy` loads SoapySDR at run time (not shipped). The arguments are SoapySDR's own (`driver=lime,serial=...`, `driver=remote,remote=tcp://host`) with `rate=`, `gain=`, `freq=`, `ppm=`, `antenna=`, `bias=on`, `amp=on`, `channel=`, `bw=` among them. Receive only. A gain element that is an amplifier (HackRF `AMP`) starts off and is switched only by the user. Radios with a driver of their own here are listed a second time, "... via SoapySDR", as the other driver to choose. Listing does not search the network (SoapyRemote is not asked). |
 
 The arguments are `key=value` pairs, split by `,` or `;` (see `args.rs` and the module documentation of each driver). Examples:
 
@@ -65,7 +66,8 @@ All drivers are untested on real radios.
 - Combined sources: `synth_group.cpp` (several radios joined into one wide span) and `diversity_source.cpp` (two radios aligned and combined). They need the wide-span stitcher of the engine; they fit better in the `wide` package.
 - `synth_media.cpp` (pictures and sound for the test signal generator): not a radio.
 - `core/src/esp32` (ESP32 Wi-Fi / nRF24 sensor link).
-- Vendor-SDK radios (see the plan, section 4).
+- Vendor-SDK radios (see the plan, section 4); until then, those with a SoapySDR module work through `soapy`.
+- SoapySDR: transmitting, the driver's own settings (`getSettingInfo`), clock and time sources, the 8-bit wire format of the PlutoSDR, and the per-antenna list entries of `source_soapy.cpp`.
 
 ## Third-party facts
 
