@@ -11,6 +11,7 @@
 //! answering gives an error, never a crash.
 
 pub mod feed;
+pub mod g33ddc;
 pub mod load;
 pub mod perseus;
 pub mod rsa;
@@ -31,11 +32,12 @@ pub fn list() -> Vec<Radio> {
     v.extend(perseus::list());
     v.extend(rsa::list());
     v.extend(signalhound::list());
+    v.extend(g33ddc::list());
     v
 }
 
 /// The driver keys of this crate.
-pub const DRIVERS: &[&str] = &["perseus", "rsa", "signalhound-bb", "signalhound-sp", "signalhound-sm"];
+pub const DRIVERS: &[&str] = &["perseus", "rsa", "signalhound-bb", "signalhound-sp", "signalhound-sm", "g33ddc"];
 
 use rusty_air_sdr_core::{Error, Result, Source};
 
@@ -91,6 +93,7 @@ pub fn open(driver: &str, args: &str, rate: f64) -> Result<Box<dyn Source>> {
             };
             Box::new(signalhound::SignalHoundSource::open(fam, &signalhound::Options::from_args(&a)?, rate)?)
         }
+        "g33ddc" => Box::new(g33ddc::G33Source::open(&g33ddc::Options::from_args(&a)?, rate)?),
         _ => return Err(Error::Unsupported(format!("radio driver \"{driver}\""))),
     })
 }

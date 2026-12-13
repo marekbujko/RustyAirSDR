@@ -78,6 +78,7 @@ pub fn drivers() -> &'static [&'static str] {
         "signalhound-bb",
         "signalhound-sp",
         "signalhound-sm",
+        "g33ddc",
     ]
 }
 
