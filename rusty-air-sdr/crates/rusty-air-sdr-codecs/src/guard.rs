@@ -296,6 +296,7 @@ impl Guard {
         Some(GuardedDecoder {
             guard: Arc::clone(this),
             handle,
+            no_conceal: false,
         })
     }
 }
@@ -315,6 +316,8 @@ impl Drop for Guard {
 pub struct GuardedDecoder {
     guard: Arc<Guard>,
     handle: u32,
+    /// The plug-in has no `rusty_air_sdr_speech_conceal` (the helper said FAIL once): not asked again.
+    no_conceal: bool,
 }
 
 impl SpeechDecoder for GuardedDecoder {
@@ -334,6 +337,23 @@ impl SpeechDecoder for GuardedDecoder {
             .take(MAX_SAMPLES)
             .map(|b| i16::from_le_bytes([b[0], b[1]]))
             .collect()
+    }
+
+    fn conceal(&mut self) -> Option<Vec<i16>> {
+        if self.no_conceal || self.guard.stopped().is_some() {
+            return None;
+        }
+        let Some(bytes) = self.guard.call(wire::OP_CONCEAL, self.handle, &[]) else {
+            self.no_conceal = true;
+            return None;
+        };
+        Some(
+            bytes
+                .chunks_exact(2)
+                .take(MAX_SAMPLES)
+                .map(|b| i16::from_le_bytes([b[0], b[1]]))
+                .collect(),
+        )
     }
 }
 

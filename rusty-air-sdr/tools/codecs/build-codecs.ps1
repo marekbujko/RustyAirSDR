@@ -39,8 +39,8 @@ $PinCommit = 'a3c7bbdae9eb21cbfab57006c1a5daca7bdcba7f'
 $AllIds = @('tetra', 'ambe2', 'ambe', 'imbe', 'ysf')
 # The Rust plug-ins (same file names and C interface as the C ones). GPL-2.0-or-later. No other commit is built.
 $RustUrl = 'https://github.com/ruslanjan/rusty-air-sdr-codecs'
-$RustPin = '5b2dc788bc3becf46550b6c5b4ab530de0749366'
-$RustIds = @('ambe2')
+$RustPin = 'b434219d331a9beff1bb9ffea094ad7d88fd91ea'
+$RustIds = @('ambe2', 'tetra')
 
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RepoRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $Here))
@@ -119,7 +119,8 @@ Write-Host ' - It then compiles the source on your computer and copies the plug-
 Write-Host "   $Out"
 if ($rustList.Count -gt 0) {
     Write-Host (' - Rust: ' + ($rustList -join ' ') + ": the script also downloads rusty-air-sdr-codecs from $RustUrl")
-    Write-Host "   at commit $RustPin (GPL-2.0-or-later) and builds it with cargo. The Rust plug-ins become the ones the"
+    Write-Host "   at commit $RustPin (GPL-2.0-or-later; the tetra codebooks are ETSI data under their own terms) and builds"
+    Write-Host "   it with cargo. The Rust plug-ins become the ones the"
     Write-Host ("   app loads; the C ones stay in $Out\c (go back with: -Use c -Ids `"" + ($rustList -join ' ') + '").')
 }
 Write-Host ' - Do not commit the plug-in files to a repository.'

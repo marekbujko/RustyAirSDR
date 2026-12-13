@@ -35,6 +35,12 @@ pub trait SpeechDecoder: Send {
     fn sample_rate(&self) -> u32;
     /// Decodes one coded frame. Empty when the frame was not decoded.
     fn decode(&mut self, coded: &[u8]) -> Vec<i16>;
+    /// The sound of a frame that was lost (taken for signalling, or its check failed), made by the codec's own
+    /// concealment: the TETRA codec's of EN 300 395-2 clause 4.2.3.2 (the optional plug-in export
+    /// `rusty_air_sdr_speech_conceal`, `docs/CODECS.md`). None when the codec has none; empty when it gave nothing.
+    fn conceal(&mut self) -> Option<Vec<i16>> {
+        None
+    }
 }
 
 /// The codecs that are installed. The app and the CLI give one at start.
@@ -161,6 +167,11 @@ pub struct CallVoice {
 /// (120 ms of 30 ms frames) a loss is silent.
 const CONCEAL_GAINS: [f32; 4] = [0.7, 0.35, 0.15, 0.0];
 
+/// The most lost frames in a row that a codec with its own concealment ([`SpeechDecoder::conceal`]) fills; after them
+/// a loss is silent. TETRA's concealment lowers the level by 6 dB a frame, so this is far below hearing (16 frames,
+/// 480 ms).
+const CODEC_CONCEAL_MAX: usize = 16;
+
 impl CallVoice {
     /// A call voice for the codec `id`, audio out at `out_rate` Hz.
     pub fn new(id: &'static str, out_rate: u32) -> CallVoice {
@@ -261,15 +272,38 @@ impl CallVoice {
     }
 
     /// Adds `ms` milliseconds for a frame that was lost inside speech (taken for signalling, or its check
-    /// failed). The codec plug-ins have no "bad frame" input, so the last good frame goes to the codec again: the
-    /// decoder's state (its filters, pitch and gain memory) goes on without a break, and the next good frame follows
-    /// on from it as it does on the air. The repeated audio is never louder than the frame before the loss and gets
-    /// quieter frame by frame ([`CONCEAL_GAINS`]); the gain changes smoothly over each frame, so there is no step.
-    /// A longer loss is silent, and so is a loss after a pause ([`CallVoice::silence`]) or at the start of a call.
+    /// failed).
+    ///
+    /// When the codec has its own concealment ([`SpeechDecoder::conceal`]: the TETRA plug-ins that export
+    /// `rusty_air_sdr_speech_conceal`), the codec makes the sound of each lost frame, as a TETRA radio does
+    /// (EN 300 395-2 clause 4.2.3.2: the last good parameters again, 6 dB quieter each frame), for at most
+    /// [`CODEC_CONCEAL_MAX`] frames in a row.
+    ///
+    /// Else the last good frame goes to the codec again: the decoder's state (its filters, pitch and gain memory)
+    /// goes on without a break, and the next good frame follows on from it as it does on the air. The repeated audio
+    /// is never louder than the frame before the loss and gets quieter frame by frame ([`CONCEAL_GAINS`]); the gain
+    /// changes smoothly over each frame, so there is no step.
+    ///
+    /// Either way, a longer loss is silent, and so is a loss after a pause ([`CallVoice::silence`]) or at the start
+    /// of a call.
     pub fn conceal(&mut self, ms: u32) {
         let n = (u64::from(self.out_rate) * u64::from(ms) / 1000) as usize;
         let end = self.pcm.len() + n;
         while self.pcm.len() < end {
+            if !self.last_coded.is_empty()
+                && self.lost < CODEC_CONCEAL_MAX
+                && let Some(d) = self.dec.as_mut()
+                && let rate = d.sample_rate().max(1)
+                && let Some(pcm) = d.conceal()
+            {
+                if pcm.is_empty() {
+                    break;
+                }
+                self.push(&pcm, rate);
+                self.gain = 1.0;
+                self.lost += 1;
+                continue;
+            }
             let target = CONCEAL_GAINS.get(self.lost).copied();
             let (Some(g), false, Some(d)) = (target, self.last_coded.is_empty(), self.dec.as_mut())
             else {
@@ -388,93 +422,5 @@ pub fn slot_audio(out: &mut crate::RxOutput, voices: &mut [CallVoice], played: O
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    struct Tone;
-    impl SpeechDecoder for Tone {
-        fn sample_rate(&self) -> u32 {
-            8000
-        }
-        fn decode(&mut self, coded: &[u8]) -> Vec<i16> {
-            vec![i16::from(coded.first().copied().unwrap_or(0)) * 100; 160]
-        }
-    }
-    struct Set;
-    impl SpeechCodecs for Set {
-        fn decoder(&self, id: &str) -> Option<Box<dyn SpeechDecoder>> {
-            (id == "ambe2").then(|| Box::new(Tone) as Box<dyn SpeechDecoder>)
-        }
-        fn available(&self, id: &str) -> bool {
-            id == "ambe2"
-        }
-    }
-
-    #[test]
-    fn each_slot_gives_its_sound_and_the_played_one_is_the_audio() {
-        let _g = install_local(Arc::new(Set));
-        let mut v = [CallVoice::new("ambe2", 8000), CallVoice::new("ambe2", 8000)];
-        assert!(v[0].frame(&[1; 9]) && v[1].frame(&[2; 9]));
-        let mut out = crate::RxOutput::default();
-        slot_audio(&mut out, &mut v, Some(1));
-        let s: Vec<(&str, i16)> = out.streams.iter().map(|s| (s.stream.as_str(), (s.block.samples[80] * 32768.0).round() as i16)).collect();
-        assert_eq!(s, [("1", 100), ("2", 200)]);
-        let a = out.audio.expect("slot 2 plays");
-        assert_eq!((a.samples.len(), (a.samples[80] * 32768.0).round() as i16), (160, 200));
-    }
-
-    #[test]
-    fn pack() {
-        let mut bits = vec![0u8; 96];
-        bits[0] = 1;
-        bits[95] = 1;
-        let p = pack_code_words(&bits);
-        assert_eq!((p.len(), p[0], p[11]), (12, 0x80, 0x01));
-    }
-
-    #[test]
-    fn local_codecs_and_call_voice() {
-        assert!(!available("ambe2") || current().is_some());
-        let mut v = CallVoice::new("ambe2", 48_000);
-        {
-            let _g = install_local(Arc::new(Set));
-            assert!(available("ambe2") && !available("imbe"));
-            assert!(v.frame(&[1; 12]));
-            assert!(v.frame(&[1; 12]));
-            let a = v.take_audio().unwrap();
-            assert_eq!(a.rate, 48_000);
-            // 2 x 160 samples at 8 kHz = 40 ms = 1920 samples at 48 kHz
-            assert!(
-                (a.samples.len() as i64 - 1920).abs() <= 6,
-                "{}",
-                a.samples.len()
-            );
-            assert!(a.samples[1000] > 0.0);
-            assert!(v.take_audio().is_none());
-            v.end_call();
-            let mut w = CallVoice::new("imbe", 8000);
-            assert!(!w.frame(&[0; 23]));
-            assert_eq!(w.status().as_deref(), Some("voice codec imbe missing"));
-        }
-        // the guard is gone: a new call finds no codec on this thread (unless a global set has one)
-        v.end_call();
-        let mut o = None;
-        append_audio(
-            &mut o,
-            AudioBlock {
-                rate: 8000,
-                channels: 1,
-                samples: vec![0.0; 3],
-            },
-        );
-        append_audio(
-            &mut o,
-            AudioBlock {
-                rate: 8000,
-                channels: 1,
-                samples: vec![0.0; 2],
-            },
-        );
-        assert_eq!(o.unwrap().samples.len(), 5);
-    }
-}
+#[path = "codec_tests.rs"]
+mod tests;

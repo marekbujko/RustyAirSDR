@@ -16,6 +16,9 @@
 //! `print` (writes text on the standard output) and `eat` (fills 2 GiB of
 //! memory, more than the memory limit of the helper on Linux).
 //!
+//! With the feature `conceal` it also exports `rusty_air_sdr_speech_conceal` (the optional lost-frame function of
+//! the TETRA plug-ins): 160 samples, all 77.
+//!
 //! `unsafe` is necessary here only because a C function gets raw pointers.
 
 use std::ffi::c_void;
@@ -52,6 +55,25 @@ pub extern "C" fn rusty_air_sdr_speech_sample_rate() -> i32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn rusty_air_sdr_speech_abi() -> i32 {
     if cfg!(feature = "wrong-abi") { 99 } else { 1 }
+}
+
+/// A lost frame: 160 samples, all 77; -1 for a small buffer.
+///
+/// # Safety
+/// `state` is from `rusty_air_sdr_speech_open`; `pcm` has room for `max_samples`.
+#[cfg(feature = "conceal")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rusty_air_sdr_speech_conceal(
+    state: *mut c_void,
+    pcm: *mut i16,
+    max_samples: usize,
+) -> i32 {
+    if state.is_null() || pcm.is_null() || max_samples < 160 {
+        return -1;
+    }
+    // SAFETY: the caller gives a buffer of max_samples (>= 160).
+    unsafe { std::slice::from_raw_parts_mut(pcm, 160) }.fill(77);
+    160
 }
 
 /// One frame in, 160 samples out; -1 for an empty frame or a small buffer.

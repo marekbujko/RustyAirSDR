@@ -13,8 +13,12 @@
 //! # rusty-air-sdr codec frame dump 1
 //! S <stream> <codec id>        a decoder was opened
 //! F <stream> <hex bytes>       one coded frame, exactly the bytes the codec got
+//! L <stream>                   a lost frame, given to the codec's concealment (TETRA)
 //! E <stream>                   the decoder was closed (end of the call)
 //! ```
+//!
+//! An `L` line is written only when the codec has concealment: a receiver whose codec has none repeats the last
+//! frame itself (`CallVoice::conceal`), which shows as that frame's `F` line again.
 //!
 //! Frames are written whether or not the codec is installed: when it is missing, the decoder that the dump hands
 //! out gives no sound, so a dump can be made on a computer that has no codec plug-ins.
@@ -137,6 +141,13 @@ impl SpeechDecoder for DumpDecoder {
             .as_mut()
             .map_or_else(Vec::new, |r| r.decode(coded))
     }
+
+    fn conceal(&mut self) -> Option<Vec<i16>> {
+        let pcm = self.real.as_mut()?.conceal()?;
+        self.dump.line(&format!("L {}\n", self.stream));
+        self.dump.frames.fetch_add(1, Ordering::Relaxed);
+        Some(pcm)
+    }
 }
 
 impl Drop for DumpDecoder {
@@ -182,5 +193,44 @@ mod tests {
             format!("{DUMP_HEADER}\nS 1 ambe2\nF 1 01ab\nS 2 ambe2\nF 2 ff\nF 1 00\nE 1\nE 2\n")
         );
         assert_eq!((dump.streams(), dump.frames()), (2, 3));
+    }
+
+    struct Conceals;
+    impl SpeechDecoder for Conceals {
+        fn sample_rate(&self) -> u32 {
+            8000
+        }
+        fn decode(&mut self, _: &[u8]) -> Vec<i16> {
+            vec![1; 240]
+        }
+        fn conceal(&mut self) -> Option<Vec<i16>> {
+            Some(vec![2; 240])
+        }
+    }
+    struct ConcealSet;
+    impl SpeechCodecs for ConcealSet {
+        fn decoder(&self, _: &str) -> Option<Box<dyn SpeechDecoder>> {
+            Some(Box::new(Conceals))
+        }
+        fn available(&self, _: &str) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn lost_frames_are_l_lines_when_the_codec_conceals() {
+        let buf = Buf::default();
+        let dump = FrameDump::wrap(Some(Arc::new(ConcealSet)), Box::new(buf.clone())).unwrap();
+        let _g = crate::codec::install_local(dump.clone());
+        let mut a = CallVoice::new("tetra", 8000);
+        a.conceal(30); // before the first frame: silence, nothing reaches the codec
+        assert!(a.frame(&[1, 0]));
+        a.conceal(60);
+        a.end_call();
+        let text = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
+        assert_eq!(
+            text,
+            format!("{DUMP_HEADER}\nS 1 tetra\nF 1 0100\nL 1\nL 1\nE 1\n")
+        );
     }
 }

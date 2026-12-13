@@ -12,8 +12,8 @@
 # The main script sets: WORK OUTDIR EXT DONE ARG_RUST, and the function die.
 
 RUST_URL="https://github.com/ruslanjan/rusty-air-sdr-codecs"
-RUST_PIN="5b2dc788bc3becf46550b6c5b4ab530de0749366"   # GPL-2.0-or-later
-RUST_IDS="ambe2"   # ids that have a Rust plug-in at RUST_PIN; the others stay C
+RUST_PIN="b434219d331a9beff1bb9ffea094ad7d88fd91ea"   # GPL-2.0-or-later
+RUST_IDS="ambe2 tetra"   # ids that have a Rust plug-in at RUST_PIN; the others stay C
 
 # Ids of the list in $1 that have a Rust plug-in.
 rust_ids_of() {
@@ -24,7 +24,8 @@ rust_ids_of() {
 
 rust_notice() {   # $1 = the chosen ids that have a Rust plug-in
   echo " - Rust:$1: the script will also download rusty-air-sdr-codecs from $RUST_URL"
-  echo "   at commit $RUST_PIN (GPL-2.0-or-later) and build it with cargo. The Rust plug-ins become the ones"
+  echo "   at commit $RUST_PIN (GPL-2.0-or-later; the tetra codebooks are ETSI data under their own terms)"
+  echo "   and build it with cargo. The Rust plug-ins become the ones"
   echo "   the app loads; the C ones stay in $OUTDIR/c (go back with: --use c --ids \"$1\")."
 }
 
