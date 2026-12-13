@@ -252,9 +252,14 @@ if ($rustList.Count -gt 0) {
     }
     $RustSrc = Join-Path $Work 'rust-src'
     Write-Host 'Fetching rusty-air-sdr-codecs source ...'
-    Run-Checked 'git' @('clone', '--quiet', $RustUrl, $RustSrc) 'download of the Rust codecs'
-    Run-Checked 'git' @('-C', $RustSrc, 'checkout', '--quiet', $RustPin) 'checkout of the pinned Rust codecs commit'
-    if ((& git -C $RustSrc rev-parse HEAD).Trim() -ne $RustPin) { Stop-Here 'Rust codecs: commit check failed' }
+    & git clone --quiet $RustUrl $RustSrc
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host '  download failed: the Rust plug-ins were not built, the C plug-ins stay in use' -ForegroundColor Yellow
+        $rustList = @()
+    } else {
+        Run-Checked 'git' @('-C', $RustSrc, 'checkout', '--quiet', $RustPin) 'checkout of the pinned Rust codecs commit'
+        if ((& git -C $RustSrc rev-parse HEAD).Trim() -ne $RustPin) { Stop-Here 'Rust codecs: commit check failed' }
+    }
     & rustup target add x86_64-pc-windows-gnu | Out-Null
     $env:CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER = $mingw64Gcc
     $env:PATH = (Split-Path -Parent $mingw64Gcc) + ";$env:PATH"
