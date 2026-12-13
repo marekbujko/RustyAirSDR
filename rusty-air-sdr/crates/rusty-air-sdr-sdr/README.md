@@ -10,6 +10,8 @@ Platform package `sdr`: see [docs/PLATFORM_PLAN.md](../../docs/PLATFORM_PLAN.md)
 |---|---|---|
 | `hackrf` | HackRF One, Jawbreaker, rad1o | RX and TX (`open_sink`). With no gain set, a software AGC sets the LNA and VGA. |
 | `airspy` | Airspy R2 and Mini | Real 12-bit samples to IQ (fs/4 shift, half-band filter). Gain modes: linearity, sensitivity, or by stage. |
+| `hydrasdr` | HydraSDR RFOne | The Airspy driver with the RFOne's requests (64-bit frequency, antenna power, three inputs `port=ant\|cable1\|cable2`, filter bandwidth). 12-bit real rates only. |
+| `hydrasdr` + `use=vendor` | HydraSDR RFOne | The vendor's libhydrasdr, loaded at run time when installed (crate `rusty-air-sdr-hydrasdr`): the Driver list of the Source section, so that the user can fall back on it. |
 | `airspyhf` | Airspy HF+ Dual, Discovery | Low-IF tuning with a software mixer. |
 | `rx888` | RX888 MkII | FX3 firmware upload (the user gives `firmware=SDDC_FX3.img`), HF and VHF inputs, real 16-bit DDC. |
 | `bladerf` | bladeRF 1 (x40, x115), bladeRF 2.0 micro (xA4, xA9) | Through Nuand's libbladeRF, loaded at run time when installed (crate `rusty-air-sdr-bladerf`); FPGA image loaded when the radio has none (`fpga=` or `~/RustyAirSDR/Data/bladeRF`); `port=0\|1` (RX1/RX2), `gainmode=`, `xb200=on`, `bias=on`. Receive only. Not tested on a real bladeRF. |
@@ -66,6 +68,7 @@ All drivers are untested on real radios.
 - HPSDR protocol 2 (`source_hpsdr2.cpp`) and more than one receiver on the Hermes-Lite 2.
 - Airspy: the packed 12-bit transfer mode and the 10 Msps rate of the Mini.
 - Airspy HF+: IQ balance correction.
+- HydraSDR (own driver): the newer firmware's non-12-bit and direct-IQ rates, and the host decimated rates below 2.5 Msps (both in `libhydrasdr`).
 - SDR++ server: changing the rate and gain through its menu (UI_ACTION).
 - KiwiSDR waterfall stream. OpenWebRX waterfall.
 - `autogain*.cpp` per-mode targets, `margin.cpp`, `agc.cpp`, `gain_cal.cpp`, `gain_meter.cpp`, `gain_opt.cpp`.
@@ -81,6 +84,7 @@ All drivers are untested on real radios.
 These were used as facts, not as code:
 
 - The vendor requests and gain tables of the Airspy and Airspy HF+ come from libairspy and libairspyhf (BSD-3-Clause, Airspy).
+- The HydraSDR RFOne requests follow rfone_host (libhydrasdr, MIT, Benjamin Vernoux).
 - The KiwiSDR protocol follows kiwiclient (MIT).
 - The OpenWebRX protocol follows OpenWebRX.
 - The RX888 protocol follows SDDC_Driver / ExtIO_sddc (MIT).

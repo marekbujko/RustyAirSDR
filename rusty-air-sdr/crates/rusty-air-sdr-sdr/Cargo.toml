@@ -12,6 +12,7 @@ rusty-air-sdr-core.workspace = true
 rusty-air-sdr-source.workspace = true
 rusty-air-sdr-uhd.workspace = true
 nusb.workspace = true
+rusty-air-sdr-hydrasdr.workspace = true
 rusty-air-sdr-bladerf.workspace = true
 rusty-air-sdr-sdrplay.workspace = true
 rusty-air-sdr-vendor.workspace = true
