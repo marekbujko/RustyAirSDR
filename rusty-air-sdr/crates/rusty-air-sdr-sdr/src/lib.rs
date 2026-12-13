@@ -18,6 +18,7 @@ pub mod airspy;
 pub mod airspyhf;
 pub mod args;
 pub mod audioif;
+pub mod bladerf;
 pub mod bluefile;
 pub mod claims;
 pub mod feed;
@@ -69,6 +70,7 @@ pub fn drivers() -> &'static [&'static str] {
         "audio",
         "rx888",
         "mirics",
+        "bladerf",
         "sdrplay",
         "limesdr",
         "bluefile",
@@ -113,6 +115,8 @@ pub fn list_devices() -> Vec<DeviceInfo> {
             name: format!("{name} (not supported here)"),
         });
     }
+    // bladeRFs through libbladeRF (or, without it, listed with what is missing)
+    v.extend(bladerf::list());
     // LimeSDRs through the LimeSuite library, when it is installed
     v.extend(limesdr::list());
     for f in rx888::list() {
@@ -166,6 +170,7 @@ pub fn open(driver: &str, args: &str, rate: f64) -> Result<Box<dyn Source>> {
         "mirics" => Box::new(mirics::MiricsSource::open(&a, rate)?),
         "sdrplay" => Box::new(sdrplay::open(&a, rate)?),
         "rx888" => Box::new(rx888::Rx888Source::open(&a, rate)?),
+        "bladerf" => Box::new(bladerf::open(&a, rate)?),
         "limesdr" => Box::new(limesdr::open(&a, rate)?),
         "audio" => Box::new(soundcard::SoundCardSource::open(&a, rate)?),
         "bluefile" => Box::new(bluefile::BlueFileSource::open(&a, rate)?),

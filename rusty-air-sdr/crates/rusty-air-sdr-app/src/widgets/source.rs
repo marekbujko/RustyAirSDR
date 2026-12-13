@@ -128,6 +128,7 @@ fn usb_name(driver: &str) -> &str {
         "rx888" => "RX888",
         "limesdr" => "LimeSDR",
         "mirics" => "SDRplay / Mirics",
+        "bladerf" => "bladeRF",
         d => d,
     }
 }
