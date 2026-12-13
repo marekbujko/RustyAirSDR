@@ -13,6 +13,7 @@ fn rec(t: i64, mode: &str, s: &str) -> Record {
         s: s.into(),
         f: vec![("mmsi".into(), format!("{}", t % 1000))],
         pos: None,
+        raw: String::new(),
     }
 }
 
@@ -232,4 +233,22 @@ fn decode_round_trip() {
     assert_eq!(d2.position, Some((54.5, 25.25)));
     assert_eq!(util::ms_of(d2.time), util::ms_of(dec.time));
     assert_eq!(back.ident(), Some("123456789"));
+}
+
+#[test]
+fn raw_bytes_kept_and_exported_on_request() {
+    let d = rusty_air_sdr_core::Decode::new(ModeId("ais"), "x").with_raw(vec![0x14, 0xAB]);
+    let r = Record::from_decode(&d, 0, None);
+    assert_eq!(r.raw, "14AB");
+    let line = serde_json::to_string(&r).unwrap();
+    let back: Record = serde_json::from_str(&line).unwrap();
+    assert_eq!(back.to_decode().raw, vec![0x14, 0xAB]);
+    assert_eq!(r.for_export(true).field("raw_hex"), Some("14AB"));
+    assert!(r.for_export(false).raw.is_empty());
+    assert!(r.for_export(false).field("raw_hex").is_none());
+    // an old record without `raw`, and a receiver's own hex field
+    let mut old = rec(T0, "acars", "x");
+    assert!(!serde_json::to_string(&old).unwrap().contains("raw"));
+    old.f.push(("hex".into(), "01 02".into()));
+    assert_eq!(old.for_export(true).field("raw_hex"), Some("0102"));
 }

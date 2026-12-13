@@ -51,6 +51,9 @@ pub struct Record {
     /// Latitude and longitude in degrees.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pos: Option<(f64, f64)>,
+    /// The raw bytes of the frame as hex text ([`Decode::raw`]), or empty.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub raw: String,
 }
 
 /// What the index knows about one day file.

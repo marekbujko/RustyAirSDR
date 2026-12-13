@@ -190,7 +190,11 @@ impl Tracker {
             }
         }
         let a = a.clone();
-        Some(make_decode(&a, &m, new_pos, fixed, snr_db).field("hex", hex(bytes)))
+        Some(
+            make_decode(&a, &m, new_pos, fixed, snr_db)
+                .field("hex", hex(bytes))
+                .with_raw(bytes),
+        )
     }
 }
 

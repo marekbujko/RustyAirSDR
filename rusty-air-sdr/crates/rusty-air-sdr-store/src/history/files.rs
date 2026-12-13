@@ -19,7 +19,33 @@ impl Record {
             pos: d.position.filter(|(a, b)| {
                 a.is_finite() && b.is_finite() && a.abs() <= 90.0 && b.abs() <= 180.0
             }),
+            raw: rusty_air_sdr_core::rawhex::to_hex(&d.raw),
         }
+    }
+
+    /// The raw bytes: `raw`, or a hex field of the receiver
+    /// ([`rusty_air_sdr_core::rawhex::raw_of`]). None: the record has none.
+    pub fn raw_bytes(&self) -> Option<Vec<u8>> {
+        let raw = rusty_air_sdr_core::rawhex::parse_hex(&self.raw).unwrap_or_default();
+        rusty_air_sdr_core::rawhex::raw_of(&raw, &self.f).map(|b| b.into_owned())
+    }
+
+    /// The record for an export with or without the raw bytes. With: the
+    /// bytes are also the field `raw_hex` (a column of a table export);
+    /// without: `raw` is left out.
+    pub fn for_export(&self, raw: bool) -> Record {
+        let mut r = self.clone();
+        if !raw {
+            r.raw.clear();
+            return r;
+        }
+        if let Some(b) = self.raw_bytes() {
+            r.raw = rusty_air_sdr_core::rawhex::to_hex(&b);
+            if r.field("raw_hex").is_none() {
+                r.f.push(("raw_hex".to_owned(), r.raw.clone()));
+            }
+        }
+        r
     }
 
     /// The record as a [`Decode`] again (the mode id is interned).
@@ -30,6 +56,7 @@ impl Record {
             summary: self.s.clone(),
             fields: self.f.clone(),
             position: self.pos,
+            raw: rusty_air_sdr_core::rawhex::parse_hex(&self.raw).unwrap_or_default(),
         }
     }
 
