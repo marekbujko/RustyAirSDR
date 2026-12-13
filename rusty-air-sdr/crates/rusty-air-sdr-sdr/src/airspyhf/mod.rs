@@ -372,6 +372,7 @@ impl Source for AirspyHfSource {
         rusty_air_sdr_core::SourceControls {
             bias_tee: self.has_bias,
             amp: true,
+            amp_on: self.cfg.preamp,
             ..Default::default()
         }
     }

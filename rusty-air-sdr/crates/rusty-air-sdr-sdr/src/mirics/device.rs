@@ -402,6 +402,7 @@ impl Source for MiricsSource {
         rusty_air_sdr_core::SourceControls {
             bias_tee: rsp1b,
             amp: rsp1b,
+            amp_on: rsp1b && self.fe.amp,
             ppm: true,
             ..Default::default()
         }
