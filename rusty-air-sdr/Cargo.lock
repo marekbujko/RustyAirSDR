@@ -4907,8 +4907,19 @@ dependencies = [
  "log",
  "nusb",
  "rusty-air-sdr-core",
+ "rusty-air-sdr-sdrplay",
  "rusty-air-sdr-source",
  "rusty_air_sdr_net",
+]
+
+[[package]]
+name = "rusty-air-sdr-sdrplay"
+version = "0.2.0"
+dependencies = [
+ "libloading 0.9.1",
+ "log",
+ "rusty-air-sdr-core",
+ "rusty-air-sdr-source",
 ]
 
 [[package]]
