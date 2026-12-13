@@ -365,6 +365,28 @@ pub fn append_audio(out: &mut Option<AudioBlock>, b: AudioBlock) {
     }
 }
 
+/// The sound of one of the calls that a receiver hears at the same time (the time slots of DMR, P25 phase 2 or
+/// TETRA), beside [`crate::RxOutput::audio`], which is the one call that plays. Each call can so be recorded on its own.
+#[derive(Debug, Clone, Default)]
+pub struct StreamAudio {
+    /// The stream as the call decodes name it in their `slot` or `timeslot` field ("1", "2").
+    pub stream: String,
+    pub block: AudioBlock,
+}
+
+/// The sound of the calls of a receiver that hears several at once (one [`CallVoice`] per time slot): each slot's
+/// sound goes to [`crate::RxOutput::streams`] as slot "1", "2" ..., and the `played` slot's also to the audio.
+pub fn slot_audio(out: &mut crate::RxOutput, voices: &mut [CallVoice], played: Option<usize>) {
+    for (i, v) in voices.iter_mut().enumerate() {
+        if let Some(a) = v.take_audio() {
+            if played == Some(i) {
+                append_audio(&mut out.audio, a.clone());
+            }
+            out.streams.push(StreamAudio { stream: (i + 1).to_string(), block: a });
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -386,6 +408,19 @@ mod tests {
         fn available(&self, id: &str) -> bool {
             id == "ambe2"
         }
+    }
+
+    #[test]
+    fn each_slot_gives_its_sound_and_the_played_one_is_the_audio() {
+        let _g = install_local(Arc::new(Set));
+        let mut v = [CallVoice::new("ambe2", 8000), CallVoice::new("ambe2", 8000)];
+        assert!(v[0].frame(&[1; 9]) && v[1].frame(&[2; 9]));
+        let mut out = crate::RxOutput::default();
+        slot_audio(&mut out, &mut v, Some(1));
+        let s: Vec<(&str, i16)> = out.streams.iter().map(|s| (s.stream.as_str(), (s.block.samples[80] * 32768.0).round() as i16)).collect();
+        assert_eq!(s, [("1", 100), ("2", 200)]);
+        let a = out.audio.expect("slot 2 plays");
+        assert_eq!((a.samples.len(), (a.samples[80] * 32768.0).round() as i16), (160, 200));
     }
 
     #[test]

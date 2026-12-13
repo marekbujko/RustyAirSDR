@@ -21,7 +21,7 @@ impl SpeechDecoder for Tone {
         vec![1000; 240]
     }
 }
-struct Set;
+pub(super) struct Set;
 impl SpeechCodecs for Set {
     fn decoder(&self, id: &str) -> Option<Box<dyn SpeechDecoder>> {
         (id == "tetra").then(|| Box::new(Tone) as Box<dyn SpeechDecoder>)
@@ -31,9 +31,9 @@ impl SpeechCodecs for Set {
     }
 }
 
-const SCR: u32 = 0x1234_5677;
+pub(super) const SCR: u32 = 0x1234_5677;
 
-fn burst() -> Vec<f32> {
+pub(super) fn burst() -> Vec<f32> {
     let a: Vec<u8> = (0..FRAME_BITS).map(|i| (i % 3 == 0) as u8).collect();
     let b: Vec<u8> = (0..FRAME_BITS).map(|i| (i % 5 == 0) as u8).collect();
     let mut t = encode_tch_s(&a, &b);
@@ -52,7 +52,7 @@ fn setup(call_id: i32, enc: i32, slots: i32) -> CallInfo {
     }
 }
 
-const CLEAR: CallEncryption = CallEncryption {
+pub(super) const CLEAR: CallEncryption = CallEncryption {
     known: true,
     enc: false,
 };

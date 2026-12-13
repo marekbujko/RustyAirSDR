@@ -11,7 +11,7 @@
 use super::ID;
 use super::proto::*;
 use crate::common::clean;
-use rusty_air_sdr_core::codec::{CallVoice, append_audio};
+use rusty_air_sdr_core::codec::CallVoice;
 use rusty_air_sdr_core::{Complex32, Decode, Error, Param, Receiver, Result, RxOutput, RxStatus, TableOut};
 use std::collections::{HashMap, HashSet};
 use std::f32::consts::PI;
@@ -374,11 +374,7 @@ impl Receiver for P25p2Rx {
             }
         }
         out.decodes.append(&mut self.out);
-        for v in &mut self.voice {
-            if let Some(a) = v.take_audio() {
-                append_audio(&mut out.audio, a);
-            }
-        }
+        rusty_air_sdr_core::codec::slot_audio(out, &mut self.voice, self.audio_slot);
         if self.now() - self.last_table_s >= 1.0 && !self.talkgroups.is_empty() {
             self.last_table_s = self.now();
             out.tables.push(self.table());

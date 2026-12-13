@@ -468,6 +468,16 @@ impl Worker {
         for d in out.decodes.drain(..) {
             self.deliver_decode(d);
         }
+        // the sound of each call before the played one: a recorder that has both takes the call's own
+        if !out.streams.is_empty() && self.tap_mask.contains(TapMask::STREAMS) {
+            let mut taps = std::mem::take(&mut self.taps);
+            let mut err = None;
+            for a in &out.streams {
+                err = dispatch(&mut taps, &TapEvent::StreamAudio(a), &mut self.tap_commands).or(err);
+            }
+            self.taps = taps;
+            self.after_dispatch(err);
+        }
         if let Some(a) = out.audio.as_ref() {
             self.play_audio(a);
         }

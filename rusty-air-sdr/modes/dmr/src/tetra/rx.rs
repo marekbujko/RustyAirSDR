@@ -74,6 +74,8 @@ pub struct TetraReceiver {
     pub(super) dirty: bool,
     pub(super) out: Vec<Decode>,
     pub(super) voice: Voice,
+    /// The voice of every timeslot, for recording (slots.rs).
+    pub(super) slots: super::slots::SlotVoices,
     pub(super) calls: CallTracker,
     /// The call identifier of the voice that is played, when the set-up PDU of its timeslot was heard.
     pub(super) voice_call: Option<i32>,
@@ -116,6 +118,7 @@ impl TetraReceiver {
             dirty: false,
             out: Vec::new(),
             voice: Voice::default(),
+            slots: Default::default(),
             calls: CallTracker::default(),
             voice_call: None,
             frags: Default::default(),
@@ -138,6 +141,7 @@ impl TetraReceiver {
         if let Some(a) = self.voice.take_audio(iq.len() as f64 / RATE) {
             append_audio(&mut out.audio, a);
         }
+        self.slots.take_audio(iq.len() as f64 / RATE, out);
         if self.dirty {
             self.dirty = false;
             out.tables.push(self.cell_table());
@@ -156,6 +160,7 @@ impl TetraReceiver {
             self.voice_event(e, f64::MAX);
         }
         out.audio = audio;
+        self.slots_flush(&mut out);
         out.decodes.append(&mut self.out);
         out
     }
@@ -389,7 +394,7 @@ impl TetraReceiver {
                 }
             }
             // a burst of the played timeslot whose access assignment was not read is taken as traffic (its CRC decides)
-            if usage.is_none() && tn >= 1 && tn == self.voice.timeslot() && fn_ != 18 {
+            if usage.is_none() && tn >= 1 && (tn == self.voice.timeslot() || self.slots.followed(tn)) && fn_ != 18 {
                 usage = Some(4);
             }
             let traffic = sl.kind == Burst::Full && usage.is_some_and(|u| u >= 4);
@@ -465,10 +470,13 @@ impl TetraReceiver {
             if let Some(e) = ev {
                 self.voice_event(e, f.now);
             }
+            // after the played voice: a timeslot it took now is not told again as not played
+            self.slot_frame(f.tn, f.speech, slot, ce, scr, f.now);
             last = f.now;
         }
         if let Some(e) = self.voice.end_of_block(last) {
             self.voice_event(e, last);
         }
+        self.slots_end_of_block(last);
     }
 }

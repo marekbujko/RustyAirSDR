@@ -17,6 +17,7 @@ mod grant;
 pub mod phy;
 pub mod rx;
 pub mod signal;
+mod slots;
 pub mod traffic;
 mod turbo;
 pub mod voice;

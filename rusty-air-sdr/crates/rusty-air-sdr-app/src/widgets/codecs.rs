@@ -22,6 +22,9 @@ pub struct CodecsWindow {
 /// Opens a folder in the file manager of the OS (makes it first when it is missing).
 pub fn open_folder(p: &Path) -> Result<(), String> {
     std::fs::create_dir_all(p).map_err(|e| format!("cannot make {}: {e}", p.display()))?;
+    if cfg!(target_os = "android") {
+        return Err(format!("The folder is {} (an app cannot open a file manager there on Android: use a file manager app).", p.display()));
+    }
     let prog = if cfg!(windows) {
         "explorer"
     } else if cfg!(target_os = "macos") {
@@ -30,6 +33,19 @@ pub fn open_folder(p: &Path) -> Result<(), String> {
         "xdg-open"
     };
     std::process::Command::new(prog).arg(p).spawn().map(|_| ()).map_err(|e| format!("cannot open {}: {e}", p.display()))
+}
+
+/// Opens a folder in the file manager of the OS, from a button. Where that cannot be done (Android) the path is
+/// copied, and shown with the reason.
+pub fn reveal(ctx: &egui::Context, p: &Path) {
+    if let Err(e) = open_folder(p) {
+        if cfg!(target_os = "android") {
+            ctx.copy_text(p.display().to_string());
+            crate::notice::show(ctx, format!("{e} The path is copied."));
+        } else {
+            crate::notice::show(ctx, e);
+        }
+    }
 }
 
 /// The status text of one id for the table (also tested).

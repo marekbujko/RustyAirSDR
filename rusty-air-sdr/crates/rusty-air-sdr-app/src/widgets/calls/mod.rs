@@ -22,6 +22,7 @@
 //! is automatic again), Hold a slot, or Hold a talkgroup (until Automatic). A decode with `audio` "start" says which
 //! call the receiver plays: it is marked in the list.
 
+pub mod desk;
 mod listen;
 mod ui;
 
@@ -197,12 +198,19 @@ pub struct CallsPanel {
     pub sort: Sort,
     pub selected: Option<u64>,
     pub message: Option<(String, bool)>,
+    /// Shared with the call recorder: the Record / Save buttons of the rows (None: no buttons).
+    pub desk: Option<desk::CallDesk>,
     /// What the user picked to listen to, and the settings to send for it.
     pub listen: Listen,
     pending: Vec<SetParam>,
 }
 
 impl CallsPanel {
+    /// A list whose calls the call recorder of `desk` can save.
+    pub fn with_desk(desk: desk::CallDesk) -> CallsPanel {
+        CallsPanel { desk: Some(desk), ..Default::default() }
+    }
+
     pub fn len(&self) -> usize {
         self.calls.len()
     }
@@ -425,6 +433,13 @@ impl CallsPanel {
                 }
                 None => break,
             }
+        }
+    }
+
+    /// Tells the call recorder the calls of now (each frame).
+    pub fn publish(&self, now: SystemTime) {
+        if let Some(d) = &self.desk {
+            d.publish(self.calls(), now);
         }
     }
 
