@@ -113,6 +113,7 @@ const NETWORK: [(&str, &str, &str); 8] = [
     ("hermeslite2", "Hermes Lite 2 / HPSDR", "host=name"),
     ("iqstream", "IQ stream", "host=name:port"),
     ("usrp", "USRP by address (UHD)", "addr=192.168.10.2"),
+    ("pluto", "PlutoSDR (network)", "host=192.168.2.1"),
 ];
 const OTHER: [(&str, &str, &str); 3] = [
     ("audio", "Sound card (IQ)", "device=part of its name"),
@@ -131,6 +132,7 @@ fn usb_name(driver: &str) -> &str {
         "limesdr" => "LimeSDR",
         "mirics" => "SDRplay / Mirics",
         "funcube" => "FUNcube Dongle",
+        "pluto" => "PlutoSDR",
         "bladerf" => "bladeRF",
         "perseus" => "Perseus",
         "rsa" => "Tektronix RSA",

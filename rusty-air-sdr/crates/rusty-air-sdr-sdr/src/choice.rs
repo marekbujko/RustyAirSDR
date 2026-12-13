@@ -57,6 +57,11 @@ pub const TWO_DRIVERS: &[TwoDrivers] = &[
         vendor_label: "HydraSDR library (libhydrasdr)",
         vendor_status: crate::hydrasdr::vendor_status,
     },
+    TwoDrivers {
+        driver: "pluto",
+        vendor_label: "libiio (Analog Devices)",
+        vendor_status: crate::pluto::native::status,
+    },
 ];
 
 /// The drivers that `driver` can run on: empty for a radio with one only.

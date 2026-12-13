@@ -8,6 +8,8 @@
 //! Airspy HF+, RX888, Mirics, FUNcube Dongle) over `nusb`, and network radios (SpyServer,
 //! HydraSDR RFOne, Airspy HF+, RX888, Mirics) over `nusb`, the vendor's
 //! libhydrasdr for the RFOne with `use=vendor` (crate `rusty-air-sdr-hydrasdr`), and network radios (SpyServer,
+//! Airspy HF+, RX888, Mirics) over `nusb`, the PlutoSDR (IIOD over USB or
+//! the network, or libiio), and network radios (SpyServer,
 //! KiwiSDR, OpenWebRX, SDR++ server, TCI, HPSDR, IQ streams). A radio is
 //! named by a [`SourceKind::Device`]: a driver key and an argument text
 //! (see [`args::Args`]).
@@ -38,6 +40,7 @@ pub mod limesdr;
 pub mod mirics;
 pub mod net;
 pub mod openwebrx;
+pub mod pluto;
 pub mod realiq;
 pub mod rx888;
 pub mod sdrplay;
@@ -94,6 +97,7 @@ pub fn drivers() -> &'static [&'static str] {
         "signalhound-sp",
         "signalhound-sm",
         "g33ddc",
+        "pluto",
     ]
 }
 
@@ -152,6 +156,14 @@ pub fn list_devices() -> Vec<DeviceInfo> {
         };
         v.push(usb_info("funcube", model, &bare));
     }
+    for f in usb::find(&pluto::link::USB_IDS) {
+        v.push(usb_info("pluto", "PlutoSDR", &f));
+    }
+    if !v.iter().any(|d| d.driver == "pluto")
+        && let Some(d) = pluto_on_network()
+    {
+        v.push(d);
+    }
     // bladeRFs through libbladeRF (or, without it, listed with what is missing)
     v.extend(bladerf::list());
     // lab and specialist receivers through their makers' libraries
@@ -168,6 +180,34 @@ pub fn list_devices() -> Vec<DeviceInfo> {
     // USRPs through UHD when it is installed
     v.extend(usrp::list());
     v
+}
+
+/// A Pluto that answers at its USB network address (192.168.2.1:30431)
+/// while its IIO USB interface is not usable (Windows without the driver).
+/// Never waits: the answer is the last probe's, and a new probe (300 ms at
+/// most) runs on its own thread, so a Pluto shows from the next look on.
+fn pluto_on_network() -> Option<DeviceInfo> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static FOUND: AtomicBool = AtomicBool::new(false);
+    static PROBING: AtomicBool = AtomicBool::new(false);
+    if !PROBING.swap(true, Ordering::AcqRel) {
+        let spawned = std::thread::Builder::new()
+            .name("rusty-air-sdr-pluto-probe".into())
+            .spawn(|| {
+                let addr = std::net::SocketAddr::from(([192, 168, 2, 1], pluto::iiod::PORT));
+                let ok = std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(300)).is_ok();
+                FOUND.store(ok, Ordering::Release);
+                PROBING.store(false, Ordering::Release);
+            });
+        if spawned.is_err() {
+            PROBING.store(false, Ordering::Release);
+        }
+    }
+    FOUND.load(Ordering::Acquire).then(|| DeviceInfo {
+        driver: "pluto".into(),
+        args: format!("host={}", pluto::DEFAULT_HOST),
+        name: format!("PlutoSDR ({})", pluto::DEFAULT_HOST),
+    })
 }
 
 fn usb_info(driver: &str, kind: &str, f: &usb::Found) -> DeviceInfo {
@@ -223,6 +263,7 @@ pub fn open(driver: &str, args: &str, rate: f64) -> Result<Box<dyn Source>> {
         "bluefile" => Box::new(bluefile::BlueFileSource::open(&a, rate)?),
         "bandsim" => Box::new(open_band_sim(&a, rate)?),
         d if vendor::DRIVERS.contains(&d) => vendor::open(d, args, rate)?,
+        "pluto" => Box::new(pluto::PlutoSource::open(&a, rate)?),
         _ => {
             return Err(Error::Unsupported(format!(
                 "radio driver \"{driver}\" is not available"

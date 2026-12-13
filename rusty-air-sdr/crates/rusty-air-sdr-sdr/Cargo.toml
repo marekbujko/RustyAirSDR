@@ -1,6 +1,6 @@
 [package]
 name = "rusty-air-sdr-sdr"
-description = "Radio drivers: HackRF, Airspy, Airspy HF+, RX888, Mirics, bladeRF, FUNcube Dongle, USRP (UHD), network radios (SpyServer, KiwiSDR, OpenWebRX, HPSDR)"
+description = "Radio drivers: HackRF, Airspy, Airspy HF+, RX888, Mirics, bladeRF, PlutoSDR, FUNcube Dongle, USRP (UHD), network radios (SpyServer, KiwiSDR, OpenWebRX, HPSDR)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,6 +13,7 @@ rusty-air-sdr-source.workspace = true
 rusty-air-sdr-uhd.workspace = true
 nusb.workspace = true
 rusty-air-sdr-hydrasdr.workspace = true
+rusty-air-sdr-libiio.workspace = true
 rusty-air-sdr-bladerf.workspace = true
 rusty-air-sdr-sdrplay.workspace = true
 rusty-air-sdr-vendor.workspace = true
