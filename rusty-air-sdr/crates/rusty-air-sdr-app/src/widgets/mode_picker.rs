@@ -185,4 +185,18 @@ mod tests {
         assert!(ids("ssb").contains(&"usb") && ids("ssb").contains(&"lsb"));
         assert!(ids("zzzz-nothing").is_empty());
     }
+
+    #[test]
+    #[cfg(feature = "all")]
+    fn dvb_t_and_t2_are_named_and_found() {
+        // the TV group opens with DVB-T / DVB-T2, named so it is not lost among DVB-C, DVB-S and DVB-SH
+        let groups = matching("", false);
+        let (_, tv) = groups.iter().find(|(g, _)| *g == "TV").expect("the TV group");
+        assert_eq!(tv[0].info.id.0, "dvb");
+        assert!(tv[0].info.name.contains("DVB-T") && tv[0].info.name.contains("DVB-T2"));
+        for q in ["dvb-t", "DVB-T2", "dvbt", "dvb t2", "terrestrial", "t2"] {
+            let found: Vec<&str> = matching(q, false).into_iter().flat_map(|(_, v)| v.into_iter().map(|d| d.info.id.0)).collect();
+            assert!(found.contains(&"dvb"), "{q:?} finds DVB-T / DVB-T2, got {found:?}");
+        }
+    }
 }

@@ -12,6 +12,9 @@ use std::sync::LazyLock;
 /// group). The integrator adds a line here for each new module. A mode crate
 /// is behind the Cargo feature of its group (see [`BUILD_GROUPS`]).
 const MODULES: &[&[ModeDef]] = &[
+    // first, so DVB-T / DVB-T2 is the top row of TV
+    #[cfg(feature = "tv")]
+    rusty_air_sdr_mode_dvbt::MODES,
     #[cfg(feature = "tv")]
     rusty_air_sdr_mode_cmmb::MODES,
     #[cfg(feature = "tv")]
@@ -30,8 +33,6 @@ const MODULES: &[&[ModeDef]] = &[
     rusty_air_sdr_mode_atsc3::MODES,
     #[cfg(feature = "tv")]
     rusty_air_sdr_mode_atsc::MODES,
-    #[cfg(feature = "tv")]
-    rusty_air_sdr_mode_dvbt::MODES,
     #[cfg(feature = "tv")]
     rusty_air_sdr_mode_tvcore::MODES,
     #[cfg(feature = "custom")]
