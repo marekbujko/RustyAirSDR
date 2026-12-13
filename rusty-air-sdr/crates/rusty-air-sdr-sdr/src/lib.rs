@@ -2,7 +2,8 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 //! Radio drivers that are not in `rusty-air-sdr-source`: USB radios (HackRF, Airspy,
-//! Airspy HF+, RX888, Mirics) over `nusb`, and network radios (SpyServer,
+//! Airspy HF+, RX888, Mirics) over `nusb`, the PlutoSDR (IIOD over USB or
+//! the network, or libiio), and network radios (SpyServer,
 //! KiwiSDR, OpenWebRX, SDR++ server, TCI, HPSDR, IQ streams). A radio is
 //! named by a [`SourceKind::Device`]: a driver key and an argument text
 //! (see [`args::Args`]).
@@ -29,6 +30,7 @@ pub mod kiwisdr;
 pub mod mirics;
 pub mod net;
 pub mod openwebrx;
+pub mod pluto;
 pub mod realiq;
 pub mod rx888;
 pub mod sdrpp;
@@ -70,6 +72,7 @@ pub fn drivers() -> &'static [&'static str] {
         "mirics",
         "bluefile",
         "bandsim",
+        "pluto",
     ]
 }
 
@@ -102,6 +105,14 @@ pub fn list_devices() -> Vec<DeviceInfo> {
             name: format!("{name} (not supported here)"),
         });
     }
+    for f in usb::find(&pluto::link::USB_IDS) {
+        v.push(usb_info("pluto", "PlutoSDR", &f));
+    }
+    if !v.iter().any(|d| d.driver == "pluto")
+        && let Some(d) = pluto_on_network()
+    {
+        v.push(d);
+    }
     for f in rx888::list() {
         let mut d = usb_info("rx888", "RX888 MkII", &f);
         if f.pid == rx888::PID_BOOT {
@@ -110,6 +121,19 @@ pub fn list_devices() -> Vec<DeviceInfo> {
         v.push(d);
     }
     v
+}
+
+/// A Pluto that answers at its USB network address (192.168.2.1:30431)
+/// while its IIO USB interface is not usable (Windows without the driver).
+/// Waits at most 300 ms.
+fn pluto_on_network() -> Option<DeviceInfo> {
+    let addr = std::net::SocketAddr::from(([192, 168, 2, 1], pluto::iiod::PORT));
+    std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(300)).ok()?;
+    Some(DeviceInfo {
+        driver: "pluto".into(),
+        args: format!("host={}", pluto::DEFAULT_HOST),
+        name: format!("PlutoSDR ({})", pluto::DEFAULT_HOST),
+    })
 }
 
 fn usb_info(driver: &str, kind: &str, f: &usb::Found) -> DeviceInfo {
@@ -155,6 +179,7 @@ pub fn open(driver: &str, args: &str, rate: f64) -> Result<Box<dyn Source>> {
         "audio" => Box::new(soundcard::SoundCardSource::open(&a, rate)?),
         "bluefile" => Box::new(bluefile::BlueFileSource::open(&a, rate)?),
         "bandsim" => Box::new(open_band_sim(&a, rate)?),
+        "pluto" => Box::new(pluto::PlutoSource::open(&a, rate)?),
         _ => {
             return Err(Error::Unsupported(format!(
                 "radio driver \"{driver}\" is not available"

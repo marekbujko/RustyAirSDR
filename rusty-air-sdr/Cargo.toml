@@ -30,6 +30,7 @@ rusty-air-sdr-voice = { path = "crates/rusty-air-sdr-voice" }
 rusty-air-sdr-codecs = { path = "crates/rusty-air-sdr-codecs" }
 rusty-air-sdr-plugin = { path = "crates/rusty-air-sdr-plugin" }
 rusty-air-sdr-sdr = { path = "crates/rusty-air-sdr-sdr" }
+rusty-air-sdr-libiio = { path = "crates/rusty-air-sdr-libiio" }
 rusty-air-sdr-rig = { path = "crates/rusty-air-sdr-rig" }
 rusty-air-sdr-tools = { path = "crates/rusty-air-sdr-tools" }
 rusty-air-sdr-ham = { path = "crates/rusty-air-sdr-ham" }

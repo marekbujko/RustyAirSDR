@@ -46,7 +46,11 @@ pub struct TwoDrivers {
 }
 
 /// The radios that offer the choice.
-pub const TWO_DRIVERS: &[TwoDrivers] = &[];
+pub const TWO_DRIVERS: &[TwoDrivers] = &[TwoDrivers {
+    driver: "pluto",
+    vendor_label: "libiio (Analog Devices)",
+    vendor_status: crate::pluto::native::status,
+}];
 
 /// The drivers that `driver` can run on: empty for a radio with one only.
 pub fn driver_choices(driver: &str) -> Vec<DriverChoice> {
