@@ -20,7 +20,9 @@ PIN_COMMIT="a3c7bbdae9eb21cbfab57006c1a5daca7bdcba7f"
 # (set ANDROID_NDK_HOME to its folder) into ./rusty-air-sdr-codecs-android/ and makes rusty-air-sdr-codecs-android.zip; import the zip in the
 # app: More > Help > Voice codecs > Import .so or .zip (rusty-air-sdr/docs/CODECS.md, "Build the plug-ins for Android").
 # TETRAPOL:  --tetrapol-src <onair_codec_tetrapol.c, its folder, or the zip of the OnAir SDR codec set>  (see extra-codecs.sh).
-ARG_IDS=""; ARG_YES=""; ARG_SRC=""; ARG_OUT=""; ARG_WEB=""; ARG_ANDROID=""; ARG_TETRAPOL=""
+# Rust plug-ins:  --rust  also builds the Rust plug-ins (for now ambe2) and puts them in use; the C ones are built as before
+# and kept in <codecs folder>/c.  --use c|rust --ids "..."  switches between the two without building (see rust-codecs.sh).
+ARG_IDS=""; ARG_YES=""; ARG_SRC=""; ARG_OUT=""; ARG_WEB=""; ARG_ANDROID=""; ARG_TETRAPOL=""; ARG_RUST=""; ARG_USE=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --ids) ARG_IDS="$2"; shift 2 ;;
@@ -30,7 +32,9 @@ while [ $# -gt 0 ]; do
     --web) ARG_WEB="yes"; shift ;;
     --android) ARG_ANDROID="yes"; shift ;;
     --tetrapol-src) ARG_TETRAPOL="$2"; shift 2 ;;
-    -h|--help) sed -n 2,5p "$0"; echo "Options: --ids all|\"tetra ambe2 ...\"  --yes  --src DIR  --out DIR  --web  --android  --tetrapol-src FILE|DIR|ZIP"; exit 0 ;;
+    --rust) ARG_RUST="yes"; shift ;;
+    --use) ARG_USE="$2"; shift 2 ;;
+    -h|--help) sed -n 2,5p "$0"; echo "Options: --ids all|\"tetra ambe2 ...\"  --yes  --src DIR  --out DIR  --web  --android  --tetrapol-src FILE|DIR|ZIP  --rust  --use c|rust"; exit 0 ;;
     *) echo "unknown option: $1"; exit 1 ;;
   esac
 done
@@ -51,6 +55,9 @@ fi
 die() { echo "ERROR: $*" >&2; exit 1; }
 # shellcheck source=tools/codec-builder/extra-codecs.sh
 . "$HERE/extra-codecs.sh" || die "extra-codecs.sh not found next to this script ($HERE). Use the whole tools/codec-builder folder."
+# shellcheck source=tools/codec-builder/rust-codecs.sh
+. "$HERE/rust-codecs.sh" || die "rust-codecs.sh not found next to this script ($HERE). Use the whole tools/codec-builder folder."
+if [ -n "$ARG_RUST$ARG_USE" ] && [ -n "$ARG_WEB$ARG_ANDROID" ]; then die "--rust and --use are for this computer's plug-ins, not --web or --android"; fi
 
 CCBIN="cc"; CMAKE_ANDROID=""; ANDROID_API=26   # Android 8.0, the oldest system of the RustyAirSDR app
 if [ -n "$ARG_ANDROID" ]; then   # the phone: 64-bit ARM libraries, built with the NDK and imported in the app
@@ -125,6 +132,11 @@ for id in $CHOICE; do
   esac
 done
 [ -n "$LIST$EXTRA" ] || die "nothing chosen"
+if [ -n "$ARG_USE" ]; then   # switch between the C and the Rust plug-ins: nothing is built or downloaded
+  echo "Switching to the $ARG_USE plug-ins in $OUTDIR:"; rust_use "$ARG_USE" "$LIST$EXTRA"; exit 0
+fi
+RUSTLIST=""; [ -n "$ARG_RUST" ] && RUSTLIST="$(rust_ids_of "$LIST$EXTRA")"
+[ -z "$ARG_RUST" ] || [ -n "$RUSTLIST" ] || echo "(--rust: none of the chosen plug-ins has a Rust version yet; they are built in C)"
 
 cat <<EOF
 
@@ -143,6 +155,7 @@ if [ -n "$LIST" ]; then
   echo "   at commit $PIN_COMMIT (GPL-2.0-or-later)."
 fi
 for id in $EXTRA; do extra_notice "$id"; done
+[ -z "$RUSTLIST" ] || rust_notice "$RUSTLIST"
 echo
 if [ -n "$ARG_YES" ]; then ANSWER="yes"; echo "(--yes given: notice accepted)"; else
 printf 'Type yes to continue (anything else stops here, nothing is downloaded): '
@@ -155,12 +168,14 @@ if [ -n "$ARG_WEB" ]; then need cmake; need emcc; need emcmake; elif [ -n "$ARG_
 NEEDGIT=""
 [ -n "$LIST" ] && [ -z "$ARG_SRC" ] && NEEDGIT="yes"
 case " $EXTRA " in *" aeroambe "*|*" iridium "*) NEEDGIT="yes" ;; esac
+[ -z "$RUSTLIST" ] || { NEEDGIT="yes"; need cargo; }
 [ -z "$NEEDGIT" ] || need git
 if [ -n "$MISSING" ]; then
   echo "Missing tools:$MISSING"
   [ -n "$ARG_WEB" ] && echo "emcc and emcmake come with the Emscripten SDK: https://emscripten.org/docs/getting_started/downloads.html (then: source emsdk_env.sh)."
   if [ "$OS" = "Darwin" ]; then echo "Install them with Xcode command line tools (xcode-select --install) and Homebrew (brew install cmake git)."
   else echo "Install them with your package manager, for example: sudo apt install git cmake build-essential"; fi
+  case "$MISSING" in *cargo*) echo "cargo comes with Rust: https://rustup.rs" ;; esac
   echo "Nothing was installed or downloaded. Run this script again afterwards."
   exit 1
 fi
@@ -220,6 +235,10 @@ for id in $LIST; do
 done
 fi
 for id in $EXTRA; do build_extra "$id"; done
+if [ -n "$RUSTLIST" ]; then   # --rust: keep the C plug-ins in c/, then build the Rust ones and put them in use
+  for id in $RUSTLIST; do rust_keep_c "$id"; done
+  rust_build "$RUSTLIST"
+fi
 
 echo
 if [ -n "$DONE" ]; then

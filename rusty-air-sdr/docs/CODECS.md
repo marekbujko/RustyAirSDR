@@ -90,6 +90,42 @@ bash tools/codec-builder/build-codecs.sh --ids all [--yes] [--out <folder>] [--s
 
 After the build, press Rescan in Help > Voice codecs. A restart is not necessary.
 
+## Rust plug-ins (optional)
+
+Some plug-ins also exist as a Rust port of the same mbelib-neo code
+([rusty-air-sdr-codecs](https://github.com/ruslanjan/rusty-air-sdr-codecs), GPL-2.0-or-later). For now that is
+`ambe2`. A Rust plug-in has the same file name and the same C interface as the C one, so the app needs no setting.
+It gives the same sound, sample for sample, as mbelib-neo built without SIMD, host tuning and fused multiply-add.
+The C plug-ins of the helpers use those, so on real speech they differ from the Rust plug-in by 1 or 2 steps (of
+32768) in some samples.
+
+The helpers still build the C plug-ins as before. Add the Rust option to also build the Rust plug-ins and put them
+in use:
+
+```
+bash tools/codec-builder/build-codecs.sh --ids all --rust                                        # Linux, macOS
+powershell -ExecutionPolicy Bypass -File rusty-air-sdr\tools\codecs\build-codecs.ps1 -Ids all -Rust   # Windows
+```
+
+This needs Rust (<https://rustup.rs>). On Windows it also needs MSYS2's MINGW64 compiler
+(`pacman -S mingw-w64-x86_64-gcc`): the Rust plug-in is linked with it, so that its math functions are those of the
+reference (mbelib-neo built by MINGW64 gcc). The helper's own C plug-ins are built with UCRT64 gcc when it is
+installed, whose math functions round a few results differently, so on Windows the C and Rust plug-ins can differ by
+1 step in some samples even on synthetic test frames.
+
+Both builds are kept in the codecs folder: `c/` holds the C plug-ins and `rust/` the Rust ones. The app does not look
+in these two folders. The plug-in directly in the codecs folder is the one in use. To go back to the C plug-in, for
+example if a Rust plug-in sounds wrong, switch without building:
+
+```
+bash tools/codec-builder/build-codecs.sh --use c --ids ambe2                                     # Linux, macOS
+powershell -ExecutionPolicy Bypass -File rusty-air-sdr\tools\codecs\build-codecs.ps1 -Use c -Ids ambe2  # Windows
+```
+
+`--use rust` (`-Use rust`) switches back to the Rust plug-in. Press Rescan in Help > Voice codecs afterwards; if the
+app has the file open on Windows, close the app first. You can also copy the file from `c/` or `rust/` by hand.
+`--rust` and `--use` are not for `--android` or `--web`.
+
 ## Build the plug-ins for Android
 
 A phone cannot build the plug-ins. Build them on a computer (Linux or macOS) and import them in the app.
