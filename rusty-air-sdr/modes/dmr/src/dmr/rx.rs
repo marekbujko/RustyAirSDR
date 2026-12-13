@@ -14,7 +14,7 @@ use crate::common::{
     Cal, FmFront, RATE48, Ring, SPS, SyncHit, SyncSearch, buf_text, cstr, dmr_burst_frames,
     fit_sync, hard_level, id_text, rrc_taps,
 };
-use rusty_air_sdr_core::codec::{CallVoice, append_audio};
+use rusty_air_sdr_core::codec::{CallVoice, slot_audio};
 use rusty_air_sdr_core::{Complex32, Decode, RxOutput, RxStatus, TableOut};
 use rusty_air_sdr_dmr::burst::{
     burst_emb, data_type_name, match_sync, sync_direct_slot, sync_symbols,
@@ -313,8 +313,8 @@ impl DmrReceiver {
         }
     }
 
-    /// Decodes the three AMBE+2 frames of a voice burst on `slot` through the codec plug-in. One slot is played at a
-    /// time: the first one heard, until it has had no voice for 8 bursts of either slot (as the C++ app). An encrypted
+    /// Decodes the three AMBE+2 frames of a voice burst on `slot` through the codec plug-in. Both slots are decoded;
+    /// one is played at a time: the first one heard, until it has had no voice for 8 bursts of either slot (as the C++ app). An encrypted
     /// call is never decoded.
     fn voice_audio(&mut self, slot: usize, burst: &[u8; 264]) {
         let enc = self.slots[slot]
@@ -332,9 +332,8 @@ impl DmrReceiver {
             self.audio_slot = None;
         }
         self.last_tick[slot] = self.voice_tick;
-        if *self.audio_slot.get_or_insert(slot) != slot {
-            return;
-        }
+        // the other slot is decoded too: it is not played, but its call can be recorded (RxOutput::streams)
+        self.audio_slot.get_or_insert(slot);
         for f in dmr_burst_frames(burst) {
             if !self.voice[slot].frame(&f) {
                 return;
@@ -388,10 +387,6 @@ impl DmrReceiver {
             out.tables.push(self.quality_table());
         }
         out.decodes.append(&mut self.out);
-        for v in &mut self.voice {
-            if let Some(a) = v.take_audio() {
-                append_audio(&mut out.audio, a);
-            }
-        }
+        slot_audio(out, &mut self.voice, self.audio_slot);
     }
 }

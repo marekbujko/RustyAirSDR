@@ -290,7 +290,7 @@ impl RustyAirSdrApp {
             decodes: DecodePanel::default(),
             tab: Tab::default(),
             params: ParamsPanel::default(),
-            calls: Default::default(),
+            calls: crate::widgets::calls::CallsPanel::with_desk(crate::widgets::calls::desk::CallDesk::global()),
             receiver: Default::default(),
             text: TextPanel::default(),
             images: ImagesPanel::default(),

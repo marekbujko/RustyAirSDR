@@ -16,6 +16,7 @@
 //! message). A decode of `type` "grant" is the set-up of a call on the `channel` it names, which a trunked network
 //! may put on another frequency: the call is listed with its channel, and as "other channel" until its voice is heard.
 
+pub mod desk;
 mod ui;
 
 #[cfg(test)]
@@ -185,9 +186,16 @@ pub struct CallsPanel {
     pub sort: Sort,
     pub selected: Option<u64>,
     pub message: Option<(String, bool)>,
+    /// Shared with the call recorder: the Record / Save buttons of the rows (None: no buttons).
+    pub desk: Option<desk::CallDesk>,
 }
 
 impl CallsPanel {
+    /// A list whose calls the call recorder of `desk` can save.
+    pub fn with_desk(desk: desk::CallDesk) -> CallsPanel {
+        CallsPanel { desk: Some(desk), ..Default::default() }
+    }
+
     pub fn len(&self) -> usize {
         self.calls.len()
     }
@@ -400,6 +408,13 @@ impl CallsPanel {
                 }
                 None => break,
             }
+        }
+    }
+
+    /// Tells the call recorder the calls of now (each frame).
+    pub fn publish(&self, now: SystemTime) {
+        if let Some(d) = &self.desk {
+            d.publish(self.calls(), now);
         }
     }
 

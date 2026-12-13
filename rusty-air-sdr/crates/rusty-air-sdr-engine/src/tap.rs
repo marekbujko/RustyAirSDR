@@ -20,7 +20,8 @@
 
 use crate::Command;
 use rusty_air_sdr_core::{
-    AudioBlock, Complex32, Decode, Hz, ImageOut, ModeId, RxStatus, TableOut, TextOut,
+    AudioBlock, Complex32, Decode, Hz, ImageOut, ModeId, RxStatus, StreamAudio, TableOut,
+    TextOut,
 };
 
 /// Which events a tap wants (bits; combine with `|`).
@@ -48,6 +49,8 @@ impl TapMask {
     /// [`TapEvent::Tuned`], [`TapEvent::Started`], [`TapEvent::Stopped`],
     /// [`TapEvent::EndOfInput`].
     pub const STATE: TapMask = TapMask(1 << 8);
+    /// [`TapEvent::StreamAudio`]: the sound of each call of a receiver that hears several at once.
+    pub const STREAMS: TapMask = TapMask(1 << 9);
     pub const ALL: TapMask = TapMask(u32::MAX);
 
     pub fn contains(self, other: TapMask) -> bool {
@@ -126,6 +129,9 @@ pub enum TapEvent<'a> {
     Decode(&'a Decode),
     Text(&'a TextOut),
     Audio(&'a AudioBlock),
+    /// The sound of one of the calls a receiver hears at the same time (a DMR time slot), played or not
+    /// ([`rusty_air_sdr_core::StreamAudio`]). Not muted by a second mode or a channel that plays.
+    StreamAudio(&'a StreamAudio),
     Image(&'a ImageOut),
     Table(&'a TableOut),
     Status(&'a RxStatus),
@@ -149,6 +155,7 @@ impl TapEvent<'_> {
             TapEvent::Decode(_) => TapMask::DECODES,
             TapEvent::Text(_) => TapMask::TEXT,
             TapEvent::Audio(_) => TapMask::AUDIO,
+            TapEvent::StreamAudio(_) => TapMask::STREAMS,
             TapEvent::Image(_) | TapEvent::Table(_) => TapMask::PICTURES,
             TapEvent::Status(_) => TapMask::STATUS,
             TapEvent::Tuned(_) | TapEvent::Started | TapEvent::Stopped | TapEvent::EndOfInput => {

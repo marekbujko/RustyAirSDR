@@ -1,134 +1,129 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-//! "Record each call" (as the C++ voice monitor's "Record calls"): every
-//! voice call the receiver plays becomes a WAV file with a JSON file of its
-//! details, in `<recordings>/Calls/<date>/`, named by the time (UTC), the
-//! mode, the frequency, the talkgroup or destination and the source.
+//! The call recorder: the sound of every call of the Calls tab is held in memory while it is on the air and a while
+//! after, so that any call can be saved, also two at once (the two DMR time slots, trunked calls), as a WAV or MP3
+//! file with a JSON file of its details, in `<recordings>/Calls/<date>/`, named by the time (UTC), the mode, the
+//! frequency, the talkgroup or destination and the source (as the C++ voice monitor's "Record calls").
 //!
-//! The calls are the ones of the Calls tab: the same list
-//! ([`crate::widgets::calls::CallsPanel`]) is fed with the same decodes here,
-//! less the data (messages, positions, control blocks), which have no voice.
-//! One call is recorded at a time (the receiver plays one): the newest that
-//! is on the air, kept until it ends. Encrypted calls are never recorded.
-//! An engine tap copies the sound to a worker thread, which writes the files
-//! ([`super::call_file`]); this side only says when a call starts and ends.
+//! A call is saved when it ends if "Record each call" is on or the user pressed Record on its row; an ended call
+//! whose sound is still held is saved when the user presses Save. Encrypted calls are never decoded, so never saved.
+//!
+//! The calls are the app's list ([`crate::widgets::calls::desk`]). An engine tap copies the sound to a worker
+//! thread, which holds it and writes the files ([`super::call_file`]); this side says which call each sound belongs
+//! to and when a call is to be saved.
 
-use super::call_file::{CallFile, Done, json_str};
-use crate::widgets::calls::{Call, CallsPanel, End};
+use super::call_file::{Done, MAIN, Tapes, json_str};
+use crate::widgets::calls::desk::{CallDesk, Tape};
+use crate::widgets::calls::{Call, End, IDLE};
 use rusty_air_sdr_audio::timefmt::Utc;
-use rusty_air_sdr_core::ModeId;
+use rusty_air_sdr_core::AudioBlock;
 use rusty_air_sdr_engine::{Tap, TapCtx, TapEvent, TapMask};
 use rusty_air_sdr_modes::registry;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
-/// A call that the list no longer counts as on the air still records while it has sound this recently.
-const QUIET: Duration = Duration::from_secs(2);
 /// After the end of a call, the sound still in the pipeline goes into its file for this long.
 const END_TAIL: Duration = Duration::from_millis(500);
-/// A decode with one of these fields is data (a text message, a position, a control block such as a
-/// channel grant): it has a source and a destination but no voice on this channel, so it is never a call to record.
-const DATA_KEYS: [&str; 6] = ["opcode", "format", "text", "latitude", "pos", "data"];
-
-fn is_data(d: &rusty_air_sdr_core::Decode) -> bool {
-    d.fields.iter().any(|f| DATA_KEYS.contains(&f.0.as_str()))
-}
 
 enum Msg {
-    Audio(Vec<f32>, u16, u32),
-    Start(PathBuf),
-    Finish(String),
-    Discard,
+    Audio(String, AudioBlock),
+    Route(HashMap<String, u64>),
+    Save { id: u64, path: PathBuf, json: String, mp3: bool },
+    Drop(u64),
     #[cfg(test)]
     Sync(SyncSender<()>),
 }
 
 #[derive(Default)]
 struct Shared {
-    /// Milliseconds since `epoch` of the last block with sound.
-    loud_ms: AtomicU64,
     files: AtomicU64,
     last_file: Mutex<String>,
     error: Mutex<String>,
+    /// Seconds of sound held of each call.
+    held: Mutex<HashMap<u64, f64>>,
+    /// What saving each call gave.
+    results: Mutex<HashMap<u64, Result<PathBuf, String>>>,
 }
 
-struct Current {
-    id: u64,
-    mode: ModeId,
-    freq_hz: f64,
-    path: PathBuf,
-    /// The call ended at this time; the file closes [`END_TAIL`] later.
-    ending: Option<Instant>,
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// The recorder of the calls. Keep it for the life of the app.
 pub(super) struct CallRecorder {
-    on: Arc<AtomicBool>,
     tx: SyncSender<Msg>,
     shared: Arc<Shared>,
-    epoch: Instant,
-    calls: CallsPanel,
-    cur: Option<Current>,
-    /// Where the receiver listened when the call started: running, mode, frequency.
-    scope: (bool, Option<ModeId>, f64),
+    desk: CallDesk,
+    /// The frequency each call was heard on.
+    freq: HashMap<u64, f64>,
+    /// When each call was first seen over.
+    ending: HashMap<u64, Instant>,
+    /// The calls handed to the writer or dropped.
+    done: HashSet<u64>,
+    route: HashMap<String, u64>,
+    /// The calls being recorded now (they are saved when they end).
+    recording: Vec<String>,
 }
 
 impl Default for CallRecorder {
     fn default() -> Self {
-        let (tx, rx) = sync_channel(512);
-        let shared = Arc::new(Shared::default());
-        let epoch = Instant::now();
-        let s = shared.clone();
-        let _ = std::thread::Builder::new().name("rusty-air-sdr-callrec".into()).spawn(move || work(&rx, &s, epoch));
-        CallRecorder { on: Arc::new(AtomicBool::new(false)), tx, shared, epoch, calls: CallsPanel::default(), cur: None, scope: (false, None, 0.0) }
+        CallRecorder::with_desk(CallDesk::global())
     }
 }
 
-fn work(rx: &Receiver<Msg>, s: &Shared, epoch: Instant) {
-    let mut f = CallFile::default();
-    let fail = |e: std::io::Error| {
-        if let Ok(mut g) = s.error.lock() {
-            *g = format!("call recording: {e}");
-        }
-    };
+fn work(rx: &Receiver<Msg>, s: &Shared) {
+    let mut t = Tapes::default();
     while let Ok(m) = rx.recv() {
-        match m {
-            Msg::Audio(pcm, ch, rate) => match f.audio(&pcm, ch, rate) {
-                Ok(true) => s.loud_ms.store(epoch.elapsed().as_millis() as u64, Ordering::Relaxed),
-                Ok(false) => {}
-                Err(e) => fail(e),
-            },
-            Msg::Start(p) => {
-                if let Err(e) = f.start(&p) {
-                    fail(e);
+        let mut next = Some(m);
+        let mut changed = false;
+        // a batch: the sound of a frame, then what is held is told once
+        while let Some(m) = next.take() {
+            match m {
+                Msg::Audio(stream, b) => {
+                    t.audio(&stream, &b, Instant::now());
+                    changed = true;
+                }
+                Msg::Route(r) => t.set_route(r),
+                Msg::Save { id, path, json, mp3 } => {
+                    let r = match t.save(id, &path, &json, mp3) {
+                        Ok(Done::Saved(p, _)) => {
+                            s.files.fetch_add(1, Ordering::Relaxed);
+                            *lock(&s.last_file) = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                            Ok(p)
+                        }
+                        Ok(Done::Silent) => Err("no sound".to_owned()),
+                        Err(e) => {
+                            *lock(&s.error) = format!("call recording: {e}");
+                            Err(e.to_string())
+                        }
+                    };
+                    lock(&s.results).insert(id, r);
+                    changed = true;
+                }
+                Msg::Drop(id) => {
+                    t.drop_call(id);
+                    changed = true;
+                }
+                #[cfg(test)]
+                Msg::Sync(tx) => {
+                    *lock(&s.held) = t.held();
+                    let _ = tx.send(());
                 }
             }
-            Msg::Finish(json) => match f.finish(Some(&json)) {
-                Ok(Done::Saved(p, _)) => {
-                    s.files.fetch_add(1, Ordering::Relaxed);
-                    if let Ok(mut g) = s.last_file.lock() {
-                        *g = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                    }
-                }
-                Ok(_) => {}
-                Err(e) => fail(e),
-            },
-            Msg::Discard => f.discard(),
-            #[cfg(test)]
-            Msg::Sync(t) => {
-                let _ = t.send(());
-            }
+            next = rx.try_recv().ok();
+        }
+        if changed {
+            *lock(&s.held) = t.held();
         }
     }
-    let _ = f.finish(None);
 }
 
 struct CallTap {
-    on: Arc<AtomicBool>,
     tx: SyncSender<Msg>,
 }
 
@@ -137,12 +132,18 @@ impl Tap for CallTap {
         "call recorder"
     }
     fn wants(&self) -> TapMask {
-        if self.on.load(Ordering::Relaxed) { TapMask::AUDIO } else { TapMask::NONE }
+        TapMask::AUDIO | TapMask::STREAMS
     }
     fn event(&mut self, ev: &TapEvent<'_>, _ctx: &mut TapCtx) {
-        if let TapEvent::Audio(a) = ev {
-            // lost quietly when the worker is behind (a slow disk): the call goes on
-            let _ = self.tx.try_send(Msg::Audio(a.samples.clone(), a.channels, a.rate));
+        // lost quietly when the worker is behind (a slow disk): the call goes on
+        match ev {
+            TapEvent::Audio(a) => {
+                let _ = self.tx.try_send(Msg::Audio(MAIN.to_owned(), (*a).clone()));
+            }
+            TapEvent::StreamAudio(a) => {
+                let _ = self.tx.try_send(Msg::Audio(a.stream.clone(), a.block.clone()));
+            }
+            _ => {}
         }
     }
 }
@@ -156,8 +157,8 @@ fn known(v: &str) -> bool {
     !matches!(v.trim(), "" | "?" | "-1" | "-")
 }
 
-/// `<dir>/Calls/2026-12-11/180700_dmr_403.775MHz_TG9_from_2620001.wav` (UTC).
-pub(super) fn call_path(dir: &Path, c: &Call, freq_hz: f64) -> PathBuf {
+/// `<dir>/Calls/2026-12-11/180700_dmr_403.775MHz_TG9_from_2620001.wav` (UTC; `ext` is wav or mp3).
+pub(super) fn call_path(dir: &Path, c: &Call, freq_hz: f64, ext: &str) -> PathBuf {
     let t = Utc::from_system(c.start);
     let mut stem = format!("{}_{}", t.time_compact(), part(c.mode.0));
     if freq_hz > 0.0 && freq_hz.is_finite() {
@@ -172,12 +173,12 @@ pub(super) fn call_path(dir: &Path, c: &Call, freq_hz: f64) -> PathBuf {
         stem += &format!("_from_{}", part(&c.from));
     }
     let day = dir.join("Calls").join(t.date_iso());
-    let mut p = day.join(format!("{stem}.wav"));
+    let mut p = day.join(format!("{stem}.{ext}"));
     for k in 2..1000 {
         if !p.exists() {
             break;
         }
-        p = day.join(format!("{stem}_{k}.wav"));
+        p = day.join(format!("{stem}_{k}.{ext}"));
     }
     p
 }
@@ -203,106 +204,151 @@ pub(super) fn call_json(c: &Call, freq_hz: f64, end: SystemTime) -> String {
     j
 }
 
+/// A call whose sound is heard here now (`now`: the wall clock; a list that is not updated any more ends its calls).
+fn on_air(c: &Call, now: SystemTime) -> bool {
+    let recent = now.duration_since(c.last).map_or(true, |t| t <= IDLE);
+    c.active && c.end == End::Open && !c.encrypted && !c.elsewhere() && recent
+}
+
 impl CallRecorder {
-    pub(super) fn tap(&self) -> Box<dyn Tap> {
-        Box::new(CallTap { on: self.on.clone(), tx: self.tx.clone() })
+    /// A recorder of the calls of `desk`.
+    pub(super) fn with_desk(desk: CallDesk) -> Self {
+        let (tx, rx) = sync_channel(1024);
+        let shared = Arc::new(Shared::default());
+        let s = shared.clone();
+        let _ = std::thread::Builder::new().name("rusty-air-sdr-callrec".into()).spawn(move || work(&rx, &s));
+        CallRecorder {
+            tx,
+            shared,
+            desk,
+            freq: HashMap::new(),
+            ending: HashMap::new(),
+            done: HashSet::new(),
+            route: HashMap::new(),
+            recording: Vec::new(),
+        }
     }
 
-    /// Files saved, the call being recorded, the last file, the last error.
-    pub(super) fn status(&self) -> (u64, Option<String>, String, String) {
-        let now = self.cur.as_ref().and_then(|c| self.calls.find(c.id)).map(Call::name);
-        let last = self.shared.last_file.lock().map(|g| g.clone()).unwrap_or_default();
-        let err = self.shared.error.lock().map(|g| g.clone()).unwrap_or_default();
-        (self.shared.files.load(Ordering::Relaxed), now, last, err)
+    pub(super) fn tap(&self) -> Box<dyn Tap> {
+        Box::new(CallTap { tx: self.tx.clone() })
+    }
+
+    pub(super) fn desk(&self) -> &CallDesk {
+        &self.desk
+    }
+
+    /// Files saved, the calls being recorded, the last file, the last error.
+    pub(super) fn status(&self) -> (u64, Vec<String>, String, String) {
+        (self.shared.files.load(Ordering::Relaxed), self.recording.clone(), lock(&self.shared.last_file).clone(), lock(&self.shared.error).clone())
     }
 
     /// A call is being recorded now.
     pub(super) fn busy(&self) -> bool {
-        self.cur.is_some()
+        !self.recording.is_empty()
     }
 
-    fn quiet(&self) -> bool {
-        let ms = self.epoch.elapsed().as_millis() as u64;
-        ms.saturating_sub(self.shared.loud_ms.load(Ordering::Relaxed)) > QUIET.as_millis() as u64
+    /// A new engine: the calls of before end by themselves (the list ends them).
+    pub(super) fn reset(&mut self) {
+        self.route.clear();
+        let _ = self.tx.send(Msg::Route(HashMap::new()));
     }
 
-    fn end_current(&mut self, keep: bool) {
-        if let Some(cur) = self.cur.take() {
-            let m = match self.calls.find(cur.id) {
-                Some(c) if keep && !c.encrypted => Msg::Finish(call_json(c, cur.freq_hz, SystemTime::now())),
-                _ => Msg::Discard,
-            };
-            // the start and the end of a call are never dropped: wait for room
+    /// Each frame. `auto`: "Record each call"; `dir`: the recordings folder; `mp3`: save as MP3; `freq_hz`: where
+    /// the receiver listens.
+    pub(super) fn tick(&mut self, auto: bool, dir: &str, mp3: bool, freq_hz: f64) {
+        let now = Instant::now();
+        let wall = SystemTime::now();
+        let mut msgs = Vec::new();
+        {
+            let mut d = self.desk.lock();
+            d.attached = true;
+            d.auto = auto;
+            d.dir = dir.to_owned();
+            // the call of each stream: the newest call on the air of each slot, and the newest of all for the one sound
+            let mut route: HashMap<String, (u64, SystemTime)> = HashMap::new();
+            for c in d.calls.iter().filter(|c| on_air(c, wall)) {
+                self.freq.entry(c.id).or_insert(freq_hz);
+                let keys = if c.slot.is_empty() { vec![MAIN.to_owned()] } else { vec![MAIN.to_owned(), c.slot.clone()] };
+                for k in keys {
+                    let e = route.entry(k).or_insert((c.id, c.last));
+                    if c.last > e.1 {
+                        *e = (c.id, c.last);
+                    }
+                }
+            }
+            let route: HashMap<String, u64> = route.into_iter().map(|(k, v)| (k, v.0)).collect();
+            if route != self.route {
+                self.route.clone_from(&route);
+                msgs.push(Msg::Route(route));
+            }
+            self.recording.clear();
+            let ids: HashSet<u64> = d.calls.iter().map(|c| c.id).collect();
+            for c in &d.calls {
+                let id = c.id;
+                let wanted = (auto && !c.elsewhere()) || d.save.contains(&id);
+                if self.done.contains(&id) {
+                    continue;
+                }
+                if c.encrypted {
+                    msgs.push(Msg::Drop(id));
+                    self.done.insert(id);
+                    continue;
+                }
+                if on_air(c, wall) {
+                    self.ending.remove(&id);
+                    if wanted {
+                        self.recording.push(c.name());
+                    }
+                    continue;
+                }
+                let t = *self.ending.entry(id).or_insert(now);
+                if !wanted {
+                    continue;
+                }
+                if now.duration_since(t) < END_TAIL {
+                    self.recording.push(c.name());
+                    continue;
+                }
+                let f = self.freq.get(&id).copied().unwrap_or(freq_hz);
+                let path = call_path(Path::new(dir), c, f, if mp3 { "mp3" } else { "wav" });
+                msgs.push(Msg::Save { id, path, json: call_json(c, f, SystemTime::now()), mp3 });
+                self.done.insert(id);
+            }
+            // what is held of each call, for the rows of the Calls tab
+            let held = lock(&self.shared.held).clone();
+            let mut results = lock(&self.shared.results);
+            results.retain(|id, _| ids.contains(id));
+            let mut tapes = HashMap::new();
+            for id in held.keys().chain(results.keys()) {
+                let r = results.get(id);
+                tapes.insert(
+                    *id,
+                    Tape {
+                        secs: held.get(id).copied().unwrap_or(0.0),
+                        saved: r.and_then(|r| r.as_ref().ok().cloned()),
+                        error: r.and_then(|r| r.as_ref().err().cloned()),
+                    },
+                );
+            }
+            d.tapes = tapes;
+            d.save.retain(|id| ids.contains(id));
+            self.freq.retain(|id, _| ids.contains(id));
+            self.ending.retain(|id, _| ids.contains(id));
+            self.done.retain(|id| ids.contains(id));
+        }
+        for m in msgs {
+            // the routes and the saves are never dropped: wait for room
             let _ = self.tx.send(m);
         }
     }
 
-    /// A new engine: the call of before is over.
-    pub(super) fn reset(&mut self) {
-        self.end_current(true);
-    }
-
-    /// Each frame: `on` is the setting, the decodes are those of the frame.
-    pub(super) fn tick(&mut self, on: bool, dir: &str, snap: &rusty_air_sdr_engine::Snapshot, decodes: &[rusty_air_sdr_core::Decode]) {
-        self.on.store(on, Ordering::Relaxed);
-        let freq = snap.center + snap.offset;
-        self.calls.scope(snap.running, snap.mode, freq);
-        let voice: Vec<_> = decodes.iter().filter(|d| !is_data(d)).cloned().collect();
-        self.calls.push(&voice);
-        self.calls.tick(SystemTime::now());
-        if !on {
-            self.end_current(true);
-            return;
-        }
-        let scope = (snap.running, snap.mode, freq);
-        let moved = scope.0 != self.scope.0 || scope.1 != self.scope.1 || (scope.2 - self.scope.2).abs() > 1000.0;
-        // the newest call on the air that may be recorded
-        let next = self.calls.calls().filter(|c| c.active && !c.encrypted).max_by_key(|c| c.last).map(|c| c.id);
-        let quiet = self.quiet();
-        if let Some(cur) = &mut self.cur {
-            match self.calls.find(cur.id) {
-                None => self.end_current(true),
-                Some(c) if c.encrypted => self.end_current(false),
-                Some(c) => {
-                    let over = c.end != End::Open || (!c.active && (quiet || next.is_some()));
-                    if moved || (over && next.is_some_and(|n| n != cur.id)) {
-                        self.end_current(true);
-                    } else if over {
-                        let t = *cur.ending.get_or_insert_with(Instant::now);
-                        if t.elapsed() >= END_TAIL {
-                            self.end_current(true);
-                        }
-                    } else {
-                        cur.ending = None;
-                    }
-                }
-            }
-        }
-        if self.cur.is_none()
-            && let Some(id) = next
-            && let Some(c) = self.calls.find(id)
-            && c.end == End::Open
-        {
-            let path = call_path(Path::new(dir), c, freq);
-            let _ = self.tx.send(Msg::Start(path.clone()));
-            self.cur = Some(Current { id, mode: c.mode, freq_hz: freq, path, ending: None });
-            self.scope = scope;
-        }
-    }
-
-    /// The file of the call being recorded (tests).
-    #[cfg(test)]
-    pub(super) fn current(&self) -> Option<(ModeId, PathBuf)> {
-        self.cur.as_ref().map(|c| (c.mode, c.path.clone()))
-    }
-
     /// Hands a block of sound to the worker as the tap does (tests).
     #[cfg(test)]
-    pub(super) fn feed(&self, a: &rusty_air_sdr_core::AudioBlock) {
-        let _ = self.tx.send(Msg::Audio(a.samples.clone(), a.channels, a.rate));
+    pub(super) fn feed(&self, stream: &str, a: &AudioBlock) {
+        let _ = self.tx.send(Msg::Audio(stream.to_owned(), a.clone()));
     }
 
-    /// Waits until the worker wrote what it got (tests).
+    /// Waits until the worker did what it got (tests).
     #[cfg(test)]
     pub(super) fn flush(&self) {
         let (t, r) = sync_channel(1);

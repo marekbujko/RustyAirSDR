@@ -417,3 +417,31 @@ fn the_decodes_of_a_call_feed_the_call_list() {
     rx.voice_event(VoiceEvent::Start { tn: 3 }, 70.0);
     assert_eq!((rx.out.len(), get(&rx.out[0], "call_id")), (1, None));
 }
+
+#[test]
+fn calls_on_two_timeslots_at_once_each_give_their_sound() {
+    let _g = install_local(Arc::new(Set));
+    let mut rx = super::TetraReceiver::new();
+    let b = burst();
+    for n in 0..20 {
+        let now = f64::from(n) * 0.056;
+        for tn in [1, 2] {
+            if let Some(e) = rx.voice.frame(tn, i64::from(n), Slot::Traffic(&b), CLEAR, SCR, now) {
+                rx.voice_event(e, now);
+            }
+            rx.slot_frame(tn, i64::from(n), Slot::Traffic(&b), CLEAR, SCR, now);
+        }
+    }
+    // one timeslot plays; both give their own sound
+    assert_eq!(rx.voice.timeslot(), 1);
+    let mut out = rusty_air_sdr_core::RxOutput::default();
+    rx.slots.take_audio(2.0, &mut out);
+    let mut got: Vec<(String, usize)> = out.streams.iter().map(|s| (s.stream.clone(), s.block.samples.len())).collect();
+    got.sort();
+    assert_eq!(got.len(), 2, "{got:?}");
+    assert_eq!((got[0].0.as_str(), got[1].0.as_str()), ("1", "2"));
+    assert!(got.iter().all(|g| g.1 > 8000), "{got:?}");
+    // the timeslot that is not played is told once, as not played; the played one by the receiver's own decode
+    let summaries: Vec<&str> = rx.out.iter().map(|d| d.summary.as_str()).collect();
+    assert_eq!(summaries, ["TETRA clear voice on timeslot 1", "TETRA clear voice on timeslot 2 (not played)"]);
+}

@@ -44,6 +44,8 @@ pub struct AutoReceiver {
     out: Vec<Decode>,
     /// The voice of the DMR and P25 receivers (codec plug-ins).
     audio: Option<rusty_air_sdr_core::AudioBlock>,
+    /// The sound of each slot of the sub-receiver (RxOutput::streams).
+    streams: Vec<rusty_air_sdr_core::StreamAudio>,
     tables: Vec<TableOut>,
     /// The chunk in which the DMR, P25 and TETRA decoder last gave a decode.
     decoded_at: [Option<usize>; 3],
@@ -74,6 +76,7 @@ impl AutoReceiver {
             decodes: 0,
             out: Vec::new(),
             audio: None,
+            streams: Vec::new(),
             tables: Vec::new(),
             decoded_at: [None; 3],
         }
@@ -94,6 +97,7 @@ impl AutoReceiver {
         if let Some(a) = self.audio.take() {
             rusty_air_sdr_core::codec::append_audio(&mut out.audio, a);
         }
+        out.streams.append(&mut self.streams);
     }
 
     fn take(&mut self, sys: &'static str) {
@@ -123,6 +127,7 @@ impl AutoReceiver {
         if let Some(a) = self.sub.audio.take() {
             rusty_air_sdr_core::codec::append_audio(&mut self.audio, a);
         }
+        self.streams.append(&mut self.sub.streams);
         self.sub.clear();
     }
 

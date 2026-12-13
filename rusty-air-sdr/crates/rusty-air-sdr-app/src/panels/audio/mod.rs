@@ -120,6 +120,9 @@ fn folder_row(ui: &mut Ui, label: &str, dir: &mut String) {
     ui.horizontal(|ui| {
         let name_lbl = ui.label(label);
         ui.text_edit_singleline(dir).labelled_by(name_lbl.id);
+        if ui.button("Open").on_hover_text("Open this folder in the file manager").clicked() {
+            crate::widgets::codecs::reveal(ui.ctx(), Path::new(&*dir));
+        }
         if ui.button("Select...").clicked()
             && let Some(p) = crate::filedlg::FileDialog::new().set_directory(&*dir).pick_folder()
         {

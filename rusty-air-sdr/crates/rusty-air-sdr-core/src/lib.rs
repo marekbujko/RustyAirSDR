@@ -13,6 +13,7 @@ pub use radio::{
     CONVERTER_PRESETS, Converter, ConverterMode, ConverterPreset, DirectSampling, RadioSettings,
 };
 
+pub use codec::StreamAudio;
 pub use num_complex::Complex32;
 
 use serde::{Deserialize, Serialize};
@@ -346,6 +347,9 @@ pub struct RxOutput {
     pub tables: Vec<TableOut>,
     /// A request to tune (see [`RetuneRequest`]); the last one of a block wins.
     pub retune: Option<RetuneRequest>,
+    /// The sound of each call of a receiver that hears several at once, the played one too (see [`StreamAudio`]).
+    /// Empty for the other receivers: their one call is `audio`.
+    pub streams: Vec<StreamAudio>,
 }
 
 /// A test-signal generator: makes complex baseband at `ModeInfo::sample_rate`
