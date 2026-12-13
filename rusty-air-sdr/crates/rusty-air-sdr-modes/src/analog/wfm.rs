@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! FM broadcast receiver: discriminator, 19 kHz pilot PLL, stereo decoder
-//! with blend by pilot level, de-emphasis, and RDS (57 kHz BPSK, 1187.5 bit/s
+//! with blend by noise (`wfm_blend`), de-emphasis, and RDS (57 kHz BPSK, 1187.5 bit/s
 //! biphase, differential).
 //!
 //! Port of `core/src/fm/fm_rx.cpp`:
@@ -23,6 +23,7 @@
 
 use super::rds::{RdsDecoder, RdsEvent};
 use super::rds_demod::RdsDemod;
+use super::wfm_blend::StereoBlend;
 use rusty_air_sdr_core::{
     AudioBlock, Complex32, Decode, Error, Hz, ModeId, Param, ParamKind, Receiver, Result,
     RetuneRequest, RxOutput, RxStatus,
@@ -37,8 +38,7 @@ const FS: f32 = 240_000.0;
 const AUDIO_RATE: u32 = 48_000;
 const DECIM: usize = 5;
 const RDS_RATE: f64 = 19_000.0;
-/// Pilot amplitude (MPX units, 1.0 = 75 kHz) for full stereo, and the least one for any.
-const PILOT_FULL: f32 = 0.06;
+/// Least pilot amplitude (MPX units, 1.0 = 75 kHz) for a lock.
 const PILOT_MIN: f32 = 0.02;
 /// The fine tuning moves the channel when the carrier is this far off (Hz),
 /// up to `AFC_MAX` Hz.
@@ -68,7 +68,7 @@ pub struct WfmReceiver {
     lock_t: u32,
     unlock_t: u32,
     pilot_locked: bool,
-    blend: f32,
+    blend: StereoBlend,
     nco57: f64,
     audio_dec: FirDecimator<Complex32>,
     de_l: Deemphasis,
@@ -129,7 +129,7 @@ impl WfmReceiver {
             lock_t: 0,
             unlock_t: 0,
             pilot_locked: false,
-            blend: 0.0,
+            blend: StereoBlend::new(fs, AUDIO_RATE as f32),
             nco57: 0.0,
             audio_dec: FirDecimator::with_taps(DECIM, taps),
             de_l: Deemphasis::new(AUDIO_RATE as f32, TAU_50US),
@@ -214,7 +214,17 @@ impl WfmReceiver {
 
     /// Stereo blend, 0 (mono) ..= 1 (full stereo).
     pub fn stereo_blend(&self) -> f32 {
-        self.blend
+        self.blend.lo()
+    }
+
+    /// Share of the stereo difference above about 3 kHz (the high blend), 0 ..= 1.
+    pub fn stereo_high_blend(&self) -> f32 {
+        self.blend.hi()
+    }
+
+    /// Pilot SNR (dB) over about 0.1 s, the quantity the stereo blend follows.
+    pub fn blend_snr_db(&self) -> f32 {
+        self.blend.snr_db()
     }
 
     fn pilot_snr_db(&self) -> f32 {
@@ -271,16 +281,13 @@ impl WfmReceiver {
         if was != self.pilot_locked {
             self.rds_demod.reset_carrier();
         }
-        // Stereo blend by pilot level, about 20 ms.
-        let target = if self.pilot_locked {
-            ((amp - PILOT_MIN) / (PILOT_FULL - PILOT_MIN)).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        self.blend += (target - self.blend) * (1.0 / (0.02 * fs));
+        // Stereo blend by the noise (and capped by the pilot level).
+        let blend = self
+            .blend
+            .update(self.pilot_locked, self.pilot_i, pb * s1 as f32);
         // pilot = sin(t) = cos(p) => t = p + pi/2, sin(2t) = -sin(2p).
         let sin2 = 2.0 * s1 * c1;
-        let diff = m * (-2.0 * sin2 as f32) * self.blend;
+        let diff = m * (-2.0 * sin2 as f32) * blend;
         self.stereo_buf.push(Complex32::new(m, diff));
         // RDS carrier: three times the pilot phase, or a 57 kHz oscillator of its own.
         let (s3, c3) = if self.pilot_locked {
@@ -334,7 +341,8 @@ impl Receiver for WfmReceiver {
         self.audio_dec.process(&stereo, &mut self.tmp);
         let mut audio = Vec::with_capacity(self.tmp.len() * 2);
         for v in &self.tmp {
-            let (m, d) = (v.re, if self.mono { 0.0 } else { v.im });
+            let (m, d) = self.blend.audio(v.re, v.im);
+            let d = if self.mono { 0.0 } else { d };
             let l = self.de_l.process_sample((m + d) / 0.9);
             let r = self.de_r.process_sample((m - d) / 0.9);
             let fix = |v: f32| {
@@ -399,8 +407,13 @@ impl Receiver for WfmReceiver {
     }
 
     fn status(&self) -> RxStatus {
-        let stereo = self.pilot_locked && self.blend > 0.5 && !self.mono;
-        let mut text = String::from(if stereo { "stereo" } else { "mono" });
+        // A stereo station blended down for its noise says so.
+        let pilot = self.pilot_locked && !self.mono;
+        let mut text = String::from(match (pilot, self.blend.lo() > 0.5) {
+            (true, true) => "stereo",
+            (true, false) => "mono (stereo blended for noise)",
+            _ => "mono",
+        });
         if !self.rds.ps.is_empty() {
             text.push_str(&format!(", RDS: PS={}", self.rds.ps.trim_end()));
             if let Some(pi) = self.rds.pi {

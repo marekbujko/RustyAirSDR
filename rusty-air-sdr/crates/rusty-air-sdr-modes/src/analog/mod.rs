@@ -10,6 +10,7 @@ mod rds_demod;
 mod ssb;
 mod voice;
 mod wfm;
+mod wfm_blend;
 
 #[cfg(test)]
 mod tests;
