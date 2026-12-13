@@ -62,6 +62,7 @@ impl TetraReceiver {
         self.block_pdus.0 += blk.encrypted.max(0) as u64;
         self.block_pdus.1 += (blk.resources - blk.encrypted).max(0) as u64;
         self.apply_block(&blk, &nwrk, &nbr, now);
+        self.on_sds(t1, &blk, now);
         if blk.frag_kind != 0 {
             let (a, b) = (blk.frag_from as usize, blk.frag_to as usize);
             let bits = t1.get(a..b).unwrap_or(&[]);
@@ -79,6 +80,7 @@ impl TetraReceiver {
                 let blk = o.blk;
                 self.raw = rusty_air_sdr_core::rawhex::pack_bits(&sdu);
                 self.apply_block(&blk, &nwrk, &nbr, now);
+                self.on_sds(&sdu, &blk, now);
             }
         }
         self.raw.clear();

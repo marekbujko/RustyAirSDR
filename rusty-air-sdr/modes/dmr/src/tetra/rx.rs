@@ -90,6 +90,8 @@ pub struct TetraReceiver {
     /// The bytes of the block being parsed: its decodes carry them (`emit_once`). Empty outside a block, and for a
     /// block with an encrypted call (its addresses stay hidden, as in the fields).
     pub(super) raw: Vec<u8>,
+    /// Short data shown lately, to drop the network's repeats (`sds`).
+    pub(super) sds_seen: super::sds::SdsSeen,
 }
 
 impl Default for TetraReceiver {
@@ -129,6 +131,7 @@ impl TetraReceiver {
             mirrored: false,
             call_enc: HashMap::new(),
             raw: Vec::new(),
+            sds_seen: Default::default(),
         }
     }
 
