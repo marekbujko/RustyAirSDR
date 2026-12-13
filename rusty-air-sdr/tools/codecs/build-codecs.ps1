@@ -12,6 +12,11 @@
 #   -Yes   you have read the notice below and you accept it (no question is asked)
 #   -Out   the folder for the DLL files (default: %LOCALAPPDATA%\RustyAirSDR\codecs, the first folder that RustyAirSDR searches)
 #   -Src   an mbelib-neo source folder or .tar.gz that you already have (nothing is downloaded then)
+#   -Rust  also build the Rust plug-ins (rusty-air-sdr-codecs, a Rust port of mbelib-neo; for now ambe2) and put them
+#          in use. The C plug-ins are built as before; both are kept in <Out>\c and <Out>\rust (the app does not
+#          look there). Needs Rust (https://rustup.rs) and MSYS2's MINGW64 gcc (mingw-w64-x86_64-gcc).
+#   -Use c|rust   build nothing: copy the C or the Rust plug-ins of -Ids from <Out>\c or <Out>\rust into <Out>, so the
+#          app loads those. Use -Use c to go back to the C plug-ins if a Rust one sounds wrong.
 #
 # Prerequisite: MSYS2 (https://www.msys2.org) with gcc, cmake and ninja or make. This script installs nothing.
 # The wrapper source is tools\codec-builder\rusty_air_sdr_codec_wrapper.c of the RustyAirSDR repository (it holds no codec).
@@ -21,7 +26,9 @@ param(
     [string]$Ids = '',
     [switch]$Yes,
     [string]$Out = '',
-    [string]$Src = ''
+    [string]$Src = '',
+    [switch]$Rust,
+    [string]$Use = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -30,6 +37,10 @@ $RepoUrl = 'https://github.com/arancormonk/mbelib-neo'
 # Pinned upstream commit (mbelib-neo 2.6.2, GPL-2.0-or-later), the same as tools\codec-builder. No other commit is built.
 $PinCommit = 'a3c7bbdae9eb21cbfab57006c1a5daca7bdcba7f'
 $AllIds = @('tetra', 'ambe2', 'ambe', 'imbe', 'ysf')
+# The Rust plug-ins (same file names and C interface as the C ones). GPL-2.0-or-later. No other commit is built.
+$RustUrl = 'https://github.com/ruslanjan/rusty-air-sdr-codecs'
+$RustPin = '5b2dc788bc3becf46550b6c5b4ab530de0749366'
+$RustIds = @('ambe2')
 
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RepoRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $Here))
@@ -64,6 +75,32 @@ foreach ($id in $list) {
 }
 if ($list.Count -eq 0) { Stop-Here 'nothing chosen' }
 
+if ($Use -ne '') {
+    # Switch between the C and the Rust plug-ins: nothing is built or downloaded.
+    if (@('c', 'rust') -notcontains $Use) { Stop-Here '-Use takes c or rust' }
+    Write-Host "Switching to the $Use plug-ins in ${Out}:"
+    $n = 0
+    foreach ($id in $list) {
+        $f = Join-Path $Out "$Use\rusty-air-sdr-codec-$id.dll"
+        if (Test-Path $f) {
+            try { Copy-Item $f $Out -Force; Write-Host "  ${id}: $Use plug-in in use"; $n++ }
+            catch { Write-Host "  ${id}: the file in $Out is in use by a program; close RustyAirSDR and try again" -ForegroundColor Yellow }
+        } elseif (($Use -eq 'rust') -and ($RustIds -notcontains $id)) {
+            Write-Host "  ${id}: has no Rust version yet, stays as it is"
+        } else {
+            Write-Host "  ${id}: no $Use plug-in in $Out\$Use (build it first, with -Rust for the Rust one)"
+        }
+    }
+    if ($n -eq 0) { Stop-Here 'nothing was switched' }
+    Write-Host 'Next: open RustyAirSDR, Help > Voice codecs, press Rescan.'
+    exit 0
+}
+$rustList = @()
+if ($Rust) {
+    $rustList = @($list | Where-Object { $RustIds -contains $_ })
+    if ($rustList.Count -eq 0) { Write-Host '(-Rust: none of the chosen plug-ins has a Rust version yet; they are built in C)' }
+}
+
 Write-Host ''
 Write-Host 'IMPORTANT, please read.'
 Write-Host ' - These speech codecs (TETRA ACELP, IMBE, AMBE, AMBE+2) may be covered by patents in some countries.'
@@ -80,6 +117,11 @@ if ($Src -eq '') {
 }
 Write-Host ' - It then compiles the source on your computer and copies the plug-in files into:'
 Write-Host "   $Out"
+if ($rustList.Count -gt 0) {
+    Write-Host (' - Rust: ' + ($rustList -join ' ') + ": the script also downloads rusty-air-sdr-codecs from $RustUrl")
+    Write-Host "   at commit $RustPin (GPL-2.0-or-later) and builds it with cargo. The Rust plug-ins become the ones the"
+    Write-Host ("   app loads; the C ones stay in $Out\c (go back with: -Use c -Ids `"" + ($rustList -join ' ') + '").')
+}
 Write-Host ' - Do not commit the plug-in files to a repository.'
 Write-Host (' - Chosen plug-ins: ' + ($list -join ' '))
 Write-Host ''
@@ -104,7 +146,15 @@ foreach ($r in $roots) {
 function Have($t) { return [bool](Get-Command $t -ErrorAction SilentlyContinue) }
 $missing = @()
 foreach ($t in @('cmake', 'gcc')) { if (-not (Have $t)) { $missing += $t } }
-if (($Src -eq '') -and -not (Have 'git')) { $missing += 'git' }
+if ((($Src -eq '') -or ($rustList.Count -gt 0)) -and -not (Have 'git')) { $missing += 'git' }
+$mingw64Gcc = ''
+if ($rustList.Count -gt 0) {
+    if (-not (Have 'cargo')) { $missing += 'cargo (Rust, https://rustup.rs)' }
+    # The Rust plug-in is linked by MINGW64 gcc, so its math comes from the same mingw-w64 as the C plug-ins
+    # (the MSVC toolchain and rustup's own MinGW files round some results differently).
+    foreach ($r in $roots) { $g = "$r\mingw64\bin\gcc.exe"; if (($mingw64Gcc -eq '') -and (Test-Path $g)) { $mingw64Gcc = $g } }
+    if ($mingw64Gcc -eq '') { $missing += 'MINGW64 gcc (pacman -S mingw-w64-x86_64-gcc)' }
+}
 $generator = ''
 if (Have 'ninja') { $generator = 'Ninja' }
 elseif (Have 'mingw32-make') { $generator = 'MinGW Makefiles' }
@@ -190,6 +240,44 @@ foreach ($id in $list) {
         }
     } else {
         Write-Host "  plug-in $id failed (see above)" -ForegroundColor Yellow
+    }
+}
+
+if ($rustList.Count -gt 0) {
+    # Keep the C plug-ins in c\, build the Rust ones into rust\ and put them in use.
+    New-Item -ItemType Directory -Force -Path (Join-Path $Out 'c'), (Join-Path $Out 'rust') | Out-Null
+    foreach ($id in $rustList) {
+        $c = Join-Path $Out "rusty-air-sdr-codec-$id.dll"
+        if ($done -contains $id) { Copy-Item $c (Join-Path $Out 'c') -Force }
+    }
+    $RustSrc = Join-Path $Work 'rust-src'
+    Write-Host 'Fetching rusty-air-sdr-codecs source ...'
+    Run-Checked 'git' @('clone', '--quiet', $RustUrl, $RustSrc) 'download of the Rust codecs'
+    Run-Checked 'git' @('-C', $RustSrc, 'checkout', '--quiet', $RustPin) 'checkout of the pinned Rust codecs commit'
+    if ((& git -C $RustSrc rev-parse HEAD).Trim() -ne $RustPin) { Stop-Here 'Rust codecs: commit check failed' }
+    & rustup target add x86_64-pc-windows-gnu | Out-Null
+    $env:CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER = $mingw64Gcc
+    $env:PATH = (Split-Path -Parent $mingw64Gcc) + ";$env:PATH"
+    $info += "Rust plug-ins: $RustUrl commit $RustPin, x86_64-pc-windows-gnu linked by $mingw64Gcc"
+    foreach ($id in $rustList) {
+        Write-Host "Building Rust plug-in $id ..."
+        Push-Location $RustSrc
+        & cargo build --quiet --release --locked --target x86_64-pc-windows-gnu -p "rusty-air-sdr-codec-$id"
+        $ok = ($LASTEXITCODE -eq 0)
+        Pop-Location
+        $dll = Join-Path $RustSrc "target\x86_64-pc-windows-gnu\release\rusty_air_sdr_codec_$id.dll"
+        if ($ok -and (Test-Path $dll)) {
+            Copy-Item $dll (Join-Path $Out "rust\rusty-air-sdr-codec-$id.dll") -Force
+            try {
+                Copy-Item $dll (Join-Path $Out "rusty-air-sdr-codec-$id.dll") -Force
+                Write-Host "  ${id}: the app now loads the Rust plug-in"
+                $info += ('  ' + (Get-FileHash $dll -Algorithm SHA256).Hash.ToLower() + "  rusty-air-sdr-codec-$id.dll (Rust, in use)")
+            } catch {
+                Write-Host "  ${id}: the file in $Out is in use; the Rust plug-in is in $Out\rust" -ForegroundColor Yellow
+            }
+        } else {
+            Write-Host "  Rust plug-in $id failed (see above); the C plug-in stays in use" -ForegroundColor Yellow
+        }
     }
 }
 
