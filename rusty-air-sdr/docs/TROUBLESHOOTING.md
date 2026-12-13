@@ -32,6 +32,18 @@ that a report needs.
   antenna power. Not yet tested on a real bladeRF: please report what
   happens.
 
+## A lab receiver is not found (Perseus, Tektronix RSA, Signal Hound, G33DDC)
+
+These radios work through their makers' libraries, which the app loads when it
+starts. Install the maker's software first: libperseus-sdr for the Perseus,
+Tektronix's RSA API, Signal Hound's Spike or SDK (bb_api, sp_api, sm_api),
+WiNRADiO's G33DDC software (Windows only). If the library is in another place,
+point the app at it with `RUSTY_AIR_SDR_PERSEUS_LIB`, `RUSTY_AIR_SDR_RSA_LIB`
+(or `RUSTY_AIR_SDR_RSA_DIR`), `RUSTY_AIR_SDR_BB_API_LIB`,
+`RUSTY_AIR_SDR_SP_API_LIB`, `RUSTY_AIR_SDR_SM_API_LIB` (or
+`RUSTY_AIR_SDR_SIGNALHOUND_DIR`). `RUSTY_AIR_SDR_NO_VENDOR_LIBS=1` turns them
+all off. These drivers only receive, and a preamp is only switched on by you.
+
 ## There is no sound
 
 - Tick "Hear this channel" in the Listen section.

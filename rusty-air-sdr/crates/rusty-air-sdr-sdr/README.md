@@ -23,6 +23,10 @@ Platform package `sdr`: see [docs/PLATFORM_PLAN.md](../../docs/PLATFORM_PLAN.md)
 | `iqstream` | Raw or framed IQ over TCP or UDP (multicast also) | cu8, cs8, cs16, cf32, little or big endian. |
 | `bluefile` | An X-Midas BLUE file (type 1000 and 2000) | Source (`path=`, `loop=on`, `freq=`) and sink (`path=`, `kind=` B, I, L, F or D, `big=on`). Not a radio: the engine paces it. |
 | `audio` | A sound card | Stereo IQ, or a real IF / AF output made IQ (USB, LSB). Optional feature `audio` (default on). |
+| `perseus` | Microtelecom Perseus | Through libperseus-sdr, loaded at run time. `atten=` (dB, 10 dB steps), `dither=`, `presel=`, `preamp=on` (user only). |
+| `rsa` | Tektronix RSA306B, RSA500A, RSA600A | Through Tektronix's RSA API, loaded at run time. Gain sets the reference level; the preamp stays off unless `preamp=on`. |
+| `signalhound-bb`, `signalhound-sp`, `signalhound-sm` | Signal Hound BB60C/D, SP145, SM200/435 | Through Signal Hound's bb/sp/sm API, loaded at run time. Receive only. `clock=external` for a 10 MHz reference. |
+| `g33ddc` | WiNRADiO G33DDC (Excalibur Pro) | Windows only, through G33DDCAPI.dll. DDC1 only; gain sets the attenuator in 3 dB steps, `preamp=on` (user only). |
 
 The arguments are `key=value` pairs, split by `,` or `;` (see `args.rs` and the module documentation of each driver). Examples:
 

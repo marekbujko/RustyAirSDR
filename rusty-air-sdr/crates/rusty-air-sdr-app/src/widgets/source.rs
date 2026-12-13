@@ -128,6 +128,10 @@ fn usb_name(driver: &str) -> &str {
         "rx888" => "RX888",
         "mirics" => "SDRplay / Mirics",
         "bladerf" => "bladeRF",
+        "perseus" => "Perseus",
+        "rsa" => "Tektronix RSA",
+        "signalhound-bb" | "signalhound-sp" | "signalhound-sm" => "Signal Hound",
+        "g33ddc" => "WiNRADiO G33DDC",
         d => d,
     }
 }
