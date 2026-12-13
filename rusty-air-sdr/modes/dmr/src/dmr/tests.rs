@@ -9,6 +9,17 @@ use rusty_air_sdr_core::{Complex32, Decode, Generator, Receiver, RxOutput};
 
 /// SNR: carrier power over the noise power in 12.5 kHz.
 pub fn run(opt: GenOptions, seconds: f64, snr_db: f32, block: usize) -> (Vec<Decode>, DmrReceiver) {
+    run_with(opt, seconds, snr_db, block, false)
+}
+
+/// As `run`; `mirror`: the spectrum mirrored (I and Q swapped).
+fn run_with(
+    opt: GenOptions,
+    seconds: f64,
+    snr_db: f32,
+    block: usize,
+    mirror: bool,
+) -> (Vec<Decode>, DmrReceiver) {
     let amp = opt.amp;
     let mut g = DmrGen::new(opt);
     let mut rx = DmrReceiver::new();
@@ -23,6 +34,9 @@ pub fn run(opt: GenOptions, seconds: f64, snr_db: f32, block: usize) -> (Vec<Dec
         let n = block.min(total - done);
         g.generate(&mut buf[..n]);
         add_noise(&mut rng, &mut buf[..n], var);
+        if mirror {
+            buf[..n].iter_mut().for_each(|v| *v = v.conj());
+        }
         out.clear();
         Receiver::process(&mut rx, &buf[..n], &mut out);
         dec.append(&mut out.decodes);
@@ -124,10 +138,65 @@ fn base_station_clean() {
     assert!(bad < 5, "bad bursts {bad}");
 }
 
+/// A mirrored spectrum (I and Q swapped) is found from bursts that fail their checks and read turned over; a signal
+/// the right way round is never turned over, not even near the decoding limit.
+#[test]
+fn mirrored_spectrum() {
+    let (d, rx) = run_with(GenOptions::default(), 10.0, 30.0, 4096, true);
+    assert!(rx.inverted());
+    let sums: Vec<&str> = d.iter().map(|x| x.summary.as_str()).collect();
+    assert!(
+        has(&d, &format!("talker alias {}: {ALIAS1}", CALL1.0)),
+        "{sums:#?}"
+    );
+    assert!(
+        has(
+            &d,
+            &format!("Slot 2: message {} -> TG {}: {}", SMS.0, SMS.1, SMS.2)
+        ),
+        "{sums:#?}"
+    );
+    assert!(rx.status().text.contains("CC 1"), "{}", rx.status().text);
+    for snr in [30.0, 12.0, 6.0] {
+        let (_, rx) = run(GenOptions::default(), 7.0, snr, 4096);
+        assert!(!rx.inverted(), "turned over at {snr} dB");
+    }
+}
+
 #[test]
 fn base_station_noise_9db() {
     let (d, _) = run(GenOptions::default(), 7.0, 9.0, 4096);
     check_bs(&d);
+}
+
+/// Weak signals: everything decodes at 7 dB; at 5 dB, with the carrier 1 kHz off, the calls, the message and the CSBK
+/// still do (the soft decision decoders, the narrow channel filter and the carrier tracking; the hard decision
+/// receiver gave a part of them at 7 dB).
+#[test]
+fn base_station_weak() {
+    let (d, _) = run(GenOptions::default(), 7.0, 7.0, 4096);
+    check_bs(&d);
+    let opt = GenOptions {
+        offset_hz: 1000.0,
+        ppm: 30.0,
+        ..GenOptions::default()
+    };
+    let (d, rx) = run(opt, 7.0, 5.0, 4096);
+    let sums: Vec<&str> = d.iter().map(|x| x.summary.as_str()).collect();
+    for want in [
+        format!("Slot 1: group call {} -> TG {}", CALL1.0, CALL1.1),
+        format!("Slot 1: unit to unit call {} -> {}", CALL2.0, CALL2.1),
+        format!("Slot 2: message {} -> TG {}: {}", SMS.0, SMS.1, SMS.2),
+        format!("Slot 2: CSBK unit to unit voice request {}", CSBK_IDS.0),
+    ] {
+        assert!(has(&d, &want), "{want}: {sums:#?}");
+    }
+    // the receiver has moved most of the way to the carrier
+    assert!(
+        (rx.carrier_offset_hz() - 1000.0).abs() < 300.0,
+        "{}",
+        rx.carrier_offset_hz()
+    );
 }
 
 #[test]
@@ -324,5 +393,27 @@ fn live_status_tables() {
         gr.rows.iter().any(|r| r[0] == format!("TG {}", CALL1.1)),
         "{:?}",
         gr.rows
+    );
+}
+
+/// The Calls tab's Listen / Hold picks: the slot and the talkgroup to play are settings that a reset keeps.
+#[test]
+fn listen_settings() {
+    let mut rx = DmrReceiver::new();
+    let get = |rx: &DmrReceiver, k: &str| {
+        Receiver::params(rx)
+            .into_iter()
+            .find(|p| p.key == k)
+            .map(|p| p.value)
+    };
+    assert_eq!(get(&rx, "timeslot").as_deref(), Some("0"));
+    Receiver::set_param(&mut rx, "timeslot", "2").unwrap();
+    Receiver::set_param(&mut rx, "talkgroup", "9").unwrap();
+    assert!(Receiver::set_param(&mut rx, "timeslot", "3").is_err());
+    assert!(Receiver::set_param(&mut rx, "talkgroup", "x").is_err());
+    Receiver::reset(&mut rx);
+    assert_eq!(
+        (get(&rx, "timeslot").as_deref(), get(&rx, "talkgroup").as_deref()),
+        (Some("2"), Some("9"))
     );
 }

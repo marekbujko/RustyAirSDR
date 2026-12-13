@@ -31,6 +31,7 @@ impl DmrReceiver {
             self.bursts_bad += 1;
             return;
         }
+        self.confirm_polarity();
         let dst = if h.group {
             format!("TG {}", id_text(h.dst))
         } else {
@@ -42,6 +43,8 @@ impl DmrReceiver {
                 .field("source", h.src)
                 .field("destination", id_text(h.dst))
                 .field("group", h.group)
+                // a message, not a call: the Calls tab leaves it out
+                .field("kind", "data")
         };
         if let Some(loc) = lrrp::parse(data) {
             let d = match loc.fix {
@@ -203,6 +206,11 @@ impl DmrReceiver {
             text,
             decodes: self.decodes,
         }
+    }
+
+    /// How far the carrier tracking has moved the receiver from the centre of the channel (Hz).
+    pub fn carrier_offset_hz(&self) -> f64 {
+        self.front.offset()
     }
 
     /// Bursts decoded and failed (for the tests and the status).

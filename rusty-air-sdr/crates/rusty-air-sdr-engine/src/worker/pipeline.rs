@@ -131,6 +131,7 @@ impl Worker {
             offset: cfg.offset,
             center: None,
             gain: None,
+            stage_gains: Default::default(),
             running: start_now,
             finished: false,
             source: None,
@@ -147,6 +148,7 @@ impl Worker {
             },
             spec_out: Vec::new(),
             spec_seq: 0,
+            spectrum_due: false,
             meter: Default::default(),
             detail: Default::default(),
             status: RxStatus::default(),
@@ -158,6 +160,7 @@ impl Worker {
             iq_correct: false,
             iq: rusty_air_sdr_dsp::IqBalance::new(),
             bias_tee: None,
+            amp: None,
             ppm: None,
             radio: RadioSettings::default(),
             rate_request: None,
@@ -254,6 +257,7 @@ impl Worker {
                 if self.dirty || self.last_publish.elapsed() >= PUBLISH_EVERY {
                     self.publish();
                 }
+                self.spectrum_taps();
                 continue;
             }
             // Stopped, or waiting to retry.

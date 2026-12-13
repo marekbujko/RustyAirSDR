@@ -149,7 +149,12 @@ fn fm_rds_ps_and_rt() {
             .all(|d| has(std::slice::from_ref(d), "pi", "C201") == 1)
     );
     assert!(r.status.locked);
-    assert!(r.status.text.starts_with("stereo"), "{}", r.status.text);
+    // a 14 dB station is blended to mono for its noise (`tests/blend.rs`)
+    assert!(
+        r.status.text.starts_with("mono (stereo"),
+        "{}",
+        r.status.text
+    );
     assert!(
         r.status.text.contains("RDS: PS=ONAIR RS"),
         "{}",
@@ -482,5 +487,6 @@ fn generators_are_block_size_independent() {
         assert!(peak > 0.3 && peak < 0.6, "{mode:?} {peak}");
     }
 }
+mod blend;
 mod general;
 mod settings;

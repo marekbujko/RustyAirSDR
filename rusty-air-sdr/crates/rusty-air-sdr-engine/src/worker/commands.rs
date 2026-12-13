@@ -89,7 +89,9 @@ impl Worker {
                 {
                     self.error = Some(format!("gain: {e}"));
                 }
+                self.apply_gain_stages();
             }
+            Command::SetGainStage { key, value } => self.set_gain_stage(key, value),
             Command::Start => {
                 if !self.running {
                     self.reset_counts();
@@ -133,6 +135,14 @@ impl Worker {
                     self.error = Some(format!("antenna power: {e}"));
                 }
             }
+            Command::SetAmp(on) => {
+                self.amp = Some(on);
+                if let Some(s) = self.source.as_mut()
+                    && let Err(e) = s.set_amp(on)
+                {
+                    self.error = Some(format!("RF amplifier: {e}"));
+                }
+            }
             Command::SetPpm(p) => {
                 if !p.is_finite() {
                     return Flow::Go;
@@ -165,6 +175,7 @@ impl Worker {
             Command::SetRadioSettings(r) => self.set_radio(r),
             Command::SetSampleRate(r) => self.set_rate_request(r),
             Command::SetSecondMode(s) => self.set_second(s),
+            Command::SetSecondParams(v) => self.set_second_params(v),
             Command::SetListen(v) => self.set_listen(v),
             Command::SetVolume(v) => self.audio_ctl.set_volume(v),
             Command::SetMute(m) => self.audio_ctl.set_muted(m),
@@ -226,12 +237,22 @@ impl Worker {
                 {
                     self.error = Some(format!("gain: {e}"));
                 }
+                if let Some(e) = radio::apply_gain_stages(s.as_mut(), self.gain, &self.stage_gains)
+                {
+                    self.error = Some(e);
+                }
                 let controls = s.controls();
                 if let Some(on) = self.bias_tee
                     && controls.bias_tee
                     && let Err(e) = s.set_bias_tee(on)
                 {
                     self.error = Some(format!("antenna power: {e}"));
+                }
+                if let Some(on) = self.amp
+                    && controls.amp
+                    && let Err(e) = s.set_amp(on)
+                {
+                    self.error = Some(format!("RF amplifier: {e}"));
                 }
                 if let Some(p) = self.ppm
                     && controls.ppm

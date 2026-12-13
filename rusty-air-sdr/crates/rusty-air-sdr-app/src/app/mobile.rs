@@ -19,7 +19,7 @@
 use super::RustyAirSdrApp;
 use crate::format::format_freq;
 use crate::settings::Workspace;
-use crate::widgets::mode_picker::mode_tree;
+use crate::widgets::mode_picker::{mode_tree, tune_toggle};
 use crate::widgets::phone_bar::{PhoneTab, TOUCH_H, phone_bar, phone_tabs};
 use crate::widgets::spectrum::Band;
 use crate::widgets::toolbar::ToolbarState;
@@ -47,6 +47,9 @@ pub(super) struct MobileUi {
 
 /// Time that a notice stays on the screen, seconds.
 const NOTICE_TIME: f64 = 20.0;
+
+/// Why a zoom control is off.
+pub(super) const ZOOM_OFF: &str = "Start the receiver to zoom (or the view is at the end of the zoom)";
 
 impl RustyAirSdrApp {
     /// True when this frame uses the phone layout.
@@ -178,8 +181,9 @@ impl RustyAirSdrApp {
     /// The Modes tab: the mode tree over the whole page.
     fn phone_modes(&mut self, ui: &mut Ui) {
         egui::ScrollArea::vertical().id_salt("phone-modes").auto_shrink([false, false]).show(ui, |ui| {
+            tune_toggle(ui, &mut self.s.mode_tunes);
             if mode_tree(ui, &mut self.s.mode, &mut self.mode_search) {
-                self.mode_changed();
+                self.mode_picked_now(ui.ctx());
                 self.show_phone_tab(PhoneTab::Spectrum);
             }
         });
@@ -239,11 +243,16 @@ impl RustyAirSdrApp {
                 self.tune_steps(1);
             }
             ui.separator();
-            if b(ui, "\u{2212}", "Zoom out") {
+            // no spectrum yet (stopped): nothing to zoom into
+            let max = crate::widgets::view::max_zoom_for(self.snap.spectrum.len(), crate::settings::MAX_ZOOM);
+            let z = |ui: &mut Ui, on: bool, text: &str, tip: &str| {
+                ui.add_enabled(on, egui::Button::new(text).min_size(vec2(40.0, 34.0))).on_hover_text(tip).on_disabled_hover_text(ZOOM_OFF).clicked()
+            };
+            if z(ui, self.s.zoom > 1.0, "\u{2212}", "Zoom out") {
                 self.s.zoom = (self.s.zoom / 2.0).max(1.0);
             }
-            if b(ui, "+", "Zoom in") {
-                self.s.zoom = (self.s.zoom * 2.0).min(crate::settings::MAX_ZOOM);
+            if z(ui, self.s.zoom < max, "+", "Zoom in") {
+                self.s.zoom = (self.s.zoom * 2.0).min(max);
             }
             if ui.add_enabled(self.s.zoom > 1.0, egui::Button::new("All").min_size(vec2(40.0, 34.0))).on_hover_text("Show the whole band").clicked() {
                 self.s.zoom = 1.0;
@@ -254,9 +263,11 @@ impl RustyAirSdrApp {
         });
     }
 
-    /// Opens the file list of the phone layout on `dir` (Android: the files folder of the app).
+    /// Opens the file list of the phone layout on `dir` (Android: the files folder of the app),
+    /// with the IQ recordings of the app (its `Recordings` folder) first.
     pub(super) fn open_file_list(&mut self, dir: std::path::PathBuf) {
-        let files = crate::filedlg::list_files(&dir, &IQ_EXTENSIONS, MAX_FILES);
+        let mut files = crate::filedlg::list_files(&dir.join("Recordings"), &IQ_EXTENSIONS, MAX_FILES);
+        files.extend(crate::filedlg::list_files(&dir, &IQ_EXTENSIONS, MAX_FILES.saturating_sub(files.len())));
         self.mobile.files = Some((dir, files));
     }
 
@@ -290,6 +301,8 @@ impl RustyAirSdrApp {
         if again {
             let dir = dir.clone();
             self.open_file_list(dir);
+            let n = self.mobile.files.as_ref().map_or(0, |f| f.1.len());
+            crate::notice::show(&self.egui_ctx, format!("{n} recordings in the folder"));
         }
         if let Some(p) = picked {
             self.mobile.files = None;

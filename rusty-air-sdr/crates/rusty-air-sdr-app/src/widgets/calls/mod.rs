@@ -11,12 +11,24 @@
 //! or the call identifier of the network (`call_id`: TETRA shows no
 //! addresses). The decode with `duration_s`, or with `released`, ends the
 //! call. A call with no event for [`IDLE`] is ended by the list itself.
+//!
+//! A decode of `kind` "control" or "data" names two ends but is no call (a DMR aloha, acknowledgement or text
+//! message). A decode of `type` "grant" is the set-up of a call on the `channel` it names, which a trunked network
+//! may put on another frequency: the call is listed with its channel, and as "other channel" until its voice is heard.
+//!
+//! What is played (as the C++ app's "Listen to"): a voice mode that plays one call at a time takes the first one it
+//! hears. When its receiver has the settings `timeslot` (0: automatic) and `talkgroup` (0: any), the tab lets the user
+//! pick: Listen to one call now (its slot is held until nothing is heard on it for [`LISTEN_LINGER`], then the receiver
+//! is automatic again), Hold a slot, or Hold a talkgroup (until Automatic). A decode with `audio` "start" says which
+//! call the receiver plays: it is marked in the list.
 
+mod listen;
 mod ui;
 
 #[cfg(test)]
 mod tests;
 
+pub use listen::{Listen, ListenCaps, SetParam};
 use rusty_air_sdr_core::{Decode, ModeId};
 use rusty_air_sdr_modes::registry;
 use std::collections::VecDeque;
@@ -31,6 +43,8 @@ pub const IDLE: Duration = Duration::from_secs(5);
 pub const REJOIN: Duration = Duration::from_secs(60);
 /// The receiver says the end of the voice this long after the release of the call, at most (it waits for the last bursts).
 pub const RELEASE_TAIL: Duration = Duration::from_secs(4);
+/// A call picked with Listen keeps its slot held this long after the last event on that slot.
+pub const LISTEN_LINGER: Duration = Duration::from_secs(10);
 /// The receiver moved when it is tuned this far away, Hz: the calls of before are not the calls of now.
 const RETUNE_HZ: f64 = 1000.0;
 
@@ -39,7 +53,10 @@ const FROM_KEYS: [&str; 8] = ["source", "src", "from", "unit", "talker", "caller
 const TO_KEYS: [&str; 10] = ["destination", "talkgroup", "tg", "dst", "dest", "to", "called", "gid", "ur", "group"];
 /// The destination keys that name a talkgroup.
 const GROUP_KEYS: [&str; 4] = ["talkgroup", "tg", "gid", "group"];
-const SLOT_KEYS: [&str; 2] = ["slot", "timeslot"];
+/// The slot of the call: a grant says the slot of the channel it gives (`channel_slot`) beside the slot it came on.
+const SLOT_KEYS: [&str; 3] = ["channel_slot", "slot", "timeslot"];
+/// The kinds of decode that name two ends and are no call.
+const NOT_CALL_KINDS: [&str; 2] = ["control", "data"];
 
 /// How a call ended. A call that only went silent (the list ended it after [`IDLE`]) is still `Open`.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -76,8 +93,16 @@ pub struct Call {
     pub end: End,
     /// True when a set-up event of the call came: the next one is another call.
     pub setup: bool,
+    /// The channel a grant gave the call (the network's channel number), when one came.
+    pub channel: String,
+    /// The frequency of that channel, when the grant said it (Hz).
+    pub channel_hz: Option<f64>,
+    /// True when an event other than a grant came: the voice of the call is heard here.
+    pub heard: bool,
     pub events: u32,
     pub active: bool,
+    /// The receiver plays this call now (its last `audio` decode said so).
+    pub playing: bool,
     pub encrypted: bool,
     pub emergency: bool,
     pub errors_pct: Option<f64>,
@@ -128,10 +153,16 @@ impl Call {
         }
     }
 
+    /// True when only grants of the call came: its voice is on a channel the receiver does not hear.
+    pub fn elsewhere(&self) -> bool {
+        !self.heard && !self.channel.is_empty()
+    }
+
     pub fn state(&self) -> &'static str {
         match (self.encrypted, self.emergency, self.active) {
             (true, _, _) => "encrypted",
             (false, true, _) => "emergency",
+            _ if self.elsewhere() => "other channel",
             (false, false, true) => "active",
             _ => "ended",
         }
@@ -166,6 +197,9 @@ pub struct CallsPanel {
     pub sort: Sort,
     pub selected: Option<u64>,
     pub message: Option<(String, bool)>,
+    /// What the user picked to listen to, and the settings to send for it.
+    pub listen: Listen,
+    pending: Vec<SetParam>,
 }
 
 impl CallsPanel {
@@ -177,7 +211,6 @@ impl CallsPanel {
         self.calls.is_empty()
     }
 
-    #[cfg(test)]
     pub fn calls(&self) -> impl Iterator<Item = &Call> {
         self.calls.iter()
     }
@@ -196,6 +229,9 @@ impl CallsPanel {
     pub fn push(&mut self, decodes: &[Decode]) {
         for d in decodes {
             self.push_one(d);
+            if let Some(a) = get(d, "audio") {
+                self.mark_playing(d, a == "start");
+            }
         }
     }
 
@@ -209,10 +245,17 @@ impl CallsPanel {
             _ => false,
         };
         if !same {
+            let mode_kept = matches!((self.tuned, now), (Some(a), Some(b)) if a.0 == b.0);
             self.tuned = now;
             self.session += 1;
             for c in self.calls.iter_mut() {
-                c.active = false;
+                // a call that was granted another channel goes on when the receiver went there (Follow calls):
+                // its voice, heard now, belongs to its row
+                if mode_kept && c.active && c.elsewhere() {
+                    c.session = self.session;
+                } else {
+                    c.active = false;
+                }
             }
         }
     }
@@ -224,6 +267,10 @@ impl CallsPanel {
                 c.active = false;
             }
         }
+        for c in self.calls.iter_mut().filter(|c| !c.active) {
+            c.playing = false;
+        }
+        self.tick_listen(now);
     }
 
     fn push_one(&mut self, d: &Decode) {
@@ -239,6 +286,10 @@ impl CallsPanel {
         if from.is_none() && to.is_none() && call_id.is_empty() && (ended.is_none() || get(d, "voice_frames").is_none()) {
             return;
         }
+        if get(d, "kind").is_some_and(|k| NOT_CALL_KINDS.contains(&k)) {
+            return;
+        }
+        let grant = get(d, "type") == Some("grant");
         let from_v = from.map_or("", |f| f.1);
         let to_v = to.map_or("", |f| f.1);
         let slot = field(d, &SLOT_KEYS).map_or("", |f| f.1).to_owned();
@@ -291,8 +342,12 @@ impl CallsPanel {
                     session,
                     end: End::Open,
                     setup: false,
+                    channel: String::new(),
+                    channel_hz: None,
+                    heard: false,
                     events: 0,
                     active: true,
+                    playing: false,
                     encrypted: false,
                     emergency: false,
                     errors_pct: None,
@@ -318,6 +373,12 @@ impl CallsPanel {
             c.network = network.to_owned();
         }
         c.setup |= setup;
+        // a grant on the carrier the receiver hears (TETRA `this_carrier`) is a call heard here
+        c.heard |= !grant || yes("this_carrier");
+        if grant && let Some(ch) = get(d, "channel").filter(|v| known(v)) {
+            c.channel = ch.to_owned();
+            c.channel_hz = get(d, "freq_hz").and_then(|v| v.parse::<f64>().ok()).filter(|f| f.is_finite() && *f > 0.0);
+        }
         if d.time > c.last {
             c.last = d.time;
         }
@@ -344,6 +405,7 @@ impl CallsPanel {
         }
         if ended.is_some() {
             c.active = false;
+            c.playing = false;
             c.end = End::Done;
             c.duration_s = dur;
             // the receiver's length counts back from the end event

@@ -259,3 +259,126 @@ fn a_retune_a_stop_or_another_mode_parts_the_calls() {
     assert_eq!(p.len(), 5);
     assert_eq!(p.calls().filter(|c| c.active).count(), 1);
 }
+
+/// What a DMR Tier III control channel sends: an aloha names no call; a data message is no call; a grant whose voice
+/// comes on the slot it names is one row with that voice; a grant whose voice is never heard is a row "other channel".
+#[test]
+fn dmr_grants_join_their_voice_and_signalling_is_no_call() {
+    let mut p = CallsPanel::default();
+    let aloha = Decode::new(ModeId("dmr"), "aloha").field("slot", 1).field("kind", "control");
+    let sms = Decode::new(ModeId("dmr"), "text").field("slot", 1).field("source", 5).field("destination", 6).field("kind", "data");
+    p.push(&[at(0, aloha), at(0, sms)]);
+    assert!(p.is_empty(), "signalling and messages are no calls");
+    let grant = |src: u32, slot: u8, ch: u32| {
+        Decode::new(ModeId("dmr"), "grant")
+            .field("slot", 1)
+            .field("source", src)
+            .field("destination", 100)
+            .field("type", "grant")
+            .field("kind", "group")
+            .field("group", true)
+            .field("channel", ch)
+            .field("channel_slot", slot)
+    };
+    let voice = |src: u32| Decode::new(ModeId("dmr"), "group call").field("slot", 2).field("kind", "group").field("source", src).field("destination", 100);
+    p.push(&[at(1, grant(7, 2, 20)), at(1, voice(7)), at(2, grant(7, 2, 20))]);
+    assert_eq!(p.len(), 1, "the grant and the voice are one call");
+    let c = p.calls().next().unwrap();
+    assert_eq!((c.slot.as_str(), c.channel.as_str(), c.heard, c.state()), ("2", "20", true, "active"));
+    // another call is granted a slot whose voice never comes here
+    p.push(&[at(3, grant(8, 1, 21)), at(4, grant(8, 1, 21))]);
+    assert_eq!(p.len(), 2);
+    let c = p.calls().last().unwrap();
+    assert!(c.active && c.elsewhere());
+    assert_eq!((c.name().as_str(), c.state()), ("DMR TG 100", "other channel"));
+}
+
+/// Follow calls moves the receiver to the channel a grant gave: the voice heard there completes the grant's row, and
+/// a row whose voice never came says where it was and how to get such calls.
+#[test]
+fn a_followed_grant_gets_its_voice_after_the_retune() {
+    let mut p = CallsPanel::default();
+    p.scope(true, Some(ModeId("dmr")), 425.975e6);
+    let grant = Decode::new(ModeId("dmr"), "grant")
+        .field("slot", 1)
+        .field("source", 7)
+        .field("destination", 100)
+        .field("type", "grant")
+        .field("kind", "group")
+        .field("group", true)
+        .field("channel", 611)
+        .field("channel_slot", 1)
+        .field("freq_hz", "426387500");
+    p.push(&[at(1, grant.clone())]);
+    assert!(p.calls().next().unwrap().elsewhere());
+    assert_eq!(p.calls().next().unwrap().channel_hz, Some(426.3875e6));
+    // the radio retunes to the voice channel: the call goes on there
+    p.scope(true, Some(ModeId("dmr")), 426.3875e6);
+    let voice = Decode::new(ModeId("dmr"), "group call").field("slot", 1).field("kind", "group").field("source", 7).field("destination", 100);
+    p.push(&[at(2, voice)]);
+    assert_eq!(p.len(), 1, "{:?}", p.calls().collect::<Vec<_>>());
+    let c = p.calls().next().unwrap();
+    assert!(c.heard && !c.elsewhere() && c.state() == "active");
+    // another mode is another receiver: nothing goes on
+    p.push(&[at(3, grant.field("source", 8).field("destination", 200))]);
+    p.scope(true, Some(ModeId("p25")), 426.3875e6);
+    assert_eq!(p.calls().filter(|c| c.active).count(), 0);
+    let t = super::ui::elsewhere_text("611", Some(426.3875e6));
+    assert!(t.contains("426.38750 MHz") && t.contains("Follow calls"), "{t}");
+    assert!(super::ui::elsewhere_text("611", None).contains("did not say which frequency"));
+}
+
+fn caps(slot: &str, group: &str) -> ListenCaps {
+    ListenCaps { mode: Some(ModeId("tetra")), slot: Some(slot.into()), group: Some(group.into()) }
+}
+
+fn sent(p: &mut CallsPanel) -> Vec<(String, String, bool)> {
+    p.take_params().into_iter().map(|s| (s.key, s.value, s.save)).collect()
+}
+
+/// Two TETRA group calls overlap: the one played is marked; Listen plays the other one until its slot is quiet;
+/// Hold talkgroup keeps to a group; Automatic gives the choice back to the receiver.
+#[test]
+fn overlapping_tetra_calls_can_be_picked_and_held() {
+    let mut p = CallsPanel::default();
+    let t0 = UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+    p.scope(true, Some(ModeId("tetra")), 392.775e6);
+    let setup = |id: u32, tg: u32, tn: u8| {
+        tetra("TETRA call: set-up").field("call_id", id).field("event", "set-up").field("encrypted", "no").field("talkgroup", tg).field("source", 9000 + id)
+            .field("type", "grant").field("this_carrier", "yes").field("channel_slot", tn).field("carrier", 3711)
+    };
+    p.push(&[at(0, setup(1, 100, 2)), at(0, setup(2, 200, 3))]);
+    p.push(&[at(1, tetra("TETRA clear voice on timeslot 2").field("timeslot", 2).field("audio", "start").field("call_id", 1).field("talkgroup", 100))]);
+    let rows: Vec<_> = p.calls().map(|c| (c.name(), c.slot.clone(), c.playing, c.state())).collect();
+    assert_eq!(
+        rows,
+        [("TETRA TG 100".to_owned(), "2".to_owned(), true, "active"), ("TETRA TG 200".to_owned(), "3".to_owned(), false, "active")],
+        "a grant on the received carrier is a call heard here, not one on another channel"
+    );
+    let c = caps("0", "0");
+    assert_eq!(p.held(&c), Listen::Auto);
+    // Listen to the call on timeslot 3: sent now, not kept for the next start
+    let other = p.calls().nth(1).unwrap().id;
+    p.listen_to(other, &c);
+    assert_eq!(sent(&mut p), [("timeslot".into(), "3".into(), false)]);
+    assert!(matches!(p.held(&caps("3", "0")), Listen::Call { .. }));
+    p.push(&[at(2, tetra("TETRA end of voice").field("timeslot", 2).field("audio", "end").field("duration_s", "1.00").field("voice_frames", 16).field("call_id", 1))]);
+    p.push(&[at(2, tetra("TETRA clear voice on timeslot 3").field("timeslot", 3).field("audio", "start").field("call_id", 2))]);
+    assert_eq!(p.playing().map(|c| c.id), Some(other));
+    // the slot stays held while it is busy, and for LISTEN_LINGER after it went quiet
+    p.tick(t0 + Duration::from_secs(4));
+    assert!(sent(&mut p).is_empty());
+    p.tick(t0 + Duration::from_secs(9));
+    p.tick(t0 + Duration::from_secs(9) + LISTEN_LINGER);
+    assert_eq!(sent(&mut p), [("timeslot".into(), "0".into(), false)]);
+    assert_eq!(p.listen, Listen::Auto);
+    // Hold talkgroup 200, then Automatic: both are the user's lasting choice
+    p.hold_group(other, &c);
+    assert_eq!(sent(&mut p), [("talkgroup".into(), "200".into(), true)]);
+    assert_eq!(p.held(&caps("0", "200")), Listen::Group("200".into()));
+    p.listen_auto(&caps("0", "200"));
+    assert_eq!(sent(&mut p), [("timeslot".into(), "0".into(), true), ("talkgroup".into(), "0".into(), true)]);
+    // a hold kept from an earlier run shows from the receiver's settings; a receiver without them has no picks
+    assert_eq!(p.held(&caps("2", "0")), Listen::Slot("2".into()));
+    assert!(!ListenCaps { mode: Some(ModeId("p25")), slot: None, group: None }.any());
+}

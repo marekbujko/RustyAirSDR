@@ -105,6 +105,8 @@ WEAK = {
                    ("CQ DX G4ABC IO91", -3.0)]),
     "fst4": (None, [("CQ K1ABC FN42", 0.0), ("K1ABC W9XYZ -12", -4.0), ("W9XYZ K1ABC RRR", -8.0),
                     ("CQ DX G4ABC IO91", -3.0), ("TNX BOB 73 GL", -6.0)]),
+    "ft2": (None, [("CQ K1ABC FN42", 0.0), ("K1ABC W9XYZ -10", -4.0), ("W9XYZ K1ABC RRR", -7.0)]),
+    "jt4": (-23.0, JT[:4]),
     "msk144": (None, [("CQ K1ABC FN42", 0.0)]),
 }
 
@@ -255,6 +257,7 @@ def markdown(rows, weak):
         "into its receiver with white Gaussian noise added. There is no fading, no frequency error, no",
         "interference and no radio, so a real antenna needs more signal than these numbers say. Use them to",
         "compare the receivers with each other, with theory and with themselves after a change.",
+        "The same sweep on off-air recordings is in [PERFORMANCE_RECORDINGS.md](PERFORMANCE_RECORDINGS.md).",
         "",
         "## How to read the numbers",
         "",
@@ -314,7 +317,7 @@ def markdown(rows, weak):
         "```",
         "",
         "`--modes a,b` measures only some modes, and a later line of a mode replaces an earlier one, so one",
-        "mode can be measured again and appended. The whole sweep takes about an hour and a half on four cores. The FT8 family needs `--max-secs 600 --cpu-budget 60 --mode-secs 400`.",
+        "mode can be measured again and appended. The whole sweep takes about an hour and a half on four cores. The modes that decode in time slots (the FT8 family) get twice the signal and ten times the processor time of the others, and `--mode-secs 900` lets their sweeps finish.",
         "",
     ]
     return "\n".join(out)

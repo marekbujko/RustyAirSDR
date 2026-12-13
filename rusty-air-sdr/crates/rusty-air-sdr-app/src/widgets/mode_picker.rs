@@ -41,6 +41,7 @@ pub fn mode_picker(ui: &mut Ui, salt: &str, mode: &mut ModeId, search: &mut Stri
             ui.set_min_width(300.0);
             let r =
                 ui.add(egui::TextEdit::singleline(search).id_salt((salt, "search")).hint_text("Search modes").desired_width(f32::INFINITY));
+            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Search modes"));
             if search.is_empty() && !r.has_focus() {
                 r.request_focus();
             }
@@ -76,6 +77,17 @@ pub fn mode_picker(ui: &mut Ui, salt: &str, mode: &mut ModeId, search: &mut Stri
     *mode != before
 }
 
+/// The switch over the mode tree: does picking a mode tune the radio to the
+/// usual frequency of the mode?
+pub fn tune_toggle(ui: &mut Ui, on: &mut bool) {
+    ui.checkbox(on, "Tune to the mode's frequency").on_hover_text(
+        "On: picking a mode tunes the radio to the usual frequency of that mode.\n\
+         Off: the frequency stays where it is.\n\
+         Hold Shift while you pick a mode to do the opposite once.\n\
+         A file and the test signal keep their own frequency.",
+    );
+}
+
 /// The searchable tree of modes: one collapsible row per group with its
 /// count, and the modes with their blurbs. A search opens every group that
 /// has a match; the group of the selected mode is open at first. Returns
@@ -88,7 +100,8 @@ pub fn mode_tree(ui: &mut Ui, mode: &mut ModeId, search: &mut String) -> bool {
             .id_salt("mode-tree-search")
             .hint_text("search modes (FT8, LoRa, APRS, TETRA...)")
             .desired_width(f32::INFINITY),
-    );
+    )
+    .widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Search modes"));
     let groups = matching(search, false);
     if groups.is_empty() {
         ui.weak("No mode matches");

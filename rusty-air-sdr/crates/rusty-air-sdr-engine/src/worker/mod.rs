@@ -144,6 +144,8 @@ pub(crate) struct Worker {
     offset: Hz,
     center: Option<Hz>,
     gain: Option<f32>,
+    /// The gain stages the user set one by one (`Command::SetGainStage`), by key.
+    stage_gains: std::collections::BTreeMap<String, f32>,
 
     /// The user wants the engine to run.
     running: bool,
@@ -159,6 +161,8 @@ pub(crate) struct Worker {
     spectrum: Spectrum,
     spec_out: Vec<f32>,
     spec_seq: u64,
+    /// A new frame waits for the spectrum taps (`spectrum_taps`).
+    spectrum_due: bool,
     /// The SNR of the tuned channel, from the spectrum (margin.rs).
     meter: crate::margin::ChannelMeter,
     detail: crate::detail::Detail,
@@ -180,6 +184,8 @@ pub(crate) struct Worker {
     /// Antenna power and ppm the user asked for (None: never asked; the
     /// radio keeps its own setting).
     bias_tee: Option<bool>,
+    /// The user's RF amplifier switch (None: never touched).
+    amp: Option<bool>,
     ppm: Option<f64>,
     /// Radio settings (`Command::SetRadioSettings`) and the rate chosen.
     radio: RadioSettings,

@@ -15,11 +15,11 @@ use crate::common::{
     fit_sync, hard_level, id_text, rrc_taps,
 };
 use rusty_air_sdr_core::codec::{CallVoice, append_audio};
-use rusty_air_sdr_core::{Complex32, Decode, RxOutput, RxStatus, TableOut};
+use rusty_air_sdr_core::{Complex32, Decode, Param, RxOutput, RxStatus, TableOut};
 use rusty_air_sdr_dmr::burst::{
-    burst_emb, burst_slot_type, data_type_name, match_sync, sync_direct_slot, sync_symbols,
+    burst_emb, data_type_name, match_sync, sync_direct_slot, sync_symbols,
 };
-use rusty_air_sdr_dmr::codes::crc32_msg;
+use rusty_air_sdr_dmr::codes::{crc32_msg, golay2008_decode_soft, qr1676_decode_soft};
 use rusty_air_sdr_dmr::data::{
     DPF_CONFIRMED, DPF_RESPONSE, DPF_SHORT_DEFINED, DPF_SHORT_RAW, DPF_UDT, DPF_UNCONFIRMED,
     DT_RATE1, DT_RATE12, DT_RATE34, DataHeader, data_block_parse, dpf_name, parse_data_header,
@@ -30,7 +30,7 @@ use rusty_air_sdr_dmr::lc::{
     crc_block_check, csbk_name, csbk_parse, lc_burst_decode, parse_full_lc,
 };
 use rusty_air_sdr_dmr::product::{
-    bptc196_decode, cach_decode, emb_lc_decode, rate1_decode, short_lc_decode, symbol_to_dibit,
+    bptc196_decode, bptc196_decode_soft, cach_decode, emb_lc_decode, emb_lc_decode_soft, rate1_decode, short_lc_decode, symbol_to_dibit,
     trellis34_decode,
 };
 use rusty_air_sdr_dmr::text::{Buf, TalkerAlias, dd_name, text_from_bytes};
@@ -43,6 +43,29 @@ const SLOT: f64 = 1440.0;
 const SUPER_STEP: f64 = 2880.0;
 const MAX_SYNC_ERR: usize = 4;
 const MASK_PI: u16 = 0x6969;
+/// Carrier tracking: the share of a good burst's offset that the receiver moves, the largest step (Hz), and how long
+/// after the last good burst the offset is held (samples).
+const AFC_SHARE: f64 = 0.15;
+const AFC_STEP: f64 = 60.0;
+const AFC_HOLD: u64 = 2 * 48_000;
+/// Bursts B..F of a voice superframe whose EMB does not decode before the superframe is given up: a fade of this many
+/// bursts (60 ms each) does not end the reading of a call.
+const MAX_VOICE_MISSES: u8 = 3;
+/// The most wrong bits of an EMB (16 bits) that is read as the likeliest word with the colour code of the channel
+/// (the hard decision decoder corrects two; one in twelve fields of noise passes with three).
+const EMB_SOFT_MAX: i32 = 3;
+/// How long after its last good burst the colour code of the channel counts as known (samples).
+const KNOWN_FOR: u64 = 10 * 48_000;
+/// The most bits that the soft decoder may change in an embedded LC (128 bits) that is taken at once.
+const SOFT_LC_SURE: i32 = 6;
+/// The most bits that the soft decoder may change in a block that has no check of its own.
+const SOFT_UNCHECKED_MAX: i32 = 16;
+/// The channel filter in front of the discriminator: 4.5 kHz each side passes the 4FSK signal (1944 Hz deviation,
+/// 4800 Bd) with a carrier that is 1 kHz off; a wider filter lets in noise that costs more than 1 dB of sensitivity.
+const CHAN_CUTOFF: f32 = 4500.0;
+const CHAN_TRANSITION: f32 = 3000.0;
+/// The limit of the discriminator output: above the outer symbols with a carrier offset, below the noise clicks.
+const DISC_CLIP: f32 = 6000.0;
 
 #[derive(Clone, Copy, Debug)]
 enum Kind {
@@ -92,11 +115,16 @@ struct Msg {
 struct SlotState {
     call: Option<Call>,
     frag: [[u8; 32]; 4],
+    frag_soft: [[f32; 32]; 4],
     frag_have: u8,
+    /// Embedded LCs that the soft decoder read with many bits changed: taken when one comes again.
+    lc_seen: VecDeque<[u8; 9]>,
     ta: TalkerAlias,
     msg: Option<Msg>,
     last_term: Option<(u64, u64)>,
     last_csbk: Option<([u8; 10], u64)>,
+    /// The header of a multiple block control and the sample it came at (mbc.rs).
+    mbc: Option<(rusty_air_sdr_dmr::lc::Csbk, u64)>,
     last_burst: String,
     /// Bursts that decoded on this slot, the sample of the last one, and what it was (telemetry::STATE_*).
     bursts: u64,
@@ -155,6 +183,9 @@ pub struct DmrReceiver {
     audio_slot: Option<usize>,
     voice_tick: u64,
     last_tick: [u64; 2],
+    /// The user's choice of what is played: the slot (1 or 2; 0: the first heard) and the talkgroup (0: any).
+    pub want_slot: usize,
+    pub want_group: u32,
     /// The live status (telemetry.rs): carrier offset and outer deviation from the sync fits, Hz; the DC gain of the
     /// symbol filter; bits checked and repaired by the BPTC; calls seen; talkgroups; the last tables sent.
     cfo_hz: Option<f32>,
@@ -166,6 +197,13 @@ pub struct DmrReceiver {
     groups: Vec<telemetry::GroupRow>,
     groups_dirty: bool,
     sent: [Vec<Vec<String>>; 2],
+    /// The levels are read turned over (a mirrored spectrum, polarity.rs); strong syncs since the last burst that
+    /// passed a check; whether one did since the reading was last turned.
+    inverted: bool,
+    unchecked: u32,
+    pol_sure: bool,
+    /// The frequency of each channel of the network that it told (mbc.rs), Hz by logical channel number.
+    channel_hz: std::collections::BTreeMap<u16, f64>,
 }
 
 /// The audio rate of the DMR voice (the codec's own rate).
@@ -202,12 +240,18 @@ mod sync;
 
 mod calls;
 
+mod vendor;
+
+mod csbk;
 mod data;
+mod mbc;
 
 mod msg;
 
 pub(crate) mod telemetry;
 mod quality;
+
+mod polarity;
 
 #[cfg(test)]
 mod tests;
@@ -220,7 +264,7 @@ impl DmrReceiver {
         }
         let list: Vec<Vec<i8>> = pats.iter().map(|p| p.to_vec()).collect();
         DmrReceiver {
-            front: FmFront::new(rrc_taps(SPS, 6, 0.2)),
+            front: FmFront::with_channel(rrc_taps(SPS, 6, 0.2), CHAN_CUTOFF, CHAN_TRANSITION, DISC_CLIP),
             sym_gain: rrc_taps(SPS, 6, 0.2).iter().sum(),
             ring: Ring::new(15),
             search: SyncSearch::new(&list, 0.70),
@@ -257,6 +301,8 @@ impl DmrReceiver {
             audio_slot: None,
             voice_tick: 0,
             last_tick: [0; 2],
+            want_slot: 0,
+            want_group: 0,
             cfo_hz: None,
             dev_hz: None,
             bits_checked: 0,
@@ -265,12 +311,25 @@ impl DmrReceiver {
             groups: Vec::new(),
             groups_dirty: false,
             sent: Default::default(),
+            inverted: false,
+            unchecked: 0,
+            pol_sure: false,
+            channel_hz: Default::default(),
         }
     }
 
+    /// True when the user's choice lets `slot` (0 or 1) be played: the held slot, or the slot whose group call is to
+    /// the held talkgroup.
+    fn listen_allows(&self, slot: usize) -> bool {
+        (self.want_slot == 0 || self.want_slot == slot + 1)
+            && (self.want_group == 0
+                || self.slots[slot].call.as_ref().is_some_and(|c| c.kind == 0 && c.ids && c.dst == self.want_group))
+    }
+
     /// Decodes the three AMBE+2 frames of a voice burst on `slot` through the codec plug-in. One slot is played at a
-    /// time: the first one heard, until it has had no voice for 8 bursts of either slot (as the C++ app). An encrypted
-    /// call is never decoded.
+    /// time: the first one heard, until it has had no voice for 8 bursts of either slot (as the C++ app), or the one
+    /// the user holds (`want_slot`, `want_group`): a hold that no longer covers the played slot ends it at once. An
+    /// encrypted call is never decoded.
     fn voice_audio(&mut self, slot: usize, burst: &[u8; 264]) {
         let enc = self.slots[slot]
             .call
@@ -280,13 +339,19 @@ impl DmrReceiver {
             return;
         }
         self.voice_tick += 1;
-        if let Some(a) = self.audio_slot
-            && a != slot
-            && self.voice_tick - self.last_tick[a] > 8
-        {
-            self.audio_slot = None;
+        if let Some(a) = self.audio_slot {
+            if !self.listen_allows(a) {
+                // the user moved to another slot or talkgroup: the played call ends now
+                self.audio_slot = None;
+                self.voice[a].end_call();
+            } else if a != slot && self.voice_tick - self.last_tick[a] > 8 {
+                self.audio_slot = None;
+            }
         }
         self.last_tick[slot] = self.voice_tick;
+        if !self.listen_allows(slot) {
+            return;
+        }
         if *self.audio_slot.get_or_insert(slot) != slot {
             return;
         }
@@ -295,6 +360,25 @@ impl DmrReceiver {
                 return;
             }
         }
+    }
+
+    pub fn params(&self) -> Vec<Param> {
+        vec![
+            Param::int("timeslot", "Voice slot (0: the first heard)", self.want_slot as i64, 0, 2),
+            Param::int("talkgroup", "Listen only to this talkgroup (0: any)", i64::from(self.want_group), 0, 0xFF_FFFF),
+        ]
+    }
+
+    pub fn set_param(&mut self, key: &str, value: &str) -> rusty_air_sdr_core::Result<()> {
+        let bad = || rusty_air_sdr_core::Error::Unsupported(format!("bad value \"{value}\" for \"{key}\""));
+        let v: u32 = value.trim().parse().map_err(|_| bad())?;
+        match key {
+            "timeslot" if v <= 2 => self.want_slot = v as usize,
+            "talkgroup" if v <= 0xFF_FFFF => self.want_group = v,
+            "timeslot" | "talkgroup" => return Err(bad()),
+            _ => return Err(rusty_air_sdr_core::Error::Unsupported(format!("no setting \"{key}\""))),
+        }
+        Ok(())
     }
 
     fn now(&self) -> f64 {
@@ -309,8 +393,9 @@ impl DmrReceiver {
     pub fn process(&mut self, iq: &[Complex32], out: &mut RxOutput) {
         let mut fbuf = std::mem::take(&mut self.fbuf);
         self.front.process(iq, &mut fbuf);
+        let sign = if self.inverted { -1.0 } else { 1.0 };
         for &y in &fbuf {
-            self.ring.push(y);
+            self.ring.push(sign * y);
             self.hits.clear();
             let mut hits = std::mem::take(&mut self.hits);
             self.search.step(&self.ring, true, &mut hits);

@@ -70,6 +70,11 @@ impl ModeInfo {
     /// True when `query` (lower case words) matches the name, id, blurb, group
     /// or keys: every word must appear in one of them.
     pub fn matches(&self, query: &str) -> bool {
+        // No word: every mode matches. The lists of modes ask this for
+        // each mode in each frame, so the text below is not made for it.
+        if query.trim().is_empty() {
+            return true;
+        }
         let hay = format!(
             "{} {} {} {} {}",
             self.name, self.id.0, self.blurb, self.group, self.keys
@@ -146,7 +151,20 @@ impl Decode {
             summary: summary.into(),
             fields: Vec::new(),
             position: None,
+            raw: Vec::new(),
         }
+    }
+
+    /// Attach the raw bytes of the frame or message.
+    pub fn with_raw(mut self, bytes: impl Into<Vec<u8>>) -> Self {
+        self.raw = bytes.into();
+        self
+    }
+
+    /// The raw bytes: [`Decode::raw`], or a hex field of the receiver
+    /// ([`rawhex::raw_of`]). None: the decode carries none.
+    pub fn raw_bytes(&self) -> Option<std::borrow::Cow<'_, [u8]>> {
+        rawhex::raw_of(&self.raw, &self.fields)
     }
 
     pub fn field(mut self, k: impl Into<String>, v: impl ToString) -> Self {

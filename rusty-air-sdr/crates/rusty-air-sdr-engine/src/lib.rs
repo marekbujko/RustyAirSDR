@@ -89,6 +89,9 @@ pub enum Command {
     SetOffset(Hz),
     /// Gain in dB, or None for automatic gain.
     SetGain(Option<f32>),
+    /// One gain stage of the radio (`Snapshot::gain_stages`), kept and applied again when the radio
+    /// opens with a gain by hand. None forgets it: the split of `SetGain` rules that stage again.
+    SetGainStage { key: String, value: Option<f32> },
     Start,
     Stop,
     /// Audio volume 0..=1.
@@ -125,6 +128,9 @@ pub enum Command {
     /// Antenna power (bias-tee) of the radio. It is kept and applied again
     /// when the radio opens. A source that cannot do it gives an error.
     SetBiasTee(bool),
+    /// The RF amplifier of the radio (HackRF amp, Airspy HF+ preamp). Sent
+    /// only for the user's own switch; kept while the app runs.
+    SetAmp(bool),
     /// Frequency correction of the radio's clock, in ppm (kept, as above).
     SetPpm(f64),
     /// The radio settings (kept and applied again when the radio opens):
@@ -156,6 +162,9 @@ pub enum Command {
     /// frequency (None: off). Its decodes go to the same queue. It runs
     /// only while its frequency is in the captured band.
     SetSecondMode(Option<SecondSpec>),
+    /// Settings (key, value) of the second mode's receiver, kept until the
+    /// next `SetSecondMode` (a trunk follower gives a call's channel keys).
+    SetSecondParams(Vec<(String, String)>),
     /// Listening channels: more receivers on the same capture, all at the
     /// same time (at most [`MAX_LISTEN`]; see `ListenSpec`). An empty list
     /// stops them. Their decodes go to the same queue; the sound of the
@@ -267,6 +276,8 @@ pub struct Snapshot {
     /// The gain the engine gives the radio (`Command::SetGain`): dB, or
     /// None for automatic gain. The app shows this one (B5).
     pub gain: Option<f32>,
+    /// The gain stages of the open radio with their values now (empty: it has only the one gain).
+    pub gain_stages: Vec<rusty_air_sdr_core::GainStage>,
     /// The engine removes or avoids the DC spike (`dc_mode` is not `Off`).
     pub dc_removal: bool,
     /// What the engine does about the DC spike (`Command::SetDcMode`).
@@ -287,7 +298,8 @@ pub struct Snapshot {
     pub radio_center: Hz,
     /// The rate chosen (`Command::SetSampleRate`); None = Auto.
     pub rate_request: Option<f64>,
-    /// The rate Auto asks for the current mode ("Auto (2.4 Msps)").
+    /// The rate Auto asks of this radio for the current mode ("Auto (2.4 Msps)"):
+    /// the mode's rate, fitted to what an RTL-SDR takes.
     pub auto_rate: f64,
     /// The rate asked of the radio (with the decimation in RustyAirSDR).
     pub asked_rate: f64,

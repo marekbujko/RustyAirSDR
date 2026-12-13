@@ -72,8 +72,9 @@ impl TrunkPool {
                 return;
             }
             self.note(format!(
-                "Grant for channel {} has no frequency: add it to the channel plan",
-                g.channel
+                "Grant for channel {}: its frequency is not known yet. It is learnt when a call on it is heard \
+                 (turn on Whole span) or the network announces it; or add \"chan,{},<MHz>\" to the channel plan",
+                g.channel, g.channel
             ));
             return;
         }
@@ -275,6 +276,7 @@ impl TrunkPool {
             tg: g.tg,
             src: g.src,
             control: false,
+            keys: g.keys.clone(),
         };
         let was_missed = |p: &Self| p.row(id).is_some_and(|k| p.log[k].missed);
         if self.live.len() >= self.cfg.max_calls {
@@ -325,6 +327,19 @@ impl TrunkPool {
                     return;
                 }
             }
+            // 2b. One radio alone: the control radio goes to the call and comes back at its end.
+            if let Some(c) = self.may_leave_control(g.freq_hz)
+                && self.dev[c].rx.as_mut().is_some_and(|r| r.tune(&tr))
+            {
+                self.assign(id, c, None, now);
+                self.why.clear();
+                self.note(format!(
+                    "Left the control channel for TG {} on {}: back when the call ends",
+                    g.tg,
+                    mhz(g.freq_hz)
+                ));
+                return;
+            }
             // 3. A call with a lower priority gives its radio.
             if attempt == 0
                 && self.cfg.preempt
@@ -360,8 +375,15 @@ impl TrunkPool {
                 .and_then(|c| self.dev[c].rx.as_ref())
                 .map_or(0.0, |r| r.capture_span_hz());
             let need = (g.freq_hz - self.cc_hz).abs() + 2.0 * self.cfg.edge_guard_hz;
+            let fix = if !self.cfg.leave_control {
+                "add a second radio, widen the capture or turn on Retune for calls outside the capture"
+            } else if !self.live.is_empty() {
+                "this radio is on another call"
+            } else {
+                "this source cannot retune (a recording)"
+            };
             let b = format!(
-                "outside the capture, needs {:.1} MHz ({}, the capture is {:.1} MHz wide): add a second radio or widen the capture",
+                "outside the capture, needs {:.1} MHz ({}, the capture is {:.1} MHz wide): {fix}",
                 need / 1e6,
                 mhz(g.freq_hz),
                 span / 1e6

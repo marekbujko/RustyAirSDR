@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=RustyAirSDR
+GenericName=Software-defined radio receiver
+Comment=Receive and decode radio signals with an SDR (RTL-SDR, HackRF, Airspy, SDRplay and more)
+Exec=rustyairsdr
+Icon=rustyairsdr
+Terminal=false
+StartupWMClass=rustyairsdr
+Categories=AudioVideo;Audio;HamRadio;Network;
+Keywords=SDR;radio;RTL-SDR;HackRF;Airspy;SDRplay;DMR;TETRA;ADS-B;ACARS;AIS;APRS;

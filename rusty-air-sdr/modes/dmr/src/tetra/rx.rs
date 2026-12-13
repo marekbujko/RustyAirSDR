@@ -12,20 +12,30 @@
 //!
 //! A traffic slot of a clear call goes to `voice` (channel decoding in `traffic`, then the user's codec plug-in).
 
+use super::aach::decode_aach_soft;
+use super::coherent::Coherent;
 use super::demod::{BLOCK, BlockOut, Burst, SlotBits, TAIL, demod_block};
+use super::frag::FragReassembler;
 use super::phy::{
     BSCH, ChanSpec, NB_BB1, NB_BB2, NB_BKN1, NB_BKN2, RATE, SB_BB, SB_BKN2, SB_SB, SCH_F, SCH_HD,
-    SLOT_SAMPLES, SPS, decode_aach, decode_channel, rrc, scrambler_init,
+    SLOT_SAMPLES, SPS, decode_channel, rrc, scrambler_init,
 };
-use super::voice::{CallTracker, FragReassembler, Voice, VoiceEvent};
+use super::voice::{CallTracker, Slot, Voice, VoiceEvent};
 use rusty_air_sdr_core::codec::append_audio;
 use rusty_air_sdr_core::{Complex32, Decode, Error, Param, Result, RxOutput};
 use rusty_air_sdr_tetra::abi::{Neighbour, Nwrk, Sync, Sysinfo};
 use rusty_air_sdr_tetra::sysinfo::{Parsed, aach_dl_usage, parse_sync};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// Seconds the lock is kept after the last signalling block with a good CRC (a cell sends them in every frame).
 const LOCK_HOLD_S: f64 = 3.0;
+
+/// Most rounds of the iterative decoder on a block that the plain decoders lost (each costs about as much as six
+/// plain decodings; rounds beyond these win little).
+const TURBO_ROUNDS: usize = 8;
+
+/// The largest group address (24 bits).
+const MAX_GSSI: i64 = 0xFF_FFFF;
 
 /// Cell state kept across blocks.
 #[derive(Default)]
@@ -51,6 +61,7 @@ pub struct TetraReceiver {
     pub(super) h: Vec<f32>,
     pub(super) y: Vec<Complex32>,
     pub(super) x: Vec<Complex32>,
+    pub(super) coh: Coherent,
     pub(super) cell: Cell,
     pub(super) seen: HashSet<String>,
     pub(super) level_db: f32,
@@ -70,6 +81,10 @@ pub struct TetraReceiver {
     pub(super) frags: [FragReassembler; 5],
     /// Signalling PDUs of the block that is decoded now: encrypted, clear.
     pub(super) block_pdus: (u64, u64),
+    /// The spectrum is read mirrored (I and Q swapped): `demod_block` finds and turns it.
+    pub(super) mirrored: bool,
+    /// The encryption state of the calls whose set-up was heard (`grant`).
+    pub(super) call_enc: HashMap<i32, i32>,
 }
 
 impl Default for TetraReceiver {
@@ -86,6 +101,7 @@ impl TetraReceiver {
             h: rrc(SPS, 8),
             y: Vec::new(),
             x: Vec::new(),
+            coh: Coherent::default(),
             cell: Cell {
                 usage: [-1; 4],
                 ..Cell::default()
@@ -104,6 +120,8 @@ impl TetraReceiver {
             voice_call: None,
             frags: Default::default(),
             block_pdus: (0, 0),
+            mirrored: false,
+            call_enc: HashMap::new(),
         }
     }
 
@@ -151,6 +169,13 @@ impl TetraReceiver {
                 0,
                 4,
             ),
+            Param::int(
+                "talkgroup",
+                "Listen only to this talkgroup (GSSI; 0: any)",
+                i64::from(self.voice.want_group),
+                0,
+                MAX_GSSI,
+            ),
             Param::bool(
                 "play_unknown",
                 "Play calls whose set-up was not heard (an encrypted call gives noise)",
@@ -168,6 +193,13 @@ impl TetraReceiver {
                     return Err(bad());
                 }
                 self.voice.want_tn = v;
+            }
+            "talkgroup" => {
+                let v: u32 = value.trim().parse().map_err(|_| bad())?;
+                if i64::from(v) > MAX_GSSI {
+                    return Err(bad());
+                }
+                self.voice.want_group = v;
             }
             "play_unknown" => {
                 self.voice.play_unknown = match value.trim() {
@@ -193,18 +225,28 @@ impl TetraReceiver {
 
     /// `now`: seconds of input, to ask which call holds the timeslot.
     pub(super) fn voice_event(&mut self, e: VoiceEvent, now: f64) {
-        // the fields are the ones the Calls tab reads (`slot` aside, as the other voice modes name them)
+        // the fields are the ones the Calls tab reads (`slot` aside, as the other voice modes name them); `audio`
+        // says which call is played now
         let mut d = match e {
             VoiceEvent::Start { tn } => {
                 self.voice_call = self.calls.slot_call(tn, now);
-                Decode::new(super::ID, format!("TETRA clear voice on timeslot {tn}"))
+                let mut d = Decode::new(super::ID, format!("TETRA clear voice on timeslot {tn}"))
                     .field("timeslot", tn)
+                    .field("audio", "start");
+                if let Some(g) = self.calls.slot_group(tn, now) {
+                    d = d.field("talkgroup", g);
+                }
+                if let Some(t) = self.calls.slot_talker(tn, now) {
+                    d = d.field("source", t);
+                }
+                d
             }
             VoiceEvent::End { tn, sec, frames } => Decode::new(
                 super::ID,
                 format!("TETRA end of voice on timeslot {tn}, {sec:.1} s, {frames} speech frames"),
             )
             .field("timeslot", tn)
+            .field("audio", "end")
             .field("duration_s", format!("{sec:.2}"))
             .field("voice_frames", frames),
         };
@@ -228,7 +270,14 @@ impl TetraReceiver {
             .sum::<f64>()
             / self.buf.len().max(1) as f64;
         self.level_db = (10.0 * p.max(1e-20).log10()) as f32;
-        let (r, slots) = demod_block(&self.buf, &self.h, &mut self.x, &mut self.y);
+        let (r, slots) = demod_block(
+            &self.buf,
+            &self.h,
+            &mut self.x,
+            &mut self.y,
+            &mut self.coh,
+            &mut self.mirrored,
+        );
         self.decode_slots(&slots);
         // A slot rhythm and a SYNC decoded some time ago are not a lock: signalling blocks must still pass their CRC.
         self.hold.count(self.cell.blocks_ok, BLOCK as f64 / RATE);
@@ -261,11 +310,33 @@ impl TetraReceiver {
         }
     }
 
+    /// The type 1 bits of the logical channel whose coded bits are the `pieces` (first bit, length) of a slot: from
+    /// the coherent soft bits, else from the differential ones, else by iteration between the symbol detector and the
+    /// channel decoder.
+    fn channel(
+        &mut self,
+        sl: &SlotBits,
+        pieces: &[(usize, usize)],
+        c: ChanSpec,
+        scr: u32,
+    ) -> Option<Vec<u8>> {
+        for soft in [&sl.llr, &sl.alt] {
+            let mut l: Vec<f32> = Vec::with_capacity(c.k);
+            for &(at, len) in pieces {
+                l.extend_from_slice(&soft[at..at + len]);
+            }
+            if let Some(t1) = decode_channel(&l, c, scr) {
+                return Some(t1);
+            }
+        }
+        super::turbo::decode(&mut self.coh, &sl.syms, pieces, c, scr, TURBO_ROUNDS)
+    }
+
     fn decode_slots(&mut self, infos: &[SlotBits]) {
         // pass 1: the synchronisation bursts
         let scr0 = scrambler_init(0, 0, 0);
         for sl in infos.iter().filter(|sl| sl.kind == Burst::Sync) {
-            let Some(t1) = decode_channel(&sl.llr[SB_SB..SB_SB + 120], BSCH, scr0) else {
+            let Some(t1) = self.channel(sl, &[(SB_SB, 120)], BSCH, scr0) else {
                 self.cell.blocks_bad += 1;
                 continue;
             };
@@ -289,6 +360,10 @@ impl TetraReceiver {
             tn: usize,
             speech: i64,
             burst: Option<&'a [f32]>,
+            /// The slot is in traffic use, but this burst holds signalling (a stolen burst).
+            stolen: bool,
+            /// Only the first half of the stolen burst holds signalling: the second half, which holds one speech frame.
+            half: Option<&'a [f32]>,
             now: f64,
         }
         let mut frames: Vec<Frame> = Vec::new();
@@ -303,7 +378,7 @@ impl TetraReceiver {
                 bb[..14].copy_from_slice(&llr[NB_BB1..NB_BB1 + 14]);
                 bb[14..].copy_from_slice(&llr[NB_BB2..NB_BB2 + 16]);
             }
-            let mut usage = decode_aach(&bb, scr).map(|aa| aach_dl_usage(aa, fn_ == 18));
+            let mut usage = decode_aach_soft(&bb, scr).map(|aa| aach_dl_usage(aa, fn_ == 18));
             if let (Some(u), true) = (usage, tn >= 1) {
                 if u >= 0 && self.cell.usage[tn - 1] != u {
                     self.cell.usage[tn - 1] = u;
@@ -318,37 +393,50 @@ impl TetraReceiver {
                 usage = Some(4);
             }
             let traffic = sl.kind == Burst::Full && usage.is_some_and(|u| u >= 4);
+            let stolen = !traffic && usage.is_some_and(|u| u >= 4);
+            const BKN1: (usize, usize) = (NB_BKN1, 216);
+            const BKN2: (usize, usize) = (NB_BKN2, 216);
+            let blocks: &[(&[(usize, usize)], ChanSpec)] = match sl.kind {
+                Burst::Sync => &[(&[(SB_BKN2, 216)], SCH_HD)],
+                Burst::Half => &[(&[BKN1], SCH_HD), (&[BKN2], SCH_HD)],
+                Burst::Full if !traffic => &[(&[BKN1, BKN2], SCH_F)],
+                Burst::Full => &[],
+            };
+            // A stolen burst holds speech in its second half when the first half is good signalling that does not say
+            // "the second half is stolen too" (EN 300 392-2 clause 21.4.3.1: MAC-RESOURCE, length indication 62 or 63)
+            // and the second half is no signalling block.
+            let mut half = None;
+            for (i, &(pieces, c)) in blocks.iter().enumerate() {
+                let r = self.channel(sl, pieces, c, scr);
+                if i == 1 && half.is_some() {
+                    if r.is_none() {
+                        continue; // not signalling: the speech frame (its own check comes in `voice`)
+                    }
+                    half = None;
+                }
+                match r {
+                    Some(t1) => {
+                        self.cell.blocks_ok += 1;
+                        if i == 0 && stolen && sl.kind == Burst::Half {
+                            let len = t1[7..13].iter().fold(0u8, |a, &b| (a << 1) | b);
+                            if !(t1[..2] == [0, 0] && len >= 62) {
+                                half = Some(&llr[NB_BKN2..NB_BKN2 + 216]);
+                            }
+                        }
+                        self.mac_block(&t1, tn, now);
+                    }
+                    None => self.cell.blocks_bad += 1,
+                }
+            }
             if tn >= 1 && (1..=17).contains(&fn_) {
                 frames.push(Frame {
                     tn,
                     speech: mf * 17 + fn_ as i64 - 1,
                     burst: traffic.then(|| &llr[..]),
+                    stolen,
+                    half,
                     now,
                 });
-            }
-            let mut blocks: Vec<(Vec<f32>, ChanSpec)> = Vec::new();
-            match sl.kind {
-                Burst::Sync => blocks.push((llr[SB_BKN2..SB_BKN2 + 216].to_vec(), SCH_HD)),
-                Burst::Half => {
-                    blocks.push((llr[NB_BKN1..NB_BKN1 + 216].to_vec(), SCH_HD));
-                    blocks.push((llr[NB_BKN2..NB_BKN2 + 216].to_vec(), SCH_HD));
-                }
-                Burst::Full => {
-                    if !traffic {
-                        let mut v = llr[NB_BKN1..NB_BKN1 + 216].to_vec();
-                        v.extend_from_slice(&llr[NB_BKN2..NB_BKN2 + 216]);
-                        blocks.push((v, SCH_F));
-                    }
-                }
-            }
-            for (l, c) in blocks {
-                match decode_channel(&l, c, scr) {
-                    Some(t1) => {
-                        self.cell.blocks_ok += 1;
-                        self.mac_block(&t1, tn, now);
-                    }
-                    None => self.cell.blocks_bad += 1,
-                }
             }
         }
         // pass 3: the traffic bursts. Clear only when the call's set-up PDU said "no encryption"; encrypted PDUs in
@@ -366,14 +454,14 @@ impl TetraReceiver {
                 t[216..].copy_from_slice(&l[NB_BKN2..NB_BKN2 + 216]);
                 t
             });
-            let ev = self.voice.frame(
-                f.tn,
-                f.speech,
-                burst.as_ref().map(|b| &b[..]),
-                ce,
-                scr,
-                f.now,
-            );
+            let slot = match (&burst, f.half) {
+                (Some(b), _) => Slot::Traffic(&b[..]),
+                (None, Some(h)) => Slot::Half(h),
+                (None, None) if f.stolen => Slot::Stolen,
+                (None, None) => Slot::Idle,
+            };
+            self.voice.slot_group[f.tn - 1] = self.calls.slot_group(f.tn, f.now);
+            let ev = self.voice.frame(f.tn, f.speech, slot, ce, scr, f.now);
             if let Some(e) = ev {
                 self.voice_event(e, f.now);
             }

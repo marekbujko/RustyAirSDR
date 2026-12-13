@@ -5,14 +5,18 @@
 //! `app/trunkpool/trunkpool_ui.cpp`): the voice grants of a control channel
 //! mode (P25, DMR, NXDN, TETRA, MPT 1327, EDACS, LTR...) go to the trunk
 //! pool of `rusty_air_sdr_scan::trunkfollow`, which follows one call at a time as
-//! the second mode inside the capture. Encrypted calls are logged and never
-//! followed. Receive only.
+//! the second mode inside the capture. With "Retune for calls outside the
+//! capture" a call outside it moves the capture to the call and back to the
+//! control channel at its end (a radio only, not a recording). Encrypted
+//! calls are logged and never followed. Receive only.
 
 use super::{now_unix, utc_text};
 use crate::panels::{Panel, PanelCtx, PanelGroup};
 use egui::{DragValue, Grid, RichText, Ui};
+use rusty_air_sdr_core::SourceKind;
+use rusty_air_sdr_engine::Command;
 use rusty_air_sdr_scan::trunkfollow::{Follower, is_trunk_mode};
-use rusty_air_sdr_scan::trunkpool::{CallRecord, PoolConfig};
+use rusty_air_sdr_scan::trunkpool::{CallRecord, PoolConfig, Proto};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::time::Instant;
@@ -55,21 +59,51 @@ impl TrunkingPanel {
 
     /// One frame with this time (tests give their own clock).
     pub(super) fn step(&mut self, cx: &mut PanelCtx<'_>, now: f64) {
-        if !self.s.on {
+        let top = by_top(cx);
+        if !self.s.on && !top {
             if self.active {
                 self.active = false;
                 for c in self.f.stop(now) {
-                    cx.send(c);
+                    send(cx, c);
                 }
             }
             return;
         }
         self.active = true;
-        self.f.pool.set_control_channel(cx.center + cx.offset);
+        // Follow calls above the spectrum: the user wants every call they can get, so a call outside the
+        // capture is followed by a retune (a radio only; a recording never moves)
+        let mut cfg = self.s.cfg.clone();
+        cfg.leave_control |= top;
+        if *self.f.pool.config() != cfg {
+            self.f.pool.set_config(cfg);
+        }
+        // A recording cannot retune; a radio can (the top bar tunes it).
+        self.f.set_can_retune(matches!(cx.source, Some(k) if !matches!(k, SourceKind::File { .. })));
+        self.keep_on_control_channel(cx, top, now);
         for c in self.f.step(cx.snapshot, cx.new_decodes, now) {
-            cx.send(c);
+            send(cx, c);
+        }
+        // the control channel the decodes of this frame showed
+        if top {
+            self.keep_on_control_channel(cx, top, now);
         }
         let _ = self.f.pool.take_events();
+    }
+
+    /// The control channel for the follower: the tuned frequency, or with Follow calls above the spectrum the
+    /// DMR Tier III control channel heard lately. The main receiver belongs on it: when another follower (or a
+    /// click) moved it, it goes back, when the control channel is in the capture and no call is on.
+    fn keep_on_control_channel(&mut self, cx: &mut PanelCtx<'_>, top: bool, now: f64) {
+        let tuned = cx.requests.offset.map_or(cx.center + cx.offset, |o| cx.center + o);
+        let mut control = tuned;
+        if top && let Some(cc) = self.f.control_carrier(now, tuned) {
+            let inside = (cc - cx.center).abs() < cx.snapshot.sample_rate * 0.45;
+            if inside && self.f.away().is_none() && !cx.snapshot.second.active && (cc - tuned).abs() > 2000.0 {
+                cx.tune(None, Some(cc - cx.center));
+            }
+            control = cc;
+        }
+        self.f.set_control_channel(control);
     }
 
     fn import(&mut self, access: bool) {
@@ -115,10 +149,52 @@ impl TrunkingPanel {
     }
 }
 
+/// "Follow calls" above the spectrum is on and the mode has a control channel (DMR Tier III): the follower runs
+/// without its own switch.
+pub(crate) fn by_top(cx: &PanelCtx<'_>) -> bool {
+    cx.follow_calls && is_trunk_mode(cx.mode.0)
+}
+
+/// A follower command to the engine. A move of the capture goes through the
+/// top bar's tuning (the frequency shown follows), never a gain or the amp.
+fn send(cx: &mut PanelCtx<'_>, c: Command) {
+    match c {
+        Command::SetCenter(hz) => cx.tune(Some(hz), None),
+        c => {
+            cx.send(c);
+        }
+    }
+}
+
+/// The DMR channels learnt while listening (the plan above wins over them).
+fn learnt_channels(ui: &mut Ui, f: &Follower) {
+    let known = f.learner.known();
+    if known.is_empty() {
+        ui.weak(
+            "DMR channels learnt: none yet. A Tier III grant names a channel number only; its frequency is learnt \
+             when the network announces it or when a call on it is heard (Whole span hears the whole capture). \
+             Two channels known give the others.",
+        );
+        return;
+    }
+    let line = f.learner.line().map_or(String::new(), |(base, spacing)| {
+        format!(", the others estimated as {:.5} MHz + number x {:.2} kHz", base / 1e6, spacing / 1e3)
+    });
+    ui.label(format!("DMR channels learnt: {}{line}", known.len()));
+    for (ch, hz, how) in known {
+        ui.weak(format!("channel {ch}: {:.5} MHz ({})", hz / 1e6, how.name()));
+    }
+}
+
 fn call_row(ui: &mut Ui, r: &CallRecord) {
     ui.label(utc_text(r.wall_start as f64, false));
     ui.label(r.proto.name());
-    let tg = format!("{}{}", r.tg, if r.group { "" } else { " (unit)" });
+    // a TETRA call is keyed on its call identifier: the group address is never shown
+    let tg = if r.proto == Proto::Tetra {
+        format!("call {}", r.tg)
+    } else {
+        format!("{}{}", r.tg, if r.group { "" } else { " (unit)" })
+    };
     ui.label(if r.emergency { RichText::new(tg).color(egui::Color32::LIGHT_RED) } else { RichText::new(tg) });
     ui.label(if r.src >= 0 { r.src.to_string() } else { "-".into() });
     ui.label(format!("{:.5}", r.freq_hz / 1e6));
@@ -156,6 +232,9 @@ impl Panel for TrunkingPanel {
                 ui.weak("Select a control channel mode (P25, DMR, NXDN, TETRA, MPT 1327, EDACS, LTR) and tune to the control channel.");
             }
         });
+        if by_top(cx) && !self.s.on {
+            ui.label("Following calls because Follow calls above the spectrum is on (it also retunes for calls outside the capture).");
+        }
         ui.label(RichText::new(self.f.pool.status_line(now)).strong());
         let st = self.f.pool.stats();
         ui.label(format!(
@@ -170,7 +249,34 @@ impl Panel for TrunkingPanel {
             st.missed_denied,
             st.encrypted
         ));
-        ui.weak("This radio follows one call at a time, inside its capture. Encrypted calls are logged only.");
+        ui.horizontal(|ui| {
+            let mut c = self.s.cfg.clone();
+            let forced = by_top(cx);
+            let mut shown = c.leave_control || forced;
+            ui.add_enabled(!forced, egui::Checkbox::new(if forced { &mut shown } else { &mut c.leave_control }, "Retune for calls outside the capture"))
+                .on_disabled_hover_text("On while Follow calls above the spectrum is on")
+                .on_hover_text(
+                "One radio alone: for a call outside the capture the radio retunes to the voice channel and \
+                 comes back to the control channel when the call ends. No grant is heard meanwhile, so other \
+                 calls are missed. Gains and the RF amp are not touched. Not for recordings.",
+            );
+            if c != self.s.cfg {
+                self.f.pool.set_config(c.clone());
+                self.s.cfg = c;
+            }
+        });
+        ui.weak(if self.f.pool.config().leave_control {
+            "This radio follows one call at a time: inside its capture, or by retuning to it and back. Encrypted calls are logged only."
+        } else {
+            "This radio follows one call at a time, inside its capture. Encrypted calls are logged only."
+        });
+        if let Some(a) = self.f.away() {
+            ui.label(format!(
+                "On the call at {:.5} MHz, back to the control channel at {:.5} MHz when it ends",
+                a.voice_hz / 1e6,
+                self.f.pool.control_channel_hz() / 1e6
+            ));
+        }
         if !self.msg.is_empty() {
             ui.label(&self.msg);
         }
@@ -208,7 +314,10 @@ impl Panel for TrunkingPanel {
             if ui.button("Save CSV").clicked() {
                 self.export_log();
             }
-            if ui.button("Clear").clicked() {
+            let p = &self.f.pool;
+            // Clear also ends the live calls and forgets the messages and the counts
+            let any = !p.calls().is_empty() || !p.messages.is_empty() || p.stats().grants > 0 || p.stats().calls > 0;
+            if crate::widgets::act_button(ui, "Clear", any, crate::widgets::NOTHING_YET).clicked() {
                 self.f.pool.clear();
             }
         });
@@ -231,6 +340,11 @@ impl Panel for TrunkingPanel {
                 self.f.pool.plan.channel_count(),
                 self.f.pool.access.rules.len()
             ));
+            learnt_channels(ui, &self.f);
+            if !self.f.waiting.is_empty() {
+                let w: Vec<String> = self.f.waiting.iter().map(|(c, n)| format!("{c} ({n})")).collect();
+                ui.label(format!("Grants waiting for a channel's frequency (not followed yet): {}", w.join(", ")));
+            }
             ui.horizontal(|ui| {
                 if ui.button("Import channel plan (CSV)").clicked() {
                     self.import(false);
@@ -244,8 +358,8 @@ impl Panel for TrunkingPanel {
             let mut c = self.s.cfg.clone();
             Grid::new("trunk-cfg-grid").num_columns(2).show(ui, |ui| {
                 let num = |ui: &mut Ui, name: &str, v: &mut f64, max: f64| {
-                    ui.label(name);
-                    ui.add(DragValue::new(v).range(0.1..=max).speed(0.1));
+                    let name_lbl = ui.label(name);
+                    ui.add(DragValue::new(v).range(0.1..=max).speed(0.1)).labelled_by(name_lbl.id);
                     ui.end_row();
                 };
                 num(ui, "Hang time (s)", &mut c.hang_s, 30.0);
@@ -253,7 +367,7 @@ impl Panel for TrunkingPanel {
                 num(ui, "Control channel lost after (s)", &mut c.cc_loss_s, 120.0);
                 num(ui, "Longest call (s)", &mut c.max_call_s, 7200.0);
                 ui.label("Priority calls take the radio");
-                ui.checkbox(&mut c.preempt, "");
+                crate::widgets::named_checkbox(ui, &mut c.preempt, "Priority calls take the radio");
                 ui.end_row();
             });
             if c != self.s.cfg {

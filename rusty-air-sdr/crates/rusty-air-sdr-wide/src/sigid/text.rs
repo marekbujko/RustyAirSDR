@@ -32,6 +32,12 @@ pub(super) fn summary(f: &Features) -> String {
         return f.why.clone();
     }
     let mut s = f.module.name().to_owned();
+    if f.afsk_hz[0] > 0.0 {
+        s += &format!(
+            " with audio FSK {:.0} / {:.0} Hz",
+            f.afsk_hz[0], f.afsk_hz[1]
+        );
+    }
     if f.sym_rate > 0.0 {
         s += &format!(", {}", rate_text(f.sym_rate));
     }
@@ -39,6 +45,12 @@ pub(super) fn summary(f: &Features) -> String {
         s += &format!(", +-{:.0} / +-{:.0} Hz", f.dev_hz[2], f.dev_hz[3]);
     } else if f.fsk_levels == 2 {
         s += &format!(", +-{:.0} Hz", f.dev_hz[1]);
+    }
+    if f.gsm_frame > 0.0 {
+        s += &format!(
+            ", repeats every GSM frame (4.615 ms, {:.2}) and slot (0.577 ms, {:.2})",
+            f.gsm_frame, f.gsm_slot
+        );
     }
     if f.ofdm_tu_sec > 0.0 {
         s += &format!(", Tu {:.4} us", f.ofdm_tu_sec * 1e6);

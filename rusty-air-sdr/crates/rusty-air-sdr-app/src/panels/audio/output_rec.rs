@@ -73,6 +73,7 @@ impl Panel for OutputPanel {
                 });
             if ui.button("Find devices").clicked() {
                 self.devices = output_devices();
+                crate::notice::show(ui.ctx(), format!("{} sound outputs found", self.devices.len()));
             }
         });
         ui.horizontal(|ui| {
@@ -94,11 +95,9 @@ impl Panel for OutputPanel {
             {
                 self.listen.ctl().set_volume(self.saved.volume);
             }
-            if ui.button("Mute the main audio").clicked() {
-                cx.send(Command::SetMute(true));
-            }
-            if ui.button("Unmute the main audio").clicked() {
-                cx.send(Command::SetMute(false));
+            let label = if cx.muted { "Unmute the main audio" } else { "Mute the main audio" };
+            if ui.button(label).clicked() {
+                cx.send(Command::SetMute(!cx.muted));
             }
         });
         let st = self.listen.stats();
@@ -157,6 +156,8 @@ pub(super) struct RecSaved {
     pub(super) format: AudioFormat,
     /// Go on when the mode or the frequency changes, or the receiver stops.
     pub(super) keep: bool,
+    /// Record each voice call to its own file (as the C++ "Record calls").
+    pub(super) calls: bool,
 }
 
 impl Default for RecSaved {
@@ -175,6 +176,7 @@ impl Default for RecSaved {
             pattern: String::new(),
             format: AudioFormat::Wav,
             keep: false,
+            calls: false,
         }
     }
 }
@@ -206,12 +208,21 @@ pub(super) struct RecorderPanel {
     pub(super) dir_out: Arc<std::sync::Mutex<String>>,
     /// Saves the captions beside an audio recording (None in tests).
     pub(super) captions: Option<Arc<super::stt_hub::SttHub>>,
+    /// "Record each call".
+    pub(super) calls: super::call_rec::CallRecorder,
 }
 
 impl RecorderPanel {
     /// `live`: the Audio cleanup settings of the mode ("Record the cleaned
     /// sound" of the pop-up); the recorder's own clean-up goes first.
     pub(super) fn start_audio(&mut self, mode: &str, freq: f64, live: &CleanupSettings) {
+        let moved = match ready_dir(&mut self.s.dir, "Recordings") {
+            Ok(m) => m,
+            Err(e) => {
+                self.error = e;
+                return;
+            }
+        };
         let p = Path::new(&self.s.dir).join(audio_file_name(mode, freq, Utc::now()));
         let mut o = AudioRecOptions {
             gated: self.s.gated,
@@ -225,7 +236,7 @@ impl RecorderPanel {
         if o.cleanup.is_none() {
             o = o.with_cleanup(live);
         }
-        self.error = self.audio.start(&p, o).err().unwrap_or_default();
+        self.error = self.audio.start(&p, o).err().or(moved).unwrap_or_default();
         self.started = (mode.to_owned(), freq);
         if let Some(c) = &self.captions {
             c.record_start();
@@ -246,6 +257,13 @@ impl RecorderPanel {
     }
 
     pub(super) fn start_iq(&mut self, cx: &PanelCtx<'_>) {
+        let moved = match ready_dir(&mut self.s.dir, "Recordings") {
+            Ok(m) => m,
+            Err(e) => {
+                self.error = e;
+                return;
+            }
+        };
         let f = iq_format(&self.s.iq_format);
         let rate = cx.snapshot.sample_rate;
         let st = cx.station;
@@ -269,7 +287,7 @@ impl RecorderPanel {
             position: st.position,
             ..Default::default()
         };
-        self.error = self.iq.start(&p, o).err().unwrap_or_default();
+        self.error = self.iq.start(&p, o).err().or(moved).unwrap_or_default();
     }
 }
 
@@ -287,11 +305,14 @@ impl Panel for RecorderPanel {
         // a new engine: the old taps are gone, so the recordings end
         self.stop_audio();
         self.iq.stop();
+        self.calls.reset();
         engine.add_tap(self.audio.tap());
         engine.add_tap(self.iq.tap());
+        engine.add_tap(self.calls.tap());
     }
     fn tick(&mut self, cx: &mut PanelCtx<'_>) {
         self.keep_or_stop(cx);
+        self.calls.tick(self.s.calls, &self.s.dir, cx.snapshot, cx.new_decodes);
     }
     fn slot_ui(&mut self, slot: Slot, ui: &mut Ui, cx: &mut PanelCtx<'_>) -> bool {
         if slot != Slot::Record {
@@ -301,7 +322,7 @@ impl Panel for RecorderPanel {
         true
     }
     fn recording(&self) -> bool {
-        self.audio.active() || self.iq.active()
+        self.audio.active() || self.iq.active() || self.calls.busy()
     }
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
         folder_row(ui, "Folder:", &mut self.s.dir);

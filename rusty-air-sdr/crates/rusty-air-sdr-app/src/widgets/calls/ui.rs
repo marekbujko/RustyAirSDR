@@ -3,7 +3,7 @@
 
 //! The Calls tab: the tool row, the list and the details pane.
 
-use super::{Call, CallsPanel, Sort, known};
+use super::{Call, CallsPanel, Listen, ListenCaps, Sort, known};
 use crate::format::iso_utc;
 use egui::{Color32, RichText, Ui};
 use std::time::SystemTime;
@@ -46,10 +46,12 @@ impl CallsPanel {
         });
     }
 
-    pub fn ui(&mut self, ui: &mut Ui) {
+    /// Show the tab. `caps`: the listen settings of the running receiver; the picks go out through `take_params`.
+    pub fn ui(&mut self, ui: &mut Ui, caps: &ListenCaps) {
         self.tick(SystemTime::now());
         ui.horizontal_wrapped(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.search).id_salt("calls-search").hint_text("Search").desired_width(160.0));
+            ui.add(egui::TextEdit::singleline(&mut self.search).id_salt("calls-search").hint_text("Search").desired_width(160.0))
+                .widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Search calls"));
             ui.checkbox(&mut self.only_active, "Active").on_hover_text("Show only the calls that are on the air now");
             ui.checkbox(&mut self.only_kept, "Kept").on_hover_text("Show only the calls marked Keep");
             let name = |s: Sort| match s {
@@ -57,11 +59,13 @@ impl CallsPanel {
                 Sort::Newest => "Newest",
                 Sort::Longest => "Longest",
             };
-            egui::ComboBox::from_id_salt("calls-sort").selected_text(name(self.sort)).show_ui(ui, |ui| {
+            let sort = egui::ComboBox::from_id_salt("calls-sort").selected_text(name(self.sort)).show_ui(ui, |ui| {
                 for s in [Sort::ActiveNewest, Sort::Newest, Sort::Longest] {
                     ui.selectable_value(&mut self.sort, s, name(s));
                 }
             });
+            // the box has no label of its own: name it for screen readers
+            sort.response.on_hover_text("Order of the calls").widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "Sort"));
             if ui.add_enabled(!self.is_empty(), egui::Button::new("Export…")).on_hover_text("Save the shown calls as CSV").clicked() {
                 self.export();
             }
@@ -69,6 +73,9 @@ impl CallsPanel {
                 self.clear();
             }
         });
+        if caps.any() {
+            self.listen_row(ui, caps);
+        }
         let shown = self.visible();
         ui.horizontal(|ui| {
             ui.weak(if shown.len() == self.len() { format!("{} calls", self.len()) } else { format!("{} of {} calls", shown.len(), self.len()) });
@@ -90,15 +97,16 @@ impl CallsPanel {
         let details_h = if self.selected.is_some() { 230.0 } else { 0.0 };
         let list_h = (ui.available_height() - details_h).max(80.0);
         let row_h = ui.text_style_height(&egui::TextStyle::Body) + 4.0;
+        let mut listen = None;
         egui::ScrollArea::both().id_salt("calls-list").max_height(list_h).auto_shrink([false, false]).show_rows(
             ui,
             row_h,
             shown.len() + 1,
             |ui, range| {
-                egui::Grid::new("calls-grid").num_columns(5).striped(true).min_row_height(row_h - 4.0).show(ui, |ui| {
+                egui::Grid::new("calls-grid").num_columns(6).striped(true).min_row_height(row_h - 4.0).show(ui, |ui| {
                     for r in range {
                         if r == 0 {
-                            for h in ["Start (UTC)", "Name", "Length", "Events", "State"] {
+                            for h in ["Start (UTC)", "Name", "Length", "Events", "State", "Listen"] {
                                 ui.label(RichText::new(h).strong());
                             }
                             ui.end_row();
@@ -119,6 +127,15 @@ impl CallsPanel {
                         ui.monospace(length_text(c.length_s()));
                         ui.monospace(c.events.to_string());
                         ui.colored_label(color, c.state());
+                        if c.playing && c.active {
+                            ui.colored_label(Color32::from_rgb(110, 200, 120), "playing").on_hover_text("The receiver plays this call now");
+                        } else if listenable(c, caps) {
+                            if ui.small_button("Listen").on_hover_text(LISTEN_TIP).clicked() {
+                                listen = Some(id);
+                            }
+                        } else {
+                            ui.label("");
+                        }
                         ui.end_row();
                         if clicked {
                             self.selected = Some(id);
@@ -127,17 +144,80 @@ impl CallsPanel {
                 });
             },
         );
+        if let Some(id) = listen {
+            self.listen_to(id, caps);
+            self.selected = Some(id);
+        }
         if let Some(id) = self.selected {
             ui.separator();
-            self.details(ui, id);
+            self.details(ui, id, caps);
         }
     }
 
-    fn details(&mut self, ui: &mut Ui, id: u64) {
+    /// What the receiver plays, and the way back to automatic.
+    fn listen_row(&mut self, ui: &mut Ui, caps: &ListenCaps) {
+        let held = self.held(caps);
+        let playing = self.playing().map(|c| c.name());
+        ui.horizontal_wrapped(|ui| {
+            let text = match &held {
+                Listen::Auto => "Plays: the first call heard".to_owned(),
+                Listen::Call { slot, .. } => format!("Plays: the call you picked on slot {slot} (automatic when the slot is quiet for 10 s)"),
+                Listen::Slot(s) => format!("Holds slot {s}"),
+                Listen::Group(g) => format!("Holds talkgroup {g}"),
+            };
+            ui.label(RichText::new(text).strong()).on_hover_text(
+                "When calls overlap, the receiver plays one of them. Listen plays another call now; Hold slot or Hold \
+                 talkgroup (in the call's details) keeps to it, so a conversation is followed from call to call. \
+                 Encrypted calls are never played.",
+            );
+            match &playing {
+                Some(n) => ui.weak(format!("now: {n}")),
+                None if matches!(held, Listen::Group(_)) => ui.weak("waiting for a call of it"),
+                None => ui.weak("nothing playing"),
+            };
+            if ui.add_enabled(held != Listen::Auto, egui::Button::new("Automatic")).on_hover_text("Let the receiver play the first call it hears again").clicked() {
+                self.listen_auto(caps);
+            }
+        });
+    }
+
+    fn details(&mut self, ui: &mut Ui, id: u64, caps: &ListenCaps) {
+        let held = self.held(caps);
+        let mut pick: Option<fn(&mut CallsPanel, u64, &ListenCaps)> = None;
         let Some(c) = self.find_mut(id) else {
             return;
         };
         egui::ScrollArea::vertical().id_salt("call-details").auto_shrink([false, false]).show(ui, |ui| {
+            if caps.mode == Some(c.mode) && caps.any() {
+                ui.horizontal_wrapped(|ui| {
+                    let slot_ok = caps.slot.is_some() && c.slot.parse::<u32>().is_ok();
+                    let ok = slot_ok && listenable(c, caps);
+                    if ui.add_enabled(ok, egui::Button::new("Listen")).on_hover_text(LISTEN_TIP).clicked() {
+                        pick = Some(CallsPanel::listen_to);
+                    }
+                    let slot_held = held == Listen::Slot(c.slot.clone());
+                    if ui
+                        .add_enabled(slot_ok && !slot_held, egui::Button::new(format!("Hold slot {}", if slot_ok { c.slot.as_str() } else { "?" })))
+                        .on_hover_text("Play only this slot, call after call, until you press Automatic")
+                        .clicked()
+                    {
+                        pick = Some(CallsPanel::hold_slot);
+                    }
+                    let tg_ok = caps.group.is_some() && c.group && c.to.parse::<u32>().is_ok();
+                    let tg_held = held == Listen::Group(c.to.clone());
+                    if ui
+                        .add_enabled(tg_ok && !tg_held, egui::Button::new(if tg_ok { format!("Hold talkgroup {}", c.to) } else { "Hold talkgroup".into() }))
+                        .on_hover_text(if tg_ok {
+                            "Play only the calls of this talkgroup, on whatever slot they come, until you press Automatic"
+                        } else {
+                            "The talkgroup of this call is not known (an encrypted call, or its set-up was not heard)"
+                        })
+                        .clicked()
+                    {
+                        pick = Some(CallsPanel::hold_group);
+                    }
+                });
+            }
             ui.label(RichText::new(format!("{}, {:.0} s", c.name(), c.length_s())).strong());
             ui.weak(format!("{} UTC  -  {}{}", start_text(c.start), length_text(c.length_s()), if c.active { "  (on the air)" } else { "" }));
             ui.checkbox(&mut c.keep, "Keep (never delete)").on_hover_text("A kept call stays when the list is full and when you press Clear");
@@ -150,6 +230,15 @@ impl CallsPanel {
             ui.label(format!("To: {to}"));
             if !c.slot.is_empty() {
                 ui.label(format!("Slot: {}", c.slot));
+            }
+            if !c.channel.is_empty() {
+                match c.channel_hz {
+                    Some(f) => ui.label(format!("Channel (from the grant): {} ({:.5} MHz)", c.channel, f / 1e6)),
+                    None => ui.label(format!("Channel (from the grant): {}", c.channel)),
+                };
+            }
+            if c.elsewhere() {
+                ui.weak(elsewhere_text(&c.channel, c.channel_hz));
             }
             if let Some(e) = c.errors_pct {
                 ui.label(format!("Errors {e:.1} %")).on_hover_text("Bit errors that the receiver found in the frames of this call");
@@ -170,5 +259,35 @@ impl CallsPanel {
                 });
             }
         });
+        if let Some(f) = pick {
+            f(self, id, caps);
+        }
+    }
+}
+
+const LISTEN_TIP: &str = "Play this call now instead of the one that plays (until its slot is quiet for 10 s)";
+
+/// True when the receiver can be asked to play this call now: it is on the air, clear, heard here, of the running mode,
+/// and the receiver can pick its slot.
+fn listenable(c: &Call, caps: &ListenCaps) -> bool {
+    caps.mode == Some(c.mode) && caps.slot.is_some() && c.active && !c.encrypted && !c.elsewhere() && !c.playing && c.slot.parse::<u32>().is_ok()
+}
+
+/// Why a granted call was not played, and what makes the program go there by itself.
+pub(super) fn elsewhere_text(channel: &str, hz: Option<f64>) -> String {
+    let follow = "Follow calls (above the spectrum) goes to calls like this by itself, and with a radio it also \
+                  retunes for a call outside the capture.";
+    match hz {
+        Some(f) => format!(
+            "The network put this call on channel {channel} ({:.5} MHz), not on the frequency you were listening to, \
+             so it was not played. {follow}",
+            f / 1e6
+        ),
+        None => format!(
+            "The network put this call on channel {channel}, not on the frequency you were listening to, so it was not \
+             played, and it did not say which frequency channel {channel} is. {follow} It learns where a channel is \
+             when a call on it is heard in the span (Whole span), and works out the others once two are known \
+             (Scan > Trunking follower lists them)."
+        ),
     }
 }

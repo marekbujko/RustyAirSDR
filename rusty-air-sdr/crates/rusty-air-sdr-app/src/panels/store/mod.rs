@@ -40,6 +40,7 @@ mod gallery_io;
 #[cfg(test)]
 mod gallery_tests;
 mod history;
+mod history_export;
 mod memories;
 mod memory_star;
 mod presets;
@@ -51,6 +52,7 @@ use backups::*;
 use bandplans::*;
 use frequencies::FrequenciesPanel;
 use history::*;
+use history_export::HistFormat;
 use memories::*;
 use presets::*;
 
@@ -147,6 +149,14 @@ fn write_later(path: PathBuf, data: Vec<u8>) -> Receiver<Result<String, String>>
         let _ = tx.send(r);
     });
     rx
+}
+
+/// Write a small export now and say how it went (for the status line).
+fn write_now(path: &std::path::Path, data: &[u8]) -> String {
+    match util::write_atomic(path, data) {
+        Ok(_) => format!("saved {}", path.display()),
+        Err(e) => format!("cannot write {}: {e}", path.display()),
+    }
 }
 
 fn poll<T>(rx: &mut Option<Receiver<T>>) -> Option<T> {

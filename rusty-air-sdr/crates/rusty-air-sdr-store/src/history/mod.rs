@@ -24,9 +24,11 @@ use std::io::{BufRead, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 mod files;
+mod query;
 
 use files::is_zero;
-pub use files::{day_files, query};
+pub use files::day_files;
+pub use query::{for_each_match, query};
 
 /// One stored decode (one line of a day file).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -49,6 +51,9 @@ pub struct Record {
     /// Latitude and longitude in degrees.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pos: Option<(f64, f64)>,
+    /// The raw bytes of the frame as hex text ([`Decode::raw`]), or empty.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub raw: String,
 }
 
 /// What the index knows about one day file.

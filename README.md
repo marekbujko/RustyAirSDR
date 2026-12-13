@@ -8,7 +8,7 @@ Stable and fast. It runs on desktop computers and on simple single-board compute
 <p align="center">
   <a href="https://github.com/ruslanjan/RustyAirSDR/releases/latest"><b>Download</b></a> &nbsp;·&nbsp;
   <a href="https://github.com/ruslanjan/RustyAirSDR/issues"><b>Report a bug</b></a> &nbsp;·&nbsp;
-  <a href="https://discord.gg/9QaRUskYV"><b>Discord</b></a> &nbsp;·&nbsp;
+  <a href="https://discord.gg/yHdza54BAj"><b>Discord</b></a> &nbsp;·&nbsp;
   <a href="rusty-air-sdr/README.md"><b>Build</b></a> &nbsp;·&nbsp;
   <a href="rusty-air-sdr/PORT_STATUS.md"><b>Port status</b></a> &nbsp;·&nbsp;
   <a href="LICENSE"><b>Licence (GPL-3.0-or-later)</b></a>
@@ -24,7 +24,7 @@ Stable and fast. It runs on desktop computers and on simple single-board compute
   <br>
   <img src="https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Android-lightgrey" alt="Platforms: Windows, Linux, macOS, Android">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-orange" alt="Licence: GPL-3.0-or-later"></a>
-  <a href="https://discord.gg/9QaRUskYV"><img src="https://img.shields.io/badge/chat-Discord-5865F2?logo=discord&logoColor=white" alt="Chat on Discord"></a>
+  <a href="https://discord.gg/yHdza54BAj"><img src="https://img.shields.io/badge/chat-Discord-5865F2?logo=discord&logoColor=white" alt="Chat on Discord"></a>
 </p>
 
 <p align="center"><img src="rusty-air-sdr/docs/screenshot-dmr.png" width="860" alt="RustyAirSDR on Windows: the DMR test signal with the spectrum, the waterfall and the call list"></p>
@@ -66,7 +66,8 @@ RustyAirSDR and OnAir SDR can be installed and run on the same computer. RustyAi
 | | RustyAirSDR | OnAir SDR |
 |---|---|---|
 | Programs | `rustyairsdr`, `rustyairsdr-cli`, `rustyairsdr-server` | `onair`, `onair-cli`, `onair-server` |
-| Data and settings | Windows `%APPDATA%\RustyAirSDR`, Linux `~/.local/share/rustyairsdr`, macOS `~/Library/Application Support/RustyAirSDR` | folders named `OnAir` / `onair` |
+| Data (decode history, memories, presets) and recordings | `RustyAirSDR\Data` and `RustyAirSDR\Recordings` in the user folder (`~/RustyAirSDR/...`); older versions' data in `%APPDATA%\RustyAirSDR\data` / `~/.local/share/rustyairsdr` moves there once | folders named `OnAir` / `onair` |
+| Settings | Windows `%APPDATA%\RustyAirSDR`, Linux `~/.local/share/rustyairsdr`, macOS `~/Library/Application Support/RustyAirSDR` | folders named `OnAir` / `onair` |
 | Logs | Windows `%LOCALAPPDATA%\RustyAirSDR\logs`, Linux `~/.local/state/rustyairsdr/logs`, macOS `~/Library/Logs/RustyAirSDR` | folders named `OnAir` |
 | Environment variables | `RUSTYAIRSDR_DATA_DIR`, `RUSTYAIRSDR_CODEC_DIR` | `DECT2_DATA_DIR`, `ONAIR_CODEC_DIR` |
 | Remote API, MCP, Wireshark ports | 8785, 8786, 47390 | 8765, 8766, 47290 |
@@ -91,17 +92,24 @@ Sources: the built-in test signal of each mode, IQ files (`.cu8 .cs8 .cs16 .cu16
 
 | System | File (`<version>` is the release, for example `v0.2.2`) |
 |---|---|
-| Windows 10 or 11, 64-bit | `rustyairsdr-<version>-x86_64-pc-windows-msvc.zip` |
-| Linux, 64-bit PC | `rustyairsdr-<version>-x86_64-unknown-linux-gnu.tar.gz` |
-| Linux, 64-bit ARM (Raspberry Pi 4 or 5 with a 64-bit system) | `rustyairsdr-<version>-aarch64-unknown-linux-gnu.tar.gz` |
-| Linux, 32-bit ARM (Raspberry Pi 2 or 3, or a 32-bit system) | `rustyairsdr-<version>-armv7-unknown-linux-gnueabihf.tar.gz` |
-| macOS, Apple silicon | `rustyairsdr-<version>-aarch64-apple-darwin.tar.gz` |
+| Windows 10 or 11, 64-bit | `rustyairsdr-<version>-windows-x64.zip` |
+| Linux, 64-bit PC | `rustyairsdr-<version>-linux-x64.tar.gz` |
+| Linux, 64-bit ARM (Raspberry Pi 4 or 5 with a 64-bit system) | `rustyairsdr-<version>-linux-arm64.tar.gz` |
+| Linux, 32-bit ARM (Raspberry Pi 2 or 3, or a 32-bit system) | `rustyairsdr-<version>-linux-armv7.tar.gz` |
+| Debian, Ubuntu, Linux Mint, Raspberry Pi OS (package) | `rustyairsdr_<version>_amd64.deb` (PC), `_arm64.deb` (64-bit ARM), `_armhf.deb` (32-bit ARM) |
+| Arch Linux, Manjaro, EndeavourOS (package) | `rustyairsdr-bin-<version>-1-x86_64.pkg.tar.zst` (`-aarch64`, `-armv7h` for Arch Linux ARM), or `PKGBUILD` |
+| macOS, Apple silicon | `rustyairsdr-<version>-macos-arm64.tar.gz` |
 | Android phone or tablet, 64-bit ARM, Android 8.0 or later | `rustyairsdr-<version>-android-arm64.apk` |
 
 - **Windows:** unpack the zip and run `rustyairsdr.exe`.
 - **Linux and macOS:** unpack the file and run `./rustyairsdr`. The Linux files are not for one distribution: they run on
   each system with glibc 2.39 or later (for example Ubuntu 24.04, Debian 13, Fedora 40, Arch) that has the ALSA, xkbcommon
   and OpenGL libraries. On an older system, build from source.
+- **Debian / Ubuntu `.deb`:** `sudo apt install ./rustyairsdr_<version>_amd64.deb` (the `<version>` has no `v`). It puts
+  RustyAirSDR in the app menu, lets you open the USB radios without root (udev rules) and keeps the kernel's DVB-T driver off
+  RTL-SDR dongles. Plug the radio in again after the installation. It needs Ubuntu 24.04, Debian 13 or later.
+- **Arch Linux:** `sudo pacman -U rustyairsdr-bin-<version>-1-x86_64.pkg.tar.zst`, or download the `PKGBUILD` of the release
+  and run `makepkg -si` next to it. Same menu entry, udev rules and blacklist as the `.deb`.
 - **Linux `-lite` files:** the small build for single-board computers, with fewer modes
   ([BUILD_FEATURES.md](rusty-air-sdr/docs/BUILD_FEATURES.md)).
 - **Android:** open the `.apk` on the phone and permit the installation ([ANDROID.md](rusty-air-sdr/docs/ANDROID.md)).

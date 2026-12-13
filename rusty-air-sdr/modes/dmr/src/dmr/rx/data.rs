@@ -13,16 +13,37 @@ impl DmrReceiver {
         dt: i32,
         z: &[f32; 144],
         bits: &[u8; 264],
+        soft: &[f32; 264],
     ) {
         let mut pay = [0u8; 196];
         pay[..98].copy_from_slice(&bits[..98]);
         pay[98..].copy_from_slice(&bits[166..]);
+        let mut spay = [0f32; 196];
+        spay[..98].copy_from_slice(&soft[..98]);
+        spay[98..].copy_from_slice(&soft[166..]);
         self.slots[slot].last_burst = data_short(dt).to_string();
         self.note_data_burst(slot, dt);
+        // the hard decision decoder first; the soft one reads what it cannot. A block of a kind that has no check of
+        // its own is taken from the soft decoder only with few bits changed (it finds a word in noise too).
+        // (the blocks of a message are under its CRC-32)
+        let checked = matches!(
+            dt,
+            DT_VLC
+                | DT_TLC
+                | DT_CSBK
+                | DT_PI
+                | DT_DATA_HEADER
+                | mbc::DT_MBC_HEADER
+                | mbc::DT_MBC_CONTINUATION
+        ) || (dt == DT_RATE12 && self.slots[slot].msg.is_some());
         let bptc = |pay: &[u8; 196]| -> Option<([u8; 96], i32)> {
             let mut info = [0u8; 96];
             let r = bptc196_decode(pay, &mut info);
-            if r < 0 { None } else { Some((info, r)) }
+            if r >= 0 {
+                return Some((info, r));
+            }
+            let r = bptc196_decode_soft(&spay, &mut info);
+            (r >= 0 && (checked || r <= SOFT_UNCHECKED_MAX)).then_some((info, r))
         };
         match dt {
             DT_VLC | DT_TLC => {
@@ -31,13 +52,21 @@ impl DmrReceiver {
                 };
                 let mut lc = [0u8; 9];
                 if lc_burst_decode(&info, dt == DT_TLC, &mut lc) < 0 {
-                    return self.bad();
+                    // not the parity of the standard. A block with no bit repaired is as it was sent (a network
+                    // with restricted access): its LC is read when the same LC came before in this slot.
+                    self.bad_check(&info, fixed);
+                    lc = std::array::from_fn(|i| {
+                        info[i * 8..i * 8 + 8].iter().fold(0, |a, &b| a << 1 | b)
+                    });
+                    if fixed != 0 || !vendor::again(&mut self.slots[slot].lc_seen, lc) {
+                        return;
+                    }
+                } else {
+                    self.good(fixed);
                 }
-                self.good(fixed);
-                let f = parse_full_lc(&lc);
-                if f.flco != FLCO_GROUP_VOICE && f.flco != FLCO_UNIT_VOICE {
+                let Some(f) = vendor::call_lc(&parse_full_lc(&lc)) else {
                     return;
-                }
+                };
                 if dt == DT_VLC {
                     self.start_call(slot, &f, false);
                 } else {
@@ -76,48 +105,17 @@ impl DmrReceiver {
                 if c.opcode == 0x3D && c.fid == 0 {
                     return; // preamble: the data follows
                 }
-                let mut key = [0u8; 10];
-                key[0] = c.opcode as u8;
-                key[1] = c.fid as u8;
-                key[2..].copy_from_slice(&c.data);
-                let now = self.ring.n;
-                if let Some((k, t)) = self.slots[slot].last_csbk
-                    && k == key
-                    && now - t < 3 * 48_000
-                {
-                    return;
-                }
-                self.slots[slot].last_csbk = Some((key, now));
-                let name = vendor_csbk_name(c.fid, c.opcode)
-                    .unwrap_or_else(|| cstr(csbk_name(c.opcode, c.fid)));
-                let slot_name = Self::slot_name(slot);
-                // a manufacturer's CSBK has its own layout: its octets are not the two addresses of the standard
-                let rest = (c.fid == 0x10 && c.opcode == 0x3E).then_some(c.data[0] & 0x0F);
-                let (dst, src) = (be24(&c.data[2..]), be24(&c.data[5..]));
-                let summary = match (c.fid, rest) {
-                    (0, _) => format!("{slot_name}: CSBK {name} {src} -> {}", id_text(dst)),
-                    (_, Some(r)) => format!("{slot_name}: CSBK {name}, rest channel {r}"),
-                    _ => format!("{slot_name}: CSBK {name}"),
+                self.csbk_out(slot, cc, &c, None);
+            }
+            mbc::DT_MBC_HEADER | mbc::DT_MBC_CONTINUATION => {
+                let Some((info, fixed)) = bptc(&pay) else {
+                    return self.bad();
                 };
-                let mut d = Decode::new(super::super::ID, summary)
-                    .field("slot", slot + 1)
-                    .field("cc", cc)
-                    .field("opcode", format!("0x{:02X}", c.opcode))
-                    .field("fid", c.fid);
-                if c.fid == 0 {
-                    d = d.field("source", src).field("destination", id_text(dst));
+                if dt == mbc::DT_MBC_HEADER {
+                    self.mbc_header(slot, &info, fixed);
+                } else {
+                    self.mbc_continuation(slot, cc, &info, fixed);
                 }
-                if let Some(r) = rest {
-                    d = d.field("rest_channel", r);
-                }
-                let d = d.field(
-                    "data",
-                    c.data
-                        .iter()
-                        .map(|b| format!("{b:02X}"))
-                        .collect::<String>(),
-                );
-                self.emit(d);
             }
             DT_PI => {
                 let Some((info, fixed)) = bptc(&pay) else {
@@ -146,6 +144,10 @@ impl DmrReceiver {
             DT_IDLE => {
                 if let Some((_, fixed)) = bptc(&pay) {
                     self.good(fixed);
+                    // an idle burst read without the soft decoder has passed its BPTC checks
+                    if bptc196_decode(&pay, &mut [0u8; 96]) >= 0 {
+                        self.confirm_polarity();
+                    }
                 }
                 self.end_by_data(slot);
             }
@@ -200,7 +202,8 @@ impl DmrReceiver {
                     .field("slot", slot + 1)
                     .field("source", h.src)
                     .field("destination", id_text(h.dst))
-                    .field("format", cstr(dpf_name(h.dpf)));
+                    .field("format", cstr(dpf_name(h.dpf)))
+                    .field("kind", "data");
                     self.emit(d);
                 }
             }
@@ -210,7 +213,7 @@ impl DmrReceiver {
                     let Some((info, fixed)) = bptc(&pay) else {
                         return self.bad();
                     };
-                    self.good(fixed);
+                    self.good_unchecked(fixed);
                     for (i, &b) in info.iter().enumerate() {
                         oct[i / 8] |= b << (7 - i % 8);
                     }
@@ -225,11 +228,11 @@ impl DmrReceiver {
                     if e < 0 {
                         return self.bad();
                     }
-                    self.good(e);
+                    self.good_unchecked(e);
                     oct[..18].copy_from_slice(&d18);
                 } else {
                     rate1_decode(&pay, &mut oct);
-                    self.good(0);
+                    self.good_unchecked(0);
                 }
                 let st = &mut self.slots[slot];
                 let Some(m) = &mut st.msg else { return };
@@ -265,13 +268,21 @@ impl DmrReceiver {
             }
             _ => {
                 if bptc(&pay).is_some() {
-                    self.good(0);
+                    self.good_unchecked(0);
                 }
             }
         }
     }
 
+    /// A burst that passed a check of its own (CRC, Reed-Solomon code).
     pub(super) fn good(&mut self, fixed: i32) {
+        self.good_unchecked(fixed);
+        self.confirm_polarity();
+    }
+
+    /// A burst that decoded, with no check that tells that it was read right (data blocks under the CRC of their
+    /// message, blocks of reserved kinds).
+    pub(super) fn good_unchecked(&mut self, fixed: i32) {
         self.bursts_ok += 1;
         self.bits_checked += 196;
         self.bits_fixed += fixed.max(0) as u64;
@@ -291,6 +302,8 @@ impl DmrReceiver {
     pub(super) fn bad_check(&mut self, info: &[u8; 96], fixed: i32) {
         if fixed == 0 && info.iter().any(|&b| b != 0) {
             self.bursts_marked += 1;
+            // its BPTC checks passed without a repair: the levels are read the right way round
+            self.confirm_polarity();
         } else {
             self.bad();
         }

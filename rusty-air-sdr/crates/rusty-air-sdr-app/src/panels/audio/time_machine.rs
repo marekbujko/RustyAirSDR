@@ -57,6 +57,13 @@ impl TimeMachinePanel {
 
 impl TimeMachinePanel {
     pub(super) fn save_clip(&mut self, cx: &PanelCtx<'_>, stored_rate: f64) {
+        let moved = match ready_dir(&mut self.s.dir, "Recordings") {
+            Ok(m) => m,
+            Err(e) => {
+                self.error = e;
+                return;
+            }
+        };
         let name = iq_file_name(
             cx.mode.0,
             cx.center,
@@ -70,6 +77,7 @@ impl TimeMachinePanel {
             .tm
             .trigger(&p, self.s.pre, self.s.post, cx.center, true)
             .err()
+            .or(moved)
             .unwrap_or_default();
     }
 }
@@ -189,7 +197,7 @@ impl Panel for TimeMachinePanel {
             {
                 self.save_clip(cx, st.stored_rate);
             }
-            if ui.button("Discard").clicked() {
+            if crate::widgets::act_button(ui, "Discard", st.filled_seconds > 0.0, "Nothing kept yet").clicked() {
                 self.tm.discard();
             }
         });

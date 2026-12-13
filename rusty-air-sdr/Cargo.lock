@@ -3753,6 +3753,8 @@ dependencies = [
  "ndk-context",
  "png",
  "rfd",
+ "ron",
+ "rustls",
  "rusty-air-sdr-audio",
  "rusty-air-sdr-codecs",
  "rusty-air-sdr-core",
@@ -3779,6 +3781,7 @@ dependencies = [
  "rusty-air-sdr-wide",
  "serde",
  "serde_json",
+ "ureq",
  "winresource",
 ]
 
@@ -3791,6 +3794,7 @@ dependencies = [
  "libloading 0.9.1",
  "log",
  "rtrb",
+ "rusty-air-sdr-codecs",
  "rusty-air-sdr-core",
  "rusty-air-sdr-dsp",
  "rusty-air-sdr-engine",
@@ -3850,6 +3854,7 @@ version = "0.2.0"
 dependencies = [
  "nnnoiseless",
  "num-complex",
+ "rayon",
  "rustfft",
  "rusty-air-sdr-core",
  "serde",
@@ -4886,7 +4891,10 @@ dependencies = [
  "regex",
  "rustfft",
  "rusty-air-sdr-core",
+ "rusty-air-sdr-dsp",
  "rusty-air-sdr-engine",
+ "rusty-air-sdr-mode-dmr",
+ "rusty-air-sdr-modes",
  "serde",
  "serde_json",
 ]
@@ -5006,6 +5014,8 @@ dependencies = [
  "rusty-air-sdr-dsp",
  "rusty-air-sdr-engine",
  "rusty-air-sdr-modes",
+ "rusty-air-sdr-sdr",
+ "rusty-air-sdr-source",
  "serde",
  "serde_json",
 ]

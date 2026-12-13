@@ -92,9 +92,27 @@ impl RustyAirSdrApp {
         ok
     }
 
+    /// The gain stages of the open radio that the engine must still get:
+    /// a value the user set, or None for one that follows the Gain again.
+    /// Nothing while the gain is automatic (the engine keeps what it has).
+    pub(super) fn pending_stages(&self) -> Vec<(String, Option<f32>)> {
+        if self.s.gain_auto {
+            return Vec::new();
+        }
+        let (want, sent) = (&self.s.stage_gains, &self.sent.stages);
+        let keys = self.snap.gain_stages.iter().map(|st| &st.key);
+        keys.filter(|k| want.get(*k) != sent.get(*k)).map(|k| (k.clone(), want.get(k).copied())).collect()
+    }
+
     /// A gain from a panel (a preset, a memory, the scheduler) becomes the
     /// gain of the Gain controls, so that they show what the radio has (B5).
     fn follow_gain(&mut self, g: Option<f32>, sent: bool) {
+        if g != self.s.gain() {
+            // not from the Gain controls: the stages of this radio follow the new gain
+            for st in &self.snap.gain_stages {
+                self.s.stage_gains.remove(&st.key);
+            }
+        }
         self.s.gain_auto = g.is_none();
         if let Some(v) = g.filter(|v| v.is_finite()) {
             self.s.gain_db = v;
@@ -171,9 +189,18 @@ impl RustyAirSdrApp {
         push!(offset, s.offset, Command::SetOffset(s.offset));
         // gain and ppm go to the device: at most 5 per second while a slider moves
         let device_ready = self.last_device_send.is_none_or(|t| t.elapsed() >= DEVICE_PERIOD);
-        let device_pending = self.sent.gain != Some(s.gain()) || self.sent.ppm != Some(s.ppm);
+        let stages = self.pending_stages();
+        let device_pending = self.sent.gain != Some(s.gain()) || self.sent.ppm != Some(s.ppm) || !stages.is_empty();
         if device_pending && device_ready {
             push!(gain, s.gain(), Command::SetGain(s.gain()));
+            for (key, value) in stages {
+                if self.send(Command::SetGainStage { key: key.clone(), value }) {
+                    match value {
+                        Some(v) => self.sent.stages.insert(key, v),
+                        None => self.sent.stages.remove(&key),
+                    };
+                }
+            }
             push!(ppm, s.ppm, Command::SetPpm(s.ppm));
             self.last_device_send = Some(Instant::now());
         } else if device_pending {
@@ -187,6 +214,12 @@ impl RustyAirSdrApp {
             // the bias-tee is sent once the user turned it on (off is the radio's own default)
             if self.send(Command::SetBiasTee(s.bias_tee)) {
                 self.sent.bias_tee = Some(s.bias_tee);
+            }
+        }
+        if self.sent.rf_amp != Some(s.rf_amp) && (s.rf_amp || self.sent.rf_amp.is_some()) {
+            // the amplifier follows only the user's own switch
+            if self.send(Command::SetAmp(s.rf_amp)) {
+                self.sent.rf_amp = Some(s.rf_amp);
             }
         }
         push!(radio, s.radio.clone(), Command::SetRadioSettings(s.radio.clone()));
@@ -232,6 +265,7 @@ impl RustyAirSdrApp {
                 self.sent.offset = Some(snap.offset);
             }
             self.snap = snap;
+            self.keep_channel_in_band();
             let d = self.engine.take_decodes(DECODES_PER_FRAME);
             let t = self.engine.take_text(TEXT_PER_FRAME);
             self.frame_decodes.clear();
@@ -244,11 +278,55 @@ impl RustyAirSdrApp {
             self.calls.scope(self.snap.running, self.snap.mode, self.snap.center + self.snap.offset);
             self.calls.push(&d);
             self.decode_count += d.len() as u64;
+            self.decodes.log.set_cap(self.s.prefs.decode_rows());
             self.decodes.log.extend(d);
             self.text.push(t);
         } else if had_engine {
             // the engine failed just now: show it as stopped
             self.snap = Arc::new(Snapshot::default());
         }
+    }
+
+    /// The radio changed its rate (a mode with another `source_rate`: 2.4
+    /// MS/s to the 240 kS/s of MPT1327 or TETRA DMO) and the channel is now
+    /// outside the band: the radio goes to the channel, so the channel, the
+    /// signal and the view stay where they were.
+    fn keep_channel_in_band(&mut self) {
+        let rate = self.snap.sample_rate;
+        if !(rate > 0.0 && rate.is_finite()) || rate == self.extras.seen_rate {
+            return;
+        }
+        let first = self.extras.seen_rate == 0.0;
+        self.extras.seen_rate = rate;
+        if first || !self.snap.running || !self.can_retune() {
+            return;
+        }
+        if let Some((center, offset)) = recenter_for_rate(self.s.center, self.s.offset, rate) {
+            (self.s.center, self.s.offset) = (center, offset);
+            self.followed_offset = None;
+        }
+    }
+}
+
+/// The centre and offset that keep the channel `center + offset` inside a
+/// band of `rate` (inside [`INSIDE_FRAC`] of it, as a click on the
+/// spectrum), or None when it is inside already.
+pub(super) fn recenter_for_rate(center: f64, offset: f64, rate: f64) -> Option<(f64, f64)> {
+    use crate::widgets::spectrum::INSIDE_FRAC;
+    (offset.abs() >= rate * INSIDE_FRAC && center + offset > 0.0).then_some((center + offset, 0.0))
+}
+
+#[cfg(test)]
+mod rate_tests {
+    use super::recenter_for_rate;
+
+    #[test]
+    fn a_narrower_band_keeps_the_channel() {
+        // 2.4 MS/s at 427.75 MHz, channel at 428.85; MPT1327 asks 240 kS/s
+        assert_eq!(recenter_for_rate(427.75e6, 1.1e6, 240e3), Some((428.85e6, 0.0)));
+        // a channel that still fits stays where it is
+        assert_eq!(recenter_for_rate(428.829e6, 21e3, 240e3), None);
+        assert_eq!(recenter_for_rate(427.75e6, -100e3, 2.4e6), None);
+        assert_eq!(recenter_for_rate(427.75e6, -110e3, 240e3), Some((427.64e6, 0.0)));
     }
 }

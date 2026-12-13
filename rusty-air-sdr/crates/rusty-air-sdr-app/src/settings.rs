@@ -184,6 +184,8 @@ pub struct Settings {
     pub offset: Hz,
     pub gain_auto: bool,
     pub gain_db: f32,
+    /// The gain stages set one by one, by the key of the stage ("hackrf.lna").
+    pub stage_gains: std::collections::BTreeMap<String, f32>,
     pub volume: f32,
     pub muted: bool,
     pub theme: Theme,
@@ -216,6 +218,10 @@ pub struct Settings {
     pub iq_correction: bool,
     /// Antenna power (bias-tee) of the radio.
     pub bias_tee: bool,
+    /// The RF amplifier of the radio. Never saved: it is off at every start
+    /// and only the user's own switch turns it on.
+    #[serde(skip)]
+    pub rf_amp: bool,
     /// Frequency correction of the radio's clock, in ppm.
     pub ppm: f64,
     /// Spectrum zoom: 1 = the whole band (panorama), up to [`MAX_ZOOM`].
@@ -231,6 +237,8 @@ pub struct Settings {
     pub follow_calls: bool,
     /// The right panel shows only the main settings of the mode.
     pub simple: bool,
+    /// Picking a mode tunes the radio to the mode's usual frequency (Shift-click: the opposite).
+    pub mode_tunes: bool,
     /// The tuning step in Hz (0 = the step of the mode).
     pub tune_step: f64,
     /// Start the receiver when RustyAirSDR starts.
@@ -272,6 +280,7 @@ impl Default for Settings {
             offset: 0.0,
             gain_auto: true,
             gain_db: 30.0,
+            stage_gains: Default::default(),
             volume: 0.5,
             muted: false,
             theme: Theme::Dark,
@@ -294,6 +303,7 @@ impl Default for Settings {
             dc_removal: true,
             iq_correction: false,
             bias_tee: false,
+            rf_amp: false,
             ppm: 0.0,
             zoom: 1.0,
             spec_frac: 0.42,
@@ -301,6 +311,7 @@ impl Default for Settings {
             whole_span: false,
             follow_calls: false,
             simple: true,
+            mode_tunes: true,
             tune_step: 0.0,
             start_on_launch: false,
             ui_scale: 1.0,
@@ -360,6 +371,7 @@ impl Settings {
             self.gain_db = d.gain_db;
         }
         self.gain_db = self.gain_db.clamp(0.0, 60.0);
+        self.stage_gains.retain(|_, v| v.is_finite());
         if !self.ppm.is_finite() {
             self.ppm = 0.0;
         }
@@ -428,8 +440,7 @@ mod tests {
         assert_eq!(f.to_kind(), Ok(SourceKind::RtlTcp { host: "127.0.0.1".into(), port: 1234 }));
         f.rtl_host = " ".into();
         assert!(f.to_kind().is_err());
-        f.kind = SourceType::RtlUsb;
-        f.rtl_usb_index = 1;
+        (f.kind, f.rtl_usb_index) = (SourceType::RtlUsb, 1);
         assert_eq!(f.to_kind(), Ok(SourceKind::RtlUsb { index: 1 }));
         f.kind = SourceType::Device;
         assert!(f.to_kind().is_err());
@@ -453,6 +464,13 @@ mod tests {
         n.source.rtl_usb_index = 2;
         let back: Settings = serde_json::from_str(&serde_json::to_string(&n).unwrap()).unwrap();
         assert_eq!(back, n);
+    }
+
+    #[test]
+    fn the_rf_amp_is_never_saved() {
+        let s = Settings { rf_amp: true, ..Settings::default() };
+        assert!(!serde_json::to_string(&s).unwrap().contains("rf_amp"));
+        assert!(!serde_json::from_str::<Settings>(r#"{"rf_amp":true}"#).unwrap().rf_amp);
     }
 
     #[test]

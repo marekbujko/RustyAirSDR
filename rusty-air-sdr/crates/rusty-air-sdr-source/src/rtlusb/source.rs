@@ -229,6 +229,44 @@ impl Source for RtlUsbSource {
         self.with_dev(|d| apply_gain(d, db))
     }
 
+    /// The LNA, the mixer and the VGA of an R820T / R828D by their steps
+    /// (0..15); another tuner has only the one gain.
+    fn gain_stages(&self) -> Vec<rusty_air_sdr_core::GainStage> {
+        let Ok(Some((l, m, v))) = self.with_dev(|d| Ok(d.get_tuner_stage_gains())) else {
+            return Vec::new();
+        };
+        [
+            ("rtl.lna", "LNA", l),
+            ("rtl.mixer", "Mixer", m),
+            ("rtl.vga", "VGA", v),
+        ]
+        .into_iter()
+        .map(|(key, label, x)| {
+            rusty_air_sdr_core::GainStage::new(key, label, (0.0, 15.0), 1.0, "", f32::from(x))
+        })
+        .collect()
+    }
+
+    fn set_gain_stage(&mut self, key: &str, value: f32) -> Result<()> {
+        let x = if value.is_finite() {
+            value.round().clamp(0.0, 15.0) as u8
+        } else {
+            0
+        };
+        self.with_dev(|d| {
+            let (mut l, mut m, mut v) = match (key, d.get_tuner_stage_gains()) {
+                ("rtl.lna" | "rtl.mixer" | "rtl.vga", Some(g)) => g,
+                _ => return Err(Error::Unsupported(format!("RTL-SDR: gain stage {key}"))),
+            };
+            match key {
+                "rtl.lna" => l = x,
+                "rtl.mixer" => m = x,
+                _ => v = x,
+            }
+            retry_once(d, "set gain stage", |d| d.set_tuner_stage_gains(l, m, v)).map(|_| ())
+        })
+    }
+
     fn read(&mut self, out: &mut [Complex32]) -> Result<usize> {
         let n = self.shared.queue.pop_into(out);
         if n == 0
@@ -249,6 +287,7 @@ impl Source for RtlUsbSource {
             ppm: true,
             rtl: true,
             offset_tuning: true,
+            amp: false,
         }
     }
 
@@ -400,12 +439,25 @@ fn open_device(index: u32, cfg: &RtlUsbConfig) -> Result<(Dev, NusbStream, Strin
         let ep = iface
             .endpoint::<nusb::transfer::Bulk, nusb::transfer::In>(BULK_ENDPOINT)
             .map_err(|e| open_error(&name, "cannot open the sample endpoint 0x81", &e.into()))?;
-        let size = (cfg.transfer_size.max(512) / 512) * 512;
-        let stream = NusbStream {
-            ep,
-            transfers: cfg.transfers.clamp(1, 64),
-            size,
-        };
+        let (transfers, size) = transfer_plan(cfg);
+        let stream = NusbStream { ep, transfers, size };
         return Ok((dev, stream, name));
     }
+}
+
+/// Bytes per bulk transfer and transfers kept queued for `cfg`. A transfer
+/// is at most `cfg.transfer_size` and at most about 11 ms of samples: at a
+/// low rate a full-size transfer would hold 100 ms or more (49 152 bytes
+/// are 102 ms at 240 kS/s), so the samples came in lumps and the spectrum,
+/// the waterfall and the sound jerked. The queue holds at least as much
+/// time as `cfg.transfers` full-size transfers at 2.4 MS/s (150 ms).
+pub(super) fn transfer_plan(cfg: &RtlUsbConfig) -> (usize, usize) {
+    let most = (cfg.transfer_size.max(512) / 512) * 512;
+    let rate = f64::from(cfg.sample_rate.max(1));
+    // two bytes (I and Q) per sample, rounded up to whole USB packets
+    let short = ((rate * 2.0 * 0.011 / 512.0).ceil() as usize).max(1) * 512;
+    let size = most.min(short);
+    let queued_s = cfg.transfers.clamp(1, 64) as f64 * most as f64 / (2.0 * 2_400_000.0);
+    let need = (queued_s * rate * 2.0 / size as f64).ceil() as usize;
+    (need.max(cfg.transfers).clamp(1, 64), size)
 }

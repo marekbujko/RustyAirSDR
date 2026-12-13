@@ -43,7 +43,12 @@ impl Receivers {
     pub fn new(cc: &eframe::CreationContext<'_>, opts: Options) -> Receivers {
         let (shot, no_engine) = (opts.screenshot.is_some(), opts.no_engine);
         let mut r = Receivers { apps: vec![RustyAirSdrApp::new(cc, opts)], shown: 1, heard: 1, no_engine, shot };
-        let mask = cc.storage.filter(|_| !shot).and_then(|st| eframe::get_value::<u32>(st, OPEN_KEY)).unwrap_or(0);
+        let mask = cc
+            .storage
+            .filter(|_| !shot)
+            .and_then(|st| crate::settings_load::text(st, OPEN_KEY, crate::settings_load::OLD_OPEN_KEY))
+            .and_then(|t| ron::from_str::<u32>(&t).ok())
+            .unwrap_or(0);
         for id in 2..=MAX_RECEIVERS {
             if mask & (1 << id) != 0 {
                 r.open(&cc.egui_ctx, cc.storage, id);
@@ -163,6 +168,7 @@ impl eframe::App for Receivers {
             // the receivers in the background give their data to the panels
             ctx.request_repaint_after(Duration::from_millis(100));
         }
+        crate::weblink::end_frame(&ctx);
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
