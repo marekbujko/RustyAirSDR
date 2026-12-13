@@ -39,8 +39,8 @@ $PinCommit = 'a3c7bbdae9eb21cbfab57006c1a5daca7bdcba7f'
 $AllIds = @('tetra', 'ambe2', 'ambe', 'imbe', 'ysf')
 # The Rust plug-ins (same file names and C interface as the C ones). GPL-2.0-or-later. No other commit is built.
 $RustUrl = 'https://github.com/ruslanjan/rusty-air-sdr-codecs'
-$RustPin = 'b434219d331a9beff1bb9ffea094ad7d88fd91ea'
-$RustIds = @('ambe2', 'tetra')
+$RustPin = '9be78e523a341a300202877b36dc874c7a7c28bf'
+$RustIds = @('ambe2', 'tetra', 'ysf')
 
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RepoRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $Here))
