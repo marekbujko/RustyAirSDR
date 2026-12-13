@@ -49,8 +49,7 @@ Other parts:
 
 ## C++ folders replaced
 
-- `core/src/source`: `hackrf_usb.cpp`, `source_airspy.cpp`, `source_airspyhf.cpp`, `rx888_usb.h`, `source_rx888.cpp`, `native_realddc.h`, `mirics_usb.cpp`, `mirics_regs.cpp`, `source_spyserver.cpp`, `kiwisdr_proto.h`, `source_kiwisdr.cpp`, `openwebrx_proto.h`, `source_openwebrx.cpp`, `source_sdrpp.cpp`, `source_tci.cpp`, `source_hermeslite2.cpp`, `source_iqstream.cpp`, `source_audio.cpp`, `audio_if.cpp`, `source_usrp.cpp` (receive side, in `rusty-air-sdr-uhd`), `gain.cpp`, `optimise.cpp`, `bluefile.cpp`.
-- `core/src/source`: `hackrf_usb.cpp`, `source_airspy.cpp`, `source_airspyhf.cpp`, `rx888_usb.h`, `source_rx888.cpp`, `native_realddc.h`, `mirics_usb.cpp`, `mirics_regs.cpp`, `source_spyserver.cpp`, `kiwisdr_proto.h`, `source_kiwisdr.cpp`, `openwebrx_proto.h`, `source_openwebrx.cpp`, `source_sdrpp.cpp`, `source_tci.cpp`, `source_hermeslite2.cpp`, `source_iqstream.cpp`, `source_audio.cpp`, `audio_if.cpp`, `gain.cpp`, `optimise.cpp`, `bluefile.cpp`, `source_limesdr.cpp`, `lime_board.h` (in `rusty-air-sdr-lime`).
+- `core/src/source`: `hackrf_usb.cpp`, `source_airspy.cpp`, `source_airspyhf.cpp`, `rx888_usb.h`, `source_rx888.cpp`, `native_realddc.h`, `mirics_usb.cpp`, `mirics_regs.cpp`, `source_spyserver.cpp`, `kiwisdr_proto.h`, `source_kiwisdr.cpp`, `openwebrx_proto.h`, `source_openwebrx.cpp`, `source_sdrpp.cpp`, `source_tci.cpp`, `source_hermeslite2.cpp`, `source_iqstream.cpp`, `source_audio.cpp`, `audio_if.cpp`, `gain.cpp`, `optimise.cpp`, `bluefile.cpp`, `source_usrp.cpp` (receive side, in `rusty-air-sdr-uhd`), `source_limesdr.cpp`, `lime_board.h` (in `rusty-air-sdr-lime`).
 - `core/src/engine/device_claims.cpp`.
 
 ## Tests

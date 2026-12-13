@@ -104,7 +104,7 @@ pub struct SourceUi {
 
 /// Radios reached over the network, or not found by a USB search: driver
 /// key, name in the list, hint for the arguments.
-const NETWORK: [(&str, &str, &str); 8] = [
+const NETWORK: [(&str, &str, &str); 9] = [
     ("spyserver", "SpyServer", "host=name:5555"),
     ("kiwisdr", "KiwiSDR", "host=name:8073"),
     ("openwebrx", "OpenWebRX", "host=name:8073"),

@@ -2,15 +2,11 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 //! Radio drivers that are not in `rusty-air-sdr-source`: USB radios (HackRF, Airspy,
-//! Airspy HF+, RX888, Mirics) over `nusb`, USRPs through UHD, and network radios (SpyServer,
-//! Airspy HF+, RX888, Mirics) over `nusb`, the LimeSDR through LimeSuite
-//! (crate `rusty-air-sdr-lime`), and network radios (SpyServer,
-//! Airspy HF+, RX888, Mirics, FUNcube Dongle) over `nusb`, and network radios (SpyServer,
-//! HydraSDR RFOne, Airspy HF+, RX888, Mirics) over `nusb`, the vendor's
-//! libhydrasdr for the RFOne with `use=vendor` (crate `rusty-air-sdr-hydrasdr`), and network radios (SpyServer,
-//! Airspy HF+, RX888, Mirics) over `nusb`, the PlutoSDR (IIOD over USB or
-//! the network, or libiio), and network radios (SpyServer,
-//! Airspy HF+, RX888, Mirics, Fobos SDR) over `nusb`, and network radios (SpyServer,
+//! HydraSDR RFOne, Airspy HF+, RX888, Mirics, FUNcube Dongle, Fobos SDR, PlutoSDR)
+//! over `nusb`, radios through their makers' libraries loaded at run time
+//! (USRP through UHD, LimeSDR through LimeSuite in `rusty-air-sdr-lime`,
+//! libhydrasdr, libiio and libfobos with `use=vendor`, lab receivers in
+//! `rusty-air-sdr-vendor`, any radio through SoapySDR), and network radios (SpyServer,
 //! KiwiSDR, OpenWebRX, SDR++ server, TCI, HPSDR, IQ streams). A radio is
 //! named by a [`SourceKind::Device`]: a driver key and an argument text
 //! (see [`args::Args`]).

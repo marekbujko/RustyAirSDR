@@ -3927,6 +3927,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rusty-air-sdr-fobos"
+version = "0.2.0"
+dependencies = [
+ "libloading 0.9.1",
+ "log",
+]
+
+[[package]]
 name = "rusty-air-sdr-geo"
 version = "0.2.0"
 dependencies = [
@@ -3948,6 +3956,23 @@ dependencies = [
  "rusty_air_sdr_ax25",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "rusty-air-sdr-hydrasdr"
+version = "0.2.0"
+dependencies = [
+ "libloading 0.9.1",
+ "log",
+ "rusty-air-sdr-core",
+]
+
+[[package]]
+name = "rusty-air-sdr-libiio"
+version = "0.2.0"
+dependencies = [
+ "libloading 0.9.1",
+ "log",
 ]
 
 [[package]]
@@ -4962,10 +4987,14 @@ dependencies = [
  "nusb",
  "rusty-air-sdr-bladerf",
  "rusty-air-sdr-core",
+ "rusty-air-sdr-fobos",
+ "rusty-air-sdr-hydrasdr",
+ "rusty-air-sdr-libiio",
  "rusty-air-sdr-lime",
  "rusty-air-sdr-sdrplay",
  "rusty-air-sdr-soapy",
  "rusty-air-sdr-source",
+ "rusty-air-sdr-uhd",
  "rusty-air-sdr-vendor",
  "rusty_air_sdr_net",
 ]
@@ -5051,6 +5080,16 @@ dependencies = [
  "rusty_air_sdr_pager",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "rusty-air-sdr-uhd"
+version = "0.2.0"
+dependencies = [
+ "libloading 0.9.1",
+ "log",
+ "rusty-air-sdr-core",
+ "rusty-air-sdr-source",
 ]
 
 [[package]]
