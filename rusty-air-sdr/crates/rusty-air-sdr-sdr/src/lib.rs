@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 //! Radio drivers that are not in `rusty-air-sdr-source`: USB radios (HackRF, Airspy,
-//! Airspy HF+, RX888, Mirics) over `nusb`, and network radios (SpyServer,
+//! Airspy HF+, RX888, Mirics) over `nusb`, USRPs through UHD, and network radios (SpyServer,
 //! KiwiSDR, OpenWebRX, SDR++ server, TCI, HPSDR, IQ streams). A radio is
 //! named by a [`SourceKind::Device`]: a driver key and an argument text
 //! (see [`args::Args`]).
@@ -35,6 +35,7 @@ pub mod soundcard;
 pub mod spyserver;
 pub mod tci;
 pub mod usb;
+pub mod usrp;
 
 use args::Args;
 use rusty_air_sdr_core::{Error, Result, Sink, Source};
@@ -66,6 +67,7 @@ pub fn drivers() -> &'static [&'static str] {
         "audio",
         "rx888",
         "mirics",
+        "usrp",
         "bluefile",
         "bandsim",
     ]
@@ -107,6 +109,8 @@ pub fn list_devices() -> Vec<DeviceInfo> {
         }
         v.push(d);
     }
+    // USRPs through UHD when it is installed
+    v.extend(usrp::list());
     v
 }
 
@@ -150,6 +154,7 @@ pub fn open(driver: &str, args: &str, rate: f64) -> Result<Box<dyn Source>> {
         "hermeslite2" | "hpsdr" => Box::new(hpsdr::HpsdrSource::open(&a, rate)?),
         "mirics" => Box::new(mirics::MiricsSource::open(&a, rate)?),
         "rx888" => Box::new(rx888::Rx888Source::open(&a, rate)?),
+        "usrp" => Box::new(usrp::open(&a, rate)?),
         "audio" => Box::new(soundcard::SoundCardSource::open(&a, rate)?),
         "bluefile" => Box::new(bluefile::BlueFileSource::open(&a, rate)?),
         "bandsim" => Box::new(open_band_sim(&a, rate)?),
