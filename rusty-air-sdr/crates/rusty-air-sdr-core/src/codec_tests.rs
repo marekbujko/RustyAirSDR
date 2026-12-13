@@ -92,22 +92,31 @@ fn a_codec_with_concealment_makes_the_lost_frames() {
     v.frame(&[0; 137]);
     let a = level(&mut v);
     assert_eq!((a.len(), a[0], a[479], a[719]), (720, 0, 0, 1000)); // 60 ms silent, then the frame fades in
-    // two lost frames: the codec's sound, as it is (no repeat of the last frame, no gain of our own)
+    v.frame(&[0; 137]);
+    level(&mut v);
+    // two lost frames (a stolen slot): the last good frame again, at full level; the codec's own concealment is
+    // not asked
     v.conceal(60);
-    assert_eq!(*calls.lock().unwrap(), (1, 2));
+    assert_eq!(*calls.lock().unwrap(), (4, 0));
     let a = level(&mut v);
-    assert_eq!(
-        (a.len(), a[10], a[230], a[250], a[470]),
-        (480, 500, 500, 250, 250)
-    );
+    assert_eq!((a.len(), a[10], a[250], a[470]), (480, 1000, 1000, 1000));
     // the next good frame follows at full level
     v.frame(&[0; 137]);
     assert_eq!(level(&mut v)[100], 1000);
-    // a long loss: at most CODEC_CONCEAL_MAX frames from the codec, then silence
+    // a long loss: CODEC_REPEAT_FIRST repeats, then the codec's sound as it is, up to CODEC_CONCEAL_MAX frames in
+    // all, then silence
     v.conceal(30 * 20);
-    assert_eq!(calls.lock().unwrap().1, 2 + CODEC_CONCEAL_MAX);
+    assert_eq!(
+        *calls.lock().unwrap(),
+        (
+            5 + CODEC_REPEAT_FIRST,
+            CODEC_CONCEAL_MAX - CODEC_REPEAT_FIRST
+        )
+    );
     let a = level(&mut v);
     assert_eq!(a.len(), 240 * 20);
+    let f = |i: usize| a[240 * i + 100];
+    assert_eq!((f(0), f(2), f(3), f(4)), (1000, 1000, 500, 250));
     assert!(a[240 * CODEC_CONCEAL_MAX..].iter().all(|&x| x == 0));
     // after a pause, a loss is silent again
     v.frame(&[0; 137]);
@@ -122,12 +131,22 @@ fn a_codec_without_concealment_gets_the_last_frame_again() {
     let _g = install_local(Arc::new(Set));
     let mut v = CallVoice::new("ambe2", 8000);
     v.frame(&[3; 12]);
+    v.frame(&[3; 12]);
     v.take_audio();
     v.conceal(20);
     let a = v.take_audio().unwrap();
-    // Tone gives 300 for frame [3; ..]: repeated at 0.7 at most
+    // Tone gives 300 for frame [3; ..]: the first lost frame repeats it at full level, never louder
     let peak = a.samples.iter().fold(0f32, |m, x| m.max(x.abs())) * 32768.0;
-    assert!(peak > 150.0 && peak <= 300.5, "{peak}");
+    assert!(peak > 299.5 && peak <= 300.5, "{peak}");
+    // then quieter frame by frame, and silent after CONCEAL_GAINS
+    v.conceal(20 * 6);
+    let a = v.take_audio().unwrap();
+    let peak =
+        |r: std::ops::Range<usize>| a.samples[r].iter().fold(0f32, |m, x| m.max(x.abs())) * 32768.0;
+    assert!(peak(0..160) > 299.5);
+    assert!(peak(160..320) > 299.5);
+    assert!(peak(480..640) < 120.0);
+    assert!(peak(800..960) == 0.0);
 }
 
 #[test]
@@ -183,4 +202,38 @@ fn local_codecs_and_call_voice() {
         },
     );
     assert_eq!(o.unwrap().samples.len(), 5);
+}
+
+/// A codec whose repeated frame comes out louder than the first time (its state differs, as at a speech onset).
+struct Louder(bool);
+impl SpeechDecoder for Louder {
+    fn sample_rate(&self) -> u32 {
+        8000
+    }
+    fn decode(&mut self, _: &[u8]) -> Vec<i16> {
+        let v = if self.0 { 4000 } else { 1000 };
+        self.0 = true;
+        vec![v; 240]
+    }
+}
+struct LouderSet;
+impl SpeechCodecs for LouderSet {
+    fn decoder(&self, id: &str) -> Option<Box<dyn SpeechDecoder>> {
+        (id == "tetra").then(|| Box::new(Louder(false)) as Box<dyn SpeechDecoder>)
+    }
+    fn available(&self, id: &str) -> bool {
+        id == "tetra"
+    }
+}
+
+#[test]
+fn a_repeated_frame_is_never_louder_than_the_speech_before_the_loss() {
+    let _g = install_local(Arc::new(LouderSet));
+    let mut v = CallVoice::new("tetra", 8000);
+    v.frame(&[0; 137]);
+    v.take_audio();
+    v.conceal(30 * 5);
+    let a = v.take_audio().unwrap();
+    let peak = a.samples.iter().fold(0f32, |m, x| m.max(x.abs())) * 32768.0;
+    assert!(peak <= 1000.5, "{peak}");
 }
