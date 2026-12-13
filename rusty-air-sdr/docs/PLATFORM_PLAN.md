@@ -102,7 +102,8 @@ panic removes only that channel.
 | `bluefile.cpp`, `synth_group.cpp`, `synth_media.cpp`, `diversity_source.cpp` | Port | File format and combined sources. |
 | `source_soapy.cpp` | Drop | SoapySDR is a C++ library. A SoapyRemote network client may come later. |
 | `source_usrp.cpp`, `source_limesdr.cpp`, `source_bladerf.cpp`, `source_plutosdr.cpp` | Drop for now | Large C/C++ vendor libraries. PlutoSDR over the iiod network protocol may come later. |
-| `source_sdrplay.cpp`, `source_signalhound.cpp`, `source_rsa.cpp`, `source_spectran.cpp`, `source_g33ddc.cpp`, `source_fobos.cpp`, `source_perseus.cpp`, `source_nrspst.cpp`, `source_rfnm.cpp`, `source_hydrasdr.cpp` | Drop | Closed vendor SDKs, or firmware with an unclear licence. |
+| `source_sdrplay.cpp`, `source_signalhound.cpp`, `source_rsa.cpp`, `source_spectran.cpp`, `source_g33ddc.cpp`, `source_perseus.cpp`, `source_nrspst.cpp`, `source_rfnm.cpp`, `source_hydrasdr.cpp` | Drop | Closed vendor SDKs, or firmware with an unclear licence. |
+| `source_fobos.cpp` | Port (`rusty-air-sdr-sdr` `fobos`) | Rust driver over `nusb` for the stock and the agile firmware (a port of RigExpert's LGPL libfobos / libfobos-sdr-agile), or RigExpert's library loaded at run time (`use=vendor`, crate `rusty-air-sdr-fobos`). |
 | `source_icom.cpp`, `icom_r8600.cpp` | Later | Needs the Icom IQ USB protocol; check if it is open. |
 | `usb_fd*.cpp`, `rtl_fd_shim.h`, `fd_path.h` | Drop | Android USB file descriptors. |
 

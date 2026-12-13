@@ -157,6 +157,18 @@ const ROWS: &[Row] = &[
         false,
     ),
     (
+        "funcube",
+        "FUNcube Dongle",
+        192e3,
+        0.80,
+        0.05,
+        0.005,
+        0.0,
+        150e3,
+        2050e6,
+        false,
+    ),
+    (
         "bandsim",
         "Simulated band",
         2.4e6,
@@ -222,9 +234,12 @@ pub fn profile_for_board(board: &str, max_rate_hz: f64) -> RadioProfile {
         "rtlsdr"
     } else if has("rx888") {
         "rx888"
+    } else if has("funcube") || has("fcd") {
+        "funcube"
     } else if has("airspyhf") || has("airspy hf") {
         "airspyhf"
-    } else if has("airspy") {
+    } else if has("airspy") || has("hydra") {
+        // the HydraSDR RFOne: an Airspy R2's tuner, rate and range
         "airspy"
     } else if has("sdrplay") || has("rsp") || has("mirics") {
         "sdrplay"
@@ -259,6 +274,7 @@ pub fn whole_span(r: &RadioProfile) -> FreqRange {
         "lime" => (1.0, 3800.0),
         "airspyhf" => (0.5, 260.0),
         "rx888" => (0.01, 1750.0),
+        "funcube" => (0.15, 2050.0),
         _ => (25.0, 1700.0), // RTL-SDR R820T and unknown radios
     };
     FreqRange::new(lo * 1e6, hi * 1e6)

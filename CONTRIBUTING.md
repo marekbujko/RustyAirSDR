@@ -31,6 +31,7 @@ From the repository root, `tools/gate/run.sh` runs the quick checks without a bu
 - The Rust build must not read files in `legacy/`. Move a data file that a crate needs into that crate (the gate checks this).
 - Match the style around you: short comments that say why, no large reformatting of lines you did not change.
 - Say how you tested it, and on which system and radio.
+- A UI change must also work in the phone layout (a window under 600 x 480 points, Android, or View > Phone layout). The phone layout is `rusty-air-sdr/crates/rusty-air-sdr-app/src/app/mobile.rs` with its tabs in `rusty-air-sdr-app/src/widgets/phone_bar.rs`; it does not use the desktop panels, so a new tab, window or control needs a place there too. Check it with `--screenshot out.png --size 390x800`, add a test in `rusty-air-sdr-app/src/app/mobile_tests.rs`, and say in the pull request how it looks on a phone.
 
 ## Licence
 

@@ -81,7 +81,7 @@ impl DmrReceiver {
                     Self::call_text(&c),
                     if late { " (late entry)" } else { "" }
                 );
-                let d = self.call_decode(slot, &c, t);
+                let d = self.call_decode(slot, &c, t).field("voice", "on");
                 self.emit(d);
                 self.note_group(&c);
                 return;
@@ -106,7 +106,9 @@ impl DmrReceiver {
             Self::call_text(&c),
             if late { " (late entry)" } else { "" }
         );
-        let d = self.call_decode(slot, &c, t);
+        // `voice` "on": the call's voice is heard and its end decode (`duration_s`) will come, also when no decode
+        // comes in between (the Calls tab keeps the call on the air until then)
+        let d = self.call_decode(slot, &c, t).field("voice", "on");
         self.emit(d);
         self.note_group(&c);
         self.slots[slot].call = Some(c);

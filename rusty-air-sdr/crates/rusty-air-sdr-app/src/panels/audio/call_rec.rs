@@ -6,7 +6,9 @@
 //! file with a JSON file of its details, in `<recordings>/Calls/<date>/`, named by the time (UTC), the mode, the
 //! frequency, the talkgroup or destination and the source (as the C++ voice monitor's "Record calls").
 //!
-//! A call is saved when it ends if "Record each call" is on or the user pressed Record on its row; an ended call
+//! A call is on the air while the Calls list has it on the air, and also while its stream still gives sound (a call
+//! the list ended because no decode came for a while, but whose voice goes on): it ends [`QUIET`] after its last
+//! sound. A call is saved when it ends if "Record each call" is on or the user pressed Record on its row; an ended call
 //! whose sound is still held is saved when the user presses Save. Encrypted calls are never decoded, so never saved.
 //!
 //! The calls are the app's list ([`crate::widgets::calls::desk`]). An engine tap copies the sound to a worker
@@ -15,7 +17,7 @@
 
 use super::call_file::{Done, MAIN, Tapes, json_str};
 use crate::widgets::calls::desk::{CallDesk, Tape};
-use crate::widgets::calls::{Call, End, IDLE};
+use crate::widgets::calls::{Call, End};
 use rusty_air_sdr_audio::timefmt::Utc;
 use rusty_air_sdr_core::AudioBlock;
 use rusty_air_sdr_engine::{Tap, TapCtx, TapEvent, TapMask};
@@ -29,6 +31,9 @@ use std::time::{Duration, Instant, SystemTime};
 
 /// After the end of a call, the sound still in the pipeline goes into its file for this long.
 const END_TAIL: Duration = Duration::from_millis(500);
+/// A call the list no longer has on the air (and whose end did not come) is still recorded until its sound has been
+/// quiet this long.
+const QUIET: Duration = Duration::from_secs(2);
 
 enum Msg {
     Audio(String, AudioBlock),
@@ -46,6 +51,8 @@ struct Shared {
     error: Mutex<String>,
     /// Seconds of sound held of each call.
     held: Mutex<HashMap<u64, f64>>,
+    /// When sound last came for each call.
+    heard: Mutex<HashMap<u64, Instant>>,
     /// What saving each call gave.
     results: Mutex<HashMap<u64, Result<PathBuf, String>>>,
 }
@@ -112,6 +119,7 @@ fn work(rx: &Receiver<Msg>, s: &Shared) {
                 #[cfg(test)]
                 Msg::Sync(tx) => {
                     *lock(&s.held) = t.held();
+                    *lock(&s.heard) = t.heard();
                     let _ = tx.send(());
                 }
             }
@@ -119,6 +127,7 @@ fn work(rx: &Receiver<Msg>, s: &Shared) {
         }
         if changed {
             *lock(&s.held) = t.held();
+            *lock(&s.heard) = t.heard();
         }
     }
 }
@@ -205,9 +214,10 @@ pub(super) fn call_json(c: &Call, freq_hz: f64, end: SystemTime) -> String {
 }
 
 /// A call whose sound is heard here now (`now`: the wall clock; a list that is not updated any more ends its calls).
-fn on_air(c: &Call, now: SystemTime) -> bool {
-    let recent = now.duration_since(c.last).map_or(true, |t| t <= IDLE);
-    c.active && c.end == End::Open && !c.encrypted && !c.elsewhere() && recent
+/// `sounding`: its stream gave sound in the last [`QUIET`], so a call the list let go silent goes on until its end.
+fn on_air(c: &Call, now: SystemTime, sounding: bool) -> bool {
+    let recent = now.duration_since(c.last).map_or(true, |t| t <= c.idle_after());
+    c.end == End::Open && !c.encrypted && !c.elsewhere() && ((c.active && recent) || sounding)
 }
 
 impl CallRecorder {
@@ -264,9 +274,12 @@ impl CallRecorder {
             d.attached = true;
             d.auto = auto;
             d.dir = dir.to_owned();
+            let heard = lock(&self.shared.heard).clone();
+            let sounding = |c: &Call| heard.get(&c.id).is_some_and(|t| now.saturating_duration_since(*t) < QUIET);
+            let live = |c: &Call| on_air(c, wall, sounding(c));
             // the call of each stream: the newest call on the air of each slot, and the newest of all for the one sound
             let mut route: HashMap<String, (u64, SystemTime)> = HashMap::new();
-            for c in d.calls.iter().filter(|c| on_air(c, wall)) {
+            for c in d.calls.iter().filter(|c| live(c)) {
                 self.freq.entry(c.id).or_insert(freq_hz);
                 let keys = if c.slot.is_empty() { vec![MAIN.to_owned()] } else { vec![MAIN.to_owned(), c.slot.clone()] };
                 for k in keys {
@@ -294,7 +307,7 @@ impl CallRecorder {
                     self.done.insert(id);
                     continue;
                 }
-                if on_air(c, wall) {
+                if live(c) {
                     self.ending.remove(&id);
                     if wanted {
                         self.recording.push(c.name());

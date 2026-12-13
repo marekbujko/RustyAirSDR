@@ -44,22 +44,23 @@ pub fn check(cmd: &rusty_air_sdr_engine::Command) {
     }
 }
 
-/// Device arguments ("amp=1", "bias=true") that would switch either on.
+/// Device arguments ("amp=1", "preamp=1", "bias=true") that would switch the
+/// amp, the Airspy HF+ preamp or the bias-tee on.
 pub fn unsafe_args(args: &str) -> bool {
     args.split([',', ' ', ';']).any(|kv| {
         let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
         let k = k.trim().to_ascii_lowercase();
         let v = v.trim().to_ascii_lowercase();
-        (k == "amp" || k == "bias") && !matches!(v.as_str(), "0" | "false" | "off" | "no")
+        matches!(k.as_str(), "amp" | "preamp" | "bias") && !matches!(v.as_str(), "0" | "false" | "off" | "no")
     })
 }
 
 #[test]
 fn unsafe_device_arguments() {
-    for a in ["amp=1", "serial=1234,bias=true", "bias", "amp=on"] {
+    for a in ["amp=1", "serial=1234,bias=true", "bias", "amp=on", "preamp=1", "preamp=on"] {
         assert!(unsafe_args(a), "{a}");
     }
-    for a in ["", "serial=1234", "amp=0", "bias=false", "lna=16"] {
+    for a in ["", "serial=1234", "amp=0", "bias=false", "lna=16", "preamp=0"] {
         assert!(!unsafe_args(a), "{a}");
     }
 }

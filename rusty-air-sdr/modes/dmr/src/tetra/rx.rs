@@ -243,13 +243,14 @@ impl TetraReceiver {
     /// `now`: seconds of input, to ask which call holds the timeslot.
     pub(super) fn voice_event(&mut self, e: VoiceEvent, now: f64) {
         // the fields are the ones the Calls tab reads (`slot` aside, as the other voice modes name them); `audio`
-        // says which call is played now
+        // says which call is played now; `voice` "on" that the end of the voice will be told (`duration_s`)
         let mut d = match e {
             VoiceEvent::Start { tn } => {
                 self.voice_call = self.calls.slot_call(tn, now);
                 let mut d = Decode::new(super::ID, format!("TETRA clear voice on timeslot {tn}"))
                     .field("timeslot", tn)
-                    .field("audio", "start");
+                    .field("audio", "start")
+                    .field("voice", "on");
                 if let Some(g) = self.calls.slot_group(tn, now) {
                     d = d.field("talkgroup", g);
                 }

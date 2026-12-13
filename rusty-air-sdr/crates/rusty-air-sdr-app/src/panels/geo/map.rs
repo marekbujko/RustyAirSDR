@@ -4,6 +4,7 @@
 //! `geo_map`: the map with tiles, tracks and stations.
 
 use super::*;
+use crate::widgets::tile_map;
 
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
@@ -11,7 +12,8 @@ pub(super) struct MapSettings {
     lat: f64,
     lon: f64,
     zoom: f64,
-    /// Download missing tiles from OpenStreetMap. Off by default.
+    /// Download missing tiles from OpenStreetMap. On by default (as in the
+    /// C++ app); shared by every map of the window.
     pub(super) download: bool,
     cap_mb: u64,
     pub(super) show_tracks: bool,
@@ -40,7 +42,7 @@ impl Default for MapSettings {
             lat: v.lat,
             lon: v.lon,
             zoom: v.zoom,
-            download: false,
+            download: tile_map::DEFAULT_DOWNLOAD,
             cap_mb: rusty_air_sdr_geo::tiles::DEFAULT_CAP_BYTES / (1024 * 1024),
             show_tracks: true,
             show_loose: true,
@@ -54,22 +56,13 @@ impl Default for MapSettings {
     }
 }
 
-/// Most tile textures kept.
-pub(super) const MAX_TEXTURES: usize = 600;
-
 pub(super) struct MapPanel {
     pub(super) sh: SharedRc,
     pub(super) s: MapSettings,
     pub(super) view: MapView,
-    service: Option<TileService>,
-    pub(super) textures: HashMap<TileKey, (TextureHandle, u64)>,
-    pub(super) pending: HashSet<TileKey>,
-    pub(super) missing: HashSet<TileKey>,
-    frame: u64,
     last_purge: Option<Instant>,
     pub(super) selected: Option<String>,
     show_settings: bool,
-    last_error: Option<String>,
 }
 
 impl MapPanel {
@@ -78,112 +71,21 @@ impl MapPanel {
             sh,
             s: MapSettings::default(),
             view: MapView::default(),
-            service: None,
-            textures: HashMap::new(),
-            pending: HashSet::new(),
-            missing: HashSet::new(),
-            frame: 0,
             last_purge: None,
             selected: None,
             show_settings: false,
-            last_error: None,
         }
-    }
-
-    pub(super) fn service(&mut self) -> &TileService {
-        if self.service.is_none() {
-            let mut c = TileConfig::new(default_cache_root());
-            c.cap_bytes = self.s.cap_mb.saturating_mul(1024 * 1024);
-            self.service = Some(TileService::start(c, self.s.download));
-        }
-        self.service.as_ref().expect("started above")
-    }
-
-    pub(super) fn take_tiles(&mut self, ctx: &egui::Context) {
-        let Some(svc) = &self.service else { return };
-        for r in svc.poll() {
-            match r {
-                TileResult::Ready(img) => {
-                    self.pending.remove(&img.key);
-                    let ci = egui::ColorImage::from_rgba_unmultiplied(
-                        [img.width as usize, img.height as usize],
-                        &img.rgba,
-                    );
-                    let k = img.key;
-                    let tex = ctx.load_texture(
-                        format!("geo-tile-{}-{}-{}", k.z, k.x, k.y),
-                        ci,
-                        TextureOptions::LINEAR,
-                    );
-                    self.textures.insert(k, (tex, self.frame));
-                }
-                TileResult::Missing(k) => {
-                    self.pending.remove(&k);
-                    self.missing.insert(k);
-                }
-                TileResult::Failed(k, e) => {
-                    self.pending.remove(&k);
-                    self.missing.insert(k);
-                    self.last_error = Some(e);
-                }
-            }
-        }
-        if self.textures.len() > MAX_TEXTURES {
-            let mut v: Vec<(TileKey, u64)> = self.textures.iter().map(|(k, t)| (*k, t.1)).collect();
-            v.sort_by_key(|x| x.1);
-            for (k, _) in v.iter().take(self.textures.len() - MAX_TEXTURES) {
-                self.textures.remove(k);
-            }
-        }
-    }
-
-    /// The texture of a tile, or of a parent tile with the part of it (uv).
-    pub(super) fn texture_for(&mut self, k: TileKey) -> Option<(egui::TextureId, Rect)> {
-        let frame = self.frame;
-        if let Some(t) = self.textures.get_mut(&k) {
-            t.1 = frame;
-            return Some((
-                t.0.id(),
-                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-            ));
-        }
-        for up in 1..=4u8 {
-            if k.z < up {
-                break;
-            }
-            let p = TileKey {
-                z: k.z - up,
-                x: k.x >> up,
-                y: k.y >> up,
-            };
-            if let Some(t) = self.textures.get_mut(&p) {
-                t.1 = frame;
-                let n = f32::from(1u8 << up);
-                let (fx, fy) = ((k.x - (p.x << up)) as f32, (k.y - (p.y << up)) as f32);
-                let uv = Rect::from_min_max(
-                    Pos2::new(fx / n, fy / n),
-                    Pos2::new((fx + 1.0) / n, (fy + 1.0) / n),
-                );
-                return Some((t.0.id(), uv));
-            }
-        }
-        None
     }
 
     pub(super) fn settings_ui(&mut self, ui: &mut Ui) {
         let mut dl = self.s.download;
         if ui
             .checkbox(&mut dl, "Download missing tiles from OpenStreetMap")
-            .on_hover_text("Off by default. When on, the app asks tile.openstreetmap.org for the tiles that are not in the cache (OSM tile usage policy: no bulk downloads).")
+            .on_hover_text("On by default. When on, the app asks tile.openstreetmap.org for the tiles that are not in the cache (OSM tile usage policy: no bulk downloads). The same switch serves every map of the window.")
             .changed()
         {
             self.s.download = dl;
-            if let Some(s) = &self.service {
-                s.set_download(dl);
-            }
-            if dl {
-                self.missing.clear();
-            }
+            tile_map::with(|t| t.set_download(dl));
         }
         ui.horizontal(|ui| {
             ui.label("Cache size limit");
@@ -195,8 +97,8 @@ impl MapPanel {
                 )
                 .changed()
             {
-                // takes effect when the tile service starts again
-                self.service = None;
+                let mb = self.s.cap_mb;
+                tile_map::with(|t| t.set_cap_mb(mb));
             }
         });
         ui.label(format!("Cache: {}", default_cache_root().display()));
@@ -208,17 +110,11 @@ impl MapPanel {
                     .suffix(" min"),
             );
         });
-        if let Some(s) = &self.service {
-            use std::sync::atomic::Ordering::Relaxed;
-            ui.label(format!(
-                "Tiles: {} from the cache, {} downloaded, {} failed, {} dropped",
-                s.stats.from_cache.load(Relaxed),
-                s.stats.downloaded.load(Relaxed),
-                s.stats.failed.load(Relaxed),
-                s.stats.dropped.load(Relaxed)
-            ));
+        let (stats, err) = tile_map::with(|t| (t.stats(), t.last_error.clone()));
+        if let Some([cache, down, failed, dropped]) = stats {
+            ui.label(format!("Tiles: {cache} from the cache, {down} downloaded, {failed} failed, {dropped} dropped"));
         }
-        if let Some(e) = &self.last_error {
+        if let Some(e) = err {
             ui.colored_label(
                 Color32::from_rgb(180, 60, 0),
                 format!("Last tile error: {e}"),
@@ -228,20 +124,7 @@ impl MapPanel {
     }
 }
 
-pub(super) fn nice_length(m: f64) -> f64 {
-    if !(m > 0.0 && m.is_finite()) {
-        return 1.0;
-    }
-    let p = 10f64.powf(m.log10().floor());
-    let f = m / p;
-    p * if f >= 5.0 {
-        5.0
-    } else if f >= 2.0 {
-        2.0
-    } else {
-        1.0
-    }
-}
+pub(super) use crate::widgets::tile_map::nice_length;
 
 pub(super) fn mode_colour(mode: &str) -> Color32 {
     let h = mode.bytes().fold(2166136261u32, |h, b| {
@@ -310,8 +193,8 @@ impl Panel for MapPanel {
         }
     }
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
-        self.frame += 1;
-        self.take_tiles(ui.ctx());
+        // the switch is shared with the other maps (the Aircraft tab): show its state
+        self.s.download = tile_map::with(|t| t.download());
         // a window that is too narrow made the row wrap letter by letter
         ui.set_min_width(520.0);
         ui.horizontal_wrapped(|ui| {
@@ -353,10 +236,6 @@ impl Panel for MapPanel {
         self.s.lat = self.view.lat;
         self.s.lon = self.view.lon;
         self.s.zoom = self.view.zoom;
-        if !self.pending.is_empty() {
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(100));
-        }
     }
     fn save(&self) -> Option<String> {
         serde_json::to_string(&self.s).ok()
@@ -364,6 +243,11 @@ impl Panel for MapPanel {
     fn load(&mut self, saved: &str) {
         if let Ok(s) = serde_json::from_str::<MapSettings>(saved) {
             self.s = s;
+            let (dl, mb) = (self.s.download, self.s.cap_mb);
+            tile_map::with(|t| {
+                t.set_download(dl);
+                t.set_cap_mb(mb);
+            });
             self.view = MapView {
                 lat: if self.s.lat.is_finite() {
                     self.s.lat.clamp(-85.0, 85.0)

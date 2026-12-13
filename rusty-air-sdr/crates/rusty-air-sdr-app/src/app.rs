@@ -50,6 +50,7 @@ use crate::widgets::source::SourceUi;
 use crate::widgets::spectrum::{Band, SpectrumView};
 use crate::widgets::toolbar::{ToolbarText, workspace_tabs};
 use crate::widgets::waterfall::Waterfall;
+use right::Tab;
 use egui::{Panel, Ui};
 use rusty_air_sdr_core::{Decode, Hz, ModeId, SourceKind, Station, TextOut};
 use rusty_air_sdr_engine::{CleanupBank, Snapshot};
@@ -119,18 +120,6 @@ const DECODES_PER_FRAME: usize = 1000;
 /// Most pieces of running text taken from the engine per frame.
 const TEXT_PER_FRAME: usize = 2000;
 
-/// The tabs of the right panel.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-enum Tab {
-    #[default]
-    Params,
-    Calls,
-    Receiver,
-    Decodes,
-    Text,
-    Images,
-    Tables,
-}
 /// Repaint period while the receiver runs (about 30 frames per second),
 /// when the engine does not wake the window by itself.
 const FRAME: Duration = Duration::from_millis(33);
@@ -158,6 +147,11 @@ pub struct RustyAirSdrApp {
     tab: Tab,
     params: ParamsPanel,
     calls: crate::widgets::calls::CallsPanel,
+    /// The Aircraft tab (every aviation decode feeds it, whatever the tab).
+    aircraft: crate::widgets::aircraft::AircraftPanel,
+    /// The mode the right panel last showed (a new aviation mode opens the
+    /// Aircraft tab).
+    tab_mode: Option<rusty_air_sdr_core::ModeId>,
     receiver: crate::widgets::receiver::ReceiverPanel,
     text: TextPanel,
     images: ImagesPanel,
@@ -291,6 +285,8 @@ impl RustyAirSdrApp {
             tab: Tab::default(),
             params: ParamsPanel::default(),
             calls: crate::widgets::calls::CallsPanel::with_desk(crate::widgets::calls::desk::CallDesk::global()),
+            aircraft: Default::default(),
+            tab_mode: None,
             receiver: Default::default(),
             text: TextPanel::default(),
             images: ImagesPanel::default(),
@@ -437,6 +433,7 @@ impl eframe::App for RustyAirSdrApp {
                 egui::CentralPanel::default().show(ui, |ui| self.workspace_page(ui));
             }
         }
+        self.aircraft_window(&ctx);
         about_window(&ctx, &mut self.about_open);
         menu::station_window(&ctx, &mut self.station_open, &mut self.s.station, self.s.prefs.streamer);
         self.settings_ui(&ctx);

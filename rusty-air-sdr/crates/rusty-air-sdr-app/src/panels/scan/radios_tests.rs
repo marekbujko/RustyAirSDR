@@ -21,6 +21,15 @@ fn two_receivers_get_roles_and_a_catch_moves_to_the_listener() {
     let mut rig = Rig::new(Box::new(RadiosPanel::new(Sh::default())));
     rig.source = Some(rtl.clone());
     let mut h = harness(rig);
+    // the radio search runs on a thread; with SoapySDR installed it can
+    // take a second (list waits up to 1.2 s), so step until it is done
+    for _ in 0..70 {
+        h.step();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    // the receivers report again, as they do while they run
+    inventory::report_use(a, Some(&hack), "HackRF One", true);
+    inventory::report_use(b, Some(&rtl), "RTL-SDR Blog V4", true);
     h.run();
     assert!(h.query_by_label("HackRF One").is_some());
     assert!(h.query_by_label("RTL-SDR Blog V4").is_some());

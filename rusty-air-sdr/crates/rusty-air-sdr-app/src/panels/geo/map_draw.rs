@@ -39,44 +39,8 @@ impl MapPanel {
             let (x, y) = v.to_screen(lat, lon);
             c + Vec2::new(x as f32, y as f32)
         };
-        painter.rect_filled(rect, 0.0, Color32::from_rgb(170, 211, 223));
-        // tiles
-        let tiles = self
-            .view
-            .tiles(f64::from(rect.width()), f64::from(rect.height()));
-        let mut want = Vec::new();
-        let mut drawn = 0;
-        for t in &tiles {
-            let r = Rect::from_min_size(
-                c + Vec2::new(t.x as f32, t.y as f32),
-                Vec2::splat(t.size as f32 + 0.5),
-            );
-            if let Some((id, uv)) = self.texture_for(t.key) {
-                painter.image(id, r, uv, Color32::WHITE);
-                drawn += 1;
-            }
-            if !self.textures.contains_key(&t.key)
-                && !self.pending.contains(&t.key)
-                && !self.missing.contains(&t.key)
-            {
-                want.push(t.key);
-            }
-        }
-        if !want.is_empty() {
-            let svc = self.service();
-            let mut sent = Vec::new();
-            for k in want.into_iter().take(64) {
-                if svc.request(k) {
-                    sent.push(k);
-                } else {
-                    break;
-                }
-            }
-            self.pending.extend(sent);
-        }
-        if drawn == 0 {
-            self.draw_graticule(&painter, rect);
-        }
+        let view = self.view;
+        crate::widgets::tile_map::with(|t| t.draw(ui.ctx(), &painter, rect, &view));
         let v = self.view;
         let sh = self.sh.borrow();
         let now = now_unix();
@@ -317,46 +281,5 @@ impl MapPanel {
         if let Some((_, h)) = hover {
             resp.on_hover_text(h);
         }
-    }
-
-    pub(super) fn draw_graticule(&self, painter: &egui::Painter, rect: Rect) {
-        let c = rect.center();
-        let step = if self.view.zoom < 4.0 {
-            30.0
-        } else if self.view.zoom < 7.0 {
-            5.0
-        } else {
-            1.0
-        };
-        let stroke = Stroke::new(0.5, Color32::from_rgb(110, 150, 170));
-        let mut lat = -80.0;
-        while lat <= 80.0 {
-            let pts: Vec<(f64, f64)> = (-180..=180)
-                .step_by(5)
-                .map(|lo| (lat, f64::from(lo)))
-                .collect();
-            draw_polyline(painter, &self.view, c, &pts, stroke);
-            lat += step;
-        }
-        let mut lon = -180.0;
-        while lon < 180.0 {
-            let pts: Vec<(f64, f64)> = (-80..=80)
-                .step_by(5)
-                .map(|la| (f64::from(la), lon))
-                .collect();
-            draw_polyline(painter, &self.view, c, &pts, stroke);
-            lon += step;
-        }
-        painter.text(
-            rect.center_top() + Vec2::new(0.0, 22.0),
-            Align2::CENTER_TOP,
-            if self.s.download {
-                "Loading map tiles…"
-            } else {
-                "No map tiles in the cache. Downloads from OpenStreetMap are off (see Settings)."
-            },
-            FontId::proportional(12.0),
-            Color32::from_rgb(40, 60, 80),
-        );
     }
 }

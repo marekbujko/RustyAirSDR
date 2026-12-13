@@ -9,6 +9,11 @@ impl Worker {
         match c {
             Command::Shutdown => return Flow::Quit,
             Command::SetSource(k) => {
+                if k != self.kind {
+                    // the user's amp switch was for the radio of before: another
+                    // radio opens with its own default (off unless its arguments say on)
+                    self.amp = None;
+                }
                 self.reset_counts();
                 self.source_name = describe_kind(&k);
                 self.kind = k;
