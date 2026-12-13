@@ -1,6 +1,6 @@
 [package]
 name = "rusty-air-sdr-sdr"
-description = "Radio drivers: HackRF, Airspy, Airspy HF+, RX888, Mirics, Fobos SDR, network radios (SpyServer, KiwiSDR, OpenWebRX, HPSDR)"
+description = "Radio drivers: HackRF, Airspy, Airspy HF+, RX888, Mirics, bladeRF, Fobos SDR, network radios (SpyServer, KiwiSDR, OpenWebRX, HPSDR)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,6 +12,8 @@ rusty-air-sdr-core.workspace = true
 rusty-air-sdr-source.workspace = true
 rusty-air-sdr-fobos.workspace = true
 nusb.workspace = true
+rusty-air-sdr-bladerf.workspace = true
+rusty-air-sdr-sdrplay.workspace = true
 log.workspace = true
 rusty_air_sdr_net = { path = "../../../rust/rusty_air_sdr_net" }
 cpal = { workspace = true, optional = true }
