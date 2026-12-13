@@ -15,6 +15,7 @@ nusb.workspace = true
 rusty-air-sdr-bladerf.workspace = true
 rusty-air-sdr-sdrplay.workspace = true
 rusty-air-sdr-vendor.workspace = true
+rusty-air-sdr-lime.workspace = true
 log.workspace = true
 rusty_air_sdr_net = { path = "../../../rust/rusty_air_sdr_net" }
 cpal = { workspace = true, optional = true }

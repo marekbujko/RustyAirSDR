@@ -34,6 +34,7 @@ rusty-air-sdr-bladerf = { path = "crates/rusty-air-sdr-bladerf" }
 rusty-air-sdr-sdrplay = { path = "crates/rusty-air-sdr-sdrplay" }
 rusty-air-sdr-vendor = { path = "crates/rusty-air-sdr-vendor" }
 rusty-air-sdr-uhd = { path = "crates/rusty-air-sdr-uhd" }
+rusty-air-sdr-lime = { path = "crates/rusty-air-sdr-lime" }
 rusty-air-sdr-rig = { path = "crates/rusty-air-sdr-rig" }
 rusty-air-sdr-tools = { path = "crates/rusty-air-sdr-tools" }
 rusty-air-sdr-ham = { path = "crates/rusty-air-sdr-ham" }
