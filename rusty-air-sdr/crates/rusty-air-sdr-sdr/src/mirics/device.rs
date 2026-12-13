@@ -32,7 +32,7 @@ pub fn unsupported_sdrplay() -> Vec<&'static str> {
 /// What to tell the owner of such a radio.
 pub fn unsupported_note(name: &str) -> String {
     format!(
-        "{name} is connected, but the built-in Mirics driver runs only the SDRplay RSP1 and its clones (USB id 1df7:2500). \
+        "{name} is connected, but the built-in Mirics driver runs only the SDRplay RSP1, its clones and the RSP1B. \
          The newer SDRplay models need SDRplay's own API: run SDR++ with its SDRplay source in server mode \
          (sdrpp --server) and choose the driver \"sdrpp\" with host=127.0.0.1:5259"
     )
@@ -50,7 +50,7 @@ pub fn write_setup(x: Write) -> (u16, u16) {
     )
 }
 
-fn finfo(f: Format) -> (Format, &'static str, usize, f64, u32, u32) {
+pub(super) fn finfo(f: Format) -> (Format, &'static str, usize, f64, u32, u32) {
     FORMATS[f as usize]
 }
 
@@ -87,7 +87,7 @@ pub fn rate_regs(rate: f64, f: Format) -> RateRegs {
     }
 }
 
-fn band_for(hz: f64, fl: Flavour) -> BandPlan {
+pub(super) fn band_for(hz: f64, fl: Flavour) -> BandPlan {
     let plan = if fl == Flavour::Rsp1 { &RSP1 } else { &GENERIC };
     *plan
         .iter()
@@ -117,9 +117,15 @@ fn gcd(mut a: u64, mut b: u64) -> u64 {
 
 pub fn tune_regs(hz: f64, filter: u32, fl: Flavour) -> TuneRegs {
     const SYNTH: u64 = 96_000_000;
-    let (_, band, mode, lo_div, up, gpio) = band_for(hz, fl);
-    let offset = if up { 120_000_000 } else { 0 };
-    let vco = (hz.max(0.0).round() as u64 + offset) * lo_div;
+    let r = super::rsp1b::row_for(hz, fl);
+    let (band, mode, lo_div, up, gpio) = (r.band, r.mode, r.lo_div, r.up, r.gpio);
+    // high side 120 MHz first IF, or low side 6 or 7 x 24 MHz (RSP1B 255-420 MHz)
+    let (offset, xsel): (i64, u32) = match (r.if1_low, up) {
+        (0, true) => (120_000_000, 2),
+        (0, false) => (0, 2),
+        (k, _) => (-24_000_000 * i64::from(k), 7 - u32::from(k)),
+    };
+    let vco = (hz.max(0.0).round() as i64 + offset).max(0) as u64 * lo_div;
     let rem = vco % SYNTH;
     let n = (vco / SYNTH) as u32;
     let mut thresh = SYNTH / lo_div;
@@ -139,7 +145,7 @@ pub fn tune_regs(hz: f64, filter: u32, fl: Flavour) -> TuneRegs {
     if band == Band::Am {
         reg0 |= u32::from(up) << 9 | 1 << 11;
     }
-    reg0 |= 1 << 10 | 3 << 12 | (bw & 7) << 14 | 2 << 17;
+    reg0 |= 1 << 10 | 3 << 12 | (bw & 7) << 14 | xsel << 17;
     let reg5 = 5 | (thresh as u32 & 0xfff) << 4 | 0x28 << 16;
     let reg2 = 2 | (frac & 0xfff) << 4 | (n & 0x3f) << 16;
     let reg3 = 3 | (afc & 0xfff) << 4;
@@ -156,6 +162,9 @@ pub fn tune_regs(hz: f64, filter: u32, fl: Flavour) -> TuneRegs {
             / lo_div as f64
             - offset as f64,
         band,
+        xsel,
+        expander: r.expander,
+        reg0,
     }
 }
 
@@ -190,110 +199,7 @@ pub fn gain_regs(g: Gain, band: Band) -> [Write; 2] {
         r1 |= u32::from(!g.lna) << 13;
     }
     r1 |= u32::from(!g.mixer) << 12 | 2 << 14;
-    [w(9, r1), w(9, 6 | 0x1f << 4 | 0x800 << 10)]
-}
-
-fn le32(p: &[u8]) -> u32 {
-    u32::from_le_bytes([p[0], p[1], p[2], p[3]])
-}
-
-/// One block's samples.
-pub fn unpack_block(f: Format, b: &[u8], out: &mut Vec<Complex32>) {
-    let s = &b[16..];
-    const K: f32 = 1.0 / 32768.0;
-    let v16 = |x: u16| f32::from(x as i16) * K;
-    match f {
-        Format::S14 => out.extend(s.chunks_exact(4).take(252).map(|p| {
-            Complex32::new(
-                v16(u16::from(p[0]) << 2 | u16::from(p[1]) << 10),
-                v16(u16::from(p[2]) << 2 | u16::from(p[3]) << 10),
-            )
-        })),
-        Format::S12 => out.extend(s.chunks_exact(3).take(336).map(|p| {
-            Complex32::new(
-                v16(u16::from(p[0]) << 4 | u16::from(p[1] & 0x0f) << 12),
-                v16(u16::from(p[1] & 0xf0) | u16::from(p[2]) << 8),
-            )
-        })),
-        Format::S10 => {
-            for grp in 0..6 {
-                let gp = &s[grp * 164..];
-                let range = le32(&gp[160..]);
-                for k in 0..16 {
-                    let p = &gp[k * 10..];
-                    let mut v = [0u16; 8];
-                    for h in 0..2 {
-                        let q = &p[5 * h..];
-                        let (q0, q1, q2, q3, q4) = (
-                            u16::from(q[0]),
-                            u16::from(q[1]),
-                            u16::from(q[2]),
-                            u16::from(q[3]),
-                            u16::from(q[4]),
-                        );
-                        v[4 * h] = q0 << 6 | (q1 & 0x03) << 14;
-                        v[4 * h + 1] = (q1 & 0xfc) << 4 | (q2 & 0x0f) << 12;
-                        v[4 * h + 2] = (q2 & 0xf0) << 2 | (q3 & 0x3f) << 10;
-                        v[4 * h + 3] = (q3 & 0xc0) | q4 << 8;
-                    }
-                    let sc = match (range >> (2 * k)) & 3 {
-                        0 => 0.25,
-                        1 => 0.5,
-                        _ => 1.0,
-                    };
-                    for j in 0..4 {
-                        out.push(Complex32::new(v16(v[2 * j]) * sc, v16(v[2 * j + 1]) * sc));
-                    }
-                }
-            }
-        }
-        Format::S8 => {
-            out.extend(s.chunks_exact(2).take(504).map(|p| {
-                Complex32::new(f32::from(p[0] as i8) / 128.0, f32::from(p[1] as i8) / 128.0)
-            }))
-        }
-    }
-}
-
-impl Unpacker {
-    pub fn new(format: Format) -> Unpacker {
-        Unpacker {
-            format,
-            carry: Vec::new(),
-            expect: None,
-            lost: 0,
-        }
-    }
-
-    pub fn feed(&mut self, mut p: &[u8], out: &mut Vec<Complex32>) {
-        if !self.carry.is_empty() {
-            let m = (BLOCK - self.carry.len()).min(p.len());
-            self.carry.extend_from_slice(&p[..m]);
-            p = &p[m..];
-            if self.carry.len() < BLOCK {
-                return;
-            }
-            let b = std::mem::take(&mut self.carry);
-            self.take(&b, out);
-        }
-        let mut blocks = p.chunks_exact(BLOCK);
-        for b in &mut blocks {
-            self.take(b, out);
-        }
-        self.carry.extend_from_slice(blocks.remainder());
-    }
-
-    fn take(&mut self, b: &[u8], out: &mut Vec<Complex32>) {
-        let ctr = le32(b);
-        if let Some(e) = self.expect {
-            let gap = ctr.wrapping_sub(e);
-            if gap < 0x8000_0000 {
-                self.lost += u64::from(gap);
-            }
-        }
-        self.expect = Some(ctr.wrapping_add(finfo(self.format).2 as u32));
-        unpack_block(self.format, b, out);
-    }
+    [w(9, r1), super::rsp1b::dc_word(2)]
 }
 
 impl Config {
@@ -301,6 +207,7 @@ impl Config {
         let r = a.num_or("rate", rate)?.clamp(MIN_RATE, MAX_RATE);
         let flavour = match a.str_or("frontend", "") {
             "rsp1" => Flavour::Rsp1,
+            "rsp1b" => Flavour::Rsp1b,
             "generic" => Flavour::Generic,
             _ => flavour,
         };
@@ -314,6 +221,7 @@ impl Config {
             flavour,
             ppm: a.num_or("ppm", 0.0)?,
             center: a.num_or("freq", 100e6)?,
+            fe: super::rsp1b::FrontEnd::from_args(a)?,
         })
     }
 }
@@ -330,7 +238,7 @@ fn send(c: &mut dyn Control, x: Write, what: &str) -> Result<()> {
 impl MiricsSource {
     pub fn open(args: &Args, rate: f64) -> Result<MiricsSource> {
         let found = crate::usb::find(&ids());
-        if found.is_empty()
+        if (found.is_empty() || args.get("unsupported").is_some())
             && let Some(name) = unsupported_sdrplay().first()
         {
             return Err(Error::Unsupported(unsupported_note(name)));
@@ -366,6 +274,12 @@ impl MiricsSource {
         let c = ctl.as_mut();
         send(c, ADC_STOP, "stop")?;
         for x in INIT_REGS {
+            // an expander board keeps register 8 at its own word: MISO an
+            // input, the expander's chip select high
+            let x = match (cfg.flavour, x.reg) {
+                (Flavour::Rsp1b, 8) => w(8, super::rsp1b::GPIO),
+                _ => x,
+            };
             send(c, x, "start")?;
         }
         let rr = rate_regs(cfg.rate, cfg.format);
@@ -388,9 +302,13 @@ impl MiricsSource {
             reader,
             rate: rr.rate_hz,
             center: cfg.center,
+            fe: cfg.fe.clone(),
             cfg,
             stages: None,
         };
+        if s.cfg.flavour == Flavour::Rsp1b {
+            s.learn_filter_cal();
+        }
         s.program()?;
         s.ctl.vendor_out(REQ_START, 0, 0, &[]).map_err(|e| {
             Error::Device(format!(
@@ -407,11 +325,22 @@ impl MiricsSource {
         let filt = filter_for(self.rate, self.cfg.filter);
         let hz = crate::hackrf::ppm_corrected(self.center, self.cfg.ppm).max(0.0);
         let t = tune_regs(hz, filt, self.cfg.flavour);
+        let rsp1b = self.cfg.flavour == Flavour::Rsp1b;
+        // the front end first, settled before the tuner calibrates
+        let word = self.fe.word(t.expander);
+        if rsp1b && super::rsp1b::send_word(c, &mut self.fe, word)? {
+            std::thread::sleep(Duration::from_micros(200));
+        }
         for x in t.writes {
             send(c, x, "tuning")?;
         }
+        if rsp1b {
+            let hold = super::rsp1b::filter_hold(t.xsel != 2, self.fe.filter_cal);
+            send(c, hold, "tuning")?;
+        }
         // the gain follows every retune: the band decides what the LNA bit means
-        for x in gain_regs(gain, t.band) {
+        let [g1, _] = gain_regs(gain, t.band);
+        for x in [g1, super::rsp1b::dc_word(t.xsel)] {
             send(c, x, "gain")?;
         }
         Ok(())
@@ -421,6 +350,11 @@ impl MiricsSource {
 impl Drop for MiricsSource {
     fn drop(&mut self) {
         let _ = self.ctl.vendor_out(REQ_STOP, 0, 0, &[]);
+        if self.cfg.flavour == Flavour::Rsp1b {
+            // bias-T and amplifier off when the radio is let go
+            let off = self.fe.off_word();
+            let _ = super::rsp1b::send_word(self.ctl.as_mut(), &mut self.fe, off);
+        }
         self.reader.stop();
         let _ = send(self.ctl.as_mut(), ADC_STOP, "stop");
     }
@@ -450,11 +384,37 @@ impl Source for MiricsSource {
     fn set_gain(&mut self, db: Option<f32>) -> Result<()> {
         self.cfg.gain = db.map_or(40.0, f64::from);
         self.stages = None;
+        // the overall gain rules every stage again, the RSP1B's pad too
+        self.fe.att = 0;
         self.program()
     }
 
     fn gain_stages(&self) -> Vec<GainStage> {
         self.stage_list()
+    }
+
+    fn controls(&self) -> rusty_air_sdr_core::SourceControls {
+        let rsp1b = self.cfg.flavour == Flavour::Rsp1b;
+        rusty_air_sdr_core::SourceControls {
+            bias_tee: rsp1b,
+            amp: rsp1b,
+            ppm: true,
+            ..Default::default()
+        }
+    }
+
+    fn set_bias_tee(&mut self, on: bool) -> Result<()> {
+        self.set_front(|f| f.bias = on)
+    }
+
+    /// The RSP1B's amplifier. Only the user's own switch calls this.
+    fn set_amp(&mut self, on: bool) -> Result<()> {
+        self.set_front(|f| f.amp = on)
+    }
+
+    fn set_ppm(&mut self, ppm: f64) -> Result<()> {
+        self.cfg.ppm = ppm;
+        self.program()
     }
 
     fn set_gain_stage(&mut self, key: &str, value: f32) -> Result<()> {

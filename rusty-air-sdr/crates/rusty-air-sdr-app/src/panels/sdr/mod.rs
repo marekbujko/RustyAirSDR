@@ -118,7 +118,7 @@ impl Panel for Radios {
         });
         ui.label(RichText::new("Radio drivers").strong());
         ui.label(rusty_air_sdr_sdr::drivers().join(", "));
-        ui.weak("Choose a radio in the source picker of the top bar (type \"Device\").");
+        ui.weak("Choose a radio in the Radio list of the left panel: the radios found are at its top.");
         let Some((devs, ports, cards, rtl)) = &self.found else {
             return;
         };

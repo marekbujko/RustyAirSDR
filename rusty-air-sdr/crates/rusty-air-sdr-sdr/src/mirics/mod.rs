@@ -20,13 +20,21 @@
 //! recipient), which Windows rejects with error 87 as soon as the low byte
 //! of wIndex (a part of the register value) is not an endpoint address.
 //!
-//! Other SDRplay radios (RSP1A, RSP1B, RSP2, RSPduo, RSPdx) keep 1df7 as the
-//! vendor id but need SDRplay's own API; [`UNSUPPORTED_SDRPLAY`] names them
+//! The SDRplay RSP1B is the same two chips, started from the MSi2500's ROM
+//! with SDRplay's USB ids, and a front end of filters, an amplifier, notches,
+//! pads and a bias-T on an SPI I/O expander ([`rsp1b`]), ported and adapted
+//! from libmirisdr-6 (Bertold Van den Bergh, GPL-2.0-or-later), whose pin
+//! map and band plan were measured on a real RSP1B. Its amplifier starts off and only the user's switch turns it on.
+//!
+//! Other SDRplay radios (RSP1A, RSP2, RSPduo, RSPdx) keep 1df7 as the
+//! vendor id but are not mapped here; [`UNSUPPORTED_SDRPLAY`] names them
 //! for the messages.
 //!
 //! Arguments: `serial=`, `index=`, `rate=`, `gain=` (dB, 0..102),
 //! `lna=auto|on|off`, `mixer=auto|on|off`, `bbfilter=` (Hz),
-//! `format=auto|14|12|10|8`, `frontend=rsp1|generic`, `ppm=`.
+//! `format=auto|14|12|10|8`, `frontend=rsp1|rsp1b|generic`, `ppm=`; on the
+//! RSP1B also `amp=on`, `bias=on`, `att=0|6|13|19` (dB), `fmnotch=on`,
+//! `dabnotch=on`.
 
 use crate::args::Args;
 use crate::feed::{self, Feed, Reader};
@@ -37,12 +45,15 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 mod device;
+pub mod rsp1b;
+mod unpack;
 
 use device::w;
 pub use device::{
-    filter_for, format_for, gain_for, gain_regs, ids, rate_regs, tune_regs, unpack_block,
-    unsupported_note, unsupported_sdrplay, write_setup,
+    filter_for, format_for, gain_for, gain_regs, ids, rate_regs, tune_regs, unsupported_note,
+    unsupported_sdrplay, write_setup,
 };
+pub use unpack::unpack_block;
 
 pub const REQ_WRITE_REG: u8 = 0x41;
 pub const REQ_START: u8 = 0x43;
@@ -54,9 +65,10 @@ pub const MIN_RATE: f64 = 1.3e6;
 pub const MAX_RATE: f64 = 12.096e6;
 pub const MAX_GAIN_DB: f64 = 102.0;
 
-/// The USB ids (libmirisdr's list without the RSP1A / RSP2).
-pub const MODELS: [(u16, u16, &str, Flavour); 5] = [
+/// The USB ids (libmirisdr's list without the RSP1A / RSP2, with the RSP1B).
+pub const MODELS: [(u16, u16, &str, Flavour); 6] = [
     (0x1df7, 0x2500, "SDRplay RSP1", Flavour::Rsp1),
+    (0x1df7, 0x3050, "SDRplay RSP1B", Flavour::Rsp1b),
     (
         0x2040,
         0xd300,
@@ -71,12 +83,11 @@ pub const MODELS: [(u16, u16, &str, Flavour); 5] = [
 pub const SDRPLAY_VID: u16 = 0x1df7;
 
 /// SDRplay radios that this driver cannot run (product id, name).
-pub const UNSUPPORTED_SDRPLAY: [(u16, &str); 6] = [
+pub const UNSUPPORTED_SDRPLAY: [(u16, &str); 5] = [
     (0x3000, "SDRplay RSP1A"),
     (0x3010, "SDRplay RSP2"),
     (0x3020, "SDRplay RSPduo"),
     (0x3030, "SDRplay RSPdx"),
-    (0x3050, "SDRplay RSP1B"),
     (0x3060, "SDRplay RSPdx-R2"),
 ];
 
@@ -117,6 +128,8 @@ pub struct RateRegs {
 pub enum Flavour {
     Generic,
     Rsp1,
+    /// The RSP1B: the RSP1's chips with a front end on an I/O expander.
+    Rsp1b,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -164,6 +177,13 @@ pub struct TuneRegs {
     pub writes: Vec<Write>,
     pub tuned_hz: f64,
     pub band: Band,
+    /// The tuner's crystal select (2: the real 24 MHz; 0 and 1 on the
+    /// RSP1B's 255-420 MHz rows, whose first IF is 7 or 6 x 24 MHz).
+    pub xsel: u32,
+    /// The RSP1B front end's expander word for this band, 0 = none.
+    pub expander: u16,
+    /// The tuner's register 0 word, as the readback clocks it again.
+    pub reg0: u32,
 }
 
 /// The gain stages.
@@ -205,6 +225,8 @@ pub struct Config {
     pub flavour: Flavour,
     pub ppm: f64,
     pub center: f64,
+    /// RSP1B front end switches from the arguments.
+    pub fe: rsp1b::FrontEnd,
 }
 
 /// A Mirics radio as a source.
@@ -216,6 +238,8 @@ pub struct MiricsSource {
     center: Hz,
     /// The stages the user set one by one; None: the split of `cfg.gain`.
     stages: Option<Gain>,
+    /// RSP1B: the front end's switches, and what the expander holds now.
+    fe: rsp1b::FrontEnd,
 }
 
 /// Gain of the LNA and of the mixer when they are on (dB).
@@ -233,11 +257,18 @@ impl MiricsSource {
         let g = self.gain();
         let on = |b: bool, db: i32| if b { db as f32 } else { 0.0 };
         let (l, m) = (LNA_DB as f32, MIXER_DB as f32);
-        vec![
+        let mut v = vec![
             GainStage::new("mirics.lna", "LNA", (0.0, l), l, "dB", on(g.lna, LNA_DB)),
             GainStage::new("mirics.mixer", "Mixer", (0.0, m), m, "dB", on(g.mixer, MIXER_DB)),
             GainStage::new("mirics.if", "IF gain", (0.0, 59.0), 1.0, "dB", g.if_db as f32),
-        ]
+        ];
+        if self.cfg.flavour == Flavour::Rsp1b {
+            // the pads: 0, -6, -13 or -19 dB, four slider steps
+            let pad = -f32::from(self.fe.att);
+            let step = 19.0 / 3.0;
+            v.push(GainStage::new("mirics.pad", "RF pad", (-19.0, 0.0), step, "dB", pad));
+        }
+        v
     }
 
     /// Sets one stage; the two others keep their values.
@@ -247,6 +278,9 @@ impl MiricsSource {
             return Err(Error::Unsupported(format!("Mirics: gain stage {key}")));
         };
         let v = st.snap(value);
+        if key == "mirics.pad" {
+            return self.set_front(|f| f.att = rsp1b::pad_for(-v));
+        }
         let mut g = self.gain();
         match key {
             "mirics.lna" => g.lna = v > 0.0,
@@ -258,5 +292,7 @@ impl MiricsSource {
     }
 }
 
+#[cfg(test)]
+mod rsp1b_tests;
 #[cfg(test)]
 mod tests;

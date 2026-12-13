@@ -246,7 +246,7 @@ impl RustyAirSdrApp {
         let ok = self.snap.controls.is_some_and(|c| c.amp);
         ui.add_enabled(ok, egui::Checkbox::new(&mut self.s.rf_amp, "RF amplifier (amp / preamp)"))
             .on_hover_text(
-                "The amplifier at the radio's input (HackRF amp, Airspy HF+ preamp). Only this switch turns it on or off: the automatic gain and the gain slider never touch it. It is off at every start. A strong signal can damage it.",
+                "The amplifier at the radio's input (HackRF amp, Airspy HF+ preamp, SDRplay RSP1B amp, which works from 30 MHz up and is bypassed on HF). Only this switch turns it on or off: the automatic gain and the gain slider never touch it. It is off at every start. A strong signal can damage it.",
             )
             .on_disabled_hover_text("Open a radio that has a switchable RF amplifier to use this.");
     }
