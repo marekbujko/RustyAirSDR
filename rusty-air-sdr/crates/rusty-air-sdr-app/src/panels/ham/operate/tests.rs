@@ -110,3 +110,51 @@ fn saved_settings_never_enable_radio_output() {
     assert!(!p.s.out.safety.radio_output);
     assert!(!p.armed);
 }
+
+/// Picking another mode retunes the receiver (to 144.390 MHz for APRS): a
+/// running CQ must not follow it there. The page halts and disarms; a
+/// retune that keeps the mode does not halt.
+#[test]
+fn a_mode_change_of_the_receiver_halts_a_running_cq() {
+    let mut p = OperatePanel::new(super::super::hub::new_hub());
+    p.s.grid = "FN42".into();
+    step(&mut p, T - 1.0, &[]);
+    p.eng.start_cq(T);
+    // the slot is taken unarmed, so no later step of it starts a burst
+    step(&mut p, T + 0.2, &[]);
+    p.armed = true;
+    with_cx(&[], |cx| {
+        cx.center = 14.075e6;
+        p.step(T + 0.3, cx, &[]);
+    });
+    assert!(p.eng.active() && p.armed, "the same mode: a hand retune keeps the CQ");
+    with_cx(&[], |cx| {
+        cx.mode = ModeId("aprs");
+        cx.center = 144.39e6;
+        p.step(T + 0.4, cx, &[]);
+    });
+    assert!(!p.eng.active(), "the CQ stopped");
+    assert!(!p.armed, "disarmed");
+    assert!(p.running.is_none());
+    assert!(p.status.contains("aprs"), "{}", p.status);
+    assert_eq!(p.eng.message_for_slot(T + 15.0), "", "nothing for the next slot");
+}
+
+#[test]
+fn a_mode_change_of_the_receiver_stops_a_wspr_beacon() {
+    let mut p = OperatePanel::new(super::super::hub::new_hub());
+    p.s.grid = "FN42".into();
+    p.s.mode = SlotMode::Wspr;
+    with_cx(&[], |cx| {
+        cx.mode = mode_id(SlotMode::Wspr);
+        p.step(T - 1.0, cx, &[]);
+    });
+    p.beacon.start();
+    assert!(p.beacon.active());
+    with_cx(&[], |cx| {
+        cx.mode = ModeId("nfm");
+        cx.center = 145.5e6;
+        p.step(T + 0.4, cx, &[]);
+    });
+    assert!(!p.beacon.active(), "the beacon stopped");
+}
