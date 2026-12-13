@@ -85,7 +85,7 @@ All modes, by group, are in [MODES.md](MODES.md). How far each mode is proven in
 The design decisions of the first slice are in [rusty-air-sdr/PLAN.md](rusty-air-sdr/PLAN.md).
 
 Sources: the built-in test signal of each mode, IQ files (`.cu8 .cs8 .cs16 .cu16 .cf32`, two-channel WAV, SigMF), and radios:
-RTL-SDR on USB (own driver, no librtlsdr), HackRF, Airspy R2 / Mini and HF+, SDRplay RSP1 and MSi2500 sticks, RX888 MkII,
+RTL-SDR on USB (own driver, no librtlsdr), HackRF, Airspy R2 / Mini and HF+, SDRplay RSP1 and MSi2500 sticks, RX888 MkII, bladeRF 1 / 2.0 (through Nuand's libbladeRF),
 Hermes-Lite 2, a sound card, and network sources (rtl_tcp, SpyServer, SDR++ server, KiwiSDR, OpenWebRX, TCI, raw IQ over TCP or UDP).
 Any other radio with a SoapySDR module (LimeSDR, USRP, bladeRF, PlutoSDR ...) works through SoapySDR 0.8 when it is installed; SoapySDR is loaded at run time and not shipped.
 The list with the options of each driver is in [crates/rusty-air-sdr-sdr](rusty-air-sdr/crates/rusty-air-sdr-sdr/README.md).
