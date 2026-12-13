@@ -74,6 +74,7 @@ pub fn drivers() -> &'static [&'static str] {
         "bluefile",
         "bandsim",
         "perseus",
+        "rsa",
     ]
 }
 

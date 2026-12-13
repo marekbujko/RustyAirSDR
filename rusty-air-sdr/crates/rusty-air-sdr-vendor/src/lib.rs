@@ -13,6 +13,7 @@
 pub mod feed;
 pub mod load;
 pub mod perseus;
+pub mod rsa;
 
 /// A radio a library offers: the driver key and arguments that open it,
 /// and its name for the picker.
@@ -27,11 +28,12 @@ pub struct Radio {
 pub fn list() -> Vec<Radio> {
     let mut v = Vec::new();
     v.extend(perseus::list());
+    v.extend(rsa::list());
     v
 }
 
 /// The driver keys of this crate.
-pub const DRIVERS: &[&str] = &["perseus"];
+pub const DRIVERS: &[&str] = &["perseus", "rsa"];
 
 use rusty_air_sdr_core::{Error, Result, Source};
 
@@ -88,6 +90,7 @@ pub fn open(driver: &str, args: &str, rate: f64) -> Result<Box<dyn Source>> {
             &perseus::Options::from_args(&a)?,
             rate,
         )?),
+        "rsa" => Box::new(rsa::RsaSource::open(&rsa::Options::from_args(&a)?, rate)?),
         _ => return Err(Error::Unsupported(format!("radio driver \"{driver}\""))),
     })
 }
