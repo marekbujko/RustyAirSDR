@@ -46,9 +46,14 @@ impl Receiver for TetraReceiver {
         TetraReceiver::status(self)
     }
     fn reset(&mut self) {
-        let (tn, unknown) = (self.voice.want_tn, self.voice.play_unknown);
+        let (tn, group, unknown) = (
+            self.voice.want_tn,
+            self.voice.want_group,
+            self.voice.play_unknown,
+        );
         *self = TetraReceiver::new();
         self.voice.want_tn = tn;
+        self.voice.want_group = group;
         self.voice.play_unknown = unknown;
     }
     fn params(&self) -> Vec<Param> {

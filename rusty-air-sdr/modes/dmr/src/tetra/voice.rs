@@ -11,7 +11,9 @@
 //!     (`rusty_air_sdr_core::codec`). This code does the channel decoding only (`traffic`).
 //!  3. A speech frame is never stored.
 //!
-//! One timeslot is played at a time: the first one with clear voice (or the one the user chose). Its TDMA frames go to
+//! One timeslot is played at a time: the first one with clear voice, or the one the user holds (a timeslot, or the
+//! timeslot that carries a talkgroup). A hold that no longer covers the played timeslot ends it at once and drops the
+//! sound still queued, so a switch to another call is heard without waiting for the first one to end. Its TDMA frames go to
 //! the codec in the order of the air, and each frame gives 60 ms of sound, so the pauses keep their length:
 //!  - a frame of a slot that has no traffic (a pause) gives silence;
 //!  - a frame that was lost inside speech (the network took the burst for signalling, the burst failed its check or
@@ -120,9 +122,12 @@ pub enum VoiceEvent {
 /// The voice path: the choice of the timeslot, the codec and the audio queue.
 pub struct Voice {
     codec: CallVoice,
-    /// The user's settings.
+    /// The user's settings: the timeslot to play (0: the first with clear voice) and the talkgroup (GSSI, 0: any).
     pub want_tn: usize,
+    pub want_group: u32,
     pub play_unknown: bool,
+    /// The talkgroup of the call in each timeslot, as the signalling says now (set by the receiver before `frame`).
+    pub slot_group: [Option<u32>; 4],
     /// The timeslot that is followed (0: none), the speech frame expected next (-1: none yet).
     tn: usize,
     next: i64,
@@ -145,7 +150,9 @@ impl Default for Voice {
         Voice {
             codec: CallVoice::new("tetra", AUDIO_RATE),
             want_tn: 0,
+            want_group: 0,
             play_unknown: false,
+            slot_group: [None; 4],
             tn: 0,
             next: -1,
             start_sec: 0.0,
@@ -169,6 +176,15 @@ impl Voice {
         self.tn
     }
 
+    /// True when the user's choice lets timeslot `tn` be played: the held timeslot, or the one that carries the held
+    /// talkgroup (a call whose set-up was not heard has no known talkgroup and is not played then).
+    pub fn allowed(&self, tn: usize) -> bool {
+        (self.want_tn == 0 || self.want_tn == tn)
+            && (self.want_group == 0
+                || self.slot_group.get(tn.wrapping_sub(1)).copied().flatten()
+                    == Some(self.want_group))
+    }
+
     /// True when a clear burst came but the codec plug-in is not installed.
     pub fn codec_missing(&self) -> bool {
         self.codec.missing()
@@ -181,6 +197,12 @@ impl Voice {
         }
         if self.tn > 0 {
             return format!("clear voice on timeslot {}", self.tn);
+        }
+        if self.want_group != 0 {
+            return format!(
+                "holding talkgroup {}: waiting for a clear call of it",
+                self.want_group
+            );
         }
         match self.last_verdict {
             Some(Verdict::Passed) | None if rusty_air_sdr_core::codec::available("tetra") => {
@@ -210,6 +232,12 @@ impl Voice {
         now: f64,
     ) -> Option<VoiceEvent> {
         let mut ev = None;
+        // the user moved to another call or group: the played timeslot ends now, and its queued sound is dropped
+        if self.tn == tn && !self.allowed(tn) {
+            ev = Some(self.stop());
+            self.queue.clear();
+            self.playing = false;
+        }
         let (burst, stolen) = match slot {
             Slot::Traffic(b) => (Some(&b[..BURST_BITS]), false),
             Slot::Half(b) => (Some(&b[..HALF_BITS]), false),
@@ -223,7 +251,7 @@ impl Voice {
         let passed = v == Some(Verdict::Passed);
         // A timeslot is not taken on a half burst: a call often ends with some (the last speech frames and, in the
         // first half slots, the message that the transmission ended).
-        let wanted = (self.want_tn == 0 || self.want_tn == tn) && !matches!(slot, Slot::Half(_));
+        let wanted = self.allowed(tn) && !matches!(slot, Slot::Half(_));
         let wait = self.pending.get_mut(tn.wrapping_sub(1))?;
         while wait.front().is_some_and(|w| now - w.now > PENDING_SEC) {
             wait.pop_front();

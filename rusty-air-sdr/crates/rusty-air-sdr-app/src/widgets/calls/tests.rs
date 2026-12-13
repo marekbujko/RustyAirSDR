@@ -327,3 +327,58 @@ fn a_followed_grant_gets_its_voice_after_the_retune() {
     assert!(t.contains("426.38750 MHz") && t.contains("Follow calls"), "{t}");
     assert!(super::ui::elsewhere_text("611", None).contains("did not say which frequency"));
 }
+
+fn caps(slot: &str, group: &str) -> ListenCaps {
+    ListenCaps { mode: Some(ModeId("tetra")), slot: Some(slot.into()), group: Some(group.into()) }
+}
+
+fn sent(p: &mut CallsPanel) -> Vec<(String, String, bool)> {
+    p.take_params().into_iter().map(|s| (s.key, s.value, s.save)).collect()
+}
+
+/// Two TETRA group calls overlap: the one played is marked; Listen plays the other one until its slot is quiet;
+/// Hold talkgroup keeps to a group; Automatic gives the choice back to the receiver.
+#[test]
+fn overlapping_tetra_calls_can_be_picked_and_held() {
+    let mut p = CallsPanel::default();
+    let t0 = UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+    p.scope(true, Some(ModeId("tetra")), 392.775e6);
+    let setup = |id: u32, tg: u32, tn: u8| {
+        tetra("TETRA call: set-up").field("call_id", id).field("event", "set-up").field("encrypted", "no").field("talkgroup", tg).field("source", 9000 + id)
+            .field("type", "grant").field("this_carrier", "yes").field("channel_slot", tn).field("carrier", 3711)
+    };
+    p.push(&[at(0, setup(1, 100, 2)), at(0, setup(2, 200, 3))]);
+    p.push(&[at(1, tetra("TETRA clear voice on timeslot 2").field("timeslot", 2).field("audio", "start").field("call_id", 1).field("talkgroup", 100))]);
+    let rows: Vec<_> = p.calls().map(|c| (c.name(), c.slot.clone(), c.playing, c.state())).collect();
+    assert_eq!(
+        rows,
+        [("TETRA TG 100".to_owned(), "2".to_owned(), true, "active"), ("TETRA TG 200".to_owned(), "3".to_owned(), false, "active")],
+        "a grant on the received carrier is a call heard here, not one on another channel"
+    );
+    let c = caps("0", "0");
+    assert_eq!(p.held(&c), Listen::Auto);
+    // Listen to the call on timeslot 3: sent now, not kept for the next start
+    let other = p.calls().nth(1).unwrap().id;
+    p.listen_to(other, &c);
+    assert_eq!(sent(&mut p), [("timeslot".into(), "3".into(), false)]);
+    assert!(matches!(p.held(&caps("3", "0")), Listen::Call { .. }));
+    p.push(&[at(2, tetra("TETRA end of voice").field("timeslot", 2).field("audio", "end").field("duration_s", "1.00").field("voice_frames", 16).field("call_id", 1))]);
+    p.push(&[at(2, tetra("TETRA clear voice on timeslot 3").field("timeslot", 3).field("audio", "start").field("call_id", 2))]);
+    assert_eq!(p.playing().map(|c| c.id), Some(other));
+    // the slot stays held while it is busy, and for LISTEN_LINGER after it went quiet
+    p.tick(t0 + Duration::from_secs(4));
+    assert!(sent(&mut p).is_empty());
+    p.tick(t0 + Duration::from_secs(9));
+    p.tick(t0 + Duration::from_secs(9) + LISTEN_LINGER);
+    assert_eq!(sent(&mut p), [("timeslot".into(), "0".into(), false)]);
+    assert_eq!(p.listen, Listen::Auto);
+    // Hold talkgroup 200, then Automatic: both are the user's lasting choice
+    p.hold_group(other, &c);
+    assert_eq!(sent(&mut p), [("talkgroup".into(), "200".into(), true)]);
+    assert_eq!(p.held(&caps("0", "200")), Listen::Group("200".into()));
+    p.listen_auto(&caps("0", "200"));
+    assert_eq!(sent(&mut p), [("timeslot".into(), "0".into(), true), ("talkgroup".into(), "0".into(), true)]);
+    // a hold kept from an earlier run shows from the receiver's settings; a receiver without them has no picks
+    assert_eq!(p.held(&caps("2", "0")), Listen::Slot("2".into()));
+    assert!(!ListenCaps { mode: Some(ModeId("p25")), slot: None, group: None }.any());
+}
