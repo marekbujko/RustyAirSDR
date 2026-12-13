@@ -79,6 +79,20 @@ pub fn input_devices() -> Vec<String> {
     }
 }
 
+/// The sound cards that can record, as (name, id): the id is the system's
+/// name of the device where it has one (ALSA "hw:CARD=V20,DEV=0"), else the
+/// name. Empty without the `audio` feature.
+pub fn input_device_ids() -> Vec<(String, String)> {
+    #[cfg(feature = "audio")]
+    {
+        imp::input_device_ids()
+    }
+    #[cfg(not(feature = "audio"))]
+    {
+        Vec::new()
+    }
+}
+
 /// A sound card as a source.
 pub struct SoundCardSource {
     reader: Reader,
@@ -91,17 +105,26 @@ impl SoundCardSource {
     pub fn open(args: &Args, _rate: f64) -> Result<SoundCardSource> {
         let cfg = config_from_args(args)?;
         let device = args.get("device").map(str::to_owned);
-        let feed = Feed::new(
-            format!("Sound card {}", device.as_deref().unwrap_or("(default)")),
-            (cfg.rate * 2.0) as usize,
-        );
+        let label = format!("Sound card {}", device.as_deref().unwrap_or("(default)"));
+        Self::open_with(cfg, device, label, args.num_or("freq", 0.0)?)
+    }
+
+    /// Opens the card whose id ([`input_device_ids`]) or name is `device`,
+    /// else the first whose name contains it (None: the default input).
+    pub fn open_with(
+        cfg: AudioIfConfig,
+        device: Option<String>,
+        label: String,
+        center: Hz,
+    ) -> Result<SoundCardSource> {
+        let feed = Feed::new(label, (cfg.rate * 2.0) as usize);
         let cfg = Arc::new(Mutex::new(cfg));
         let level = Arc::new(Mutex::new((0f32, false)));
         let reader = Self::start(feed, device, Arc::clone(&cfg), Arc::clone(&level))?;
         Ok(SoundCardSource {
             reader,
             cfg,
-            center: args.num_or("freq", 0.0)?,
+            center,
             level,
         })
     }
@@ -218,6 +241,27 @@ mod imp {
             .unwrap_or_default()
     }
 
+    fn id_of(d: &cpal::Device) -> String {
+        d.description()
+            .ok()
+            .and_then(|x| x.driver().map(str::to_owned))
+            .unwrap_or_default()
+    }
+
+    pub fn input_device_ids() -> Vec<(String, String)> {
+        let Ok(list) = cpal::default_host().input_devices() else {
+            return Vec::new();
+        };
+        list.map(|d| {
+            let n = name_of(&d);
+            let id = id_of(&d);
+            let id = if id.is_empty() { n.clone() } else { id };
+            (n, id)
+        })
+        .filter(|(n, _)| !n.is_empty())
+        .collect()
+    }
+
     pub fn input_devices() -> Vec<String> {
         let host = cpal::default_host();
         let mut v = Vec::new();
@@ -248,9 +292,21 @@ mod imp {
                 .ok_or("no sound card that records")?,
             Some(want) => {
                 let w = want.to_ascii_lowercase();
-                host.input_devices()
-                    .map_err(|e| e.to_string())?
-                    .find(|d| name_of(d).to_ascii_lowercase().contains(&w))
+                let all: Vec<cpal::Device> =
+                    host.input_devices().map_err(|e| e.to_string())?.collect();
+                // the exact id or name first, then a part of the name
+                let exact = all
+                    .iter()
+                    .position(|d| id_of(d) == want || name_of(d) == want);
+                let part = || {
+                    all.iter()
+                        .position(|d| name_of(d).to_ascii_lowercase().contains(&w))
+                };
+                let i = exact
+                    .or_else(part)
+                    .ok_or_else(|| format!("no sound card named \"{want}\""))?;
+                all.into_iter()
+                    .nth(i)
                     .ok_or_else(|| format!("no sound card named \"{want}\""))?
             }
         };

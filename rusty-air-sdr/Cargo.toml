@@ -130,6 +130,9 @@ egui_plot = "0.39.0"
 rfd = "0.18.0"
 directories = "6.0.0"
 nusb = "0.2.9"
+# hidapi (MIT): the system HID path of the FUNcube Dongle driver. Pure Rust on Windows (windows-native) and Linux
+# (linux-native-basic-udev); on macOS it compiles hidapi's small C backend (IOKit).
+hidapi = { version = "2.6.7", default-features = false }
 # RNNoise in Rust (BSD-3-Clause), the neural voice noise remover of the audio clean-up.
 nnnoiseless = { version = "0.5.2", default-features = false }
 log = "0.4"

@@ -13,6 +13,7 @@ Platform package `sdr`: see [docs/PLATFORM_PLAN.md](../../docs/PLATFORM_PLAN.md)
 | `airspyhf` | Airspy HF+ Dual, Discovery | Low-IF tuning with a software mixer. |
 | `rx888` | RX888 MkII | FX3 firmware upload (the user gives `firmware=SDDC_FX3.img`), HF and VHF inputs, real 16-bit DDC. |
 | `mirics` | SDRplay RSP1 (and clones, USB id 1df7:2500) and MSi2500 + MSi001 TV sticks | Bulk USB, 14/12/10/8-bit formats. On Windows the radio needs the WinUSB driver (Zadig). Not the RSP1A, RSP1B, RSP2, RSPduo or RSPdx: those need SDRplay's API (use them through `sdrpp`). |
+| `funcube` | FUNcube Dongle Pro+ and Pro | Samples from the dongle's sound card (`cpal`, 192 / 96 kHz), commands over HID. Driver list (`use=`): our HID path over `nusb` (Windows: WinUSB on its Interface 2) or the system's HID driver (`hidapi`). Only safe commands are sent (no boot loader, flash or I2C). |
 | `spyserver` | SpyServer | IQ in 8, 16 or float format. Sequence gaps are counted. |
 | `kiwisdr` | KiwiSDR | 12 kHz IQ over WebSocket. |
 | `openwebrx` | OpenWebRX | Audio (IMA ADPCM) to IQ. |

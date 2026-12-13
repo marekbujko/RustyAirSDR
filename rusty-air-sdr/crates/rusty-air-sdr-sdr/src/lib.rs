@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 //! Radio drivers that are not in `rusty-air-sdr-source`: USB radios (HackRF, Airspy,
-//! Airspy HF+, RX888, Mirics) over `nusb`, and network radios (SpyServer,
+//! Airspy HF+, RX888, Mirics, FUNcube Dongle) over `nusb`, and network radios (SpyServer,
 //! KiwiSDR, OpenWebRX, SDR++ server, TCI, HPSDR, IQ streams). A radio is
 //! named by a [`SourceKind::Device`]: a driver key and an argument text
 //! (see [`args::Args`]).
@@ -21,6 +21,7 @@ pub mod bluefile;
 pub mod choice;
 pub mod claims;
 pub mod feed;
+pub mod funcube;
 pub mod gain;
 pub mod hackrf;
 pub mod hpsdr;
@@ -68,6 +69,7 @@ pub fn drivers() -> &'static [&'static str] {
         "audio",
         "rx888",
         "mirics",
+        "funcube",
         "bluefile",
         "bandsim",
     ]
@@ -101,6 +103,15 @@ pub fn list_devices() -> Vec<DeviceInfo> {
             args: "unsupported=1".into(),
             name: format!("{name} (not supported here)"),
         });
+    }
+    // the FUNcube Dongle (its Driver list picks our control path or the system's HID driver)
+    for f in usb::find(&funcube::IDS) {
+        let model = funcube::Model::from_pid(f.pid).name();
+        let bare = usb::Found {
+            product: String::new(),
+            ..f.clone()
+        };
+        v.push(usb_info("funcube", model, &bare));
     }
     for f in rx888::list() {
         let mut d = usb_info("rx888", "RX888 MkII", &f);
@@ -152,6 +163,7 @@ pub fn open(driver: &str, args: &str, rate: f64) -> Result<Box<dyn Source>> {
         "hermeslite2" | "hpsdr" => Box::new(hpsdr::HpsdrSource::open(&a, rate)?),
         "mirics" => Box::new(mirics::MiricsSource::open(&a, rate)?),
         "rx888" => Box::new(rx888::Rx888Source::open(&a, rate)?),
+        "funcube" => Box::new(funcube::FunCubeSource::open(&a, rate)?),
         "audio" => Box::new(soundcard::SoundCardSource::open(&a, rate)?),
         "bluefile" => Box::new(bluefile::BlueFileSource::open(&a, rate)?),
         "bandsim" => Box::new(open_band_sim(&a, rate)?),
