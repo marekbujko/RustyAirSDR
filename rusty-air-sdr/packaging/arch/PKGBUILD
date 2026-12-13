@@ -1,0 +1,66 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+#
+# Arch Linux package of RustyAirSDR from the programs of a GitHub release (no build from source).
+# The release workflow fills in pkgver, _tag and the checksums (tools/package_arch.sh) and attaches the filled-in
+# PKGBUILD to the release, so on Arch:  download the PKGBUILD of the release, then  makepkg -si
+# (or install the ready rustyairsdr-bin-<version>-x86_64.pkg.tar.zst of the release with  sudo pacman -U <file>).
+pkgname=rustyairsdr-bin
+pkgver=@PKGVER@
+_tag=@TAG@
+pkgrel=1
+pkgdesc='Software-defined radio receiver and decoder (RTL-SDR, HackRF, Airspy, SDRplay; DMR, TETRA, ADS-B, AIS and more)'
+arch=('x86_64' 'aarch64' 'armv7h')
+url='https://github.com/ruslanjan/RustyAirSDR'
+license=('GPL-3.0-or-later')
+depends=('glibc' 'gcc-libs' 'alsa-lib' 'libxkbcommon' 'libglvnd')
+optdepends=('wayland: the app window on Wayland'
+            'libx11: the app window on X11'
+            'libxcursor: the app window on X11'
+            'libxi: the app window on X11'
+            'libxrandr: the app window on X11'
+            'libxkbcommon-x11: the keyboard on X11'
+            'lame: MP3 audio recordings')
+provides=('rustyairsdr')
+conflicts=('rustyairsdr')
+# the programs are already built and stripped by the release
+options=('!strip' '!debug')
+_base="https://github.com/ruslanjan/RustyAirSDR/releases/download/${_tag}"
+source_x86_64=("rustyairsdr-${_tag}-x86_64-unknown-linux-gnu.tar.gz::${_base}/rustyairsdr-${_tag}-x86_64-unknown-linux-gnu.tar.gz")
+source_aarch64=("rustyairsdr-${_tag}-aarch64-unknown-linux-gnu.tar.gz::${_base}/rustyairsdr-${_tag}-aarch64-unknown-linux-gnu.tar.gz")
+source_armv7h=("rustyairsdr-${_tag}-armv7-unknown-linux-gnueabihf.tar.gz::${_base}/rustyairsdr-${_tag}-armv7-unknown-linux-gnueabihf.tar.gz")
+sha256sums_x86_64=('@SHA_X86_64@')
+sha256sums_aarch64=('@SHA_AARCH64@')
+sha256sums_armv7h=('@SHA_ARMV7H@')
+
+package() {
+    local triple
+    case "$CARCH" in
+        x86_64) triple=x86_64-unknown-linux-gnu ;;
+        aarch64) triple=aarch64-unknown-linux-gnu ;;
+        armv7h) triple=armv7-unknown-linux-gnueabihf ;;
+    esac
+    local src="$srcdir/rustyairsdr-${_tag}-${triple}"
+    local b
+    for b in rustyairsdr rustyairsdr-cli rustyairsdr-server; do
+        [ -f "$src/$b" ] && install -Dm755 "$src/$b" "$pkgdir/usr/bin/$b"
+    done
+    install -Dm644 "$src/linux/rustyairsdr.desktop" "$pkgdir/usr/share/applications/rustyairsdr.desktop"
+    install -Dm644 "$src/linux/rustyairsdr.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/rustyairsdr.svg"
+    install -Dm644 "$src/linux/rustyairsdr.png" "$pkgdir/usr/share/icons/hicolor/256x256/apps/rustyairsdr.png"
+    # udev reads the rules again after the install (the udev-reload hook of systemd); plug the radio in again
+    install -Dm644 "$src/linux/60-rustyairsdr-sdr.rules" "$pkgdir/usr/lib/udev/rules.d/60-rustyairsdr-sdr.rules"
+    local f
+    for f in "$src"/linux/rustyairsdr-*-blacklist.conf; do
+        install -Dm644 "$f" "$pkgdir/usr/lib/modprobe.d/$(basename "$f")"
+    done
+    for f in README.md NOTICE.md THIRD_PARTY.md THIRD_PARTY-rust.md TRADEMARKS.md CONTRIBUTORS.md; do
+        [ -f "$src/$f" ] && install -Dm644 "$src/$f" "$pkgdir/usr/share/doc/rustyairsdr/$f"
+    done
+    install -Dm644 "$src/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+    install -Dm644 "$src/ADDITIONAL-TERMS.md" "$pkgdir/usr/share/licenses/$pkgname/ADDITIONAL-TERMS.md"
+    if [ -d "$src/LICENSES" ]; then
+        cp -r "$src/LICENSES" "$pkgdir/usr/share/licenses/$pkgname/"
+        chmod -R u=rwX,go=rX "$pkgdir/usr/share/licenses/$pkgname/LICENSES"
+    fi
+}

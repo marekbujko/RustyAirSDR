@@ -3,6 +3,9 @@
 # macOS (Apple silicon), and the Android app (an APK for arm64), and uploads the files to the GitHub release
 # of that tag. The release is made if it is not there. Each Linux target also gets a "-lite" archive: the
 # small build for single-board computers (rusty-air-sdr/docs/BUILD_FEATURES.md).
+# The Linux archives are also packed (not built again) as .deb packages for Debian / Ubuntu / Raspberry Pi OS (amd64, arm64,
+# armhf; rusty-air-sdr/tools/package_deb.sh) and as Arch Linux packages (x86_64, and aarch64 / armv7h for Arch Linux ARM;
+# rusty-air-sdr/tools/package_arch.sh), with the filled-in PKGBUILD.
 #
 # The APK is signed with the key of the repository secrets ANDROID_KEYSTORE_BASE64 (base64 of the .jks file),
 # ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD (rusty-air-sdr/docs/ANDROID.md). Without the
@@ -195,12 +198,66 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  # The .deb packages, made from the Linux archives of "build" (the full build, not -lite).
+  deb:
+    name: Pack the .deb packages
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/download-artifact@v8
+        with:
+          path: in
+          pattern: dist-*-linux-*
+          merge-multiple: true
+      - name: Pack
+        run: |
+          set -euo pipefail
+          ls -l in
+          for a in in/*-linux-gnu.tar.gz in/*-linux-gnueabihf.tar.gz; do
+            [ -f "$a" ] && rusty-air-sdr/tools/package_deb.sh "$TAG" "$a" dist
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-deb
+          path: dist/*
+          if-no-files-found: error
+
+  # The Arch Linux packages, made with makepkg in an Arch Linux container from the same archives.
+  arch:
+    name: Pack the Arch Linux packages
+    needs: build
+    runs-on: ubuntu-24.04
+    container: archlinux:latest
+    timeout-minutes: 20
+    steps:
+      - name: Install makepkg
+        run: pacman -Syu --noconfirm --needed base-devel
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/download-artifact@v8
+        with:
+          path: in
+          pattern: dist-*-linux-*
+          merge-multiple: true
+      - name: Pack
+        run: rusty-air-sdr/tools/package_arch.sh "$TAG" in dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-arch
+          path: dist/*
+          if-no-files-found: error
+
   publish:
     name: Publish the release
     # The files are published when the builds pass. The tests run at the same time and do not hold
     # the files: a failed test makes the run red, and it is corrected in a later release.
-    # A failed Android build does not stop the release of the desktop programs.
-    needs: [build, android]
+    # A failed Android build, or a failed .deb or Arch package, does not stop the release of the desktop programs.
+    needs: [build, android, deb, arch]
     if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-24.04
     permissions:

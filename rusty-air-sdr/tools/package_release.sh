@@ -29,6 +29,17 @@ done
 [ -f rusty-air-sdr/THIRD_PARTY.md ] && cp rusty-air-sdr/THIRD_PARTY.md "dist/$name/THIRD_PARTY-rust.md"
 [ -n "$suffix" ] && [ -f rusty-air-sdr/docs/BUILD_FEATURES.md ] && cp rusty-air-sdr/docs/BUILD_FEATURES.md "dist/$name/"
 [ -d LICENSES ] && cp -r LICENSES "dist/$name/"
+# Linux: the menu entry, the icon, the udev rules and the kernel driver blacklists (rusty-air-sdr/packaging/linux).
+# tools/package_deb.sh and tools/package_arch.sh make the .deb and Arch packages from this archive.
+case "$target" in
+    *linux*)
+        mkdir -p "dist/$name/linux"
+        cp rusty-air-sdr/packaging/linux/rustyairsdr.desktop rusty-air-sdr/packaging/linux/60-rustyairsdr-sdr.rules \
+           rusty-air-sdr/packaging/linux/rustyairsdr-*-blacklist.conf rusty-air-sdr/packaging/linux/README.md "dist/$name/linux/"
+        cp rusty-air-sdr/assets/logo.svg "dist/$name/linux/rustyairsdr.svg"
+        cp rusty-air-sdr/assets/logo-256.png "dist/$name/linux/rustyairsdr.png"
+        ;;
+esac
 cd dist
 if [ "$archive" = zip ]; then
     7z a -tzip "$name.zip" "$name" >/dev/null; out="$name.zip"
