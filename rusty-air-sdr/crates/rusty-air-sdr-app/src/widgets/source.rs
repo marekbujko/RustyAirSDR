@@ -139,6 +139,7 @@ fn usb_name(driver: &str) -> &str {
         "signalhound-bb" | "signalhound-sp" | "signalhound-sm" => "Signal Hound",
         "g33ddc" => "WiNRADiO G33DDC",
         "usrp" => "USRP",
+        "fobos" => "Fobos SDR",
         d => d,
     }
 }

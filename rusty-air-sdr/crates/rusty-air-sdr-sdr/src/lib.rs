@@ -10,6 +10,7 @@
 //! libhydrasdr for the RFOne with `use=vendor` (crate `rusty-air-sdr-hydrasdr`), and network radios (SpyServer,
 //! Airspy HF+, RX888, Mirics) over `nusb`, the PlutoSDR (IIOD over USB or
 //! the network, or libiio), and network radios (SpyServer,
+//! Airspy HF+, RX888, Mirics, Fobos SDR) over `nusb`, and network radios (SpyServer,
 //! KiwiSDR, OpenWebRX, SDR++ server, TCI, HPSDR, IQ streams). A radio is
 //! named by a [`SourceKind::Device`]: a driver key and an argument text
 //! (see [`args::Args`]).
@@ -30,6 +31,7 @@ pub mod choice;
 pub mod claims;
 pub mod feed;
 pub mod funcube;
+pub mod fobos;
 pub mod gain;
 pub mod hackrf;
 pub mod hpsdr;
@@ -89,6 +91,7 @@ pub fn drivers() -> &'static [&'static str] {
         "sdrplay",
         "usrp",
         "limesdr",
+        "fobos",
         "bluefile",
         "bandsim",
         "perseus",
@@ -170,6 +173,7 @@ pub fn list_devices() -> Vec<DeviceInfo> {
     v.extend(vendor::list());
     // LimeSDRs through the LimeSuite library, when it is installed
     v.extend(limesdr::list());
+    v.extend(fobos::list());
     for f in rx888::list() {
         let mut d = usb_info("rx888", "RX888 MkII", &f);
         if f.pid == rx888::PID_BOOT {
@@ -259,6 +263,7 @@ pub fn open(driver: &str, args: &str, rate: f64) -> Result<Box<dyn Source>> {
         "bladerf" => Box::new(bladerf::open(&a, rate)?),
         "usrp" => Box::new(usrp::open(&a, rate)?),
         "limesdr" => Box::new(limesdr::open(&a, rate)?),
+        "fobos" => Box::new(fobos::open(&a, rate)?),
         "audio" => Box::new(soundcard::SoundCardSource::open(&a, rate)?),
         "bluefile" => Box::new(bluefile::BlueFileSource::open(&a, rate)?),
         "bandsim" => Box::new(open_band_sim(&a, rate)?),

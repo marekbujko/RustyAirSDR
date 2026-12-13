@@ -62,6 +62,11 @@ pub const TWO_DRIVERS: &[TwoDrivers] = &[
         vendor_label: "libiio (Analog Devices)",
         vendor_status: crate::pluto::native::status,
     },
+    TwoDrivers {
+        driver: "fobos",
+        vendor_label: "RigExpert library",
+        vendor_status: crate::fobos::vendor_status,
+    },
 ];
 
 /// The drivers that `driver` can run on: empty for a radio with one only.
@@ -138,6 +143,7 @@ mod tests {
     #[test]
     fn choices_only_for_listed_radios() {
         assert!(driver_choices("hackrf").is_empty());
+        assert_eq!(driver_choices("fobos").len(), 2);
         let t = [TwoDrivers {
             driver: "x",
             vendor_label: "X library",
