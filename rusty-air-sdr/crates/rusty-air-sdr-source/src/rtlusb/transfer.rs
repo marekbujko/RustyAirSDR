@@ -135,7 +135,6 @@ impl UsbTransfer for NusbTransfer {
     }
 
     fn string_descriptor(&mut self, which: UsbString, out: &mut [u8]) -> i32 {
-        use nusb::MaybeFuture;
         let d = self.device.device_descriptor();
         let idx = match which {
             UsbString::Manufacturer => d.manufacturer_string_index(),
@@ -145,27 +144,12 @@ impl UsbTransfer for NusbTransfer {
         let Some(idx) = idx else {
             return code::IO;
         };
-        match self
-            .device
-            .get_string_descriptor(
-                idx,
-                nusb::descriptors::language_id::US_ENGLISH,
-                Duration::from_millis(300),
-            )
-            .wait()
-        {
-            Ok(s) => {
-                let mut n = 0;
-                for c in s.chars().filter(char::is_ascii) {
-                    if n == out.len() {
-                        break;
-                    }
-                    out[n] = c as u8;
-                    n += 1;
-                }
-                n as i32
+        match self.read_string(idx) {
+            Some(s) => copy_ascii(&s, out),
+            None => {
+                log::warn!("RTL-SDR: USB string {idx} could not be read");
+                code::IO
             }
-            Err(_) => code::IO,
         }
     }
 
@@ -363,4 +347,76 @@ pub(super) fn reported_rate(s: &Settings) -> f64 {
     } else {
         f64::from(s.real_rate)
     }
+}
+
+impl NusbTransfer {
+    /// String descriptor `idx` (US English). The RTL-SDR Blog V4 is told
+    /// from its strings ("RTLSDRBlog" / "Blog V4"): without them the driver
+    /// takes the 16 MHz crystal of a plain R828D for the V4's 28.8 MHz one.
+    /// So a failed read is tried again, then as a plain GET_DESCRIPTOR on the
+    /// claimed interface (the way libusb reads it through WinUSB).
+    fn read_string(&self, idx: std::num::NonZeroU8) -> Option<String> {
+        use nusb::MaybeFuture;
+        const US_ENGLISH: u16 = nusb::descriptors::language_id::US_ENGLISH;
+        for _ in 0..2 {
+            let r = self
+                .device
+                .get_string_descriptor(idx, US_ENGLISH, Duration::from_millis(300))
+                .wait();
+            match r {
+                Ok(s) => return Some(s),
+                Err(e) => log::debug!("RTL-SDR: USB string {idx}: {e}"),
+            }
+        }
+        let r = self
+            .iface
+            .control_in(
+                nusb::transfer::ControlIn {
+                    control_type: nusb::transfer::ControlType::Standard,
+                    recipient: nusb::transfer::Recipient::Device,
+                    request: 0x06, // GET_DESCRIPTOR
+                    value: 0x0300 | u16::from(idx.get()),
+                    index: US_ENGLISH,
+                    length: 255,
+                },
+                Duration::from_millis(300),
+            )
+            .wait();
+        match r {
+            Ok(data) => decode_string_descriptor(&data),
+            Err(e) => {
+                log::debug!("RTL-SDR: USB string {idx} on the interface: {e}");
+                None
+            }
+        }
+    }
+}
+
+/// The text of a raw USB string descriptor (length, type 3, UTF-16LE).
+pub(super) fn decode_string_descriptor(data: &[u8]) -> Option<String> {
+    let len = usize::from(*data.first()?).min(data.len());
+    if len < 2 || data[1] != 3 {
+        return None;
+    }
+    let units: Vec<u16> = data[2..len]
+        .chunks_exact(2)
+        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .collect();
+    Some(String::from_utf16_lossy(&units))
+}
+
+/// Copies the ASCII characters of `s` into `out` (as many as fit); the
+/// byte count. Trailing NULs and spaces are left out, as the driver
+/// compares the strings exactly.
+pub(super) fn copy_ascii(s: &str, out: &mut [u8]) -> i32 {
+    let s = s.trim_end_matches(|c: char| c == '\0' || c.is_whitespace());
+    let mut n = 0;
+    for c in s.chars().filter(char::is_ascii) {
+        if n == out.len() {
+            break;
+        }
+        out[n] = c as u8;
+        n += 1;
+    }
+    n as i32
 }

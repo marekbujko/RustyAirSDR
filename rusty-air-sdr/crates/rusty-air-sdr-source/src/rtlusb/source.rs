@@ -163,6 +163,12 @@ impl RtlUsbSource {
 /// Direct sampling, offset tuning and the RTL AGC for frequency `f` (port
 /// of the C++ `RtlSource::configure`). Only what changed is written.
 fn apply_radio(d: &mut Dev, r: &mut RtlRadio, tuner: Tuner, f: f64) -> Result<()> {
+    if r.settings.treat_as_v4
+        && tuner == Tuner::R828D
+        && !d.check_dongle_model("RTLSDRBlog", "Blog V4")
+    {
+        v4_model(d, "RTL-SDR", true, None);
+    }
     let m = model::effective_model(r.base, tuner, &r.settings);
     let ds = model::direct_mode(m, tuner, r.settings.direct_sampling, f);
     if ds != r.ds {
@@ -429,6 +435,13 @@ fn open_device(index: u32, cfg: &RtlUsbConfig) -> Result<(Dev, NusbStream, Strin
                 )));
             }
         };
+        let mut dev = dev;
+        v4_model(
+            &mut dev,
+            &name,
+            cfg.radio.treat_as_v4,
+            info.product.as_deref(),
+        );
         // The driver reset the dongle: this handle is dead, the dongle comes back after re-enumeration.
         if reset_requested.load(Ordering::Relaxed) && tries < 3 {
             log::warn!("{name}: reset after its first register write failed; opening it again");
@@ -440,7 +453,11 @@ fn open_device(index: u32, cfg: &RtlUsbConfig) -> Result<(Dev, NusbStream, Strin
             .endpoint::<nusb::transfer::Bulk, nusb::transfer::In>(BULK_ENDPOINT)
             .map_err(|e| open_error(&name, "cannot open the sample endpoint 0x81", &e.into()))?;
         let (transfers, size) = transfer_plan(cfg);
-        let stream = NusbStream { ep, transfers, size };
+        let stream = NusbStream {
+            ep,
+            transfers,
+            size,
+        };
         return Ok((dev, stream, name));
     }
 }

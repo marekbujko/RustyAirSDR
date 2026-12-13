@@ -31,6 +31,7 @@ use std::time::{Duration, Instant};
 mod model;
 mod source;
 mod transfer;
+mod v4;
 
 pub use model::{RTL_RATES, RtlModel, model_from_strings};
 
@@ -39,6 +40,7 @@ use transfer::{apply_gain, freq_u32, reader, reported_rate, retry_once, tuner_na
 #[cfg(test)]
 use transfer::{control_parts, nearest_gain};
 pub use transfer::{device_name, known_device};
+use v4::v4_model;
 
 /// librtlsdr's `known_devices`: the RTL2832U dongles by USB vendor and product id.
 pub const KNOWN_DEVICES: [(u16, u16, &str); 42] = [

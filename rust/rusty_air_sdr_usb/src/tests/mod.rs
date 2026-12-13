@@ -18,6 +18,7 @@ use crate::transfer::UsbTransfer;
 use std::vec::Vec;
 
 mod replay;
+mod v4_xtal;
 
 use replay::{golden_dir, run_script};
 

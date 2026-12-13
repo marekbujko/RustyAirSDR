@@ -49,7 +49,7 @@ pub(crate) struct R82 {
     int_freq: u32,
     rf_freq: u32,
     fil_cal_code: u8,
-    input: u8,
+    pub(crate) input: u8,
     has_lock: bool,
     init_done: bool,
 }
