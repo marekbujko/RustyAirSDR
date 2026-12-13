@@ -6,7 +6,8 @@
 //! Advanced view when the mode has more settings than Simple shows), its
 //! outputs (decodes, text, images, tables) and "Save results".
 
-use super::{RustyAirSdrApp, Tab};
+use super::RustyAirSdrApp;
+use crate::widgets::aircraft;
 use crate::widgets::outputs::tables_csv;
 use crate::widgets::receiver::{self, ReceiverCtx};
 use rusty_air_sdr_core::TableOut;
@@ -14,6 +15,21 @@ use rusty_air_sdr_core::quality::QUALITY_KEY;
 use egui::{Color32, RichText, Ui};
 use rusty_air_sdr_modes::registry;
 use std::sync::Arc;
+
+/// The tabs of the right panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum Tab {
+    #[default]
+    Params,
+    Calls,
+    Receiver,
+    Decodes,
+    Text,
+    Images,
+    Tables,
+    /// The aircraft of the aviation modes: table and map.
+    Aircraft,
+}
 
 /// Settings shown in the Simple view.
 pub const SIMPLE_PARAMS: usize = 6;
@@ -28,7 +44,7 @@ impl RustyAirSdrApp {
         self.text.clear();
     }
 
-    /// `--show settings:<mode>`, `calls:<mode>` or `receiver:<mode>` (for
+    /// `--show settings:<mode>`, `calls:<mode>`, `receiver:<mode>`, `aircraft:<mode>` or `aircraft-window:<mode>` (for
     /// screenshots): open that tab of the right panel in that mode.
     pub(super) fn show_tab(&mut self, show: Option<&str>) {
         let Some((tab, mode)) = show.and_then(|s| s.split_once(':')) else {
@@ -38,8 +54,15 @@ impl RustyAirSdrApp {
             "settings" => Tab::Params,
             "calls" => Tab::Calls,
             "receiver" => Tab::Receiver,
+            "aircraft" => Tab::Aircraft,
+            "aircraft-window" => {
+                self.aircraft.popped = true;
+                Tab::Aircraft
+            }
             _ => return,
         };
+        // on a phone the right panel is the Decodes tab
+        self.mobile.tab = crate::widgets::phone_bar::PhoneTab::Decodes;
         if let Some(def) = registry::lookup(mode) {
             self.s.mode = def.info.id;
             self.s.center = def.info.default_frequency;
@@ -66,6 +89,24 @@ impl RustyAirSdrApp {
             Ok(()) => (format!("Saved {} tables to {}", tables.len(), path.display()), false),
             Err(e) => (format!("Save failed: {e}"), true),
         });
+    }
+
+    /// The Aircraft tab in a window of its own ("Own window").
+    pub(super) fn aircraft_window(&mut self, ctx: &egui::Context) {
+        if !self.aircraft.popped {
+            return;
+        }
+        let mut open = true;
+        let station = self.s.station.position;
+        egui::Window::new("Aircraft").open(&mut open).default_size([1000.0, 700.0]).resizable(true).show(ctx, |ui| {
+            self.aircraft.ui(ui, &mut self.s.aircraft, station, true);
+        });
+        if std::mem::take(&mut self.aircraft.want_station) {
+            self.station_open = true;
+        }
+        if !open {
+            self.aircraft.popped = false;
+        }
     }
 
     pub(super) fn right_panel(&mut self, ui: &mut Ui) {
@@ -118,7 +159,21 @@ impl RustyAirSdrApp {
         ui.separator();
 
         let count = |n: usize| if n > 0 { format!(" ({n})") } else { String::new() };
+        // the aviation modes have the Aircraft tab, and open on it (as the C++ app opens on the mode's own tab)
+        let aviation = aircraft::is_aviation(mode.0);
+        if self.tab_mode != Some(mode) {
+            if aviation {
+                self.tab = Tab::Aircraft;
+            }
+            self.tab_mode = Some(mode);
+        }
+        if !aviation && self.tab == Tab::Aircraft {
+            self.tab = Tab::Decodes;
+        }
         ui.horizontal_wrapped(|ui| {
+            if aviation {
+                ui.selectable_value(&mut self.tab, Tab::Aircraft, format!("Aircraft{}", count(self.aircraft.store.len())));
+            }
             let tabs = [
                 (Tab::Params, format!("Settings{}", count(snap.params.len()))),
                 (Tab::Calls, format!("Calls{}", count(self.calls.len()))),
@@ -180,6 +235,14 @@ impl RustyAirSdrApp {
             Tab::Text => self.text.ui(ui),
             Tab::Images => self.images.ui(ui, &snap.images),
             Tab::Tables => self.tables.ui(ui, &tables),
+            Tab::Aircraft => {
+                let station = self.s.station.position;
+                self.aircraft.phone = self.mobile.on;
+                self.aircraft.ui(ui, &mut self.s.aircraft, station, false);
+                if std::mem::take(&mut self.aircraft.want_station) {
+                    self.station_open = true;
+                }
+            }
             Tab::Calls => {
                 let caps = crate::widgets::calls::ListenCaps::from_params(snap.mode.filter(|_| snap.running), &snap.params);
                 self.calls.ui(ui, &caps);

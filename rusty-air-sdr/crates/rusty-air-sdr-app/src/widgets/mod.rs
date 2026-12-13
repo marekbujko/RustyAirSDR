@@ -4,6 +4,7 @@
 //! The parts of the window.
 
 pub mod about;
+pub mod aircraft;
 pub mod calls;
 pub mod receiver;
 pub mod cleanup_popup;
@@ -21,6 +22,7 @@ pub mod region;
 pub mod sheet;
 pub mod source;
 pub mod spectrum;
+pub mod tile_map;
 pub mod phone_bar;
 pub mod toolbar;
 pub mod tuner;

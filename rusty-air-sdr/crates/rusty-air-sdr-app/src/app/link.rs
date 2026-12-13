@@ -287,6 +287,7 @@ impl RustyAirSdrApp {
             self.calls.push(&d);
             self.calls.tick(std::time::SystemTime::now());
             self.calls.publish(std::time::SystemTime::now());
+            self.aircraft.feed(&d);
             self.decode_count += d.len() as u64;
             self.decodes.log.set_cap(self.s.prefs.decode_rows());
             self.decodes.log.extend(d);
