@@ -13,12 +13,13 @@
 //! # rusty-air-sdr codec frame dump 1
 //! S <stream> <codec id>        a decoder was opened
 //! F <stream> <hex bytes>       one coded frame, exactly the bytes the codec got
-//! L <stream>                   a lost frame, given to the codec's concealment (TETRA)
+//! L <stream>                   a lost frame, given to the codec's own concealment (TETRA)
 //! E <stream>                   the decoder was closed (end of the call)
 //! ```
 //!
-//! An `L` line is written only when the codec has concealment: a receiver whose codec has none repeats the last
-//! frame itself (`CallVoice::conceal`), which shows as that frame's `F` line again.
+//! The first lost frames in a row are filled with the last good frame again (`CallVoice::conceal`), which shows as
+//! that frame's `F` line again; an `L` line is written only for the later lost frames of a longer loss, and only
+//! when the codec has concealment.
 //!
 //! Frames are written whether or not the codec is installed: when it is missing, the decoder that the dump hands
 //! out gives no sound, so a dump can be made on a computer that has no codec plug-ins.
@@ -225,12 +226,15 @@ mod tests {
         let mut a = CallVoice::new("tetra", 8000);
         a.conceal(30); // before the first frame: silence, nothing reaches the codec
         assert!(a.frame(&[1, 0]));
-        a.conceal(60);
+        a.conceal(150); // 5 frames: the last frame 3 times, then the codec's concealment
         a.end_call();
         let text = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
         assert_eq!(
             text,
-            format!("{DUMP_HEADER}\nS 1 tetra\nF 1 0100\nL 1\nL 1\nE 1\n")
+            format!(
+                "{DUMP_HEADER}\nS 1 tetra\n{}L 1\nL 1\nE 1\n",
+                "F 1 0100\n".repeat(4)
+            )
         );
     }
 }

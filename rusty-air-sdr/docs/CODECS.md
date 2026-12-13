@@ -214,11 +214,14 @@ The TETRA mode plays a clear call on the carrier that it receives:
 - One timeslot is played at a time. The setting "Voice timeslot" selects it (0: the first timeslot with clear voice).
 - A call on another carrier of the cell is not played. Tune to that carrier.
 
-A frame that was lost inside a call (a half slot stolen for signalling, or a frame whose check failed) is filled
-by the codec's own concealment (EN 300 395-2 clause 4.2.3.2: the last good frame's parameters, 6 dB quieter each
-frame), at most 16 frames in a row, when the `tetra` plug-in has `rusty_air_sdr_speech_conceal` (the C plug-in built
-by the helper from now on, and the Rust one). With an older plug-in the app gives the codec the last good frame again,
-quieter each time, as before. A loss at the start of a call or after a pause is silent either way.
+A frame that was lost inside a call (a half or whole slot stolen for signalling, or a frame whose check failed) is
+first filled with the last good frame again, through the codec, at its full level for up to 3 frames in a row (90 ms).
+Some networks steal many slots of a call, at times every other slot, to repeat the set-up of other calls; a
+fade in each of those holes makes the voice pump. A longer loss then fades out: through the codec's own concealment
+(EN 300 395-2 clause 4.2.3.2: the last good frame's parameters, 6 dB quieter each frame), at most 16 frames in all,
+when the `tetra` plug-in has `rusty_air_sdr_speech_conceal` (the C plug-in built by the helper from now on, and the
+Rust one); with an older plug-in by the app, quieter frame by frame and silent after 6 frames. A loss at the start of
+a call or after a pause is silent either way.
 
 The cell table shows the row "Voice": the timeslot that is played, why a call is not played, or that the codec is missing.
 
