@@ -15,7 +15,8 @@
 //! the codec in the order of the air, and each frame gives 60 ms of sound, so the pauses keep their length:
 //!  - a frame of a slot that has no traffic (a pause) gives silence;
 //!  - a frame that was lost inside speech (the network took the burst for signalling, the burst failed its check or
-//!    was not received) is concealed: voiced sound before it is repeated and fades out (`CallVoice::conceal`);
+//!    was not received) is concealed: the last good frame goes to the codec again and fades out over 120 ms
+//!    (`CallVoice::conceal`), so the codec's state and the sound go on without a break;
 //!  - the network often takes only the first half of a burst. The second half then holds one speech frame
 //!    (`Slot::Half`): 30 ms are concealed and 30 ms are speech. Without this the speech broke up on a strong signal.
 //!

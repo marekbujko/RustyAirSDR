@@ -4,7 +4,6 @@
 //! receivers, the sources, the engine and the UI talk only through these types.
 
 pub mod codec;
-mod conceal;
 pub mod extend;
 pub mod lock;
 pub mod quality;
