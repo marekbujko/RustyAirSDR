@@ -108,8 +108,10 @@ powershell -ExecutionPolicy Bypass -File rusty-air-sdr\tools\codecs\build-codecs
 ```
 
 This needs Rust (<https://rustup.rs>). On Windows it also needs MSYS2's MINGW64 compiler
-(`pacman -S mingw-w64-x86_64-gcc`): the Rust plug-in is linked with it, so that its math functions are the same as the
-C plug-in's.
+(`pacman -S mingw-w64-x86_64-gcc`): the Rust plug-in is linked with it, so that its math functions are those of the
+reference (mbelib-neo built by MINGW64 gcc). The helper's own C plug-ins are built with UCRT64 gcc when it is
+installed, whose math functions round a few results differently, so on Windows the C and Rust plug-ins can differ by
+1 step in some samples even on synthetic test frames.
 
 Both builds are kept in the codecs folder: `c/` holds the C plug-ins and `rust/` the Rust ones. The app does not look
 in these two folders. The plug-in directly in the codecs folder is the one in use. To go back to the C plug-in, for
