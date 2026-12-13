@@ -87,6 +87,9 @@ pub struct TetraReceiver {
     pub(super) mirrored: bool,
     /// The encryption state of the calls whose set-up was heard (`grant`).
     pub(super) call_enc: HashMap<i32, i32>,
+    /// The bytes of the block being parsed: its decodes carry them (`emit_once`). Empty outside a block, and for a
+    /// block with an encrypted call (its addresses stay hidden, as in the fields).
+    pub(super) raw: Vec<u8>,
     /// Short data shown lately, to drop the network's repeats (`sds`).
     pub(super) sds_seen: super::sds::SdsSeen,
 }
@@ -127,6 +130,7 @@ impl TetraReceiver {
             block_pdus: (0, 0),
             mirrored: false,
             call_enc: HashMap::new(),
+            raw: Vec::new(),
             sds_seen: Default::default(),
         }
     }
@@ -227,6 +231,11 @@ impl TetraReceiver {
         }
         if self.seen.insert(key) {
             self.decodes += 1;
+            let d = if d.raw.is_empty() && !self.raw.is_empty() {
+                d.with_raw(self.raw.clone())
+            } else {
+                d
+            };
             self.out.push(d);
         }
     }
@@ -357,7 +366,9 @@ impl TetraReceiver {
             let abs =
                 ((i64::from(sy.mn) - 1) * 18 + i64::from(sy.fn_) - 1) * 4 + i64::from(sy.tn) - 1;
             self.cell.sync_ref = Some((self.buf_start as i64 + sl.start, abs));
+            self.raw = rusty_air_sdr_core::rawhex::pack_bits(&t1);
             self.on_sync(sy);
+            self.raw.clear();
         }
         let Some(sy) = self.cell.sync else { return };
         let scr = scrambler_init(sy.mcc, sy.mnc, sy.colour_code);

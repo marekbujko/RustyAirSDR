@@ -50,6 +50,8 @@ pub struct Msg {
     pub msg_num: String,
     pub block_id: u8,
     pub acars_text: String,
+    /// The frame as received (AVLC, without flags and FCS); a joined message: its frames one after another.
+    pub raw: Vec<u8>,
 }
 
 // ---------------------------------------------------------------- positions in the text

@@ -386,7 +386,9 @@ impl TetraReceiver {
             if !self.sds_seen.fresh(pdu, to, now) {
                 continue;
             }
-            let d = self.with_network(decode(calling, to, &s));
+            let d = self
+                .with_network(decode(calling, to, &s))
+                .with_raw(rusty_air_sdr_core::rawhex::pack_bits(pdu));
             self.dirty = true;
             self.decodes += 1;
             self.out.push(d);
