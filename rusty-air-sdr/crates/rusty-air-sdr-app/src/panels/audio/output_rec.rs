@@ -316,7 +316,7 @@ impl Panel for RecorderPanel {
             self.s.calls = on;
         }
         let mp3 = self.s.format == AudioFormat::Mp3 && mp3_available();
-        self.calls.tick(self.s.calls, &self.s.dir, mp3, cx.center + cx.offset);
+        self.calls.tick(self.s.calls, &mut self.s.dir, mp3, cx.center + cx.offset);
     }
     fn slot_ui(&mut self, slot: Slot, ui: &mut Ui, cx: &mut PanelCtx<'_>) -> bool {
         if slot != Slot::Record {
@@ -327,6 +327,12 @@ impl Panel for RecorderPanel {
     }
     fn recording(&self) -> bool {
         self.audio.active() || self.iq.active() || self.calls.busy()
+    }
+    fn share_calls(&mut self, desk: &crate::widgets::calls::desk::CallDesk) {
+        self.calls.set_desk(desk.clone());
+    }
+    fn exit(&mut self) {
+        self.calls.finish();
     }
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
         folder_row(ui, "Folder:", &mut self.s.dir);

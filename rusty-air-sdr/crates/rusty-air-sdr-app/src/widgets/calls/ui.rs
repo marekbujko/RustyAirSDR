@@ -355,7 +355,7 @@ const LISTEN_TIP: &str = "Play this call now instead of the one that plays (unti
 
 /// True when the receiver can be asked to play this call now: it is on the air, clear, heard here, of the running mode,
 /// and the receiver can pick its slot.
-fn listenable(c: &Call, caps: &ListenCaps) -> bool {
+pub(super) fn listenable(c: &Call, caps: &ListenCaps) -> bool {
     caps.mode == Some(c.mode) && caps.slot.is_some() && c.active && !c.encrypted && !c.elsewhere() && !c.playing && c.slot.parse::<u32>().is_ok()
 }
 

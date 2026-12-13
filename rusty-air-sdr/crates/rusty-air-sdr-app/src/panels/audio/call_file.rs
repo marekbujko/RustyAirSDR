@@ -43,6 +43,8 @@ struct Buf {
     pcm: Vec<i16>,
     /// Samples of sound (not silence) in it.
     loud: usize,
+    /// When the last block with sound came.
+    heard: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -126,7 +128,11 @@ impl Tapes {
         for part in [held, pcm] {
             let room = MAX_CALL.saturating_sub(buf.pcm.len());
             let part = &part[..part.len().min(room)];
-            buf.loud += loud(part);
+            let n = loud(part);
+            buf.loud += n;
+            if n > 0 {
+                buf.heard = Some(now);
+            }
             buf.pcm.extend_from_slice(part);
         }
         self.trim();
@@ -152,6 +158,11 @@ impl Tapes {
     /// Seconds of sound held of each call (0 for a call with only silence).
     pub(super) fn held(&self) -> HashMap<u64, f64> {
         self.bufs.iter().filter(|(_, b)| b.loud > 0 && b.rate > 0).map(|(id, b)| (*id, b.pcm.len() as f64 / f64::from(b.rate))).collect()
+    }
+
+    /// When sound last came for each call that had some.
+    pub(super) fn heard(&self) -> HashMap<u64, Instant> {
+        self.bufs.iter().filter_map(|(id, b)| b.heard.map(|t| (*id, t))).collect()
     }
 
     /// The sound of a call is not wanted (it turned out encrypted).
@@ -187,19 +198,11 @@ pub(super) fn save_pcm(pcm: &[i16], rate: u32, path: &Path, json: &str, mp3: boo
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let path = if mp3 { path.with_extension("mp3") } else { path.with_extension("wav") };
-    if mp3 {
-        let mut m = Mp3Writer::create(&path, rate, 1)?;
-        let f: Vec<f32> = w.iter().map(|s| f32::from(*s) / 32768.0).collect();
-        m.write_f32(&f)?;
-        m.finish()?;
-    } else {
-        let bytes = (w.len() * 2).min(u32::MAX as usize - 64) as u32;
-        let mut out = std::io::BufWriter::new(std::fs::File::create(&path)?);
-        out.write_all(&pcm16_header(rate, 1, bytes))?;
-        let b: Vec<u8> = w.iter().flat_map(|s| s.to_le_bytes()).collect();
-        out.write_all(&b)?;
-        out.flush()?;
+    let path = claim(&if mp3 { path.with_extension("mp3") } else { path.with_extension("wav") })?;
+    if let Err(e) = write_words(w, rate, &path, mp3) {
+        // the name was taken for this call: give it back
+        let _ = std::fs::remove_file(&path);
+        return Err(e);
     }
     let secs = w.len() as f64 / f64::from(rate);
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -207,6 +210,44 @@ pub(super) fn save_pcm(pcm: &[i16], rate: u32, path: &Path, json: &str, mp3: boo
     let j = j.replace("\"audio_s\": 0", &format!("\"audio_s\": {secs:.2}"));
     std::fs::write(path.with_extension("json"), j)?;
     Ok(Done::Saved(path, secs))
+}
+
+fn write_words(w: &[i16], rate: u32, path: &Path, mp3: bool) -> std::io::Result<()> {
+    if mp3 {
+        let mut m = Mp3Writer::create(path, rate, 1)?;
+        let f: Vec<f32> = w.iter().map(|s| f32::from(*s) / 32768.0).collect();
+        m.write_f32(&f)?;
+        m.finish()?;
+    } else {
+        let bytes = (w.len() * 2).min(u32::MAX as usize - 64) as u32;
+        let mut out = std::io::BufWriter::new(std::fs::File::create(path)?);
+        out.write_all(&pcm16_header(rate, 1, bytes))?;
+        let b: Vec<u8> = w.iter().flat_map(|s| s.to_le_bytes()).collect();
+        out.write_all(&b)?;
+        out.flush()?;
+    }
+    Ok(())
+}
+
+/// Takes the first free name of `path`, `<stem>_2`, `<stem>_3` ... (the sound file and its JSON both free): the file
+/// is made here, so two calls saved at once with the same name parts never write one file.
+fn claim(path: &Path) -> std::io::Result<PathBuf> {
+    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let ext = path.extension().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let dir = path.parent().unwrap_or(Path::new(""));
+    for k in 1..10_000 {
+        let name = if k == 1 { stem.clone() } else { format!("{stem}_{k}") };
+        let p = dir.join(format!("{name}.{ext}"));
+        if p.with_extension("json").exists() {
+            continue;
+        }
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&p) {
+            Ok(_) => return Ok(p),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, format!("no free file name for {}", path.display())))
 }
 
 /// A JSON string.

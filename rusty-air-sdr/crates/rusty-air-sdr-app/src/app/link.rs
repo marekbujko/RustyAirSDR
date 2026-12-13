@@ -132,6 +132,13 @@ impl RustyAirSdrApp {
                     self.s.offset = 0.0;
                     self.followed_offset = None;
                 }
+                if self.sent.source.as_ref().is_some_and(|old| *old != k) {
+                    // another radio: the amp switch was for the old one. Nothing is
+                    // sent: the new radio opens with its own default (off unless its
+                    // arguments say on), and the switch shows it from the snapshot.
+                    self.s.rf_amp = false;
+                    self.sent.rf_amp = None;
+                }
                 if self.engine.is_ok() && self.send(Command::SetSource(k.clone())) {
                     self.sent.source = Some(k);
                     self.waterfall.clear();
@@ -264,6 +271,7 @@ impl RustyAirSdrApp {
                 self.s.offset = snap.offset;
                 self.sent.offset = Some(snap.offset);
             }
+            self.follow_amp(&snap);
             self.snap = snap;
             self.keep_channel_in_band();
             let d = self.engine.take_decodes(DECODES_PER_FRAME);
@@ -279,6 +287,7 @@ impl RustyAirSdrApp {
             self.calls.push(&d);
             self.calls.tick(std::time::SystemTime::now());
             self.calls.publish(std::time::SystemTime::now());
+            self.aircraft.feed(&d);
             self.decode_count += d.len() as u64;
             self.decodes.log.set_cap(self.s.prefs.decode_rows());
             self.decodes.log.extend(d);
@@ -286,6 +295,19 @@ impl RustyAirSdrApp {
         } else if had_engine {
             // the engine failed just now: show it as stopped
             self.snap = Arc::new(Snapshot::default());
+        }
+    }
+
+    /// The amp switch shows what the radio has: an amp that `amp=on` in the
+    /// device arguments switched on, or one that is off on a newly opened radio.
+    /// Only a change is followed, so the user's own click is never undone.
+    pub(super) fn follow_amp(&mut self, snap: &Snapshot) {
+        let on = |s: &Snapshot| s.controls.filter(|c| c.amp).map(|c| c.amp_on);
+        if let Some(now) = on(snap)
+            && on(&self.snap) != Some(now)
+        {
+            self.s.rf_amp = now;
+            self.sent.rf_amp = Some(now);
         }
     }
 

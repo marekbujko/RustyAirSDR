@@ -14,6 +14,36 @@ that a report needs.
   driver must not hold the dongle.
 - Select the radio in Source > Radio, then push "Refresh".
 
+## bladeRF
+
+- The bladeRF runs through Nuand's libbladeRF, which RustyAirSDR loads when
+  it is installed: Nuand's Windows installer, the `libbladerf2` / `bladerf`
+  package on Linux (with its udev rules), `brew install libbladerf` on
+  macOS. Without it the radio is listed as "(needs libbladeRF)".
+  `RUSTY_AIR_SDR_BLADERF_LIB=<file>` points at a library elsewhere.
+- A bladeRF forgets its FPGA at power-off. When libbladeRF does not load it
+  by itself, put Nuand's image (`hostedxA4.rbf`, `hostedxA9.rbf`,
+  `hostedx40.rbf` or `hostedx115.rbf` from https://www.nuand.com/fpga_images/)
+  in `~/RustyAirSDR/Data/bladeRF`, or give `fpga=<file>` in the radio's
+  arguments.
+- Receive only. Arguments: `port=1` for the bladeRF 2.0's RX2, `gainmode=agc`
+  (or `slow`, `fast`, `hybrid`) for the radio's own AGC, `xb200=on` for a
+  bladeRF 1 with the XB-200 transverter, `bias=on` for the bladeRF 2.0's
+  antenna power. Not yet tested on a real bladeRF: please report what
+  happens.
+
+## A lab receiver is not found (Perseus, Tektronix RSA, Signal Hound, G33DDC)
+
+These radios work through their makers' libraries, which the app loads when it
+starts. Install the maker's software first: libperseus-sdr for the Perseus,
+Tektronix's RSA API, Signal Hound's Spike or SDK (bb_api, sp_api, sm_api),
+WiNRADiO's G33DDC software (Windows only). If the library is in another place,
+point the app at it with `RUSTY_AIR_SDR_PERSEUS_LIB`, `RUSTY_AIR_SDR_RSA_LIB`
+(or `RUSTY_AIR_SDR_RSA_DIR`), `RUSTY_AIR_SDR_BB_API_LIB`,
+`RUSTY_AIR_SDR_SP_API_LIB`, `RUSTY_AIR_SDR_SM_API_LIB` (or
+`RUSTY_AIR_SDR_SIGNALHOUND_DIR`). `RUSTY_AIR_SDR_NO_VENDOR_LIBS=1` turns them
+all off. These drivers only receive, and a preamp is only switched on by you.
+
 ## There is no sound
 
 - Tick "Hear this channel" in the Listen section.

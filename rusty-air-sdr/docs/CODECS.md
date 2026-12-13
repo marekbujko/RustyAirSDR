@@ -96,13 +96,20 @@ bash tools/codec-builder/build-codecs.sh --ids all [--yes] [--out <folder>] [--s
 
 After the build, press Rescan in Help > Voice codecs. A restart is not necessary.
 
+### Where the source comes from
+
+The helpers download mbelib-neo from `github.com/arancormonk/mbelib-neo` at commit `a3c7bbda`, and the PFFFT library
+that it needs from the mirror `github.com/ruslanjan/pffft`: the PFFFT commit that mbelib-neo pins (`77a7ecda`) is
+gone from its original repository since December 2026, and the mirror has the same files (the helpers check them).
+A move to a newer mbelib-neo, which no longer needs the mirror, is discussed in [MBELIB_NEO_UPGRADE.md](MBELIB_NEO_UPGRADE.md).
+
 ## Rust plug-ins (optional)
 
 Some plug-ins also exist as a Rust port of the same mbelib-neo code
 ([rusty-air-sdr-codecs](https://github.com/ruslanjan/rusty-air-sdr-codecs), GPL-2.0-or-later). For now those are
-`ambe2` and `tetra`. A Rust plug-in has the same file name and the same C interface as the C one, so the app needs no
+`ambe2`, `tetra` and `ysf`. A Rust plug-in has the same file name and the same C interface as the C one, so the app needs no
 setting. It gives the same sound, sample for sample, as mbelib-neo built without SIMD, host tuning and fused
-multiply-add. For `ambe2` the C plug-ins of the helpers use those, so on real speech they differ from the Rust plug-in
+multiply-add. For `ambe2` and `ysf` the C plug-ins of the helpers use those, so on real speech they differ from the Rust plug-in
 by 1 or 2 steps (of 32768) in some samples. The TETRA codec is integer arithmetic only: the C and the Rust `tetra`
 plug-ins give the same sound on every computer. (Its codebooks are ETSI numeric data that mbelib-neo carries under its
 own terms, `LicenseRef-ETSI-EN-300-395-2-data`, in the C and in the Rust plug-in alike.)
@@ -133,6 +140,10 @@ powershell -ExecutionPolicy Bypass -File rusty-air-sdr\tools\codecs\build-codecs
 `--use rust` (`-Use rust`) switches back to the Rust plug-in. Press Rescan in Help > Voice codecs afterwards; if the
 app has the file open on Windows, close the app first. You can also copy the file from `c/` or `rust/` by hand.
 `--rust` and `--use` are not for `--android` or `--web`.
+
+To see which one is in use, open Help > Voice codecs: the Build column says `Rust <version> (<commit>)` for a Rust
+plug-in and `C` for one built from C. `rustyairsdr-cli --list-codecs` prints the same on each working line. A Rust
+plug-in built before this tag existed (December 2026, the first ambe2 builds) is shown as `C`: build it again.
 
 ## Build the plug-ins for Android
 
@@ -214,11 +225,14 @@ The TETRA mode plays a clear call on the carrier that it receives:
 - One timeslot is played at a time. The setting "Voice timeslot" selects it (0: the first timeslot with clear voice).
 - A call on another carrier of the cell is not played. Tune to that carrier.
 
-A frame that was lost inside a call (a half slot stolen for signalling, or a frame whose check failed) is filled
-by the codec's own concealment (EN 300 395-2 clause 4.2.3.2: the last good frame's parameters, 6 dB quieter each
-frame), at most 16 frames in a row, when the `tetra` plug-in has `rusty_air_sdr_speech_conceal` (the C plug-in built
-by the helper from now on, and the Rust one). With an older plug-in the app gives the codec the last good frame again,
-quieter each time, as before. A loss at the start of a call or after a pause is silent either way.
+A frame that was lost inside a call (a half or whole slot stolen for signalling, or a frame whose check failed) is
+first filled with the last good frame again, through the codec, at its full level for up to 3 frames in a row (90 ms).
+Some networks steal many slots of a call, at times every other slot, to repeat the set-up of other calls; a
+fade in each of those holes makes the voice pump. A longer loss then fades out: through the codec's own concealment
+(EN 300 395-2 clause 4.2.3.2: the last good frame's parameters, 6 dB quieter each frame), at most 16 frames in all,
+when the `tetra` plug-in has `rusty_air_sdr_speech_conceal` (the C plug-in built by the helper from now on, and the
+Rust one); with an older plug-in by the app, quieter frame by frame and silent after 6 frames. A loss at the start of
+a call or after a pause is silent either way.
 
 The cell table shows the row "Voice": the timeslot that is played, why a call is not played, or that the codec is missing.
 

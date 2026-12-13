@@ -12,3 +12,7 @@ Anyone who copies or adapts this code must:
 - release the derived work under the GPL v3 or later.
 
 Third-party code keeps its own licence; see [THIRD_PARTY.md](THIRD_PARTY.md) and [REUSE.toml](REUSE.toml).
+
+# UI changes: the phone layout too
+
+Every change to the UI (a new tab, window, panel, button or setting) must also work in the phone layout. Below 600 x 480 points, on Android, or with View > Phone layout, the app uses `rusty-air-sdr/crates/rusty-air-sdr-app/src/app/mobile.rs`, not the desktop panels and docking: put the new part on a phone tab or the More tab there (tabs in `rusty-air-sdr-app/src/widgets/phone_bar.rs`), with touch-sized controls and no hover-only actions. Check it with `--screenshot out.png --size 390x800` and add a case to `rusty-air-sdr-app/src/app/mobile_tests.rs`. Say in the pull request how the change looks on a phone.

@@ -3,13 +3,14 @@
 
 use super::*;
 
+/// The ids this driver lists and opens (the RSP1B only with `experimental=on`).
 pub fn ids() -> Vec<(u16, u16)> {
-    MODELS.iter().map(|m| (m.0, m.1)).collect()
+    MODELS.iter().filter(|m| m.3 != Flavour::Rsp1b).map(|m| (m.0, m.1)).collect()
 }
 
 /// The name of an SDRplay product id that this driver cannot run.
 pub fn unsupported_name(vid: u16, pid: u16) -> Option<&'static str> {
-    if vid != SDRPLAY_VID || MODELS.iter().any(|m| (m.0, m.1) == (vid, pid)) {
+    if vid != SDRPLAY_VID || ids().contains(&(vid, pid)) {
         return None;
     }
     Some(
@@ -32,9 +33,8 @@ pub fn unsupported_sdrplay() -> Vec<&'static str> {
 /// What to tell the owner of such a radio.
 pub fn unsupported_note(name: &str) -> String {
     format!(
-        "{name} is connected, but the built-in Mirics driver runs only the SDRplay RSP1, its clones and the RSP1B. \
-         The newer SDRplay models need SDRplay's own API: run SDR++ with its SDRplay source in server mode \
-         (sdrpp --server) and choose the driver \"sdrpp\" with host=127.0.0.1:5259"
+        "{name} is connected, but the built-in Mirics driver runs only the SDRplay RSP1 and its clones. {}",
+        crate::sdrplay::problem().unwrap_or_else(|| crate::sdrplay::INSTALL_HINT.to_owned())
     )
 }
 
@@ -237,7 +237,11 @@ fn send(c: &mut dyn Control, x: Write, what: &str) -> Result<()> {
 
 impl MiricsSource {
     pub fn open(args: &Args, rate: f64) -> Result<MiricsSource> {
-        let found = crate::usb::find(&ids());
+        let mut wanted = ids();
+        if args.flag_or("experimental", false)? {
+            wanted.push((SDRPLAY_VID, 0x3050));
+        }
+        let found = crate::usb::find(&wanted);
         if (found.is_empty() || args.get("unsupported").is_some())
             && let Some(name) = unsupported_sdrplay().first()
         {
@@ -398,6 +402,7 @@ impl Source for MiricsSource {
         rusty_air_sdr_core::SourceControls {
             bias_tee: rsp1b,
             amp: rsp1b,
+            amp_on: rsp1b && self.fe.amp,
             ppm: true,
             ..Default::default()
         }

@@ -235,6 +235,8 @@ pub struct Settings {
     pub follow_calls: bool,
     /// The right panel shows only the main settings of the mode.
     pub simple: bool,
+    /// The Aircraft tab (view, units, labels, map).
+    pub aircraft: crate::widgets::aircraft::AircraftSettings,
     /// Picking a mode tunes the radio to the mode's usual frequency (Shift-click: the opposite).
     pub mode_tunes: bool,
     /// The tuning step in Hz (0 = the step of the mode).
@@ -309,6 +311,7 @@ impl Default for Settings {
             whole_span: false,
             follow_calls: false,
             simple: true,
+            aircraft: Default::default(),
             mode_tunes: true,
             tune_step: 0.0,
             start_on_launch: false,
@@ -414,97 +417,5 @@ impl Settings {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn source_kinds() {
-        let mut f = SourceForm::default();
-        assert_eq!(f.to_kind(), Ok(SourceKind::TestSignal(ModeId("fm"))));
-        f.kind = SourceType::File;
-        assert!(f.to_kind().is_err());
-        f.file_path = "/tmp/a.cu8".into();
-        assert_eq!(f.to_kind(), Ok(SourceKind::File { path: "/tmp/a.cu8".into(), rate: None, center: None, looped: true }));
-        f.file_rate = "2.4M".into();
-        f.file_center = "100.1".into();
-        f.file_loop = false;
-        assert_eq!(
-            f.to_kind(),
-            Ok(SourceKind::File { path: "/tmp/a.cu8".into(), rate: Some(2.4e6), center: Some(100.1e6), looped: false })
-        );
-        f.file_rate = "fast".into();
-        assert!(f.to_kind().unwrap_err().contains("sample rate"));
-        f.kind = SourceType::RtlTcp;
-        assert_eq!(f.to_kind(), Ok(SourceKind::RtlTcp { host: "127.0.0.1".into(), port: 1234 }));
-        f.rtl_host = " ".into();
-        assert!(f.to_kind().is_err());
-        (f.kind, f.rtl_usb_index) = (SourceType::RtlUsb, 1);
-        assert_eq!(f.to_kind(), Ok(SourceKind::RtlUsb { index: 1 }));
-        f.kind = SourceType::Device;
-        assert!(f.to_kind().is_err());
-        f.device_driver = " hackrf ".into();
-        f.device_args = "serial=925f".into();
-        assert_eq!(f.to_kind(), Ok(SourceKind::Device { driver: "hackrf".into(), args: "serial=925f".into() }));
-    }
-
-    #[test]
-    fn old_settings_without_usb_fields_load() {
-        // a settings file written before the USB source existed
-        let old = r#"{"source":{"kind":"RtlTcp","test_mode":"Ais","test_follows_mode":false,"file_path":"","file_rate":"","file_center":"","file_loop":true,"rtl_host":"10.0.0.2","rtl_port":1235},"mode":"Ais"}"#;
-        let s: Settings = serde_json::from_str::<Settings>(old).unwrap().sanitized();
-        assert_eq!(s.mode, ModeId("ais"));
-        assert_eq!(s.source.test_mode, ModeId("ais"));
-        assert_eq!(s.source.kind, SourceType::RtlTcp);
-        assert_eq!(s.source.rtl_port, 1235);
-        assert_eq!(s.source.rtl_usb_index, 0);
-        let mut n = s.clone();
-        n.source.kind = SourceType::RtlUsb;
-        n.source.rtl_usb_index = 2;
-        let back: Settings = serde_json::from_str(&serde_json::to_string(&n).unwrap()).unwrap();
-        assert_eq!(back, n);
-    }
-
-    #[test]
-    fn the_rf_amp_is_never_saved() {
-        let s = Settings { rf_amp: true, ..Settings::default() };
-        assert!(!serde_json::to_string(&s).unwrap().contains("rf_amp"));
-        assert!(!serde_json::from_str::<Settings>(r#"{"rf_amp":true}"#).unwrap().rf_amp);
-    }
-
-    #[test]
-    fn round_trip_and_defaults() {
-        let s = Settings {
-            mode: ModeId("ais"),
-            offset: 25_000.0,
-            params: BTreeMap::from([("ais".to_owned(), BTreeMap::from([("k".to_owned(), "v".to_owned())]))]),
-            ..Settings::default()
-        };
-        let json = serde_json::to_string(&s).unwrap();
-        let back: Settings = serde_json::from_str(&json).unwrap();
-        assert_eq!(back, s);
-        // missing fields take their defaults
-        let partial: Settings = serde_json::from_str(r#"{"mode":"Adsb"}"#).unwrap();
-        assert_eq!(partial.clone().sanitized().mode, ModeId("adsb"));
-        assert_eq!(partial.fft_size, 2048);
-        let new: Settings = serde_json::from_str(r#"{"mode":"pocsag"}"#).unwrap();
-        assert_eq!(new.sanitized().mode, ModeId("pocsag"));
-        // a mode this build does not have: the default mode at its frequency
-        let unknown: Settings = serde_json::from_str(r#"{"mode":"dvbt9","center":5e6}"#).unwrap();
-        let unknown = unknown.sanitized();
-        assert_eq!(unknown.mode, DEFAULT_MODE);
-        assert_eq!(unknown.center, 98e6);
-    }
-
-    #[test]
-    fn sanitize() {
-        let s = Settings { fft_size: 3000, volume: 7.0, spec_min_db: 0.0, spec_max_db: -10.0, ..Settings::default() }.sanitized();
-        assert_eq!(s.fft_size, 2048);
-        assert_eq!(s.volume, 1.0);
-        let t = Settings { ppm: f64::NAN, zoom: 500.0, tune_step: 7.0, ui_scale: 0.0, ..Settings::default() }.sanitized();
-        assert_eq!((t.ppm, t.zoom, t.tune_step, t.ui_scale), (0.0, MAX_ZOOM, 0.0, 0.5));
-        assert!(t.dc_removal && t.show_left);
-        assert_eq!(s.spec_min_db, -110.0);
-        assert_eq!(Settings { gain_auto: false, gain_db: 12.0, ..Settings::default() }.gain(), Some(12.0));
-        assert_eq!(Settings::default().gain(), None);
-    }
-}
+#[path = "settings_tests.rs"]
+mod tests;
