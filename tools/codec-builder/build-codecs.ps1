@@ -9,6 +9,10 @@ $ErrorActionPreference = 'Stop'
 $RepoUrl = 'https://github.com/arancormonk/mbelib-neo'
 # Pinned upstream commit (mbelib-neo 2.6.2, GPL-2.0-or-later). The script refuses to build any other commit.
 $PinCommit = 'a3c7bbdae9eb21cbfab57006c1a5daca7bdcba7f'
+# PFFFT 77a7ecda, which mbelib-neo needs, is gone from arancormonk/pffft (December 2026): the mirror has the same files.
+$PffftUrl = 'https://github.com/ruslanjan/pffft'
+$PffftCommit = 'b59626585a4e1e5f40cbfdfdead545eb3d7d8023'
+$PffftTree = '56d27654d291daace894cd9ec2a1205f6f7b5ce9'
 
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Wrapper = Join-Path $Here 'rusty_air_sdr_codec_wrapper.c'
@@ -91,9 +95,17 @@ Run-Checked 'git' @('-C', $Src, 'checkout', '--quiet', $PinCommit) 'checkout of 
 $head = (& git -C $Src rev-parse HEAD).Trim()
 if ($head -ne $PinCommit) { Stop-Here 'commit check failed' }
 
+Write-Host 'Fetching PFFFT source ...'
+$PffftDir = Join-Path $Work 'pffft'
+Run-Checked 'git' @('init', '-q', $PffftDir) 'git init'
+Run-Checked 'git' @('-C', $PffftDir, 'fetch', '-q', '--depth', '1', $PffftUrl, $PffftCommit) "PFFFT download ($PffftUrl)"
+Run-Checked 'git' @('-C', $PffftDir, 'checkout', '-q', 'FETCH_HEAD') 'PFFFT checkout'
+if ((& git -C $PffftDir rev-parse 'HEAD^{tree}').Trim() -ne $PffftTree) { Stop-Here 'PFFFT check failed' }
+
 Write-Host 'Building mbelib-neo ...'
 Run-Checked 'cmake' @('-S', $Src, '-B', $Build, '-G', 'MinGW Makefiles', '-DCMAKE_BUILD_TYPE=Release',
-    '-DMBELIB_BUILD_TESTS=OFF', '-DMBELIB_BUILD_EXAMPLES=OFF', '-DMBELIB_WARNINGS_AS_ERRORS=OFF') 'cmake configure'
+    '-DMBELIB_BUILD_TESTS=OFF', '-DMBELIB_BUILD_EXAMPLES=OFF', '-DMBELIB_WARNINGS_AS_ERRORS=OFF',
+    "-DFETCHCONTENT_SOURCE_DIR_MBELIB_PFFFT=$PffftDir") 'cmake configure'
 Run-Checked 'cmake' @('--build', $Build) 'build'
 
 $lib = Get-ChildItem -Path $Build -Recurse -Filter 'libmbe*static*.a' | Select-Object -First 1

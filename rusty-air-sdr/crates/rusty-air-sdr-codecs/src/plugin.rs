@@ -14,6 +14,7 @@
 //! int   rusty_air_sdr_speech_decode(void* state, const uint8_t* coded, size_t nbytes,
 //!                           int16_t* pcm, size_t max_samples);
 //! int   rusty_air_sdr_speech_abi(void);   /* optional, must return 1 */
+//! const char* rusty_air_sdr_speech_build(void); /* optional; read from the file, not called (`build_tag`) */
 //! ```
 //!
 //! A plug-in built for OnAir SDR has the same functions with the names

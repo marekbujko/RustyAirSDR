@@ -96,6 +96,13 @@ bash tools/codec-builder/build-codecs.sh --ids all [--yes] [--out <folder>] [--s
 
 After the build, press Rescan in Help > Voice codecs. A restart is not necessary.
 
+### Where the source comes from
+
+The helpers download mbelib-neo from `github.com/arancormonk/mbelib-neo` at commit `a3c7bbda`, and the PFFFT library
+that it needs from the mirror `github.com/ruslanjan/pffft`: the PFFFT commit that mbelib-neo pins (`77a7ecda`) is
+gone from its original repository since December 2026, and the mirror has the same files (the helpers check them).
+A move to a newer mbelib-neo, which no longer needs the mirror, is discussed in [MBELIB_NEO_UPGRADE.md](MBELIB_NEO_UPGRADE.md).
+
 ## Rust plug-ins (optional)
 
 Some plug-ins also exist as a Rust port of the same mbelib-neo code
@@ -133,6 +140,10 @@ powershell -ExecutionPolicy Bypass -File rusty-air-sdr\tools\codecs\build-codecs
 `--use rust` (`-Use rust`) switches back to the Rust plug-in. Press Rescan in Help > Voice codecs afterwards; if the
 app has the file open on Windows, close the app first. You can also copy the file from `c/` or `rust/` by hand.
 `--rust` and `--use` are not for `--android` or `--web`.
+
+To see which one is in use, open Help > Voice codecs: the Build column says `Rust <version> (<commit>)` for a Rust
+plug-in and `C` for one built from C. `rustyairsdr-cli --list-codecs` prints the same on each working line. A Rust
+plug-in built before this tag existed (December 2026, the first ambe2 builds) is shown as `C`: build it again.
 
 ## Build the plug-ins for Android
 

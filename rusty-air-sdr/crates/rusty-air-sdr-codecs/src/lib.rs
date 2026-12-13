@@ -17,6 +17,7 @@
 //! a plug-in that crashes, aborts or hangs stops only that codec. A program
 //! that uses this crate calls [`host::serve_if_requested`] first in `main`.
 
+pub mod build_tag;
 mod direct;
 pub mod guard;
 pub mod host;
@@ -26,6 +27,7 @@ pub mod paths;
 pub mod plugin;
 mod wire;
 
+pub use build_tag::Build;
 use guard::Guard;
 use rusty_air_sdr_core::codec::{SpeechCodecs, SpeechDecoder};
 pub use paths::{CodecDir, file_name, system_dirs, user_codec_dir};
@@ -166,6 +168,8 @@ pub struct CodecState {
     pub path: Option<PathBuf>,
     /// The PCM rate of a working plug-in.
     pub sample_rate: Option<u32>,
+    /// Rust or C, for the file in `path` (`None` when no file was found or it could not be read).
+    pub build: Option<Build>,
     /// Every place that was looked at, in order.
     pub searched: Vec<PathBuf>,
     /// Files with the same name in later folders: not used.
@@ -184,9 +188,10 @@ impl CodecState {
             .unwrap_or_default();
         match &self.status {
             Status::Working => format!(
-                "{}: working, {} Hz, {p}",
+                "{}: working, {} Hz, {}{p}",
                 self.id,
-                self.sample_rate.unwrap_or(0)
+                self.sample_rate.unwrap_or(0),
+                self.build.as_ref().map(|b| format!("{}, ", b.label())).unwrap_or_default()
             ),
             Status::Missing => {
                 let mut s = format!("{}: missing ({} not found)", self.id, file_name(self.id));
@@ -351,6 +356,7 @@ fn scan_one(id: &'static str, dirs: &[CodecDir], mbelib: Option<&direct::FoundMb
         status: Status::Missing,
         path: None,
         sample_rate: None,
+        build: None,
         searched: Vec::new(),
         shadowed: Vec::new(),
         near_misses: Vec::new(),
@@ -400,11 +406,15 @@ fn scan_one(id: &'static str, dirs: &[CodecDir], mbelib: Option<&direct::FoundMb
         match direct::mbelib_for(id, found) {
             Some(Ok(d)) => {
                 (st.status, st.sample_rate, st.path) = (Status::Working, Some(8000), Some(found.0.clone()));
+                st.build = Some(Build::C);
                 in_app = Some(d);
             }
             Some(Err(e)) => (st.status, st.path) = (Status::LoadError(e), Some(found.0.clone())),
             None => {}
         }
+    }
+    if st.build.is_none() {
+        st.build = st.path.as_deref().and_then(build_tag::of_file);
     }
     Entry { state: st, plugin, direct: in_app }
 }
