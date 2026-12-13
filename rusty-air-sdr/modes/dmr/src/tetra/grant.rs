@@ -7,8 +7,8 @@
 //! "grant", `carrier`, `channel_slot` (the first assigned timeslot), `freq_hz` (the carrier in the band and offset of
 //! the cell's SYSINFO, clause 21.4.4.1) and `encrypted`.
 //!
-//! The group and subscriber addresses (GSSI, ISSI) are never put in a decode: the follower keys the call on its call
-//! identifier, which the decodes already show.
+//! The follower keys a TETRA call on its call identifier. The group and subscriber addresses (GSSI, ISSI) of a clear
+//! call are in the decode as `talkgroup` and `source`, for the Calls tab; an encrypted call never shows them.
 
 use super::rx::TetraReceiver;
 use rusty_air_sdr_core::Decode;
@@ -52,6 +52,12 @@ impl TetraReceiver {
         if !hz.is_finite() || hz <= 0.0 {
             return d;
         }
+        // the call is on the carrier that is received (its voice is played here, not only by the follower)
+        let d = if c.carrier == si.main_carrier {
+            d.field("this_carrier", "yes")
+        } else {
+            d
+        };
         d.field("type", "grant")
             .field("carrier", c.carrier)
             .field("channel_slot", tn)
@@ -80,7 +86,8 @@ mod tests {
     }
 
     /// A set-up with a channel allocation is a grant with the carrier's frequency and timeslot; the group and
-    /// subscriber addresses are in no field; a connect without the encryption flag has the state of its set-up.
+    /// subscriber addresses of the clear call are its talkgroup and source; a connect without the encryption flag has
+    /// the state of its set-up.
     #[test]
     fn a_set_up_with_a_channel_allocation_is_a_grant() {
         let mut rx = TetraReceiver::new();
@@ -133,13 +140,24 @@ mod tests {
             (get(&d2[0], "channel_slot"), get(&d2[0], "encrypted")),
             (Some("4"), Some("no"))
         );
-        for d in d.iter().chain(&d2) {
-            let all = format!("{} {:?}", d.summary, d.fields);
-            assert!(
-                !all.contains("4242421") && !all.contains("5353531"),
-                "{all}"
-            );
-        }
+        assert_eq!(
+            (get(&d[0], "talkgroup"), get(&d[0], "source")),
+            (Some("4242421"), Some("5353531"))
+        );
+        // an encrypted call shows no address, even if one came
+        let enc = block(
+            &mut rx,
+            CallInfo {
+                call_id: 90,
+                enc: 1,
+                ..c
+            },
+        );
+        let all = format!("{} {:?}", enc[0].summary, enc[0].fields);
+        assert!(
+            !all.contains("4242421") && !all.contains("5353531"),
+            "{all}"
+        );
         // no channel allocation: no grant
         let d = block(
             &mut rx,

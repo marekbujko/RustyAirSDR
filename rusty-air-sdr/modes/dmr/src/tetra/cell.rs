@@ -114,7 +114,8 @@ impl TetraReceiver {
             self.calls.on_event(c, now);
             // a D-CONNECT that does not state the encryption has the state of its set-up
             let enc = self.call_enc(c);
-            // the group and subscriber addresses stay inside rusty_air_sdr_tetra (see `CallInfo`): only the call and its encryption are shown
+            // the group and subscriber addresses of a clear call (`rusty_air_sdr_tetra` gives them only when the
+            // end-to-end encryption flag is clear): the Calls tab lists the talkgroups and lets the user hold one
             let what = match c.kind {
                 1 => "set-up",
                 2 => "connect",
@@ -147,18 +148,25 @@ impl TetraReceiver {
             if c.slots > 0 {
                 d = d.field("timeslots", format!("{:04b}", c.slots & 15));
             }
+            if enc == 0 && c.gssi >= 0 {
+                d = d.field("talkgroup", c.gssi);
+            }
+            if enc == 0 && c.issi >= 0 {
+                d = d.field("source", c.issi);
+            }
             // a network uses a call identifier again: the release forgets the call, a later PDU of it is a new call
             if c.kind == 3 {
                 d = d.field("released", "yes");
-                for k in [1, 2, 4, 5, 6] {
-                    self.seen.remove(&format!("call {} {k}", c.call_id));
-                }
+                let prefix = format!("call {} ", c.call_id);
+                self.seen.retain(|k| !k.starts_with(&prefix));
             } else {
-                self.seen.remove(&format!("call {} 3", c.call_id));
+                self.seen.remove(&format!("call {} 3 -1", c.call_id));
             }
             let d = self.with_grant(d, c);
             let d = self.with_network(d);
-            self.emit_once(format!("call {} {}", c.call_id, c.kind), d);
+            // each new talker of a call is shown (the transmission PDUs name who talks now)
+            let talker = if c.kind == 4 && enc == 0 { c.issi } else { -1 };
+            self.emit_once(format!("call {} {} {talker}", c.call_id, c.kind), d);
         }
     }
 
