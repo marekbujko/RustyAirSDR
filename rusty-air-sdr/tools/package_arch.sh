@@ -23,11 +23,11 @@ pkgver=${pkgver//[^A-Za-z0-9._+]/}
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-declare -A triple=([x86_64]=x86_64-unknown-linux-gnu [aarch64]=aarch64-unknown-linux-gnu [armv7h]=armv7-unknown-linux-gnueabihf)
+declare -A platform=([x86_64]=linux-x64 [aarch64]=linux-arm64 [armv7h]=linux-armv7)
 declare -A sums=()
 carchs=()
 for a in x86_64 aarch64 armv7h; do
-    f="rustyairsdr-${tag}-${triple[$a]}.tar.gz"
+    f="rustyairsdr-${tag}-${platform[$a]}.tar.gz"
     if [ -f "$in/$f" ]; then
         cp "$in/$f" "$work/"
         sums[$a]=$(sha256sum "$in/$f" | cut -d' ' -f1)

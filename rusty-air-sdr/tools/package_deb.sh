@@ -20,9 +20,9 @@ version=${version//-/\~}
 [[ $version =~ ^[0-9] ]] || version="0.0.0~${version//[^A-Za-z0-9.+~]/}"
 
 case "$archive" in
-    *x86_64-unknown-linux-gnu*) arch=amd64 ;;
-    *aarch64-unknown-linux-gnu*) arch=arm64 ;;
-    *armv7-unknown-linux-gnueabihf*) arch=armhf ;;
+    *-linux-x64.tar.gz) arch=amd64 ;;
+    *-linux-arm64.tar.gz) arch=arm64 ;;
+    *-linux-armv7.tar.gz) arch=armhf ;;
     *) echo "$archive: not a Linux release archive"; exit 2 ;;
 esac
 

@@ -26,21 +26,21 @@ conflicts=('rustyairsdr')
 # the programs are already built and stripped by the release
 options=('!strip' '!debug')
 _base="https://github.com/ruslanjan/RustyAirSDR/releases/download/${_tag}"
-source_x86_64=("rustyairsdr-${_tag}-x86_64-unknown-linux-gnu.tar.gz::${_base}/rustyairsdr-${_tag}-x86_64-unknown-linux-gnu.tar.gz")
-source_aarch64=("rustyairsdr-${_tag}-aarch64-unknown-linux-gnu.tar.gz::${_base}/rustyairsdr-${_tag}-aarch64-unknown-linux-gnu.tar.gz")
-source_armv7h=("rustyairsdr-${_tag}-armv7-unknown-linux-gnueabihf.tar.gz::${_base}/rustyairsdr-${_tag}-armv7-unknown-linux-gnueabihf.tar.gz")
+source_x86_64=("rustyairsdr-${_tag}-linux-x64.tar.gz::${_base}/rustyairsdr-${_tag}-linux-x64.tar.gz")
+source_aarch64=("rustyairsdr-${_tag}-linux-arm64.tar.gz::${_base}/rustyairsdr-${_tag}-linux-arm64.tar.gz")
+source_armv7h=("rustyairsdr-${_tag}-linux-armv7.tar.gz::${_base}/rustyairsdr-${_tag}-linux-armv7.tar.gz")
 sha256sums_x86_64=('@SHA_X86_64@')
 sha256sums_aarch64=('@SHA_AARCH64@')
 sha256sums_armv7h=('@SHA_ARMV7H@')
 
 package() {
-    local triple
+    local platform
     case "$CARCH" in
-        x86_64) triple=x86_64-unknown-linux-gnu ;;
-        aarch64) triple=aarch64-unknown-linux-gnu ;;
-        armv7h) triple=armv7-unknown-linux-gnueabihf ;;
+        x86_64) platform=linux-x64 ;;
+        aarch64) platform=linux-arm64 ;;
+        armv7h) platform=linux-armv7 ;;
     esac
-    local src="$srcdir/rustyairsdr-${_tag}-${triple}"
+    local src="$srcdir/rustyairsdr-${_tag}-${platform}"
     local b
     for b in rustyairsdr rustyairsdr-cli rustyairsdr-server; do
         [ -f "$src/$b" ] && install -Dm755 "$src/$b" "$pkgdir/usr/bin/$b"

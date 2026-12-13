@@ -4,12 +4,14 @@
 
 # Makes one release archive in dist/ from the programs that Cargo built
 # (.github/workflows/release.yml runs it from the repository root).
-#   rusty-air-sdr/tools/package_release.sh <tag> <target> <build-dir> <zip|tar.gz> [<suffix>]
+#   rusty-air-sdr/tools/package_release.sh <tag> <platform> <build-dir> <zip|tar.gz> [<suffix>]
+# <platform> is the name in the file name: windows-x64, linux-x64, linux-arm64, linux-armv7 or macos-arm64
+# (rustyairsdr-<tag>-<platform>.tar.gz); "windows" in it adds .exe to the programs, "linux" adds the linux/ folder.
 # <build-dir> is the folder with the programs, for example
 # rusty-air-sdr/target/release or rusty-air-sdr/target/<target>/small.
 # <suffix> is added to the archive name, for example "-lite".
 set -euo pipefail
-[ $# -ge 4 ] || { echo "usage: $0 <tag> <target> <build-dir> <zip|tar.gz> [<suffix>]"; exit 2; }
+[ $# -ge 4 ] || { echo "usage: $0 <tag> <platform> <build-dir> <zip|tar.gz> [<suffix>]"; exit 2; }
 tag=$1; target=$2; build=$3; archive=$4; suffix=${5:-}
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$root"

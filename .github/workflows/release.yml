@@ -84,12 +84,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: windows-2025,     target: x86_64-pc-windows-msvc,        archive: zip }
-          - { os: ubuntu-24.04,     target: x86_64-unknown-linux-gnu,      archive: tar.gz, lite: true }
-          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu,     archive: tar.gz, lite: true }
+          # name: the platform in the file names (rustyairsdr-<tag>-<name>.zip / .tar.gz)
+          - { os: windows-2025,     target: x86_64-pc-windows-msvc,        name: windows-x64, archive: zip }
+          - { os: ubuntu-24.04,     target: x86_64-unknown-linux-gnu,      name: linux-x64,   archive: tar.gz, lite: true }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu,     name: linux-arm64, archive: tar.gz, lite: true }
           # 32-bit ARM (old boards, a 32-bit Raspberry Pi OS): a cross build, the same as in rust.yml
-          - { os: ubuntu-24.04,     target: armv7-unknown-linux-gnueabihf, archive: tar.gz, lite: true, cross: true }
-          - { os: macos-15,         target: aarch64-apple-darwin,          archive: tar.gz }
+          - { os: ubuntu-24.04,     target: armv7-unknown-linux-gnueabihf, name: linux-armv7, archive: tar.gz, lite: true, cross: true }
+          - { os: macos-15,         target: aarch64-apple-darwin,          name: macos-arm64, archive: tar.gz }
     defaults:
       run:
         shell: bash
@@ -135,7 +136,7 @@ jobs:
         working-directory: rusty-air-sdr
         run: cargo build --release --locked $TARGET_FLAG -p rusty-air-sdr-app -p rusty-air-sdr-cli -p rusty-air-sdr-remote
       - name: Package
-        run: rusty-air-sdr/tools/package_release.sh "$TAG" "${{ matrix.target }}" "$OUT/release" "${{ matrix.archive }}"
+        run: rusty-air-sdr/tools/package_release.sh "$TAG" "${{ matrix.name }}" "$OUT/release" "${{ matrix.archive }}"
       # The small build for single-board computers (rusty-air-sdr/docs/BUILD_FEATURES.md): the "lite" modes and
       # the "small" profile.
       - name: Build (small, lite modes)
@@ -146,7 +147,7 @@ jobs:
           -p rusty-air-sdr-app -p rusty-air-sdr-cli -p rusty-air-sdr-remote
       - name: Package (lite)
         if: matrix.lite
-        run: rusty-air-sdr/tools/package_release.sh "$TAG" "${{ matrix.target }}" "$OUT/small" "${{ matrix.archive }}" -lite
+        run: rusty-air-sdr/tools/package_release.sh "$TAG" "${{ matrix.name }}" "$OUT/small" "${{ matrix.archive }}" -lite
       - uses: actions/upload-artifact@v7
         with:
           name: dist-${{ matrix.target }}
@@ -217,7 +218,7 @@ jobs:
         run: |
           set -euo pipefail
           ls -l in
-          for a in in/*-linux-gnu.tar.gz in/*-linux-gnueabihf.tar.gz; do
+          for a in in/*-linux-x64.tar.gz in/*-linux-arm64.tar.gz in/*-linux-armv7.tar.gz; do
             [ -f "$a" ] && rusty-air-sdr/tools/package_deb.sh "$TAG" "$a" dist
           done
       - uses: actions/upload-artifact@v7

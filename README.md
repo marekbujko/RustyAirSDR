@@ -92,13 +92,13 @@ Sources: the built-in test signal of each mode, IQ files (`.cu8 .cs8 .cs16 .cu16
 
 | System | File (`<version>` is the release, for example `v0.2.2`) |
 |---|---|
-| Windows 10 or 11, 64-bit | `rustyairsdr-<version>-x86_64-pc-windows-msvc.zip` |
-| Linux, 64-bit PC | `rustyairsdr-<version>-x86_64-unknown-linux-gnu.tar.gz` |
-| Linux, 64-bit ARM (Raspberry Pi 4 or 5 with a 64-bit system) | `rustyairsdr-<version>-aarch64-unknown-linux-gnu.tar.gz` |
-| Linux, 32-bit ARM (Raspberry Pi 2 or 3, or a 32-bit system) | `rustyairsdr-<version>-armv7-unknown-linux-gnueabihf.tar.gz` |
+| Windows 10 or 11, 64-bit | `rustyairsdr-<version>-windows-x64.zip` |
+| Linux, 64-bit PC | `rustyairsdr-<version>-linux-x64.tar.gz` |
+| Linux, 64-bit ARM (Raspberry Pi 4 or 5 with a 64-bit system) | `rustyairsdr-<version>-linux-arm64.tar.gz` |
+| Linux, 32-bit ARM (Raspberry Pi 2 or 3, or a 32-bit system) | `rustyairsdr-<version>-linux-armv7.tar.gz` |
 | Debian, Ubuntu, Linux Mint, Raspberry Pi OS (package) | `rustyairsdr_<version>_amd64.deb` (PC), `_arm64.deb` (64-bit ARM), `_armhf.deb` (32-bit ARM) |
 | Arch Linux, Manjaro, EndeavourOS (package) | `rustyairsdr-bin-<version>-1-x86_64.pkg.tar.zst` (`-aarch64`, `-armv7h` for Arch Linux ARM), or `PKGBUILD` |
-| macOS, Apple silicon | `rustyairsdr-<version>-aarch64-apple-darwin.tar.gz` |
+| macOS, Apple silicon | `rustyairsdr-<version>-macos-arm64.tar.gz` |
 | Android phone or tablet, 64-bit ARM, Android 8.0 or later | `rustyairsdr-<version>-android-arm64.apk` |
 
 - **Windows:** unpack the zip and run `rustyairsdr.exe`.
