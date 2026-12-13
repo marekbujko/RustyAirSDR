@@ -4920,6 +4920,7 @@ dependencies = [
  "rusty-air-sdr-core",
  "rusty-air-sdr-sdrplay",
  "rusty-air-sdr-source",
+ "rusty-air-sdr-vendor",
  "rusty_air_sdr_net",
 ]
 
@@ -4994,6 +4995,16 @@ dependencies = [
  "rusty_air_sdr_pager",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "rusty-air-sdr-vendor"
+version = "0.2.0"
+dependencies = [
+ "libloading 0.8.9",
+ "log",
+ "rusty-air-sdr-core",
+ "rusty-air-sdr-source",
 ]
 
 [[package]]
