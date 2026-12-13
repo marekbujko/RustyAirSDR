@@ -13,6 +13,7 @@
 use super::signal::SYNC;
 use rusty_air_sdr_core::{Complex32, Decode, RxOutput, RxStatus};
 use rusty_air_sdr_dsp::{ComplexFir, FmDemod, fir};
+use rusty_air_sdr_pager::bch::{correct_word, encode_word};
 use rusty_air_sdr_pager::pocsag::{Word, classify};
 use rusty_air_sdr_pager::text;
 
@@ -81,6 +82,8 @@ struct Message {
     addr_fixed: i32,
     fixed: i32,
     words: i32,
+    /// The code words as received after the BCH repair (address word first), 4 bytes each.
+    raw: Vec<u8>,
 }
 
 pub struct PocsagReceiver {
@@ -364,6 +367,7 @@ impl PocsagReceiver {
     /// Returns false when it could not be repaired.
     fn word(&mut self, raw: u32, widx: usize, failed: u32, out: &mut RxOutput) -> bool {
         let (w, _) = classify(raw);
+        let repaired = encode_word(correct_word(raw).data).to_be_bytes();
         match w {
             Word::Failed => {
                 if let Some(m) = &mut self.msg {
@@ -387,6 +391,7 @@ impl PocsagReceiver {
                     addr_fixed: bits,
                     fixed: bits,
                     words: 1,
+                    raw: repaired.to_vec(),
                 });
                 true
             }
@@ -394,6 +399,9 @@ impl PocsagReceiver {
                 if let Some(m) = &mut self.msg {
                     m.fixed += bits;
                     m.words += 1;
+                    if m.raw.len() < 4 * 201 {
+                        m.raw.extend_from_slice(&repaired);
+                    }
                     // a page longer than any real one is a run of noise that passed the checks
                     if m.bits.len() < 20 * 200 {
                         m.bits
@@ -445,7 +453,8 @@ impl PocsagReceiver {
                 .field("type", kind)
                 .field("baud", self.last_baud)
                 .field("text", text)
-                .field("corrected_bits", m.fixed),
+                .field("corrected_bits", m.fixed)
+                .with_raw(m.raw),
         );
     }
 

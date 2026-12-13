@@ -144,7 +144,8 @@ impl Vdl2Rx {
         .field("level_db", format!("{lvl:.1}"))
         .field("snr_db", format!("{snr:.1}"))
         .field("cfo_hz", format!("{cfo:.0}"))
-        .field("time_s", format!("{t:.3}"));
+        .field("time_s", format!("{t:.3}"))
+        .with_raw(m.raw.clone());
         if !m.reg.is_empty() {
             d = d.field("reg", &m.reg);
         }

@@ -58,6 +58,7 @@ impl TetraReceiver {
         };
         parse_block(t1, &mut o);
         let blk = o.blk;
+        self.raw = rusty_air_sdr_core::rawhex::pack_bits(t1);
         self.block_pdus.0 += blk.encrypted.max(0) as u64;
         self.block_pdus.1 += (blk.resources - blk.encrypted).max(0) as u64;
         self.apply_block(&blk, &nwrk, &nbr, now);
@@ -76,9 +77,11 @@ impl TetraReceiver {
                 };
                 parse_tl_sdu(&sdu, 0, sdu.len(), slots, carrier, addr, &mut o);
                 let blk = o.blk;
+                self.raw = rusty_air_sdr_core::rawhex::pack_bits(&sdu);
                 self.apply_block(&blk, &nwrk, &nbr, now);
             }
         }
+        self.raw.clear();
     }
 
     pub(super) fn apply_block(
@@ -89,6 +92,15 @@ impl TetraReceiver {
         now: f64,
     ) {
         self.cell.encrypted += blk.encrypted.max(0) as u64;
+        // the raw bytes hold the addresses: none for a block with an encrypted (or not stated) call, as in the fields
+        let calls = &blk.call[..blk.n_call.clamp(0, 4) as usize];
+        if blk.encrypted > 0
+            || calls
+                .iter()
+                .any(|c| c.enc == 1 || (c.enc < 0 && self.call_enc.get(&c.call_id) != Some(&0)))
+        {
+            self.raw.clear();
+        }
         for (a, b) in self.cell.by_pd.iter_mut().zip(blk.by_pd) {
             *a += b.max(0) as u64;
         }

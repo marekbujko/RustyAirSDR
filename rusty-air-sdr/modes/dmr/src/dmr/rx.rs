@@ -166,6 +166,8 @@ pub struct DmrReceiver {
     snr_db: Option<f32>,
     last_good: u64,
     decodes: u64,
+    /// The bytes of the block or message being read: its decodes carry them (`emit`). Empty outside one.
+    raw: Vec<u8>,
     bursts_ok: u64,
     bursts_bad: u64,
     /// Bursts read without a bit error whose CRC is not the standard's (data.rs `bad_check`).
@@ -284,6 +286,7 @@ impl DmrReceiver {
             snr_db: None,
             last_good: 0,
             decodes: 0,
+            raw: Vec::new(),
             bursts_ok: 0,
             bursts_bad: 0,
             bursts_marked: 0,
@@ -385,6 +388,11 @@ impl DmrReceiver {
 
     fn emit(&mut self, d: Decode) {
         self.decodes += 1;
+        let d = if d.raw.is_empty() && !self.raw.is_empty() {
+            d.with_raw(self.raw.clone())
+        } else {
+            d
+        };
         self.out.push(d);
     }
 

@@ -200,16 +200,9 @@ impl AisReceiver {
         if sentences.len() > 1 {
             self.nmea_seq = (self.nmea_seq + 1) % 10;
         }
-        // the message bits packed into bytes, first bit as the top bit
-        let raw: Vec<u8> = bits
-            .chunks(8)
-            .map(|c| {
-                c.iter()
-                    .enumerate()
-                    .fold(0u8, |a, (i, &b)| a | (b & 1) << (7 - i))
-            })
-            .collect();
-        let mut d = describe(&m, bits).field("channel", letter).with_raw(raw);
+        let mut d = describe(&m, bits)
+            .field("channel", letter)
+            .with_raw(rusty_air_sdr_core::rawhex::pack_bits(bits));
         for s in sentences {
             d = d.field("nmea", s);
         }

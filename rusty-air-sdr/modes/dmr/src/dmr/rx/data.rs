@@ -6,7 +6,21 @@
 use super::*;
 
 impl DmrReceiver {
+    /// A data burst; its decodes carry the 12 bytes of the block (`raw`), a message the bytes of the whole message.
     pub(super) fn data_burst(
+        &mut self,
+        slot: usize,
+        cc: i32,
+        dt: i32,
+        z: &[f32; 144],
+        bits: &[u8; 264],
+        soft: &[f32; 264],
+    ) {
+        self.data_burst_block(slot, cc, dt, z, bits, soft);
+        self.raw.clear();
+    }
+
+    fn data_burst_block(
         &mut self,
         slot: usize,
         cc: i32,
@@ -50,6 +64,7 @@ impl DmrReceiver {
                 let Some((info, fixed)) = bptc(&pay) else {
                     return self.bad();
                 };
+                self.raw = rusty_air_sdr_core::rawhex::pack_bits(&info);
                 let mut lc = [0u8; 9];
                 if lc_burst_decode(&info, dt == DT_TLC, &mut lc) < 0 {
                     // not the parity of the standard. A block with no bit repaired is as it was sent (a network
@@ -97,6 +112,7 @@ impl DmrReceiver {
                 let Some((info, fixed)) = bptc(&pay) else {
                     return self.bad();
                 };
+                self.raw = rusty_air_sdr_core::rawhex::pack_bits(&info);
                 let Some(c) = csbk_parse(&info) else {
                     return self.bad_check(&info, fixed);
                 };
@@ -111,6 +127,7 @@ impl DmrReceiver {
                 let Some((info, fixed)) = bptc(&pay) else {
                     return self.bad();
                 };
+                self.raw = rusty_air_sdr_core::rawhex::pack_bits(&info);
                 if dt == mbc::DT_MBC_HEADER {
                     self.mbc_header(slot, &info, fixed);
                 } else {
@@ -121,6 +138,7 @@ impl DmrReceiver {
                 let Some((info, fixed)) = bptc(&pay) else {
                     return self.bad();
                 };
+                self.raw = rusty_air_sdr_core::rawhex::pack_bits(&info);
                 let mut d10 = [0u8; 10];
                 if !crc_block_check(&info, MASK_PI, &mut d10) {
                     return self.bad();
@@ -155,6 +173,7 @@ impl DmrReceiver {
                 let Some((info, fixed)) = bptc(&pay) else {
                     return self.bad();
                 };
+                self.raw = rusty_air_sdr_core::rawhex::pack_bits(&info);
                 let mut d10 = [0u8; 10];
                 if !crc_block_check(&info, MASK_DATA_HEADER, &mut d10) {
                     return self.bad_check(&info, fixed);
