@@ -62,16 +62,25 @@ impl HistFormat {
     }
 }
 
+/// The format can carry the raw bytes (JSON lines and the table formats).
+pub(super) fn has_raw(f: HistFormat) -> bool {
+    match f {
+        HistFormat::Table(t) => !t.is_geo(),
+        HistFormat::JsonLines => true,
+        HistFormat::Avr | HistFormat::Sbs => false,
+    }
+}
+
 fn is_mode_s(r: &Record) -> bool {
     r.mode == "adsb" || r.mode.starts_with("adsb") || r.mode == "modes"
 }
 
 /// The line of a record in a streamed format; None: the record has none
 /// (not ADS-B, or no raw frame in an old record).
-pub(super) fn stream_line(f: HistFormat, r: &Record) -> Option<String> {
+pub(super) fn stream_line(f: HistFormat, r: &Record, raw: bool) -> Option<String> {
     match f {
         HistFormat::Table(_) => None,
-        HistFormat::JsonLines => serde_json::to_string(r).ok().map(|l| l + "\n"),
+        HistFormat::JsonLines => serde_json::to_string(&r.for_export(raw)).ok().map(|l| l + "\n"),
         HistFormat::Avr => {
             let hex = r.field("hex").filter(|_| is_mode_s(r))?;
             let ok = matches!(hex.len(), 14 | 28) && hex.bytes().all(|b| b.is_ascii_hexdigit());
@@ -96,6 +105,7 @@ pub(super) fn write(
     mut q: Query,
     path: &std::path::Path,
     station: &rusty_air_sdr_core::Station,
+    raw: bool,
 ) -> Result<String, String> {
     q.offset = 0;
     let HistFormat::Table(tf) = f else {
@@ -106,7 +116,7 @@ pub(super) fn write(
         let mut w = std::io::BufWriter::with_capacity(1 << 20, file);
         let mut lines = 0u64;
         for_each_match(dir, &q, |r| {
-            if let Some(l) = stream_line(f, r) {
+            if let Some(l) = stream_line(f, r, raw) {
                 lines += 1;
                 w.write_all(l.as_bytes())?;
             }
@@ -122,7 +132,8 @@ pub(super) fn write(
     };
     q.limit = TABLE_LIMIT;
     let page = rusty_air_sdr_store::history::query(dir, &q);
-    let text = export::export_records(&page.records, tf, Some(station), "RustyAirSDR history")?;
+    let recs: Vec<Record> = page.records.iter().map(|r| r.for_export(raw)).collect();
+    let text = export::export_records(&recs, tf, Some(station), "RustyAirSDR history")?;
     util::write_atomic(path, text.as_bytes()).map_err(|e| e.to_string())?;
     let n = page.records.len();
     Ok(if page.total > n {
@@ -152,32 +163,41 @@ mod tests {
                 f("hex", "8d4840d6202cc371c32ce0576098"),
             ],
             pos: None,
+            raw: String::new(),
         }
     }
 
     #[test]
     fn streamed_lines() {
         let r = adsb();
-        assert_eq!(stream_line(HistFormat::Avr, &r).unwrap(), "*8D4840D6202CC371C32CE0576098;\n");
-        let sbs = stream_line(HistFormat::Sbs, &r).unwrap();
+        assert_eq!(stream_line(HistFormat::Avr, &r, false).unwrap(), "*8D4840D6202CC371C32CE0576098;\n");
+        let sbs = stream_line(HistFormat::Sbs, &r, false).unwrap();
         assert!(sbs.starts_with("MSG,1,"), "{sbs}");
         assert!(sbs.contains(",4840D6,") && sbs.contains("KLM1023") && sbs.ends_with("\r\n"), "{sbs}");
         assert!(sbs.contains("2026/10/22,08:40:00.250"), "{sbs}");
-        let j = stream_line(HistFormat::JsonLines, &r).unwrap();
+        let j = stream_line(HistFormat::JsonLines, &r, false).unwrap();
         assert_eq!(serde_json::from_str::<Record>(j.trim_end()).unwrap(), r);
 
         // no raw frame (an old record), or not ADS-B: no AVR line
         let mut old = adsb();
         old.f.retain(|(k, _)| k != "hex");
-        assert!(stream_line(HistFormat::Avr, &old).is_none());
+        assert!(stream_line(HistFormat::Avr, &old, false).is_none());
         let mut ais = adsb();
         ais.mode = "ais".into();
-        assert!(stream_line(HistFormat::Avr, &ais).is_none());
-        assert!(stream_line(HistFormat::Sbs, &ais).is_none());
-        assert!(stream_line(HistFormat::JsonLines, &ais).is_some());
+        assert!(stream_line(HistFormat::Avr, &ais, false).is_none());
+        assert!(stream_line(HistFormat::Sbs, &ais, false).is_none());
+        assert!(stream_line(HistFormat::JsonLines, &ais, false).is_some());
         let mut bad = adsb();
         bad.f[4].1 = "8D48;".into();
-        assert!(stream_line(HistFormat::Avr, &bad).is_none());
+        assert!(stream_line(HistFormat::Avr, &bad, false).is_none());
+
+        // raw bytes in JSON lines only on request
+        let j = stream_line(HistFormat::JsonLines, &adsb(), true).unwrap();
+        let back: Record = serde_json::from_str(j.trim_end()).unwrap();
+        assert_eq!(back.raw, "8D4840D6202CC371C32CE0576098");
+        assert_eq!(back.field("raw_hex"), Some("8D4840D6202CC371C32CE0576098"));
+        assert!(has_raw(HistFormat::JsonLines) && has_raw(HistFormat::Table(Format::Csv)));
+        assert!(!has_raw(HistFormat::Avr));
     }
 
     #[test]

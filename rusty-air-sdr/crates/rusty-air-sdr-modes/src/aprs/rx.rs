@@ -120,7 +120,7 @@ impl AprsReceiver {
     fn on_frame(&mut self, bytes: &[u8], out: &mut RxOutput) {
         match describe(bytes) {
             Some(d) => {
-                out.decodes.push(d);
+                out.decodes.push(d.with_raw(bytes));
                 self.decodes += 1;
                 self.last_good = Some(self.n);
             }

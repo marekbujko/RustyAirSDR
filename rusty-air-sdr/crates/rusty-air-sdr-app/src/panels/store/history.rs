@@ -38,6 +38,8 @@ pub(super) struct HistoryPanel {
     last_query: Option<Instant>,
     selected: Option<usize>,
     export_fmt: HistFormat,
+    /// Exports also carry each decode's raw bytes as hex.
+    export_raw: bool,
     export_job: Option<Receiver<Result<String, String>>>,
     status: String,
     confirm_clear: bool,
@@ -58,6 +60,7 @@ impl HistoryPanel {
             last_query: None,
             selected: None,
             export_fmt: HistFormat::Table(Format::Csv),
+            export_raw: false,
             export_job: None,
             status: String::new(),
             confirm_clear: false,
@@ -80,7 +83,7 @@ impl HistoryPanel {
     }
 
     pub(super) fn export(&mut self, store: &HistoryStore, station: rusty_air_sdr_core::Station) {
-        let f = self.export_fmt;
+        let (f, raw) = (self.export_fmt, self.export_raw);
         let Some(path) = crate::filedlg::FileDialog::new()
             .set_title("Export the history")
             .set_file_name(f.file_name())
@@ -93,7 +96,7 @@ impl HistoryPanel {
         let dir = store.history_dir();
         let (tx, rx) = channel();
         crate::panels::spawn_job(move || {
-            let _ = tx.send(history_export::write(f, &dir, q, &path, &station));
+            let _ = tx.send(history_export::write(f, &dir, q, &path, &station, raw));
         });
         self.export_job = Some(rx);
         self.status = "exporting...".into();
@@ -212,6 +215,9 @@ impl Panel for HistoryPanel {
                         ui.selectable_value(&mut self.export_fmt, f, f.name());
                     }
                 });
+            ui.add_enabled(history_export::has_raw(self.export_fmt), egui::Checkbox::new(&mut self.export_raw, "raw bytes (hex)"))
+                .on_hover_text("Also export each decode's raw bytes as hex (raw_hex), where the mode gives them")
+                .on_disabled_hover_text("AVR and SBS are ADS-B formats of their own; map formats have no raw column");
             if ui.button("Export...").clicked() && self.export_job.is_none() {
                 self.export(&store, cx.station.clone());
             }
@@ -261,6 +267,9 @@ impl Panel for HistoryPanel {
                         ui.end_row();
                     }
                 });
+            if let Some(raw) = r.raw_bytes() {
+                crate::widgets::hexview::show(ui, "history", &raw);
+            }
             if let Some(hz) = r.hz
                 && ui.button(format!("Tune to {}", freq_text(hz))).clicked()
             {

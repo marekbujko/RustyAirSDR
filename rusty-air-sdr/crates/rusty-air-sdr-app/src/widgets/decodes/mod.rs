@@ -8,14 +8,13 @@
 //! to the decode history on disk (Data > History, `rusty_air_sdr_store`),
 //! which has no row limit; a row that leaves the table is not lost there.
 
-use crate::format::{iso_utc, time_of_day_utc, unix_seconds};
+use crate::format::{iso_utc, time_of_day_utc};
 use egui::{Align2, Color32, FontId, Rect, Sense, TextStyle, Ui, pos2, vec2};
 use rusty_air_sdr_core::Decode;
-use serde_json::{Map, Value, json};
 use std::collections::VecDeque;
-use std::io::Write;
 
 mod colors;
+mod export;
 #[cfg(test)]
 mod tests;
 
@@ -146,40 +145,6 @@ pub fn matches(search: &str, tokens: &[String]) -> bool {
     tokens.iter().all(|t| search.contains(t.as_str()))
 }
 
-/// One decode as a JSON object (one line of the export).
-pub fn to_json(d: &Decode) -> Value {
-    let fields: Map<String, Value> = d
-        .fields
-        .iter()
-        .map(|(k, v)| (k.clone(), Value::String(v.clone())))
-        .collect();
-    let mut o = json!({
-        "time": iso_utc(d.time),
-        "unix": unix_seconds(d.time),
-        "mode": rusty_air_sdr_modes::registry::name(d.mode),
-        "summary": d.summary,
-        "fields": fields,
-    });
-    if let Some((lat, lon)) = d.position {
-        o["position"] = json!({ "lat": lat, "lon": lon });
-    }
-    o
-}
-
-/// Write rows as JSON lines. Returns the count written.
-pub fn write_json_lines<'a>(
-    out: &mut impl Write,
-    rows: impl IntoIterator<Item = &'a Decode>,
-) -> std::io::Result<usize> {
-    let mut n = 0;
-    for d in rows {
-        serde_json::to_writer(&mut *out, &to_json(d))?;
-        out.write_all(b"\n")?;
-        n += 1;
-    }
-    Ok(n)
-}
-
 /// The ids of the rows that match a filter, kept up to date one new row at
 /// a time (a full scan only when the filter changes or the log is cleared).
 #[derive(Debug, Default)]
@@ -222,6 +187,8 @@ pub struct DecodePanel {
     pub message: Option<(String, bool)>,
     /// Set when the user asks to open the decode history (the app opens it).
     pub open_history: bool,
+    /// The export also writes each decode's raw bytes as hex (`raw_hex`).
+    pub export_raw: bool,
 }
 
 impl Default for DecodePanel {
@@ -233,6 +200,7 @@ impl Default for DecodePanel {
             cache: Matches::default(),
             message: None,
             open_history: false,
+            export_raw: false,
         }
     }
 }
@@ -249,32 +217,6 @@ impl DecodePanel {
         self.log.clear();
         self.selected = None;
         self.message = None;
-    }
-
-    pub fn export(&mut self) {
-        let Some(path) = crate::filedlg::FileDialog::new()
-            .set_title("Export decodes")
-            .set_file_name("rusty-air-sdr-decodes.jsonl")
-            .add_filter("JSON lines", &["jsonl", "json"])
-            .save_file()
-        else {
-            return;
-        };
-        self.visible();
-        let (log, ids) = (&self.log, &self.cache.ids);
-        let result = std::fs::File::create(&path).and_then(|f| {
-            let mut w = std::io::BufWriter::new(f);
-            let n = write_json_lines(
-                &mut w,
-                ids.iter().filter_map(|&id| log.find(id)).map(|r| &r.decode),
-            )?;
-            w.flush()?;
-            Ok(n)
-        });
-        self.message = Some(match result {
-            Ok(n) => (format!("Exported {n} rows to {}", path.display()), false),
-            Err(e) => (format!("Export failed: {e}"), true),
-        });
     }
 
     pub fn ui(&mut self, ui: &mut Ui) {
@@ -301,7 +243,7 @@ impl DecodePanel {
                 egui::TextEdit::singleline(&mut self.filter)
                     .id_salt("decode-filter")
                     .hint_text("filter")
-                    .desired_width(ui.available_width() - 120.0),
+                    .desired_width(ui.available_width() - 190.0),
             );
             if ui.add_enabled(!self.log.is_empty(), egui::Button::new("Clear")).clicked() {
                 self.clear();
@@ -313,6 +255,8 @@ impl DecodePanel {
             {
                 self.export();
             }
+            ui.checkbox(&mut self.export_raw, "raw hex")
+                .on_hover_text("Also export each decode's raw bytes as hex (raw_hex), where the mode gives them");
         });
         if let Some((m, err)) = &self.message {
             let c = if *err {
@@ -493,5 +437,8 @@ fn details(ui: &mut Ui, row: &DecodeRow) {
                         ui.end_row();
                     }
                 });
+            if let Some(raw) = d.raw_bytes() {
+                crate::widgets::hexview::show(ui, "decodes", &raw);
+            }
         });
 }

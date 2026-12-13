@@ -151,7 +151,20 @@ impl Decode {
             summary: summary.into(),
             fields: Vec::new(),
             position: None,
+            raw: Vec::new(),
         }
+    }
+
+    /// Attach the raw bytes of the frame or message.
+    pub fn with_raw(mut self, bytes: impl Into<Vec<u8>>) -> Self {
+        self.raw = bytes.into();
+        self
+    }
+
+    /// The raw bytes: [`Decode::raw`], or a hex field of the receiver
+    /// ([`rawhex::raw_of`]). None: the decode carries none.
+    pub fn raw_bytes(&self) -> Option<std::borrow::Cow<'_, [u8]>> {
+        rawhex::raw_of(&self.raw, &self.fields)
     }
 
     pub fn field(mut self, k: impl Into<String>, v: impl ToString) -> Self {

@@ -229,6 +229,7 @@ impl AcarsReceiver {
             },
             fixed_bits: b.fixed_bits,
             level_db: b.level_db,
+            raw: b.txt.clone(),
         };
         if !self.join_blocks {
             self.messages += 1;
