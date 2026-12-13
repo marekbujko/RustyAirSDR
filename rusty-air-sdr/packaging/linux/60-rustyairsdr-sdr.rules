@@ -5,7 +5,7 @@
 # MODE/GROUP is for a plugdev member and for a login that does not know uaccess; TAG+="uaccess" gives the user at the desk access
 # on any systemd desktop, so a missing plugdev group does no harm.
 # Every id below comes from the rules file of the radio's own project (hackrf, rtl-sdr-blog, airspyone_host, airspyhf, bladeRF,
-# LimeSuite, uhd, plutosdr-fw, SDRplay, libfobos-sdr-agile, libmirisdr), so a radio that works with its own driver works with RustyAirSDR.
+# LimeSuite, uhd, plutosdr-fw, SDRplay, libfobos-sdr-agile, libmirisdr, qthid), so a radio that works with its own driver works with RustyAirSDR.
 
 # HackRF: One and Pro (same id), Jawbreaker, rad1o, and the NXP boot loader (the radio before a firmware update)
 SUBSYSTEM=="usb", ATTR{idVendor}=="1d50", ATTR{idProduct}=="6089", MODE="0660", GROUP="plugdev", TAG+="uaccess"
@@ -143,3 +143,10 @@ SUBSYSTEM=="usb", ATTR{idVendor}=="1f4d", ATTR{idProduct}=="d803", ENV{ID_SOFTWA
 
 # Fobos SDR (RigExpert), stock and agile firmware
 SUBSYSTEM=="usb", ATTR{idVendor}=="16d0", ATTR{idProduct}=="132e", MODE="0660", GROUP="plugdev", TAG+="uaccess"
+
+# FUNcube Dongle Pro (fb56) and Pro+ (fb31): the USB device for our control path, and its /dev/hidraw node for the
+# system HID path (Driver: System HID driver). The samples come through the dongle's sound card, which needs no rule.
+SUBSYSTEM=="usb", ATTR{idVendor}=="04d8", ATTR{idProduct}=="fb56", MODE="0660", GROUP="plugdev", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="04d8", ATTR{idProduct}=="fb31", MODE="0660", GROUP="plugdev", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="04d8", ATTRS{idProduct}=="fb56", MODE="0660", GROUP="plugdev", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="04d8", ATTRS{idProduct}=="fb31", MODE="0660", GROUP="plugdev", TAG+="uaccess"

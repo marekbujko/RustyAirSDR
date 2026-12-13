@@ -5,6 +5,7 @@
 //! Airspy HF+, RX888, Mirics) over `nusb`, USRPs through UHD, and network radios (SpyServer,
 //! Airspy HF+, RX888, Mirics) over `nusb`, the LimeSDR through LimeSuite
 //! (crate `rusty-air-sdr-lime`), and network radios (SpyServer,
+//! Airspy HF+, RX888, Mirics, FUNcube Dongle) over `nusb`, and network radios (SpyServer,
 //! KiwiSDR, OpenWebRX, SDR++ server, TCI, HPSDR, IQ streams). A radio is
 //! named by a [`SourceKind::Device`]: a driver key and an argument text
 //! (see [`args::Args`]).
@@ -21,8 +22,10 @@ pub mod args;
 pub mod audioif;
 pub mod bladerf;
 pub mod bluefile;
+pub mod choice;
 pub mod claims;
 pub mod feed;
+pub mod funcube;
 pub mod gain;
 pub mod hackrf;
 pub mod hpsdr;
@@ -44,6 +47,7 @@ pub mod vendor;
 pub mod usrp;
 
 use args::Args;
+pub use choice::{DriverChoice, driver_choices};
 use rusty_air_sdr_core::{Error, Result, Sink, Source};
 
 /// A radio that [`list_devices`] found.
@@ -73,6 +77,7 @@ pub fn drivers() -> &'static [&'static str] {
         "audio",
         "rx888",
         "mirics",
+        "funcube",
         "bladerf",
         "sdrplay",
         "usrp",
@@ -124,6 +129,15 @@ pub fn list_devices() -> Vec<DeviceInfo> {
             args: "unsupported=1".into(),
             name: format!("{name} (not supported here)"),
         });
+    }
+    // the FUNcube Dongle (its Driver list picks our control path or the system's HID driver)
+    for f in usb::find(&funcube::IDS) {
+        let model = funcube::Model::from_pid(f.pid).name();
+        let bare = usb::Found {
+            product: String::new(),
+            ..f.clone()
+        };
+        v.push(usb_info("funcube", model, &bare));
     }
     // bladeRFs through libbladeRF (or, without it, listed with what is missing)
     v.extend(bladerf::list());
@@ -184,6 +198,7 @@ pub fn open(driver: &str, args: &str, rate: f64) -> Result<Box<dyn Source>> {
         "mirics" => Box::new(mirics::MiricsSource::open(&a, rate)?),
         "sdrplay" => Box::new(sdrplay::open(&a, rate)?),
         "rx888" => Box::new(rx888::Rx888Source::open(&a, rate)?),
+        "funcube" => Box::new(funcube::FunCubeSource::open(&a, rate)?),
         "bladerf" => Box::new(bladerf::open(&a, rate)?),
         "usrp" => Box::new(usrp::open(&a, rate)?),
         "limesdr" => Box::new(limesdr::open(&a, rate)?),
