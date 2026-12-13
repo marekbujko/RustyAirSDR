@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-//! The modes: "DVB" (DVB-T2 and DVB-T, whichever the channel carries) and "TV (auto)" (the same, plus a measurement
+//! The modes: "DVB-T / DVB-T2" (id `dvb`, DVB-T2 and DVB-T, whichever the channel carries) and "TV standard detector" (id `tv_auto`, the same, plus a measurement
 //! of the occupied bandwidth that also picks the channel bandwidth, and a "not recognised" report when neither
 //! standard is found). Both hand their transport stream to the TV front end of `rusty-air-sdr-mode-tvcore` (services, guide,
 //! player, recording).
@@ -106,7 +106,7 @@ pub fn dvbt_name(p: &TParams) -> String {
     s
 }
 
-/// The "DVB" mode.
+/// The "DVB-T / DVB-T2" mode (`dvb`).
 pub struct DvbReceiver {
     core: DvbCore,
 }
@@ -256,7 +256,7 @@ impl BandMeter {
     }
 }
 
-/// The "TV (auto)" mode.
+/// The "TV standard detector" mode (`tv_auto`).
 pub struct TvAutoReceiver {
     core: DvbCore,
     meter: BandMeter,
@@ -373,7 +373,7 @@ impl<F: FnMut(&mut Vec<Complex32>) + Send> Generator for Frames<F> {
     }
 }
 
-/// Test signal of "DVB": DVB-T2, 8K FFT, GI 1/8, PP2, 64-QAM 2/3 rotated, the test transport stream.
+/// Test signal of "DVB-T / DVB-T2": DVB-T2, 8K FFT, GI 1/8, PP2, 64-QAM 2/3 rotated, the test transport stream.
 pub fn dvb_generator() -> Box<dyn Generator> {
     let m = T2Modulator::new(T2TxParams::default(), ts_source());
     match m {
@@ -392,7 +392,7 @@ pub fn dvb_generator() -> Box<dyn Generator> {
     }
 }
 
-/// Test signal of "TV (auto)": DVB-T, 2K FFT, GI 1/8, 16-QAM 2/3, the test transport stream.
+/// Test signal of "TV standard detector": DVB-T, 2K FFT, GI 1/8, 16-QAM 2/3, the test transport stream.
 pub fn tv_auto_generator() -> Box<dyn Generator> {
     let p = TParams {
         mode: 0,
