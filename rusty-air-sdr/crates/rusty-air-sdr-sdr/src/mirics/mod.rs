@@ -24,7 +24,8 @@
 //! with SDRplay's USB ids, and a front end of filters, an amplifier, notches,
 //! pads and a bias-T on an SPI I/O expander ([`rsp1b`]), ported and adapted
 //! from libmirisdr-6 (Bertold Van den Bergh, GPL-2.0-or-later), whose pin
-//! map and band plan were measured on a real RSP1B. Its amplifier starts off and only the user's switch turns it on.
+//! map and band plan were measured on a real RSP1B. It did NOT stream on a
+//! real RSP1B (see [`MODELS`]): experimental, off the radio list. Its amplifier starts off and only the user's switch turns it on.
 //!
 //! Other SDRplay radios (RSP1A, RSP2, RSPduo, RSPdx) keep 1df7 as the
 //! vendor id but are not mapped here; [`UNSUPPORTED_SDRPLAY`] names them
@@ -65,7 +66,11 @@ pub const MIN_RATE: f64 = 1.3e6;
 pub const MAX_RATE: f64 = 12.096e6;
 pub const MAX_GAIN_DB: f64 = 102.0;
 
-/// The USB ids (libmirisdr's list without the RSP1A / RSP2, with the RSP1B).
+/// The USB ids (libmirisdr's list without the RSP1A / RSP2) and the RSP1B,
+/// which [`ids`] leaves out: on a real RSP1B (2026-12-13) the ROM took every
+/// setting but sent no samples and the radio hung until a reboot. It runs
+/// through SDRplay's API ([`crate::sdrplay`]); `experimental=on` still
+/// opens it here.
 pub const MODELS: [(u16, u16, &str, Flavour); 6] = [
     (0x1df7, 0x2500, "SDRplay RSP1", Flavour::Rsp1),
     (0x1df7, 0x3050, "SDRplay RSP1B", Flavour::Rsp1b),
@@ -83,8 +88,9 @@ pub const MODELS: [(u16, u16, &str, Flavour); 6] = [
 pub const SDRPLAY_VID: u16 = 0x1df7;
 
 /// SDRplay radios that this driver cannot run (product id, name).
-pub const UNSUPPORTED_SDRPLAY: [(u16, &str); 5] = [
+pub const UNSUPPORTED_SDRPLAY: [(u16, &str); 6] = [
     (0x3000, "SDRplay RSP1A"),
+    (0x3050, "SDRplay RSP1B"),
     (0x3010, "SDRplay RSP2"),
     (0x3020, "SDRplay RSPduo"),
     (0x3030, "SDRplay RSPdx"),
