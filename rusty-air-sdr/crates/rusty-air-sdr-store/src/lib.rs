@@ -45,8 +45,9 @@ pub const DATA_DIR_ENV: &str = "RUSTYAIRSDR_DATA_DIR";
 ///
 /// Older versions kept it in the system's hidden data folder
 /// (`%APPDATA%\RustyAirSDR\data`, `~/.local/share/rustyairsdr`). At the first
-/// call its files are moved to the new place, once (the saved settings and
-/// the workspaces of the app share that folder and stay there). When the
+/// call its files are moved to the new place, once (the saved settings, the
+/// workspaces, and on Linux and macOS the codec plug-ins and plugins share
+/// that folder and stay there). When the
 /// move fails (another drive, no rights) or there is no home folder, the old
 /// folder stays in use.
 pub fn default_root() -> PathBuf {
@@ -67,8 +68,15 @@ pub fn default_root() -> PathBuf {
 
 /// What stays in the old system data folder: the window keeps the saved
 /// settings there (`app.ron`, eframe's storage folder is the same folder) and
-/// the app its workspaces, and both go on looking for them there.
-const STAYS: [&str; 2] = ["app.ron", "workspaces"];
+/// the app its workspaces, and both go on looking for them there. On Linux
+/// and macOS the same folder is also the user's folder of codec plug-ins
+/// (`rusty-air-sdr-codecs` `user_codec_dir`) and of plugins
+/// (`rusty-air-sdr-plugin` `user_plugin_dir`), which are searched only there.
+const STAYS: [&str; 4] = ["app.ron", "workspaces", "codecs", "plugins"];
+
+/// The entries of [`STAYS`] that versions before this fix moved into the
+/// new data folder; [`pick_root`] moves them back.
+const MOVED_BACK: [&str; 2] = ["codecs", "plugins"];
 
 /// The data folder for a home folder and the old system data folder; moves
 /// the store's files of the old folder when the new one does not exist yet.
@@ -84,7 +92,23 @@ pub fn pick_root(home: Option<&std::path::Path>, old: Option<&std::path::Path>) 
     {
         return old.to_owned();
     }
+    if let Some(old) = old {
+        move_back(old, &new);
+    }
     new
+}
+
+/// Moves `codecs` and `plugins` from the data folder back to the old system
+/// folder, where the app searches them, when an earlier version's move took
+/// them along (Linux, macOS). An entry the old folder has again is left
+/// where it is in both folders.
+fn move_back(old: &std::path::Path, new: &std::path::Path) {
+    for n in MOVED_BACK {
+        let (from, to) = (new.join(n), old.join(n));
+        if from.exists() && !to.exists() && std::fs::create_dir_all(old).is_ok() {
+            let _ = std::fs::rename(&from, &to);
+        }
+    }
 }
 
 /// Move every entry of `old` but [`STAYS`] into `new` (made here). False, with
@@ -137,6 +161,11 @@ mod root_tests {
         // the saved settings and the workspaces of the app live in the same folder: they stay
         std::fs::write(old.join("app.ron"), "{}").unwrap();
         std::fs::create_dir_all(old.join("workspaces")).unwrap();
+        // on Linux and macOS it is also the folder searched for codec plug-ins and plugins: they stay
+        std::fs::create_dir_all(old.join("codecs")).unwrap();
+        std::fs::write(old.join("codecs/rusty-air-sdr-codec-ambe.so"), "x").unwrap();
+        std::fs::create_dir_all(old.join("plugins/demo")).unwrap();
+        std::fs::write(old.join("plugins/demo/plugin.toml"), "x").unwrap();
         std::fs::create_dir_all(&home).unwrap();
         let new = pick_root(Some(&home), Some(&old));
         assert_eq!(new, home.join("RustyAirSDR/Data"));
@@ -144,14 +173,54 @@ mod root_tests {
         assert!(!old.join("history").exists());
         assert!(old.join("app.ron").is_file() && old.join("workspaces").is_dir());
         assert!(!new.join("app.ron").exists() && !new.join("workspaces").exists());
+        assert!(old.join("codecs/rusty-air-sdr-codec-ambe.so").is_file());
+        assert!(old.join("plugins/demo/plugin.toml").is_file());
+        assert!(!new.join("codecs").exists() && !new.join("plugins").exists());
         // later starts: the new folder, nothing moves
         std::fs::create_dir_all(&old).unwrap();
         assert_eq!(pick_root(Some(&home), Some(&old)), new);
         assert!(old.exists());
         // no old folder (a new install)
         let home2 = t.path().join("home2");
-        assert_eq!(pick_root(Some(&home2), Some(&t.path().join("none"))), home2.join("RustyAirSDR/Data"));
+        assert_eq!(
+            pick_root(Some(&home2), Some(&t.path().join("none"))),
+            home2.join("RustyAirSDR/Data")
+        );
         // no home folder: the old place
         assert_eq!(pick_root(None, Some(&old)), old);
+    }
+
+    #[test]
+    fn codecs_and_plugins_an_earlier_move_took_go_back() {
+        let t = util::TempDir::new("root-back");
+        let (home, old) = (t.path().join("home"), t.path().join("share/rustyairsdr"));
+        let new = home.join("RustyAirSDR/Data");
+        // what an earlier version left: everything but app.ron in the new folder
+        std::fs::create_dir_all(new.join("history")).unwrap();
+        std::fs::create_dir_all(new.join("codecs")).unwrap();
+        std::fs::write(new.join("codecs/rusty-air-sdr-codec-ambe.so"), "x").unwrap();
+        std::fs::create_dir_all(new.join("plugins/demo")).unwrap();
+        std::fs::write(new.join("plugins/demo/plugin.toml"), "x").unwrap();
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("app.ron"), "{}").unwrap();
+        assert_eq!(pick_root(Some(&home), Some(&old)), new);
+        assert!(old.join("codecs/rusty-air-sdr-codec-ambe.so").is_file());
+        assert!(old.join("plugins/demo/plugin.toml").is_file());
+        assert!(!new.join("codecs").exists() && !new.join("plugins").exists());
+        assert!(new.join("history").is_dir());
+        // the old folder has its own again (the user reinstalled): both stay put
+        std::fs::create_dir_all(new.join("codecs")).unwrap();
+        std::fs::write(new.join("codecs/old.so"), "x").unwrap();
+        assert_eq!(pick_root(Some(&home), Some(&old)), new);
+        assert!(new.join("codecs/old.so").is_file());
+        assert!(!old.join("codecs/old.so").exists());
+        // the old folder was removed: it is made again for them
+        let (home2, old2) = (t.path().join("home2"), t.path().join("gone/rustyairsdr"));
+        std::fs::create_dir_all(home2.join("RustyAirSDR/Data/plugins/demo")).unwrap();
+        assert_eq!(
+            pick_root(Some(&home2), Some(&old2)),
+            home2.join("RustyAirSDR/Data")
+        );
+        assert!(old2.join("plugins/demo").is_dir());
     }
 }
