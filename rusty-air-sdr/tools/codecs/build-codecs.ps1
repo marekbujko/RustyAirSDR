@@ -45,7 +45,7 @@ $PffftCommit = 'b59626585a4e1e5f40cbfdfdead545eb3d7d8023'
 $PffftTree = '56d27654d291daace894cd9ec2a1205f6f7b5ce9'
 # The Rust plug-ins (same file names and C interface as the C ones). GPL-2.0-or-later. No other commit is built.
 $RustUrl = 'https://github.com/ruslanjan/rusty-air-sdr-codecs'
-$RustPin = 'a42d1f8bef8a53252457abafd17f9d8094dc0d8a'
+$RustPin = '57772b3fdfb2a99096d2ab416c16770d035bf066'
 $RustIds = @('ambe2', 'tetra', 'ysf', 'imbe')
 
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
