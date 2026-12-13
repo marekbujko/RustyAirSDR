@@ -9,7 +9,8 @@
 
 use super::rx::TetraReceiver;
 use super::voice::{CallEncryption, Slot, Voice, VoiceEvent};
-use rusty_air_sdr_core::{Decode, RxOutput, StreamAudio};
+use rusty_air_sdr_core::codec::StreamAudio;
+use rusty_air_sdr_core::{Decode, RxOutput};
 
 /// The voice paths of the four timeslots.
 pub struct SlotVoices {

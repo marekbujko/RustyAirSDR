@@ -3,7 +3,7 @@
 
 //! The sound of the calls, held in memory until a call is saved (as the C++ voice monitor, but for several calls at
 //! once): the receiver's sound goes to the call it belongs to. A receiver that hears several calls at the same time
-//! (the two time slots of DMR) gives the sound of each ([`rusty_air_sdr_core::StreamAudio`], named by the slot);
+//! (the two time slots of DMR) gives the sound of each ([`rusty_air_sdr_core::codec::StreamAudio`], named by the slot);
 //! the others give one sound, which belongs to their newest call. Which call each sound belongs to is said by the
 //! recorder ([`super::call_rec`]) from the list of calls.
 //!

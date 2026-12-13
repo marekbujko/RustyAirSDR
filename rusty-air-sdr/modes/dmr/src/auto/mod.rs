@@ -45,7 +45,7 @@ pub struct AutoReceiver {
     /// The voice of the DMR and P25 receivers (codec plug-ins).
     audio: Option<rusty_air_sdr_core::AudioBlock>,
     /// The sound of each slot of the sub-receiver (RxOutput::streams).
-    streams: Vec<rusty_air_sdr_core::StreamAudio>,
+    streams: Vec<rusty_air_sdr_core::codec::StreamAudio>,
     tables: Vec<TableOut>,
     /// The chunk in which the DMR, P25 and TETRA decoder last gave a decode.
     decoded_at: [Option<usize>; 3],

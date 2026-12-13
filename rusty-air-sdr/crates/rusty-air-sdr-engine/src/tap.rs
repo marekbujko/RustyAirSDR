@@ -20,8 +20,8 @@
 
 use crate::Command;
 use rusty_air_sdr_core::{
-    AudioBlock, Complex32, Decode, Hz, ImageOut, ModeId, RxStatus, StreamAudio, TableOut,
-    TextOut,
+    AudioBlock, Complex32, Decode, Hz, ImageOut, ModeId, RxStatus, TableOut, TextOut,
+    codec::StreamAudio,
 };
 
 /// Which events a tap wants (bits; combine with `|`).
