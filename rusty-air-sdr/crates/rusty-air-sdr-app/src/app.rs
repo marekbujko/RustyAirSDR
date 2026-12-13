@@ -284,7 +284,7 @@ impl RustyAirSdrApp {
             decodes: DecodePanel::default(),
             tab: Tab::default(),
             params: ParamsPanel::default(),
-            calls: crate::widgets::calls::CallsPanel::with_desk(crate::widgets::calls::desk::CallDesk::global()),
+            calls: crate::widgets::calls::CallsPanel::with_desk(crate::widgets::calls::desk::CallDesk::default()),
             aircraft: Default::default(),
             tab_mode: None,
             receiver: Default::default(),
@@ -340,6 +340,8 @@ impl RustyAirSdrApp {
             tour: tour_ui::TourUi::default(),
             mobile: mobile::MobileUi::default(),
         };
+        // each receiver has its own list of calls, so its own desk for the call recorder
+        if let Some(desk) = app.calls.desk.clone() { app.panels.iter_mut().for_each(|p| p.share_calls(&desk)); }
         app.dock.load(&app.s.dock.tree);
         app.tour_auto_start(&opts, fresh);
         if let Some(st) = storage
@@ -478,6 +480,7 @@ impl eframe::App for RustyAirSdrApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.panels.iter_mut().for_each(|p| p.exit());
         self.engine.shutdown();
     }
 }
