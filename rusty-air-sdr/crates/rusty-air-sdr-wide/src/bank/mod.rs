@@ -133,7 +133,8 @@ pub struct BankView {
     pub rate: f64,
     /// Bins of the polyphase bank (0: none in use).
     pub bins: usize,
-    /// The receivers' work as a share of real time (1 = as long as the signal lasts).
+    /// The time the bank takes for a block as a share of real time (1 = as long as the signal lasts; the
+    /// receivers run at the same time on the DSP pool).
     pub load: f64,
     pub channels: Vec<ChannelView>,
     /// Decodes that the output refused.
@@ -161,6 +162,23 @@ struct Chan {
     tables: Vec<Arc<TableOut>>,
     image: Option<Arc<ImageOut>>,
     note: String,
+    /// The channel's samples at its receiver's rate (work buffer).
+    iq: Vec<Complex32>,
+    /// What its receiver gave in the last block.
+    out: RxOutput,
+    /// What happened to it in the last block.
+    ran: Ran,
+}
+
+/// What a channel did with the last block (`Chan::run`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Ran {
+    /// It does not run (not in the span, switched off, no samples yet).
+    #[default]
+    No,
+    Ok,
+    /// Its receiver panicked: the channel is removed.
+    Failed,
 }
 
 /// The bank (see the module text).
@@ -175,8 +193,6 @@ pub struct Bank {
     out: Option<Box<dyn DecodeOut>>,
     notes: VecDeque<String>,
     dropped_decodes: u64,
-    scratch: Vec<Complex32>,
-    rx_out: RxOutput,
     load: f64,
     replan: bool,
     /// The last report to the output: when, and if a channel was locked.

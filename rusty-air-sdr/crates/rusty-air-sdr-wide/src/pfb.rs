@@ -47,6 +47,8 @@ pub struct Pfb {
     t_mod: usize,
     fft: Arc<dyn Fft<f32>>,
     fold: Vec<Complex32>,
+    /// The fold in reversed order (work buffer, `M` long).
+    acc: Vec<Complex32>,
     scratch: Vec<Complex32>,
     /// `exp(-j 2 pi i / M)`.
     twiddle: Vec<Complex32>,
@@ -99,6 +101,7 @@ impl Pfb {
             taps_rev,
             fft,
             fold: vec![Complex32::default(); m],
+            acc: vec![Complex32::default(); m],
             scratch,
             twiddle,
         }
@@ -171,10 +174,19 @@ impl Pfb {
             let win = &self.hist[base..];
             // fold: u[r] = sum_l h[r + lM] x[t - r - lM]. win[L-1-n] = x[t-n],
             // taps_rev[L-1-n] = h[n], so the product at index j has n = L-1-j.
-            self.fold.iter_mut().for_each(|v| *v = Complex32::default());
-            for (j, (&hv, &xv)) in self.taps_rev.iter().zip(win).enumerate() {
-                let n = l - 1 - j;
-                self.fold[n % m] += xv * hv;
+            // L is a multiple of M, so n % M = M - 1 - j % M: chunk by chunk of
+            // M products, `acc[r]` gathers fold[M - 1 - r] (the same sums in
+            // the same order as one product at a time, without a division
+            // and an index check per product)
+            let acc = &mut self.acc;
+            acc.iter_mut().for_each(|v| *v = Complex32::default());
+            for (hc, xc) in self.taps_rev.chunks_exact(m).zip(win.chunks_exact(m)) {
+                for ((a, &hv), &xv) in acc.iter_mut().zip(hc).zip(xc) {
+                    *a += xv * hv;
+                }
+            }
+            for (f, &a) in self.fold.iter_mut().zip(acc.iter().rev()) {
+                *f = a;
             }
             self.fft
                 .process_with_scratch(&mut self.fold, &mut self.scratch);

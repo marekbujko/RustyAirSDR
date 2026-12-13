@@ -16,8 +16,6 @@ impl Bank {
             out: None,
             notes: VecDeque::new(),
             dropped_decodes: 0,
-            scratch: Vec::new(),
-            rx_out: RxOutput::default(),
             load: 0.0,
             replan: true,
             last_report: None,
@@ -108,6 +106,9 @@ impl Bank {
             tables: Vec::new(),
             image: None,
             note: bad.join("; "),
+            iq: Vec::new(),
+            out: RxOutput::default(),
+            ran: Ran::No,
         });
         self.replan = true;
         Ok(())
@@ -308,60 +309,30 @@ impl Bank {
             self.bin_out.iter_mut().for_each(Vec::clear);
             p.process(samples, &self.wanted, &mut self.bin_out);
         }
+        // the receivers of the channels at the same time (on the DSP pool):
+        // each channel has its own path, receiver and buffers
+        let bin_out = &self.bin_out;
+        rusty_air_sdr_dsp::workers::for_each(&mut self.chans, |c| c.run(bin_out, samples));
+        // then, one after another in the channel order, what they gave
         let mut failed = Vec::new();
         let mut retunes = Vec::new();
         for i in 0..self.chans.len() {
             let c = &mut self.chans[i];
-            if c.state != ChannelState::Running {
-                continue;
-            }
-            let Some(path) = &mut c.path else { continue };
-            let input: &[Complex32] = match path.source {
-                Source::Bin { .. } => match self.bin_out.get(c.slot) {
-                    Some(v) => v,
-                    None => continue,
-                },
-                Source::Direct => samples,
-            };
-            path.process(input, &mut self.scratch);
-            if self.scratch.is_empty() {
-                continue;
-            }
-            let p =
-                self.scratch.iter().map(|x| x.norm_sqr()).sum::<f32>() / self.scratch.len() as f32;
-            let db = 10.0 * p.max(1e-20).log10();
-            c.level = if c.level < -190.0 {
-                db
-            } else {
-                c.level + 0.2 * (db - c.level)
-            };
-            self.rx_out.clear();
-            let rx = &mut c.rx;
-            let out = &mut self.rx_out;
-            let iq = &self.scratch;
-            let ok = catch_unwind(AssertUnwindSafe(|| {
-                rx.process(iq, out);
-                (rx.status(), rx.voice_active())
-            }));
-            match ok {
-                Ok((st, voice)) => {
-                    c.status = st;
-                    c.voice = voice;
-                }
-                Err(_) => {
+            match std::mem::replace(&mut c.ran, Ran::No) {
+                Ran::No => continue,
+                Ran::Failed => {
                     failed.push(i);
                     continue;
                 }
+                Ran::Ok => {}
             }
-            if let Some(r) = self.rx_out.retune.take() {
+            let mut out = std::mem::take(&mut c.out);
+            if let Some(r) = out.retune.take() {
                 retunes.push((i, r));
             }
-            take_output(
-                c,
-                &mut self.rx_out,
-                self.out.as_deref(),
-                &mut self.dropped_decodes,
-            );
+            take_output(c, &mut out, self.out.as_deref(), &mut self.dropped_decodes);
+            out.clear();
+            c.out = out;
         }
         for (i, r) in retunes {
             self.apply_retune(i, r);
@@ -482,5 +453,49 @@ impl Bank {
                 })
                 .collect(),
         }
+    }
+}
+
+impl Chan {
+    /// One block through the channel's path and receiver (on a thread of
+    /// the DSP pool). The result is in `ran` and `out`.
+    fn run(&mut self, bin_out: &[Vec<Complex32>], samples: &[Complex32]) {
+        self.ran = Ran::No;
+        if self.state != ChannelState::Running {
+            return;
+        }
+        let Some(path) = &mut self.path else { return };
+        let input: &[Complex32] = match path.source {
+            Source::Bin { .. } => match bin_out.get(self.slot) {
+                Some(v) => v,
+                None => return,
+            },
+            Source::Direct => samples,
+        };
+        path.process(input, &mut self.iq);
+        if self.iq.is_empty() {
+            return;
+        }
+        let p = self.iq.iter().map(|x| x.norm_sqr()).sum::<f32>() / self.iq.len() as f32;
+        let db = 10.0 * p.max(1e-20).log10();
+        self.level = if self.level < -190.0 {
+            db
+        } else {
+            self.level + 0.2 * (db - self.level)
+        };
+        self.out.clear();
+        let (rx, out, iq) = (&mut self.rx, &mut self.out, &self.iq);
+        let ok = catch_unwind(AssertUnwindSafe(|| {
+            rx.process(iq, out);
+            (rx.status(), rx.voice_active())
+        }));
+        self.ran = match ok {
+            Ok((st, voice)) => {
+                self.status = st;
+                self.voice = voice;
+                Ran::Ok
+            }
+            Err(_) => Ran::Failed,
+        };
     }
 }

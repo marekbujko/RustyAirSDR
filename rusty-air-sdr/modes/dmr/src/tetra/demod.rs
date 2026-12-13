@@ -84,9 +84,11 @@ fn score(dd: &[Complex32], s: i64, t: &Tpl) -> Score {
         }
         let v = dd[p as usize];
         r.sum += v * e;
-        mag += v.norm();
+        // sqrt of the power, not `norm` (libm `hypotf`, much slower: this
+        // runs for every sample of every slot)
+        mag += v.norm_sqr().sqrt();
     }
-    r.v = if mag > 0.0 { r.sum.norm() / mag } else { 0.0 };
+    r.v = if mag > 0.0 { r.sum.norm_sqr().sqrt() / mag } else { 0.0 };
     r
 }
 
@@ -171,9 +173,10 @@ fn filter(x: &[Complex32], h: &[f32], y: &mut Vec<Complex32>) {
     for (i, out) in y.iter_mut().enumerate() {
         let lo = i.saturating_sub(half);
         let hi = (i + half).min(n - 1);
+        // the same sum in the same order, as slices (no index checks)
         let mut acc = Complex32::new(0.0, 0.0);
-        for k in lo..=hi {
-            acc += x[k] * h[k + half - i];
+        for (v, t) in x[lo..=hi].iter().zip(&h[lo + half - i..]) {
+            acc += v * t;
         }
         *out = acc;
     }
