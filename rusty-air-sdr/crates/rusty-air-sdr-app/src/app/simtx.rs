@@ -117,8 +117,12 @@ impl RustyAirSdrApp {
         if cfg!(test) {
             return;
         }
-        let (h, p) = self.s.prefs.simtx.host_port();
-        self.extras.simtx.poller.start(&h, p, Duration::from_secs(10), false);
+        // the server of the source (typed in the radio list, or from the SimTX settings)
+        let a = rusty_air_sdr_sdr::args::Args::parse(&self.s.source.device_args);
+        let (h, p) = a.host_port(proto::DEFAULT_PORT).unwrap_or_else(|_| self.s.prefs.simtx.host_port());
+        // a development server on this computer (plain=1): no TLS either
+        let plain = a.flag("plain").ok().flatten().unwrap_or(false);
+        self.extras.simtx.poller.start(&h, p, Duration::from_secs(10), plain);
     }
 
     fn simtx_turn_off(&mut self) {
