@@ -115,8 +115,9 @@ const NETWORK: [(&str, &str, &str); 8] = [
     ("usrp", "USRP by address (UHD)", "addr=192.168.10.2"),
     ("pluto", "PlutoSDR (network)", "host=192.168.2.1"),
 ];
-const OTHER: [(&str, &str, &str); 3] = [
+const OTHER: [(&str, &str, &str); 4] = [
     ("audio", "Sound card (IQ)", "device=part of its name"),
+    ("soapy", "SoapySDR (by its arguments)", "driver=lime or driver=remote,remote=host"),
     ("bluefile", "BLUE file (Midas)", "path=file"),
     ("bandsim", "Simulated band", "signals=MHz:dBFS/..."),
 ];
@@ -140,6 +141,7 @@ fn usb_name(driver: &str) -> &str {
         "g33ddc" => "WiNRADiO G33DDC",
         "usrp" => "USRP",
         "fobos" => "Fobos SDR",
+        "soapy" => "SoapySDR radio",
         d => d,
     }
 }
@@ -150,9 +152,10 @@ fn listed(driver: &str) -> Option<(&'static str, &'static str, &'static str)> {
 }
 
 /// A found radio is the saved one: same driver, and its serial among the
-/// saved arguments (which may carry options too).
+/// saved arguments (which may carry options too). A SoapySDR radio's
+/// arguments have several parts ("driver=lime,serial=1D3AC"): all of them.
 fn same_device(d: &rusty_air_sdr_sdr::DeviceInfo, driver: &str, args: &str) -> bool {
-    d.driver == driver && (d.args.is_empty() || args.split(',').any(|p| p.trim() == d.args))
+    d.driver == driver && d.args.split(',').all(|need| need.trim().is_empty() || args.split(',').any(|p| p.trim() == need.trim()))
 }
 
 /// What the Radio list shows as chosen.

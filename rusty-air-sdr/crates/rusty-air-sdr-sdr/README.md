@@ -32,6 +32,7 @@ Platform package `sdr`: see [docs/PLATFORM_PLAN.md](../../docs/PLATFORM_PLAN.md)
 | `rsa` | Tektronix RSA306B, RSA500A, RSA600A | Through Tektronix's RSA API, loaded at run time. Gain sets the reference level; the preamp stays off unless `preamp=on`. |
 | `signalhound-bb`, `signalhound-sp`, `signalhound-sm` | Signal Hound BB60C/D, SP145, SM200/435 | Through Signal Hound's bb/sp/sm API, loaded at run time. Receive only. `clock=external` for a 10 MHz reference. |
 | `g33ddc` | WiNRADiO G33DDC (Excalibur Pro) | Windows only, through G33DDCAPI.dll. DDC1 only; gain sets the attenuator in 3 dB steps, `preamp=on` (user only). |
+| `soapy` | Any radio with a SoapySDR 0.8 module (LimeSDR, USRP, bladeRF, PlutoSDR ...) | The crate `rusty-air-sdr-soapy` loads SoapySDR at run time (not shipped). The arguments are SoapySDR's own (`driver=lime,serial=...`, `driver=remote,remote=tcp://host`) with `rate=`, `gain=`, `freq=`, `ppm=`, `antenna=`, `bias=on`, `amp=on`, `channel=`, `bw=` among them. Receive only. A gain element that is an amplifier (HackRF `AMP`) starts off and is switched only by the user. Radios with a driver of their own here are listed a second time, "... via SoapySDR", as the other driver to choose. Listing does not search the network (SoapyRemote is not asked). |
 
 The arguments are `key=value` pairs, split by `,` or `;` (see `args.rs` and the module documentation of each driver). Examples:
 
@@ -77,7 +78,8 @@ All drivers are untested on real radios.
 - Combined sources: `synth_group.cpp` (several radios joined into one wide span) and `diversity_source.cpp` (two radios aligned and combined). They need the wide-span stitcher of the engine; they fit better in the `wide` package.
 - `synth_media.cpp` (pictures and sound for the test signal generator): not a radio.
 - `core/src/esp32` (ESP32 Wi-Fi / nRF24 sensor link).
-- Vendor-SDK radios (see the plan, section 4).
+- Vendor-SDK radios (see the plan, section 4); until then, those with a SoapySDR module work through `soapy`.
+- SoapySDR: transmitting, the driver's own settings (`getSettingInfo`), clock and time sources, the 8-bit wire format of the PlutoSDR, and the per-antenna list entries of `source_soapy.cpp`.
 
 ## Third-party facts
 

@@ -47,6 +47,7 @@ pub mod realiq;
 pub mod rx888;
 pub mod sdrplay;
 pub mod sdrpp;
+pub mod soapy;
 pub mod soundcard;
 pub mod spyserver;
 pub mod tci;
@@ -92,6 +93,7 @@ pub fn drivers() -> &'static [&'static str] {
         "usrp",
         "limesdr",
         "fobos",
+        "soapy",
         "bluefile",
         "bandsim",
         "perseus",
@@ -183,6 +185,9 @@ pub fn list_devices() -> Vec<DeviceInfo> {
     }
     // USRPs through UHD when it is installed
     v.extend(usrp::list());
+    // radios through SoapySDR, when it is installed: the others first, then
+    // the ones listed above again, as the alternative driver
+    v.extend(soapy::list());
     v
 }
 
@@ -258,6 +263,7 @@ pub fn open(driver: &str, args: &str, rate: f64) -> Result<Box<dyn Source>> {
         "hermeslite2" | "hpsdr" => Box::new(hpsdr::HpsdrSource::open(&a, rate)?),
         "mirics" => Box::new(mirics::MiricsSource::open(&a, rate)?),
         "sdrplay" => Box::new(sdrplay::open(&a, rate)?),
+        "soapy" => Box::new(soapy::open(args, rate)?),
         "rx888" => Box::new(rx888::Rx888Source::open(&a, rate)?),
         "funcube" => Box::new(funcube::FunCubeSource::open(&a, rate)?),
         "bladerf" => Box::new(bladerf::open(&a, rate)?),

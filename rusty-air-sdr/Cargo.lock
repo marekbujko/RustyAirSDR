@@ -4964,6 +4964,7 @@ dependencies = [
  "rusty-air-sdr-core",
  "rusty-air-sdr-lime",
  "rusty-air-sdr-sdrplay",
+ "rusty-air-sdr-soapy",
  "rusty-air-sdr-source",
  "rusty-air-sdr-vendor",
  "rusty_air_sdr_net",
@@ -4971,6 +4972,16 @@ dependencies = [
 
 [[package]]
 name = "rusty-air-sdr-sdrplay"
+version = "0.2.0"
+dependencies = [
+ "libloading 0.9.1",
+ "log",
+ "rusty-air-sdr-core",
+ "rusty-air-sdr-source",
+]
+
+[[package]]
+name = "rusty-air-sdr-soapy"
 version = "0.2.0"
 dependencies = [
  "libloading 0.9.1",
