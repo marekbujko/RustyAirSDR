@@ -113,8 +113,8 @@ pub fn grant_from_decode(d: &Decode, plan: &ChannelPlan) -> Option<GrantEvent> {
 /// number. MPT 1327 gives the called and calling address (`called`,
 /// `caller`), EDACS `gid` and `lid`, LTR the talkgroup "area-home-id" and the
 /// repeater number as `lcn`. A decode that carries a second grant (a P25 grant update) gives
-/// it with the suffix "2": `tg2`, `channel_id2`, `freq_hz2`. A TETRA grant is keyed on its `call_id`: the group
-/// address is never in a decode.
+/// it with the suffix "2": `tg2`, `channel_id2`, `freq_hz2`. A TETRA grant is keyed on its `call_id` (the
+/// talkgroup is only there for clear calls).
 pub fn grants_from_decode(d: &Decode, plan: &ChannelPlan) -> Vec<GrantEvent> {
     let Some(proto) = proto_of_mode(d.mode.0) else {
         return Vec::new();
@@ -140,7 +140,7 @@ pub fn grants_from_decode(d: &Decode, plan: &ChannelPlan) -> Vec<GrantEvent> {
             "gid",
         ]
         .map(k);
-        // TETRA: the call identifier stands for the group, whose address is never shown or logged
+        // TETRA: the call identifier stands for the group (an encrypted call shows no group address)
         let tg = if proto == Proto::Tetra {
             int(d, &[&k("call_id")])
         } else {

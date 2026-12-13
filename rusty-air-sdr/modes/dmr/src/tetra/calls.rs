@@ -17,6 +17,9 @@ struct Entry {
     /// to "clear"), and the time of the newest PDU of the call in this slot.
     since: f64,
     t: f64,
+    /// The group address of the call (GSSI) and the party that talks now (ISSI), when a clear PDU gave them.
+    gssi: Option<u32>,
+    issi: Option<u32>,
 }
 
 /// The encryption state of the call in each downlink timeslot, from the call set-up PDUs (EN 300 392-2 clause 14.7).
@@ -48,6 +51,9 @@ impl CallTracker {
                 for s in self.slot.iter_mut() {
                     if s.valid && s.call_id == e.call_id && now - s.t <= Self::TTL_SEC {
                         s.t = now;
+                        if e.issi >= 0 {
+                            s.issi = Some(e.issi as u32);
+                        }
                     }
                 }
             }
@@ -85,7 +91,15 @@ impl CallTracker {
                             enc_seen: e.enc == 1,
                             since: now,
                             t: now,
+                            gssi: None,
+                            issi: None,
                         };
+                    }
+                    if e.gssi >= 0 {
+                        s.gssi = Some(e.gssi as u32);
+                    }
+                    if e.issi >= 0 {
+                        s.issi = Some(e.issi as u32);
                     }
                 }
             }
@@ -123,5 +137,15 @@ impl CallTracker {
         self.fresh(tn, now)
             .filter(|s| s.enc == 0)
             .map(|s| s.call_id)
+    }
+
+    /// The talkgroup (GSSI) of the call in the slot, when a clear set-up of it named one and the call is still fresh.
+    pub fn slot_group(&self, tn: usize, now: f64) -> Option<u32> {
+        self.fresh(tn, now).and_then(|s| s.gssi)
+    }
+
+    /// The party that talks now (ISSI) in the slot, when a clear PDU of the call named it.
+    pub fn slot_talker(&self, tn: usize, now: f64) -> Option<u32> {
+        self.fresh(tn, now).and_then(|s| s.issi)
     }
 }

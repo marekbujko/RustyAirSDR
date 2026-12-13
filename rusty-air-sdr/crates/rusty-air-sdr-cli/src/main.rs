@@ -16,6 +16,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
+mod frame_dump;
 mod wav;
 
 #[derive(Parser, Debug)]
@@ -94,6 +95,9 @@ struct Args {
     /// List the plugins (folders, modes, codecs, signatures) and exit (docs/PLUGINS.md).
     #[arg(long)]
     list_plugins: bool,
+    /// Write every coded voice frame a receiver hands to a codec to this text file (rusty_air_sdr_core::codec_dump).
+    #[arg(long, value_name = "FILE")]
+    dump_codec_frames: Option<PathBuf>,
     /// Write the receiver's sound to this WAV file (16-bit mono).
     #[arg(long, value_name = "FILE")]
     save_audio: Option<PathBuf>,
@@ -229,6 +233,10 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
 
+    let Ok(dump) = frame_dump::from_args(args.dump_codec_frames.as_deref(), codecs.clone()) else {
+        return ExitCode::from(2);
+    };
+
     let cfg = EngineConfig {
         source,
         mode,
@@ -314,6 +322,7 @@ fn main() -> ExitCode {
     if images.written > 0 {
         status += &format!(" | {} images saved", images.written);
     }
+    status += &dump.as_deref().map(frame_dump::status).unwrap_or_default();
     if let Some(e) = images.error.as_ref().or(s.error.as_ref()) {
         status += &format!(" | error: {e}");
     }
