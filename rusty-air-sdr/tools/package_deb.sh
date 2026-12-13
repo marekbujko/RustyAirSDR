@@ -39,8 +39,17 @@ for b in rustyairsdr rustyairsdr-cli rustyairsdr-server; do
 done
 [ -f "$root/usr/bin/rustyairsdr" ] || { echo "$archive has no rustyairsdr program"; exit 1; }
 install -D -m 644 "$src/linux/rustyairsdr.desktop" "$root/usr/share/applications/rustyairsdr.desktop"
-install -D -m 644 "$src/linux/rustyairsdr.svg" "$root/usr/share/icons/hicolor/scalable/apps/rustyairsdr.svg"
-install -D -m 644 "$src/linux/rustyairsdr.png" "$root/usr/share/icons/hicolor/256x256/apps/rustyairsdr.png"
+# the icon in every size of the hicolor theme (archives made before the sizes have the SVG and the 256 x 256 PNG only),
+# and in /usr/share/pixmaps, where menus look when the icon theme's cache does not know the icon yet
+if [ -d "$src/linux/icons/hicolor" ]; then
+    install -d "$root/usr/share/icons"
+    cp -r "$src/linux/icons/hicolor" "$root/usr/share/icons/"
+    chmod -R u=rwX,go=rX "$root/usr/share/icons"
+else
+    install -D -m 644 "$src/linux/rustyairsdr.svg" "$root/usr/share/icons/hicolor/scalable/apps/rustyairsdr.svg"
+    install -D -m 644 "$src/linux/rustyairsdr.png" "$root/usr/share/icons/hicolor/256x256/apps/rustyairsdr.png"
+fi
+install -D -m 644 "$root/usr/share/icons/hicolor/256x256/apps/rustyairsdr.png" "$root/usr/share/pixmaps/rustyairsdr.png"
 install -D -m 644 "$src/linux/60-rustyairsdr-sdr.rules" "$root/usr/lib/udev/rules.d/60-rustyairsdr-sdr.rules"
 for f in "$src"/linux/rustyairsdr-*-blacklist.conf; do
     install -D -m 644 "$f" "$root/usr/lib/modprobe.d/$(basename "$f")"

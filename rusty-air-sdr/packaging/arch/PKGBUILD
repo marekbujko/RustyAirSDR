@@ -46,8 +46,18 @@ package() {
         [ -f "$src/$b" ] && install -Dm755 "$src/$b" "$pkgdir/usr/bin/$b"
     done
     install -Dm644 "$src/linux/rustyairsdr.desktop" "$pkgdir/usr/share/applications/rustyairsdr.desktop"
-    install -Dm644 "$src/linux/rustyairsdr.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/rustyairsdr.svg"
-    install -Dm644 "$src/linux/rustyairsdr.png" "$pkgdir/usr/share/icons/hicolor/256x256/apps/rustyairsdr.png"
+    # the icon in every size of the hicolor theme, and in /usr/share/pixmaps for menus that look there
+    local d
+    if [ -d "$src/linux/icons/hicolor" ]; then
+        for d in "$src"/linux/icons/hicolor/*/apps; do
+            d=${d#"$src/linux/icons/"}
+            install -Dm644 -t "$pkgdir/usr/share/icons/$d" "$src/linux/icons/$d"/rustyairsdr.*
+        done
+    else
+        install -Dm644 "$src/linux/rustyairsdr.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/rustyairsdr.svg"
+        install -Dm644 "$src/linux/rustyairsdr.png" "$pkgdir/usr/share/icons/hicolor/256x256/apps/rustyairsdr.png"
+    fi
+    install -Dm644 "$pkgdir/usr/share/icons/hicolor/256x256/apps/rustyairsdr.png" "$pkgdir/usr/share/pixmaps/rustyairsdr.png"
     # udev reads the rules again after the install (the udev-reload hook of systemd); plug the radio in again
     install -Dm644 "$src/linux/60-rustyairsdr-sdr.rules" "$pkgdir/usr/lib/udev/rules.d/60-rustyairsdr-sdr.rules"
     local f
