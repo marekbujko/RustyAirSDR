@@ -139,11 +139,26 @@ pub fn list_devices() -> Vec<DeviceInfo> {
 
 /// A Pluto that answers at its USB network address (192.168.2.1:30431)
 /// while its IIO USB interface is not usable (Windows without the driver).
-/// Waits at most 300 ms.
+/// Never waits: the answer is the last probe's, and a new probe (300 ms at
+/// most) runs on its own thread, so a Pluto shows from the next look on.
 fn pluto_on_network() -> Option<DeviceInfo> {
-    let addr = std::net::SocketAddr::from(([192, 168, 2, 1], pluto::iiod::PORT));
-    std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(300)).ok()?;
-    Some(DeviceInfo {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static FOUND: AtomicBool = AtomicBool::new(false);
+    static PROBING: AtomicBool = AtomicBool::new(false);
+    if !PROBING.swap(true, Ordering::AcqRel) {
+        let spawned = std::thread::Builder::new()
+            .name("rusty-air-sdr-pluto-probe".into())
+            .spawn(|| {
+                let addr = std::net::SocketAddr::from(([192, 168, 2, 1], pluto::iiod::PORT));
+                let ok = std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(300)).is_ok();
+                FOUND.store(ok, Ordering::Release);
+                PROBING.store(false, Ordering::Release);
+            });
+        if spawned.is_err() {
+            PROBING.store(false, Ordering::Release);
+        }
+    }
+    FOUND.load(Ordering::Acquire).then(|| DeviceInfo {
         driver: "pluto".into(),
         args: format!("host={}", pluto::DEFAULT_HOST),
         name: format!("PlutoSDR ({})", pluto::DEFAULT_HOST),
