@@ -4916,11 +4916,13 @@ dependencies = [
  "cpal",
  "log",
  "nusb",
+ "rustls",
  "rusty-air-sdr-bladerf",
  "rusty-air-sdr-core",
  "rusty-air-sdr-sdrplay",
  "rusty-air-sdr-source",
  "rusty_air_sdr_net",
+ "webpki-roots",
 ]
 
 [[package]]

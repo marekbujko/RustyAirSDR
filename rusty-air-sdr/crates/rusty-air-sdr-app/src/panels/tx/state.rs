@@ -66,6 +66,10 @@ pub(super) struct Saved {
     pub rate: f64,
     pub net_tcp: bool,
     pub net_addr: String,
+    /// Network: connect to SimTX (its transmission source GNU Radio IQ) and send it bare IQ.
+    pub net_simtx: bool,
+    /// Where SimTX's GNU Radio IQ input listens.
+    pub simtx_addr: String,
     pub radio_driver: String,
     pub radio_args: String,
     pub radio_name: String,
@@ -106,6 +110,8 @@ impl Default for Saved {
             rate: 1_000_000.0,
             net_tcp: false,
             net_addr: format!("127.0.0.1:{}", sink::NET_PORT),
+            net_simtx: false,
+            simtx_addr: format!("127.0.0.1:{}", sink::SIMTX_IQ_PORT),
             radio_driver: String::new(),
             radio_args: String::new(),
             radio_name: String::new(),

@@ -114,13 +114,49 @@ impl TxPanel {
         ui.small("Audio: the upper sideband of the signal (FT8, PSK, RTTY into the data input of a transceiver). No RF from this program.");
     }
 
+    /// Transmit goes into the SimTX app (nothing goes on the air).
+    pub(super) fn simtx_target(&self) -> bool {
+        self.s.target == Target::Network && self.s.net_simtx
+    }
+
+    fn network_ui(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            if ui.radio(!self.s.net_simtx && !self.s.net_tcp, "UDP to").clicked() {
+                (self.s.net_simtx, self.s.net_tcp) = (false, false);
+            }
+            if ui.radio(!self.s.net_simtx && self.s.net_tcp, "TCP, serve on").clicked() {
+                (self.s.net_simtx, self.s.net_tcp) = (false, true);
+            }
+            ui.radio_value(&mut self.s.net_simtx, true, "SimTX, connect to").on_hover_text(
+                "RustyAirSDR connects to SimTX (transmission source GNU Radio IQ) and sends it the IQ, as a GNU Radio TCP sink \
+                 would. A GNU Radio TCP source in server mode takes it too.",
+            );
+            let addr = if self.s.net_simtx { &mut self.s.simtx_addr } else { &mut self.s.net_addr };
+            ui.add(egui::TextEdit::singleline(addr).desired_width(150.0)).on_hover_text(if self.s.net_simtx {
+                "127.0.0.1:7355: SimTX on this computer"
+            } else {
+                "UDP: where to send. TCP: the address to serve on (127.0.0.1 this computer only)"
+            });
+        });
+        if self.s.net_simtx {
+            ui.small(format!(
+                "In SimTX: transmission source GNU Radio IQ, IQ port {}, Bandwidth {:.0} Hz (the sample rate below). Start it there \
+                 first. SimTX sets the frequency and sends it into its simulated world: nothing goes on the air.",
+                self.s.simtx_addr.rsplit_once(':').map_or("7355", |x| x.1),
+                self.s.rate
+            ));
+        } else {
+            ui.small("To a receiver of RustyAirSDR: choose the source IQ stream there; the frequency and sample rate go along.");
+        }
+    }
+
     pub(super) fn target_ui(&mut self, ui: &mut Ui) {
         ui.strong("Send to");
         ui.horizontal(|ui| {
             for t in [Target::Radio, Target::DummyLoad, Target::IqFile, Target::Network, Target::SoundCard] {
                 let text = match t {
                     Target::DummyLoad => "Dummy load (test, no RF)",
-                    Target::Network => "Network (to RX)",
+                    Target::Network => "Network / SimTX",
                     _ => target_name(t),
                 };
                 ui.radio_value(&mut self.s.target, t, text);
@@ -146,20 +182,16 @@ impl TxPanel {
                     });
                 });
             }
-            Target::Network => {
-                ui.horizontal(|ui| {
-                    ui.radio_value(&mut self.s.net_tcp, false, "UDP to");
-                    ui.radio_value(&mut self.s.net_tcp, true, "TCP, serve on");
-                    ui.add(egui::TextEdit::singleline(&mut self.s.net_addr).desired_width(150.0));
-                });
-            }
+            Target::Network => self.network_ui(ui),
             Target::SoundCard => self.sound_ui(ui),
             Target::Radio => self.radio_ui(ui),
         }
         ui.horizontal(|ui| {
             if !matches!(self.s.target, Target::Radio | Target::SoundCard) {
                 let name_lbl = ui.label("Sample rate");
-                ui.add(egui::DragValue::new(&mut self.s.rate).range(8_000.0..=20e6).speed(1000.0).suffix(" Hz")).labelled_by(name_lbl.id);
+                // SimTX runs at what its Bandwidth field says, so a narrow rate can be typed there
+                let low = if self.simtx_target() { 1_000.0 } else { 8_000.0 };
+                ui.add(egui::DragValue::new(&mut self.s.rate).range(low..=20e6).speed(1000.0).suffix(" Hz")).labelled_by(name_lbl.id);
             }
             ui.label("Output level");
             ui.add(egui::DragValue::new(&mut self.s.level_db).range(-60.0..=0.0).speed(0.5).suffix(" dB"))

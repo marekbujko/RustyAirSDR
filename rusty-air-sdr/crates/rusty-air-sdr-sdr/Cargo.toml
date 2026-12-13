@@ -14,6 +14,9 @@ nusb.workspace = true
 rusty-air-sdr-bladerf.workspace = true
 rusty-air-sdr-sdrplay.workspace = true
 log.workspace = true
+# TLS to the SimTX game servers (the ring provider, Mozilla roots)
+rustls.workspace = true
+webpki-roots = "1.0.12"
 rusty_air_sdr_net = { path = "../../../rust/rusty_air_sdr_net" }
 cpal = { workspace = true, optional = true }
 

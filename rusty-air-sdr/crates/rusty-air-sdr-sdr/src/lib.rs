@@ -3,7 +3,7 @@
 
 //! Radio drivers that are not in `rusty-air-sdr-source`: USB radios (HackRF, Airspy,
 //! Airspy HF+, RX888, Mirics) over `nusb`, and network radios (SpyServer,
-//! KiwiSDR, OpenWebRX, SDR++ server, TCI, HPSDR, IQ streams). A radio is
+//! KiwiSDR, OpenWebRX, SDR++ server, TCI, HPSDR, IQ streams), and the SimTX game world. A radio is
 //! named by a [`SourceKind::Device`]: a driver key and an argument text
 //! (see [`args::Args`]).
 //!
@@ -33,6 +33,7 @@ pub mod realiq;
 pub mod rx888;
 pub mod sdrplay;
 pub mod sdrpp;
+pub mod simtx;
 pub mod soundcard;
 pub mod spyserver;
 pub mod tci;
@@ -72,6 +73,7 @@ pub fn drivers() -> &'static [&'static str] {
         "sdrplay",
         "bluefile",
         "bandsim",
+        "simtx",
     ]
 }
 
@@ -169,6 +171,7 @@ pub fn open(driver: &str, args: &str, rate: f64) -> Result<Box<dyn Source>> {
         "audio" => Box::new(soundcard::SoundCardSource::open(&a, rate)?),
         "bluefile" => Box::new(bluefile::BlueFileSource::open(&a, rate)?),
         "bandsim" => Box::new(open_band_sim(&a, rate)?),
+        "simtx" => Box::new(simtx::SimTxSource::open(&a, rate)?),
         _ => {
             return Err(Error::Unsupported(format!(
                 "radio driver \"{driver}\" is not available"
