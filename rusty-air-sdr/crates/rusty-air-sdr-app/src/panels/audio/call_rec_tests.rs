@@ -41,7 +41,7 @@ impl Rig {
         self.calls.tick(SystemTime::now());
         self.calls.publish(SystemTime::now());
         self.rec.flush();
-        self.rec.tick(auto, &self.dir, false, FREQ);
+        self.rec.tick(auto, &mut self.dir, false, FREQ);
         self.rec.flush();
     }
 
@@ -112,7 +112,7 @@ fn two_calls_at_once_on_two_slots_each_get_their_own_file() {
     let b = w.iter().find(|p| p.to_string_lossy().contains("TG262_")).unwrap();
     assert!((secs_of(a) - 1.5).abs() < 0.02 && (secs_of(b) - 1.0).abs() < 0.02, "{} {}", secs_of(a), secs_of(b));
     let name = a.file_name().unwrap().to_string_lossy().into_owned();
-    assert!(name.ends_with("_dmr_403.774MHz_TG9_from_2620001.wav"), "{name}");
+    assert!(name.ends_with("_dmr_403.774MHz_slot1_TG9_from_2620001.wav"), "{name}");
     assert_eq!(a.parent().unwrap().parent().unwrap().file_name().unwrap(), "Calls");
     let j = std::fs::read_to_string(a.with_extension("json")).unwrap();
     for want in ["\"mode\": \"dmr\"", "\"frequency_hz\": 403774000", "\"to\": \"9\"", "\"from\": \"2620001\"", "\"group\": true", "\"slot\": \"1\"", "\"errors_pct\": 0.4", "\"audio_s\": 1.50"] {
@@ -222,6 +222,92 @@ fn a_call_goes_on_while_its_sound_does() {
     assert!((secs_of(&w[0]) - 6.0).abs() < 0.05, "the whole call: {} s", secs_of(&w[0]));
 }
 
+/// Two calls with the same name parts (two slots to one talkgroup, no source heard) saved in the same frame: each
+/// gets its own file, and a third saved later with the same name takes the next free one.
+#[test]
+fn calls_with_the_same_name_never_share_a_file() {
+    let mut r = Rig::new("same");
+    let call = |slot: u32| Decode::new(ModeId("dmr"), "group call").field("slot", slot).field("kind", "group").field("destination", 5);
+    r.frame(true, &[call(1), call(2)]);
+    for _ in 0..5 {
+        r.rec.feed("1", &sound(0.2));
+        r.rec.feed("2", &sound(0.1));
+    }
+    r.frame(true, &[call(1).field("duration_s", "1.0"), call(2).field("duration_s", "0.5")]);
+    r.wait_end(true);
+    let w = wavs(&r.dir);
+    assert_eq!(w.len(), 2, "{w:?}");
+    assert!(w.iter().any(|p| p.to_string_lossy().contains("_slot1_to_5") || p.to_string_lossy().contains("_slot1_TG5")), "{w:?}");
+    assert_eq!(r.rec.status().0, 2);
+    // the same name taken already on disk: the worker takes the next one
+    let path = super::call_rec::call_path(std::path::Path::new(&r.dir), r.calls.find(r.id_of(5)).unwrap(), FREQ, "wav");
+    let p2 = super::call_file::save_pcm(&[9000; 8000], 8000, &path, "{}", false).unwrap();
+    let super::call_file::Done::Saved(p2, _) = p2 else { panic!("saved") };
+    assert!(p2.to_string_lossy().ends_with("_2.wav"), "{}", p2.display());
+    assert_eq!(wavs(&r.dir).len(), 3);
+}
+
+/// A recordings folder that cannot be made: the calls go to the default folder, as the other recordings, and the
+/// note says so; a save that went through clears an error of before.
+#[test]
+fn a_folder_that_cannot_be_made_gives_way_to_the_default() {
+    let mut r = Rig::new("nofolder");
+    // a file where the folder should be: nothing can be made under it
+    std::fs::create_dir_all(&r.dir).unwrap();
+    let blocker = PathBuf::from(&r.dir).join("file");
+    std::fs::write(&blocker, b"x").unwrap();
+    let bad = blocker.join("rec").to_string_lossy().into_owned();
+    let mut dir = bad.clone();
+    let def = PathBuf::from(&r.dir).join("default").to_string_lossy().into_owned();
+    super::call_rec::ready_for_test(&mut dir, &r.rec, &def);
+    assert_eq!(dir, def, "moved to the default folder");
+    assert!(r.rec.status().3.contains("cannot be used"), "{:?}", r.rec.status().3);
+    // an error of before goes when a call is saved
+    r.dir = PathBuf::from(&r.dir).join("good").to_string_lossy().into_owned();
+    r.frame(true, &[dmr(1, 7, 8)]);
+    r.rec.feed("1", &sound(0.5));
+    r.frame(true, &[end(1, 7, 8, 0.5)]);
+    r.wait_end(true);
+    assert_eq!(wavs(&r.dir).len(), 1);
+    assert_eq!(r.rec.status().3, "", "the old note is gone");
+}
+
+/// The app closes during a call with Record each call on: the call is saved with the sound it has, and the
+/// worker has written it when `finish` returns.
+#[test]
+fn a_call_on_the_air_when_the_app_closes_is_saved() {
+    let mut r = Rig::new("exit");
+    r.frame(true, &[dmr(1, 2620001, 9).field("voice", "on")]);
+    r.rec.feed("1", &sound(1.2));
+    r.frame(true, &[]);
+    assert!(r.rec.busy() && wavs(&r.dir).is_empty());
+    r.rec.finish();
+    let w = wavs(&r.dir);
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert!((secs_of(&w[0]) - 1.2).abs() < 0.05, "{} s", secs_of(&w[0]));
+}
+
+/// Each receiver of the window has its own desk: a call of RX 2 does not show or save on RX 1's call of the same id.
+#[test]
+fn two_receivers_do_not_share_their_calls() {
+    let mut a = Rig::new("rx1");
+    let mut b = Rig::new("rx2");
+    assert!(!a.calls.desk.as_ref().unwrap().same(b.calls.desk.as_ref().unwrap()));
+    a.frame(false, &[dmr(1, 1, 10)]);
+    b.frame(false, &[dmr(1, 2, 20)]);
+    assert_eq!(a.id_of(10), b.id_of(20), "ids start at 1 in each list");
+    b.calls.desk.as_ref().unwrap().lock().save.insert(b.id_of(20));
+    a.rec.feed("1", &sound(0.5));
+    b.rec.feed("1", &sound(0.5));
+    a.frame(false, &[end(1, 1, 10, 0.5)]);
+    b.frame(false, &[end(1, 2, 20, 0.5)]);
+    a.wait_end(false);
+    b.wait_end(false);
+    assert!(wavs(&a.dir).is_empty(), "RX 1 saved nothing: {:?}", wavs(&a.dir));
+    assert_eq!(wavs(&b.dir).len(), 1);
+    assert!(matches!(a.row(10), RowAudio::Save(_)), "{:?}", a.row(10));
+}
+
 /// A real recording (or the test signal), paced as the radio would give it:
 /// `CALLREC_FILE=x.sigmf-data CALLREC_OFFSET=<Hz> CALLREC_CODECS=<folder of rusty-air-sdr-codec-ambe2>
 /// RUSTYAIRSDR_CODEC_HOST=<rusty-air-sdr-codec-host> cargo test -p rusty-air-sdr-app --lib on_a_recording -- --ignored --nocapture`
@@ -235,7 +321,7 @@ fn on_a_recording() {
     let offset: f64 = std::env::var("CALLREC_OFFSET").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0);
     let _codecs = rusty_air_sdr_codecs::install_system(std::env::var_os("CALLREC_CODECS").map(PathBuf::from));
     let dir = tmp("real");
-    let d = dir.to_string_lossy().into_owned();
+    let mut d = dir.to_string_lossy().into_owned();
     let cfg = EngineConfig {
         source: match &file {
             Some(f) => SourceKind::File { path: f.clone(), rate: None, center: None, looped: false },
@@ -265,7 +351,7 @@ fn on_a_recording() {
         list.tick(SystemTime::now());
         list.publish(SystemTime::now());
         let was = rec.status().1;
-        rec.tick(true, &d, false, snap.center + snap.offset);
+        rec.tick(true, &mut d, false, snap.center + snap.offset);
         if was != rec.status().1 {
             println!("{:>6.2} s  recording {:?}", engine.stream_seconds(), rec.status().1);
         }
@@ -277,9 +363,9 @@ fn on_a_recording() {
     // the receiver stopped: the last calls end
     list.scope(false, None, 0.0);
     list.publish(SystemTime::now());
-    rec.tick(true, &d, false, 0.0);
+    rec.tick(true, &mut d, false, 0.0);
     std::thread::sleep(Duration::from_millis(600));
-    rec.tick(true, &d, false, 0.0);
+    rec.tick(true, &mut d, false, 0.0);
     rec.flush();
     println!("{calls} call decodes");
     for w in wavs(&d) {
