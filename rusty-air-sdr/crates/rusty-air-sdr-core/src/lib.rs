@@ -5,7 +5,6 @@
 
 pub mod codec;
 pub mod codec_dump;
-mod conceal;
 pub mod extend;
 pub mod lock;
 pub mod quality;

@@ -22,7 +22,6 @@
 //! | `tetra` | TETRA | 137: one bit per byte, B(1)..B(137) |
 
 use crate::AudioBlock;
-use crate::conceal::Concealer;
 use std::cell::RefCell;
 use std::sync::{Arc, RwLock};
 
@@ -146,8 +145,21 @@ pub struct CallVoice {
     have_last: bool,
     pcm: Vec<f32>,
     frames: u64,
-    plc: Concealer,
+    /// The last frame that was decoded, repeated for a lost frame (empty: none since the start or a pause).
+    last_coded: Vec<u8>,
+    /// Lost frames in a row since `last_coded`.
+    lost: usize,
+    /// The gain at the end of the audio so far (below 1 after a lost frame).
+    gain: f32,
+    /// The level (RMS) of the audio of `last_coded`.
+    level: f32,
 }
+
+/// The level at the end of each repeated frame after a loss, against the frame before the loss (about -3, -9 and
+/// -16 dB, then silence). The codec's own concealment (EN 300 395-2 for TETRA) lowers the level by 6 dB a frame; the
+/// first step is smaller because a single lost frame (a stolen half slot) is the common case. After these frames
+/// (120 ms of 30 ms frames) a loss is silent.
+const CONCEAL_GAINS: [f32; 4] = [0.7, 0.35, 0.15, 0.0];
 
 impl CallVoice {
     /// A call voice for the codec `id`, audio out at `out_rate` Hz.
@@ -162,7 +174,10 @@ impl CallVoice {
             have_last: false,
             pcm: Vec::new(),
             frames: 0,
-            plc: Concealer::new(out_rate),
+            last_coded: Vec::new(),
+            lost: 0,
+            gain: 1.0,
+            level: 0.0,
         }
     }
 
@@ -176,7 +191,15 @@ impl CallVoice {
         self.dec = None;
         self.phase = 0.0;
         self.have_last = false;
-        self.plc.reset();
+        self.forget();
+    }
+
+    /// Forgets the audio before (a pause, the end of a call): a lost frame after this is silent.
+    fn forget(&mut self) {
+        self.last_coded.clear();
+        self.lost = 0;
+        self.gain = 1.0;
+        self.level = 0.0;
     }
 
     /// True while a decoder is open.
@@ -216,7 +239,16 @@ impl CallVoice {
         let rate = d.sample_rate().max(1);
         let pcm = d.decode(coded);
         self.frames += 1;
+        let at = self.pcm.len();
         self.push(&pcm, rate);
+        let out = &mut self.pcm[at..];
+        // after a loss the level comes back to full over this frame
+        ramp(out, self.gain, 1.0);
+        self.level = rms(out);
+        self.gain = 1.0;
+        self.lost = 0;
+        self.last_coded.clear();
+        self.last_coded.extend_from_slice(coded);
         true
     }
 
@@ -225,16 +257,46 @@ impl CallVoice {
         let n = (u64::from(self.out_rate) * u64::from(ms) / 1000) as usize;
         self.pcm.extend(std::iter::repeat_n(0.0, n));
         self.have_last = false;
-        self.plc.reset();
+        self.forget();
     }
 
     /// Adds `ms` milliseconds for a frame that was lost inside speech (taken for signalling, or its check
-    /// failed): the audio before it is repeated and fades out, and the next frame fades in. This hides a short
-    /// hole. After a pause ([`CallVoice::silence`]) or at the start of a call it gives silence.
+    /// failed). The codec plug-ins have no "bad frame" input, so the last good frame goes to the codec again: the
+    /// decoder's state (its filters, pitch and gain memory) goes on without a break, and the next good frame follows
+    /// on from it as it does on the air. The repeated audio is never louder than the frame before the loss and gets
+    /// quieter frame by frame ([`CONCEAL_GAINS`]); the gain changes smoothly over each frame, so there is no step.
+    /// A longer loss is silent, and so is a loss after a pause ([`CallVoice::silence`]) or at the start of a call.
     pub fn conceal(&mut self, ms: u32) {
         let n = (u64::from(self.out_rate) * u64::from(ms) / 1000) as usize;
-        self.plc.fill(&mut self.pcm, n);
-        self.have_last = false;
+        let end = self.pcm.len() + n;
+        while self.pcm.len() < end {
+            let target = CONCEAL_GAINS.get(self.lost).copied();
+            let (Some(g), false, Some(d)) = (target, self.last_coded.is_empty(), self.dec.as_mut())
+            else {
+                break;
+            };
+            let rate = d.sample_rate().max(1);
+            let pcm = d.decode(&self.last_coded);
+            if pcm.is_empty() {
+                break;
+            }
+            let at = self.pcm.len();
+            self.push(&pcm, rate);
+            let out = &mut self.pcm[at..];
+            // never louder than the audio before the loss
+            let g = g * (self.level / rms(out).max(1e-9)).min(1.0);
+            ramp(out, self.gain, g);
+            self.gain = g;
+            self.lost += 1;
+        }
+        if self.pcm.len() < end {
+            // nothing (more) to repeat: silence, and the next speech fades in
+            self.pcm.resize(end, 0.0);
+            self.last_coded.clear();
+            self.gain = 0.0;
+            self.have_last = false;
+        }
+        self.pcm.truncate(end);
     }
 
     /// Linear interpolation from `rate` to the output rate (the C++ app
@@ -248,7 +310,6 @@ impl CallVoice {
         if !self.have_last {
             self.phase = 0.0;
         }
-        let at = self.pcm.len();
         for &s in pcm {
             let cur = f32::from(s) / 32768.0;
             // output samples between prev (t = 0) and cur (t = 1)
@@ -262,7 +323,6 @@ impl CallVoice {
         }
         self.last = prev;
         self.have_last = true;
-        self.plc.speech(&mut self.pcm[at..]);
     }
 
     /// The audio collected since the last call, or None.
@@ -276,6 +336,24 @@ impl CallVoice {
             samples: std::mem::take(&mut self.pcm),
         })
     }
+}
+
+/// Multiplies `x` by a gain that goes in a straight line from `from` to `to`.
+fn ramp(x: &mut [f32], from: f32, to: f32) {
+    if from == 1.0 && to == 1.0 {
+        return;
+    }
+    let n = x.len().max(1) as f32;
+    for (i, v) in x.iter_mut().enumerate() {
+        *v *= from + (to - from) * (i + 1) as f32 / n;
+    }
+}
+
+fn rms(x: &[f32]) -> f32 {
+    if x.is_empty() {
+        return 0.0;
+    }
+    (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt()
 }
 
 /// Adds `b` to the audio of a receiver's output (the same rate and
