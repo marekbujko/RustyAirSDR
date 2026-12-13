@@ -37,6 +37,7 @@ pub mod soundcard;
 pub mod spyserver;
 pub mod tci;
 pub mod usb;
+pub mod vendor;
 
 use args::Args;
 use rusty_air_sdr_core::{Error, Result, Sink, Source};
@@ -72,6 +73,12 @@ pub fn drivers() -> &'static [&'static str] {
         "sdrplay",
         "bluefile",
         "bandsim",
+        "perseus",
+        "rsa",
+        "signalhound-bb",
+        "signalhound-sp",
+        "signalhound-sm",
+        "g33ddc",
     ]
 }
 
@@ -114,6 +121,8 @@ pub fn list_devices() -> Vec<DeviceInfo> {
     }
     // bladeRFs through libbladeRF (or, without it, listed with what is missing)
     v.extend(bladerf::list());
+    // lab and specialist receivers through their makers' libraries
+    v.extend(vendor::list());
     for f in rx888::list() {
         let mut d = usb_info("rx888", "RX888 MkII", &f);
         if f.pid == rx888::PID_BOOT {
@@ -169,6 +178,7 @@ pub fn open(driver: &str, args: &str, rate: f64) -> Result<Box<dyn Source>> {
         "audio" => Box::new(soundcard::SoundCardSource::open(&a, rate)?),
         "bluefile" => Box::new(bluefile::BlueFileSource::open(&a, rate)?),
         "bandsim" => Box::new(open_band_sim(&a, rate)?),
+        d if vendor::DRIVERS.contains(&d) => vendor::open(d, args, rate)?,
         _ => {
             return Err(Error::Unsupported(format!(
                 "radio driver \"{driver}\" is not available"

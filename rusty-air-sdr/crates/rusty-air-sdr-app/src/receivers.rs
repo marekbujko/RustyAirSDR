@@ -209,7 +209,8 @@ mod tests {
         let mut rx = Receivers::new(&cc, Options { no_engine: true, ..Options::default() });
         let mut frame = eframe::Frame::_new_kittest();
         // the check of the names is for the tests of the parts; this one is of the row
-        let mut h = Harness::builder().with_size(vec2(1400.0, 840.0)).with_accessibility_check(false).build_ui(move |ui| {
+        // a whole app takes 4 to 6 passes before no new widget turns up (more on a busy machine), as in the other app tests
+        let mut h = Harness::builder().with_size(vec2(1400.0, 840.0)).with_max_steps(60).with_accessibility_check(false).build_ui(move |ui| {
             rx.ui(ui, &mut frame);
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::NULL, (rx.apps.len(), rx.shown, rx.heard)));
         });

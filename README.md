@@ -89,6 +89,7 @@ RTL-SDR on USB (own driver, no librtlsdr), HackRF, Airspy R2 / Mini and HF+, SDR
 Hermes-Lite 2, a sound card, and network sources (rtl_tcp, SpyServer, SDR++ server, KiwiSDR, OpenWebRX, TCI, raw IQ over TCP or UDP).
 The list with the options of each driver is in [crates/rusty-air-sdr-sdr](rusty-air-sdr/crates/rusty-air-sdr-sdr/README.md).
 The RF amplifier of a radio is only ever switched by you: it is off at each start and the app never turns it on.
+Lab receivers work through their makers' libraries, loaded when the app starts: Perseus, Tektronix RSA, Signal Hound BB/SP/SM and WiNRADiO G33DDC. Without the library the radio is simply not listed.
 
 ## What is new
 
