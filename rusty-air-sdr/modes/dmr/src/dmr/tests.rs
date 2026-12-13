@@ -395,3 +395,25 @@ fn live_status_tables() {
         gr.rows
     );
 }
+
+/// The Calls tab's Listen / Hold picks: the slot and the talkgroup to play are settings that a reset keeps.
+#[test]
+fn listen_settings() {
+    let mut rx = DmrReceiver::new();
+    let get = |rx: &DmrReceiver, k: &str| {
+        Receiver::params(rx)
+            .into_iter()
+            .find(|p| p.key == k)
+            .map(|p| p.value)
+    };
+    assert_eq!(get(&rx, "timeslot").as_deref(), Some("0"));
+    Receiver::set_param(&mut rx, "timeslot", "2").unwrap();
+    Receiver::set_param(&mut rx, "talkgroup", "9").unwrap();
+    assert!(Receiver::set_param(&mut rx, "timeslot", "3").is_err());
+    assert!(Receiver::set_param(&mut rx, "talkgroup", "x").is_err());
+    Receiver::reset(&mut rx);
+    assert_eq!(
+        (get(&rx, "timeslot").as_deref(), get(&rx, "talkgroup").as_deref()),
+        (Some("2"), Some("9"))
+    );
+}

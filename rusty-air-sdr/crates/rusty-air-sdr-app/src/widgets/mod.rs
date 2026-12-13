@@ -11,6 +11,7 @@ pub mod codecs;
 mod plugins;
 pub mod decodes;
 pub mod freq_entry;
+pub mod hexview;
 pub mod icons;
 pub mod margin;
 pub mod mode_picker;

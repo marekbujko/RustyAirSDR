@@ -29,6 +29,7 @@
 //! | [`biquad`] | RBJ cookbook biquads |
 //! | [`util`] | power / dB helpers, the `Sample` trait |
 //! | [`cleanup`] | audio clean-up chain for listening (noise reduction, notch, leveller ...) |
+//! | [`workers`] | the shared pool of DSP threads (many receivers of one block at the same time) |
 
 pub mod biquad;
 pub mod channel;
@@ -48,6 +49,7 @@ pub mod scfront;
 pub mod spectrum;
 pub mod station;
 pub mod util;
+pub mod workers;
 pub mod zoom;
 
 pub use rusty_air_sdr_core::Complex32;

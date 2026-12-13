@@ -34,6 +34,9 @@ const LOCK_HOLD_S: f64 = 3.0;
 /// plain decodings; rounds beyond these win little).
 const TURBO_ROUNDS: usize = 8;
 
+/// The largest group address (24 bits).
+const MAX_GSSI: i64 = 0xFF_FFFF;
+
 /// Cell state kept across blocks.
 #[derive(Default)]
 pub(super) struct Cell {
@@ -171,6 +174,13 @@ impl TetraReceiver {
                 0,
                 4,
             ),
+            Param::int(
+                "talkgroup",
+                "Listen only to this talkgroup (GSSI; 0: any)",
+                i64::from(self.voice.want_group),
+                0,
+                MAX_GSSI,
+            ),
             Param::bool(
                 "play_unknown",
                 "Play calls whose set-up was not heard (an encrypted call gives noise)",
@@ -188,6 +198,13 @@ impl TetraReceiver {
                     return Err(bad());
                 }
                 self.voice.want_tn = v;
+            }
+            "talkgroup" => {
+                let v: u32 = value.trim().parse().map_err(|_| bad())?;
+                if i64::from(v) > MAX_GSSI {
+                    return Err(bad());
+                }
+                self.voice.want_group = v;
             }
             "play_unknown" => {
                 self.voice.play_unknown = match value.trim() {
@@ -213,18 +230,28 @@ impl TetraReceiver {
 
     /// `now`: seconds of input, to ask which call holds the timeslot.
     pub(super) fn voice_event(&mut self, e: VoiceEvent, now: f64) {
-        // the fields are the ones the Calls tab reads (`slot` aside, as the other voice modes name them)
+        // the fields are the ones the Calls tab reads (`slot` aside, as the other voice modes name them); `audio`
+        // says which call is played now
         let mut d = match e {
             VoiceEvent::Start { tn } => {
                 self.voice_call = self.calls.slot_call(tn, now);
-                Decode::new(super::ID, format!("TETRA clear voice on timeslot {tn}"))
+                let mut d = Decode::new(super::ID, format!("TETRA clear voice on timeslot {tn}"))
                     .field("timeslot", tn)
+                    .field("audio", "start");
+                if let Some(g) = self.calls.slot_group(tn, now) {
+                    d = d.field("talkgroup", g);
+                }
+                if let Some(t) = self.calls.slot_talker(tn, now) {
+                    d = d.field("source", t);
+                }
+                d
             }
             VoiceEvent::End { tn, sec, frames } => Decode::new(
                 super::ID,
                 format!("TETRA end of voice on timeslot {tn}, {sec:.1} s, {frames} speech frames"),
             )
             .field("timeslot", tn)
+            .field("audio", "end")
             .field("duration_s", format!("{sec:.2}"))
             .field("voice_frames", frames),
         };
@@ -438,6 +465,7 @@ impl TetraReceiver {
                 (None, None) if f.stolen => Slot::Stolen,
                 (None, None) => Slot::Idle,
             };
+            self.voice.slot_group[f.tn - 1] = self.calls.slot_group(f.tn, f.now);
             let ev = self.voice.frame(f.tn, f.speech, slot, ce, scr, f.now);
             if let Some(e) = ev {
                 self.voice_event(e, f.now);

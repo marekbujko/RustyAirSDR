@@ -34,6 +34,8 @@ pub struct Msg {
     pub decoded: String,
     pub fixed_bits: i32,
     pub level_db: f32,
+    /// The blocks as received (characters with their parity bit), one after another.
+    pub raw: Vec<u8>,
 }
 
 impl Msg {
@@ -93,6 +95,7 @@ impl Msg {
             d = d.field("repaired_bits", self.fixed_bits);
         }
         d.field("level_db", format!("{:.1}", self.level_db))
+            .with_raw(self.raw)
     }
 }
 
@@ -193,6 +196,7 @@ impl Reassembler {
         }
         if e.text.len() + msg.text.len() <= MAX_TEXT {
             e.text.push_str(&msg.text);
+            e.first.raw.extend_from_slice(&msg.raw);
         } else {
             e.gap = true;
         }

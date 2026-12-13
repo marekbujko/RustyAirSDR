@@ -102,6 +102,7 @@ fn rec(t: i64, id: &str, pos: Option<(f64, f64)>) -> Record {
             ("alt_ft".into(), "35000".into()),
         ],
         pos,
+        raw: String::new(),
     }
 }
 

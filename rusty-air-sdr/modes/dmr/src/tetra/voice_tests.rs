@@ -21,7 +21,7 @@ impl SpeechDecoder for Tone {
         vec![1000; 240]
     }
 }
-struct Set;
+pub(super) struct Set;
 impl SpeechCodecs for Set {
     fn decoder(&self, id: &str) -> Option<Box<dyn SpeechDecoder>> {
         (id == "tetra").then(|| Box::new(Tone) as Box<dyn SpeechDecoder>)
@@ -31,9 +31,9 @@ impl SpeechCodecs for Set {
     }
 }
 
-const SCR: u32 = 0x1234_5677;
+pub(super) const SCR: u32 = 0x1234_5677;
 
-fn burst() -> Vec<f32> {
+pub(super) fn burst() -> Vec<f32> {
     let a: Vec<u8> = (0..FRAME_BITS).map(|i| (i % 3 == 0) as u8).collect();
     let b: Vec<u8> = (0..FRAME_BITS).map(|i| (i % 5 == 0) as u8).collect();
     let mut t = encode_tch_s(&a, &b);
@@ -52,7 +52,7 @@ fn setup(call_id: i32, enc: i32, slots: i32) -> CallInfo {
     }
 }
 
-const CLEAR: CallEncryption = CallEncryption {
+pub(super) const CLEAR: CallEncryption = CallEncryption {
     known: true,
     enc: false,
 };
@@ -418,30 +418,81 @@ fn the_decodes_of_a_call_feed_the_call_list() {
     assert_eq!((rx.out.len(), get(&rx.out[0], "call_id")), (1, None));
 }
 
+/// Two clear calls overlap: the first one heard plays; holding the other's timeslot switches at once (the first ends,
+/// its queued sound is dropped), and holding a talkgroup plays the timeslot that carries it.
 #[test]
-fn calls_on_two_timeslots_at_once_each_give_their_sound() {
+fn a_hold_switches_to_the_other_call_at_once() {
     let _g = install_local(Arc::new(Set));
-    let mut rx = super::TetraReceiver::new();
+    let mut v = Voice::default();
     let b = burst();
-    for n in 0..20 {
-        let now = f64::from(n) * 0.056;
-        for tn in [1, 2] {
-            if let Some(e) = rx.voice.frame(tn, i64::from(n), Slot::Traffic(&b), CLEAR, SCR, now) {
-                rx.voice_event(e, now);
-            }
-            rx.slot_frame(tn, i64::from(n), Slot::Traffic(&b), CLEAR, SCR, now);
-        }
-    }
-    // one timeslot plays; both give their own sound
-    assert_eq!(rx.voice.timeslot(), 1);
-    let mut out = rusty_air_sdr_core::RxOutput::default();
-    rx.slots.take_audio(2.0, &mut out);
-    let mut got: Vec<(String, usize)> = out.streams.iter().map(|s| (s.stream.clone(), s.block.samples.len())).collect();
-    got.sort();
-    assert_eq!(got.len(), 2, "{got:?}");
-    assert_eq!((got[0].0.as_str(), got[1].0.as_str()), ("1", "2"));
-    assert!(got.iter().all(|g| g.1 > 8000), "{got:?}");
-    // the timeslot that is not played is told once, as not played; the played one by the receiver's own decode
-    let summaries: Vec<&str> = rx.out.iter().map(|d| d.summary.as_str()).collect();
-    assert_eq!(summaries, ["TETRA clear voice on timeslot 1", "TETRA clear voice on timeslot 2 (not played)"]);
+    v.slot_group = [None, Some(100), Some(200), None];
+    assert_eq!(
+        v.frame(2, 0, Slot::Traffic(&b), CLEAR, SCR, 0.00),
+        Some(VoiceEvent::Start { tn: 2 })
+    );
+    assert!(v.frame(3, 0, Slot::Traffic(&b), CLEAR, SCR, 0.01).is_none());
+    assert_eq!(v.timeslot(), 2, "the first call heard plays");
+    // the user picks the call on timeslot 3
+    v.want_tn = 3;
+    assert!(matches!(
+        v.frame(2, 1, Slot::Traffic(&b), CLEAR, SCR, 0.06),
+        Some(VoiceEvent::End { tn: 2, .. })
+    ));
+    assert!(
+        v.take_audio(10.0).is_none(),
+        "the sound of the call left is dropped"
+    );
+    assert_eq!(
+        v.frame(3, 1, Slot::Traffic(&b), CLEAR, SCR, 0.07),
+        Some(VoiceEvent::Start { tn: 3 })
+    );
+    // back to automatic, then hold talkgroup 100: timeslot 2 carries it
+    v.want_tn = 0;
+    v.want_group = 100;
+    assert!(matches!(
+        v.frame(3, 2, Slot::Traffic(&b), CLEAR, SCR, 0.12),
+        Some(VoiceEvent::End { tn: 3, .. })
+    ));
+    assert_eq!(
+        v.frame(2, 2, Slot::Traffic(&b), CLEAR, SCR, 0.13),
+        Some(VoiceEvent::Start { tn: 2 })
+    );
+    // a call whose talkgroup is not known is not played while a talkgroup is held
+    v.want_group = 300;
+    v.frame(2, 3, Slot::Traffic(&b), CLEAR, SCR, 0.18);
+    assert!(v.frame(4, 3, Slot::Traffic(&b), CLEAR, SCR, 0.19).is_none());
+    assert_eq!(v.timeslot(), 0);
+    assert!(v.status().contains("holding talkgroup 300"));
+}
+
+/// The talkgroup and the talker of a clear call are kept per timeslot; a transmission names the new talker.
+#[test]
+fn tracker_keeps_the_talkgroup_of_each_slot() {
+    let mut t = CallTracker::default();
+    t.set_main_carrier(3711);
+    let mut s = setup(7, 0, 0b0100);
+    s.gssi = 4242;
+    s.issi = 11;
+    t.on_event(&s, 1.0);
+    assert_eq!(
+        (t.slot_group(2, 1.5), t.slot_talker(2, 1.5)),
+        (Some(4242), Some(11))
+    );
+    t.on_event(
+        &CallInfo {
+            kind: 4,
+            call_id: 7,
+            enc: 0,
+            issi: 22,
+            gssi: -1,
+            ..CallInfo::default()
+        },
+        2.0,
+    );
+    assert_eq!(
+        (t.slot_group(2, 2.5), t.slot_talker(2, 2.5)),
+        (Some(4242), Some(22))
+    );
+    assert_eq!(t.slot_group(3, 2.5), None);
+    assert_eq!(t.slot_group(2, 40.0), None, "expired");
 }

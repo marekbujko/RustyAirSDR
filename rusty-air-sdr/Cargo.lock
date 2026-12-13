@@ -3854,6 +3854,7 @@ version = "0.2.0"
 dependencies = [
  "nnnoiseless",
  "num-complex",
+ "rayon",
  "rustfft",
  "rusty-air-sdr-core",
  "serde",

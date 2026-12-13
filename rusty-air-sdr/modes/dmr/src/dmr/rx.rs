@@ -15,7 +15,7 @@ use crate::common::{
     fit_sync, hard_level, id_text, rrc_taps,
 };
 use rusty_air_sdr_core::codec::{CallVoice, slot_audio};
-use rusty_air_sdr_core::{Complex32, Decode, RxOutput, RxStatus, TableOut};
+use rusty_air_sdr_core::{Complex32, Decode, Param, RxOutput, RxStatus, TableOut};
 use rusty_air_sdr_dmr::burst::{
     burst_emb, data_type_name, match_sync, sync_direct_slot, sync_symbols,
 };
@@ -183,6 +183,9 @@ pub struct DmrReceiver {
     audio_slot: Option<usize>,
     voice_tick: u64,
     last_tick: [u64; 2],
+    /// The user's choice of what is played: the slot (1 or 2; 0: the first heard) and the talkgroup (0: any).
+    pub want_slot: usize,
+    pub want_group: u32,
     /// The live status (telemetry.rs): carrier offset and outer deviation from the sync fits, Hz; the DC gain of the
     /// symbol filter; bits checked and repaired by the BPTC; calls seen; talkgroups; the last tables sent.
     cfo_hz: Option<f32>,
@@ -298,6 +301,8 @@ impl DmrReceiver {
             audio_slot: None,
             voice_tick: 0,
             last_tick: [0; 2],
+            want_slot: 0,
+            want_group: 0,
             cfo_hz: None,
             dev_hz: None,
             bits_checked: 0,
@@ -313,9 +318,18 @@ impl DmrReceiver {
         }
     }
 
-    /// Decodes the three AMBE+2 frames of a voice burst on `slot` through the codec plug-in. Both slots are decoded;
-    /// one is played at a time: the first one heard, until it has had no voice for 8 bursts of either slot (as the C++ app). An encrypted
-    /// call is never decoded.
+    /// True when the user's choice lets `slot` (0 or 1) be played: the held slot, or the slot whose group call is to
+    /// the held talkgroup.
+    fn listen_allows(&self, slot: usize) -> bool {
+        (self.want_slot == 0 || self.want_slot == slot + 1)
+            && (self.want_group == 0
+                || self.slots[slot].call.as_ref().is_some_and(|c| c.kind == 0 && c.ids && c.dst == self.want_group))
+    }
+
+    /// Decodes the three AMBE+2 frames of a voice burst on `slot` through the codec plug-in. Both slots are decoded
+    /// (the other one for recording, RxOutput::streams); one is played at a time: the first one heard, until it has had no voice for 8 bursts of either slot (as the C++ app), or the one
+    /// the user holds (`want_slot`, `want_group`): a hold that no longer covers the played slot ends it at once. An
+    /// encrypted call is never decoded.
     fn voice_audio(&mut self, slot: usize, burst: &[u8; 264]) {
         let enc = self.slots[slot]
             .call
@@ -325,20 +339,44 @@ impl DmrReceiver {
             return;
         }
         self.voice_tick += 1;
-        if let Some(a) = self.audio_slot
-            && a != slot
-            && self.voice_tick - self.last_tick[a] > 8
-        {
-            self.audio_slot = None;
+        if let Some(a) = self.audio_slot {
+            if !self.listen_allows(a) {
+                // the user moved to another slot or talkgroup: the played call ends now
+                self.audio_slot = None;
+                self.voice[a].end_call();
+            } else if a != slot && self.voice_tick - self.last_tick[a] > 8 {
+                self.audio_slot = None;
+            }
         }
         self.last_tick[slot] = self.voice_tick;
         // the other slot is decoded too: it is not played, but its call can be recorded (RxOutput::streams)
-        self.audio_slot.get_or_insert(slot);
+        if self.listen_allows(slot) {
+            self.audio_slot.get_or_insert(slot);
+        }
         for f in dmr_burst_frames(burst) {
             if !self.voice[slot].frame(&f) {
                 return;
             }
         }
+    }
+
+    pub fn params(&self) -> Vec<Param> {
+        vec![
+            Param::int("timeslot", "Voice slot (0: the first heard)", self.want_slot as i64, 0, 2),
+            Param::int("talkgroup", "Listen only to this talkgroup (0: any)", i64::from(self.want_group), 0, 0xFF_FFFF),
+        ]
+    }
+
+    pub fn set_param(&mut self, key: &str, value: &str) -> rusty_air_sdr_core::Result<()> {
+        let bad = || rusty_air_sdr_core::Error::Unsupported(format!("bad value \"{value}\" for \"{key}\""));
+        let v: u32 = value.trim().parse().map_err(|_| bad())?;
+        match key {
+            "timeslot" if v <= 2 => self.want_slot = v as usize,
+            "talkgroup" if v <= 0xFF_FFFF => self.want_group = v,
+            "timeslot" | "talkgroup" => return Err(bad()),
+            _ => return Err(rusty_air_sdr_core::Error::Unsupported(format!("no setting \"{key}\""))),
+        }
+        Ok(())
     }
 
     fn now(&self) -> f64 {

@@ -10,7 +10,7 @@ pub mod signal;
 #[cfg(test)]
 mod tests;
 
-use rusty_air_sdr_core::{Complex32, Generator, ModeId, Receiver, RxOutput, RxStatus};
+use rusty_air_sdr_core::{Complex32, Generator, ModeId, Param, Receiver, Result, RxOutput, RxStatus};
 
 pub use rx::DmrReceiver;
 pub use signal::{DmrGen, GenOptions};
@@ -31,7 +31,16 @@ impl Receiver for DmrReceiver {
         DmrReceiver::voice_active(self)
     }
     fn reset(&mut self) {
+        let (slot, group) = (self.want_slot, self.want_group);
         *self = DmrReceiver::new();
+        self.want_slot = slot;
+        self.want_group = group;
+    }
+    fn params(&self) -> Vec<Param> {
+        DmrReceiver::params(self)
+    }
+    fn set_param(&mut self, key: &str, value: &str) -> Result<()> {
+        DmrReceiver::set_param(self, key, value)
     }
 }
 

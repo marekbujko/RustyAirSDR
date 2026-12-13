@@ -15,13 +15,21 @@
 //! A decode of `kind` "control" or "data" names two ends but is no call (a DMR aloha, acknowledgement or text
 //! message). A decode of `type` "grant" is the set-up of a call on the `channel` it names, which a trunked network
 //! may put on another frequency: the call is listed with its channel, and as "other channel" until its voice is heard.
+//!
+//! What is played (as the C++ app's "Listen to"): a voice mode that plays one call at a time takes the first one it
+//! hears. When its receiver has the settings `timeslot` (0: automatic) and `talkgroup` (0: any), the tab lets the user
+//! pick: Listen to one call now (its slot is held until nothing is heard on it for [`LISTEN_LINGER`], then the receiver
+//! is automatic again), Hold a slot, or Hold a talkgroup (until Automatic). A decode with `audio` "start" says which
+//! call the receiver plays: it is marked in the list.
 
 pub mod desk;
+mod listen;
 mod ui;
 
 #[cfg(test)]
 mod tests;
 
+pub use listen::{Listen, ListenCaps, SetParam};
 use rusty_air_sdr_core::{Decode, ModeId};
 use rusty_air_sdr_modes::registry;
 use std::collections::VecDeque;
@@ -36,6 +44,8 @@ pub const IDLE: Duration = Duration::from_secs(5);
 pub const REJOIN: Duration = Duration::from_secs(60);
 /// The receiver says the end of the voice this long after the release of the call, at most (it waits for the last bursts).
 pub const RELEASE_TAIL: Duration = Duration::from_secs(4);
+/// A call picked with Listen keeps its slot held this long after the last event on that slot.
+pub const LISTEN_LINGER: Duration = Duration::from_secs(10);
 /// The receiver moved when it is tuned this far away, Hz: the calls of before are not the calls of now.
 const RETUNE_HZ: f64 = 1000.0;
 
@@ -92,6 +102,8 @@ pub struct Call {
     pub heard: bool,
     pub events: u32,
     pub active: bool,
+    /// The receiver plays this call now (its last `audio` decode said so).
+    pub playing: bool,
     pub encrypted: bool,
     pub emergency: bool,
     pub errors_pct: Option<f64>,
@@ -188,6 +200,9 @@ pub struct CallsPanel {
     pub message: Option<(String, bool)>,
     /// Shared with the call recorder: the Record / Save buttons of the rows (None: no buttons).
     pub desk: Option<desk::CallDesk>,
+    /// What the user picked to listen to, and the settings to send for it.
+    pub listen: Listen,
+    pending: Vec<SetParam>,
 }
 
 impl CallsPanel {
@@ -222,6 +237,9 @@ impl CallsPanel {
     pub fn push(&mut self, decodes: &[Decode]) {
         for d in decodes {
             self.push_one(d);
+            if let Some(a) = get(d, "audio") {
+                self.mark_playing(d, a == "start");
+            }
         }
     }
 
@@ -257,6 +275,10 @@ impl CallsPanel {
                 c.active = false;
             }
         }
+        for c in self.calls.iter_mut().filter(|c| !c.active) {
+            c.playing = false;
+        }
+        self.tick_listen(now);
     }
 
     fn push_one(&mut self, d: &Decode) {
@@ -333,6 +355,7 @@ impl CallsPanel {
                     heard: false,
                     events: 0,
                     active: true,
+                    playing: false,
                     encrypted: false,
                     emergency: false,
                     errors_pct: None,
@@ -358,7 +381,8 @@ impl CallsPanel {
             c.network = network.to_owned();
         }
         c.setup |= setup;
-        c.heard |= !grant;
+        // a grant on the carrier the receiver hears (TETRA `this_carrier`) is a call heard here
+        c.heard |= !grant || yes("this_carrier");
         if grant && let Some(ch) = get(d, "channel").filter(|v| known(v)) {
             c.channel = ch.to_owned();
             c.channel_hz = get(d, "freq_hz").and_then(|v| v.parse::<f64>().ok()).filter(|f| f.is_finite() && *f > 0.0);
@@ -389,6 +413,7 @@ impl CallsPanel {
         }
         if ended.is_some() {
             c.active = false;
+            c.playing = false;
             c.end = End::Done;
             c.duration_s = dur;
             // the receiver's length counts back from the end event

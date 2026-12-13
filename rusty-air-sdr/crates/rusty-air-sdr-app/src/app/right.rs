@@ -180,7 +180,10 @@ impl RustyAirSdrApp {
             Tab::Text => self.text.ui(ui),
             Tab::Images => self.images.ui(ui, &snap.images),
             Tab::Tables => self.tables.ui(ui, &tables),
-            Tab::Calls => self.calls.ui(ui),
+            Tab::Calls => {
+                let caps = crate::widgets::calls::ListenCaps::from_params(snap.mode.filter(|_| snap.running), &snap.params);
+                self.calls.ui(ui, &caps);
+            }
             Tab::Receiver => {
                 if snap.running {
                     crate::widgets::margin::section(ui, snap.margin.as_ref(), mode);
@@ -201,6 +204,14 @@ impl RustyAirSdrApp {
                 if let Some(f) = self.receiver.ui(ui, &cx) {
                     self.set_offset(f - band.center);
                 }
+            }
+        }
+        // the Calls tab's Listen / Hold picks (and the end of a Listen, which comes on any tab)
+        for p in self.calls.take_params() {
+            if p.save {
+                self.set_param(p.key, p.value);
+            } else {
+                self.send(rusty_air_sdr_engine::Command::SetParam { key: p.key, value: p.value });
             }
         }
     }

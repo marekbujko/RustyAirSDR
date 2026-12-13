@@ -4,11 +4,13 @@
 //! receivers, the sources, the engine and the UI talk only through these types.
 
 pub mod codec;
+pub mod codec_dump;
 mod conceal;
 pub mod extend;
 pub mod lock;
 pub mod quality;
 pub mod radio;
+pub mod rawhex;
 pub use radio::{
     CONVERTER_PRESETS, Converter, ConverterMode, ConverterPreset, DirectSampling, RadioSettings,
 };
@@ -191,6 +193,10 @@ pub struct Decode {
     pub fields: Vec<(String, String)>,
     /// Optional position (latitude, longitude in degrees) for the map.
     pub position: Option<(f64, f64)>,
+    /// The frame or message as received (after the error check), or empty.
+    /// Hex text in JSON. Read it with [`Decode::raw_bytes`] ([`rawhex`]).
+    #[serde(default, with = "rawhex::serde_hex", skip_serializing_if = "Vec::is_empty")]
+    pub raw: Vec<u8>,
 }
 
 /// Receiver status that the UI shows (lock, level, SNR estimate).
