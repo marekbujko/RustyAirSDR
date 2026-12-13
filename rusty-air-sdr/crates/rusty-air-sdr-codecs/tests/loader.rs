@@ -37,6 +37,28 @@ fn working_missing_and_decode() {
 }
 
 #[test]
+fn lost_frames_reach_a_plug_in_that_conceals() {
+    // through the helper process, as in the app: the optional rusty_air_sdr_speech_conceal is used when the plug-in
+    // exports it, and a plug-in without it (all C plug-ins but tetra) says None, so the caller repeats a frame instead
+    let dir = common::temp_dir("conceal");
+    common::put(common::fake_conceal(), &dir, "tetra");
+    common::put(common::fake(), &dir, "ambe2");
+    let c = Codecs::with_dirs(vec![dir.clone()]);
+    let mut t = c.decoder("tetra").unwrap();
+    assert_eq!(t.decode(&[1u8; 137]).len(), 160);
+    assert_eq!(t.conceal(), Some(vec![77; 160]));
+    assert_eq!(t.decode(&[1u8; 137]).len(), 160);
+    let mut a = c.decoder("ambe2").unwrap();
+    assert_eq!(a.conceal(), None);
+    assert_eq!(a.conceal(), None);
+    // the codec still works after the helper said it has no concealment
+    assert_eq!(a.decode(&[0u8; 12]).len(), 160);
+    assert_eq!(c.state("ambe2").unwrap().status, Status::Working);
+    drop((t, a));
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
 fn wrong_abi_and_load_error() {
     let dir = common::temp_dir("bad");
     common::put(common::fake_wrong_abi(), &dir, "imbe");

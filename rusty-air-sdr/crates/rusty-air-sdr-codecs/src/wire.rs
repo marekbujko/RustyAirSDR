@@ -29,6 +29,9 @@ pub const HELLO_LOAD_ERROR: u8 = 2;
 pub const OP_OPEN: u8 = 1;
 pub const OP_DECODE: u8 = 2;
 pub const OP_CLOSE: u8 = 3;
+/// A lost frame (no data): the plug-in's `rusty_air_sdr_speech_conceal`. [`FAIL`] when the plug-in does not have it
+/// (also from a helper older than this operation).
+pub const OP_CONCEAL: u8 = 4;
 
 /// Answer statuses.
 pub const OK: u8 = 0;

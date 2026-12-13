@@ -35,6 +35,12 @@ pub trait SpeechDecoder: Send {
     fn sample_rate(&self) -> u32;
     /// Decodes one coded frame. Empty when the frame was not decoded.
     fn decode(&mut self, coded: &[u8]) -> Vec<i16>;
+    /// The sound of a frame that was lost (taken for signalling, or its check failed), made by the codec's own
+    /// concealment: the TETRA codec's of EN 300 395-2 clause 4.2.3.2 (the optional plug-in export
+    /// `rusty_air_sdr_speech_conceal`, `docs/CODECS.md`). None when the codec has none; empty when it gave nothing.
+    fn conceal(&mut self) -> Option<Vec<i16>> {
+        None
+    }
 }
 
 /// The codecs that are installed. The app and the CLI give one at start.
@@ -161,6 +167,11 @@ pub struct CallVoice {
 /// (120 ms of 30 ms frames) a loss is silent.
 const CONCEAL_GAINS: [f32; 4] = [0.7, 0.35, 0.15, 0.0];
 
+/// The most lost frames in a row that a codec with its own concealment ([`SpeechDecoder::conceal`]) fills; after them
+/// a loss is silent. TETRA's concealment lowers the level by 6 dB a frame, so this is far below hearing (16 frames,
+/// 480 ms).
+const CODEC_CONCEAL_MAX: usize = 16;
+
 impl CallVoice {
     /// A call voice for the codec `id`, audio out at `out_rate` Hz.
     pub fn new(id: &'static str, out_rate: u32) -> CallVoice {
@@ -261,15 +272,38 @@ impl CallVoice {
     }
 
     /// Adds `ms` milliseconds for a frame that was lost inside speech (taken for signalling, or its check
-    /// failed). The codec plug-ins have no "bad frame" input, so the last good frame goes to the codec again: the
-    /// decoder's state (its filters, pitch and gain memory) goes on without a break, and the next good frame follows
-    /// on from it as it does on the air. The repeated audio is never louder than the frame before the loss and gets
-    /// quieter frame by frame ([`CONCEAL_GAINS`]); the gain changes smoothly over each frame, so there is no step.
-    /// A longer loss is silent, and so is a loss after a pause ([`CallVoice::silence`]) or at the start of a call.
+    /// failed).
+    ///
+    /// When the codec has its own concealment ([`SpeechDecoder::conceal`]: the TETRA plug-ins that export
+    /// `rusty_air_sdr_speech_conceal`), the codec makes the sound of each lost frame, as a TETRA radio does
+    /// (EN 300 395-2 clause 4.2.3.2: the last good parameters again, 6 dB quieter each frame), for at most
+    /// [`CODEC_CONCEAL_MAX`] frames in a row.
+    ///
+    /// Else the last good frame goes to the codec again: the decoder's state (its filters, pitch and gain memory)
+    /// goes on without a break, and the next good frame follows on from it as it does on the air. The repeated audio
+    /// is never louder than the frame before the loss and gets quieter frame by frame ([`CONCEAL_GAINS`]); the gain
+    /// changes smoothly over each frame, so there is no step.
+    ///
+    /// Either way, a longer loss is silent, and so is a loss after a pause ([`CallVoice::silence`]) or at the start
+    /// of a call.
     pub fn conceal(&mut self, ms: u32) {
         let n = (u64::from(self.out_rate) * u64::from(ms) / 1000) as usize;
         let end = self.pcm.len() + n;
         while self.pcm.len() < end {
+            if !self.last_coded.is_empty()
+                && self.lost < CODEC_CONCEAL_MAX
+                && let Some(d) = self.dec.as_mut()
+                && let rate = d.sample_rate().max(1)
+                && let Some(pcm) = d.conceal()
+            {
+                if pcm.is_empty() {
+                    break;
+                }
+                self.push(&pcm, rate);
+                self.gain = 1.0;
+                self.lost += 1;
+                continue;
+            }
             let target = CONCEAL_GAINS.get(self.lost).copied();
             let (Some(g), false, Some(d)) = (target, self.last_coded.is_empty(), self.dec.as_mut())
             else {
@@ -421,6 +455,99 @@ mod tests {
         assert_eq!(s, [("1", 100), ("2", 200)]);
         let a = out.audio.expect("slot 2 plays");
         assert_eq!((a.samples.len(), (a.samples[80] * 32768.0).round() as i16), (160, 200));
+    }
+
+    /// A codec with its own concealment: a good frame gives 240 samples of 1000, a lost one 240 samples of
+    /// 500 / (lost frames in a row), and counts the calls.
+    struct Conceals {
+        lost: i16,
+        calls: Arc<std::sync::Mutex<(usize, usize)>>,
+    }
+    impl SpeechDecoder for Conceals {
+        fn sample_rate(&self) -> u32 {
+            8000
+        }
+        fn decode(&mut self, _: &[u8]) -> Vec<i16> {
+            self.calls.lock().unwrap().0 += 1;
+            self.lost = 0;
+            vec![1000; 240]
+        }
+        fn conceal(&mut self) -> Option<Vec<i16>> {
+            self.calls.lock().unwrap().1 += 1;
+            self.lost += 1;
+            Some(vec![500 / self.lost; 240])
+        }
+    }
+    struct ConcealSet(Arc<std::sync::Mutex<(usize, usize)>>);
+    impl SpeechCodecs for ConcealSet {
+        fn decoder(&self, id: &str) -> Option<Box<dyn SpeechDecoder>> {
+            (id == "tetra").then(|| {
+                Box::new(Conceals {
+                    lost: 0,
+                    calls: self.0.clone(),
+                }) as Box<dyn SpeechDecoder>
+            })
+        }
+        fn available(&self, id: &str) -> bool {
+            id == "tetra"
+        }
+    }
+
+    #[test]
+    fn a_codec_with_concealment_makes_the_lost_frames() {
+        let calls = Arc::new(std::sync::Mutex::new((0, 0)));
+        let _g = install_local(Arc::new(ConcealSet(calls.clone())));
+        let mut v = CallVoice::new("tetra", 8000);
+        let level = |v: &mut CallVoice| -> Vec<i16> {
+            v.take_audio().map_or(Vec::new(), |a| {
+                a.samples
+                    .iter()
+                    .map(|x| (x * 32768.0).round() as i16)
+                    .collect()
+            })
+        };
+        // a loss at the start of a call is silent and does not reach the codec
+        v.conceal(60);
+        assert_eq!(*calls.lock().unwrap(), (0, 0));
+        v.frame(&[0; 137]);
+        let a = level(&mut v);
+        assert_eq!((a.len(), a[0], a[479], a[719]), (720, 0, 0, 1000)); // 60 ms silent, then the frame fades in
+        // two lost frames: the codec's sound, as it is (no repeat of the last frame, no gain of our own)
+        v.conceal(60);
+        assert_eq!(*calls.lock().unwrap(), (1, 2));
+        let a = level(&mut v);
+        assert_eq!(
+            (a.len(), a[10], a[230], a[250], a[470]),
+            (480, 500, 500, 250, 250)
+        );
+        // the next good frame follows at full level
+        v.frame(&[0; 137]);
+        assert_eq!(level(&mut v)[100], 1000);
+        // a long loss: at most CODEC_CONCEAL_MAX frames from the codec, then silence
+        v.conceal(30 * 20);
+        assert_eq!(calls.lock().unwrap().1, 2 + CODEC_CONCEAL_MAX);
+        let a = level(&mut v);
+        assert_eq!(a.len(), 240 * 20);
+        assert!(a[240 * CODEC_CONCEAL_MAX..].iter().all(|&x| x == 0));
+        // after a pause, a loss is silent again
+        v.frame(&[0; 137]);
+        v.silence(60);
+        let before = calls.lock().unwrap().1;
+        v.conceal(60);
+        assert_eq!(calls.lock().unwrap().1, before);
+    }
+
+    #[test]
+    fn a_codec_without_concealment_gets_the_last_frame_again() {
+        let _g = install_local(Arc::new(Set));
+        let mut v = CallVoice::new("ambe2", 8000);
+        v.frame(&[3; 12]);
+        v.take_audio();
+        v.conceal(20);
+        let a = v.take_audio().unwrap();
+        // Tone gives 300 for frame [3; ..]: repeated at 0.7 at most
+        let peak = a.samples.iter().fold(0f32, |m, x| m.max(x.abs())) * 32768.0;
+        assert!(peak > 150.0 && peak <= 300.5, "{peak}");
     }
 
     #[test]

@@ -27,6 +27,12 @@ The interface is the C ABI of `core/include/dect2/codec/speech_codec.h` (`rusty_
 `rusty_air_sdr_speech_sample_rate`, `rusty_air_sdr_speech_decode`, and `rusty_air_sdr_speech_abi`, which must return 1).
 `crates/rusty-air-sdr-codecs` loads the files. A mode crate uses only `rusty_air_sdr_core::codec`.
 
+A plug-in may also export `int rusty_air_sdr_speech_conceal(void* state, int16_t* pcm, size_t max_samples)`: the
+sound of a frame that the receiver lost, made by the codec's own concealment (returns the number of samples, or -1).
+The `tetra` plug-ins have it (the C one from the helper's wrapper, which calls mbelib-neo's
+`mbe_tetraDecodeFrame` with its bad-frame flag, and the Rust one); see "TETRA voice". A plug-in without it works as
+before.
+
 ## Codecs as plugins
 
 A speech codec can also be a plugin: a WebAssembly module with a manifest ([`PLUGINS.md`](PLUGINS.md), "Write a speech
@@ -93,11 +99,13 @@ After the build, press Rescan in Help > Voice codecs. A restart is not necessary
 ## Rust plug-ins (optional)
 
 Some plug-ins also exist as a Rust port of the same mbelib-neo code
-([rusty-air-sdr-codecs](https://github.com/ruslanjan/rusty-air-sdr-codecs), GPL-2.0-or-later). For now that is
-`ambe2`. A Rust plug-in has the same file name and the same C interface as the C one, so the app needs no setting.
-It gives the same sound, sample for sample, as mbelib-neo built without SIMD, host tuning and fused multiply-add.
-The C plug-ins of the helpers use those, so on real speech they differ from the Rust plug-in by 1 or 2 steps (of
-32768) in some samples.
+([rusty-air-sdr-codecs](https://github.com/ruslanjan/rusty-air-sdr-codecs), GPL-2.0-or-later). For now those are
+`ambe2` and `tetra`. A Rust plug-in has the same file name and the same C interface as the C one, so the app needs no
+setting. It gives the same sound, sample for sample, as mbelib-neo built without SIMD, host tuning and fused
+multiply-add. For `ambe2` the C plug-ins of the helpers use those, so on real speech they differ from the Rust plug-in
+by 1 or 2 steps (of 32768) in some samples. The TETRA codec is integer arithmetic only: the C and the Rust `tetra`
+plug-ins give the same sound on every computer. (Its codebooks are ETSI numeric data that mbelib-neo carries under its
+own terms, `LicenseRef-ETSI-EN-300-395-2-data`, in the C and in the Rust plug-in alike.)
 
 The helpers still build the C plug-ins as before. Add the Rust option to also build the Rust plug-ins and put them
 in use:
@@ -205,6 +213,12 @@ The TETRA mode plays a clear call on the carrier that it receives:
   "Play calls whose set-up was not heard" changes that; an encrypted call then gives noise, and nothing is decrypted.
 - One timeslot is played at a time. The setting "Voice timeslot" selects it (0: the first timeslot with clear voice).
 - A call on another carrier of the cell is not played. Tune to that carrier.
+
+A frame that was lost inside a call (a half slot stolen for signalling, or a frame whose check failed) is filled
+by the codec's own concealment (EN 300 395-2 clause 4.2.3.2: the last good frame's parameters, 6 dB quieter each
+frame), at most 16 frames in a row, when the `tetra` plug-in has `rusty_air_sdr_speech_conceal` (the C plug-in built
+by the helper from now on, and the Rust one). With an older plug-in the app gives the codec the last good frame again,
+quieter each time, as before. A loss at the start of a call or after a pause is silent either way.
 
 The cell table shows the row "Voice": the timeslot that is played, why a call is not played, or that the codec is missing.
 

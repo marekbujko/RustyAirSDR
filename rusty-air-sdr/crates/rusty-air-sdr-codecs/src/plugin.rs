@@ -46,6 +46,7 @@ type CloseFn = unsafe extern "C" fn(*mut c_void);
 type RateFn = unsafe extern "C" fn() -> i32;
 type DecodeFn = unsafe extern "C" fn(*mut c_void, *const u8, usize, *mut i16, usize) -> i32;
 type AbiFn = unsafe extern "C" fn() -> i32;
+type ConcealFn = unsafe extern "C" fn(*mut c_void, *mut i16, usize) -> i32;
 
 /// The most samples one frame may give (a bit over one second at 16 kHz).
 pub(crate) const MAX_SAMPLES: usize = 16_000;
@@ -77,6 +78,8 @@ pub struct Plugin {
     open: OpenFn,
     close: CloseFn,
     decode: DecodeFn,
+    /// The optional `rusty_air_sdr_speech_conceal` (a lost frame).
+    conceal: Option<ConcealFn>,
     rate: u32,
     // Last field: the functions above point into it, so it is dropped last.
     _lib: Library,
@@ -136,13 +139,14 @@ impl Plugin {
         let lib = load_library(path).map_err(OpenError::Load)?;
         // SAFETY: the types are those of speech_codec.h. A copy of each function pointer is kept only while `lib` is loaded
         // (it is a field of the same Plugin, dropped last).
-        let (open, close, rate, decode, abi) = unsafe {
+        let (open, close, rate, decode, abi, conceal) = unsafe {
             (
                 sym::<OpenFn>(&lib, "open"),
                 sym::<CloseFn>(&lib, "close"),
                 sym::<RateFn>(&lib, "sample_rate"),
                 sym::<DecodeFn>(&lib, "decode"),
                 sym::<AbiFn>(&lib, "abi"),
+                sym::<ConcealFn>(&lib, "conceal"),
             )
         };
         let (Some(open), Some(close), Some(rate), Some(decode)) = (open, close, rate, decode)
@@ -183,6 +187,7 @@ impl Plugin {
             open,
             close,
             decode,
+            conceal,
             rate,
             _lib: lib,
         });
@@ -240,6 +245,19 @@ impl PluginDecoder {
             return Vec::new();
         }
         self.pcm[..(n as usize).min(MAX_SAMPLES)].to_vec()
+    }
+
+    /// The codec's sound for a lost frame (`rusty_air_sdr_speech_conceal`): None when the plug-in does not export it,
+    /// empty when it refused.
+    pub fn conceal(&mut self) -> Option<Vec<i16>> {
+        let f = self.plugin.conceal?;
+        // SAFETY: the state is live (closed only in drop) and the PCM buffer has room for more than the MAX_SAMPLES
+        // that the plug-in is told.
+        let n = unsafe { f(self.state, self.pcm.as_mut_ptr(), MAX_SAMPLES) };
+        if n <= 0 {
+            return Some(Vec::new());
+        }
+        Some(self.pcm[..(n as usize).min(MAX_SAMPLES)].to_vec())
     }
 }
 

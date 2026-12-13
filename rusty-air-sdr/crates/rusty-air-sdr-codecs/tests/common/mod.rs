@@ -11,7 +11,7 @@ use std::process::Command;
 use std::sync::OnceLock;
 
 /// Builds the fake plug-in (once per test binary) and gives the file.
-fn build(wrong_abi: bool) -> PathBuf {
+fn build(feature: Option<&str>) -> PathBuf {
     let here = Path::new(env!("CARGO_MANIFEST_DIR"));
     let ws = here.parent().and_then(Path::parent).expect("workspace");
     // a target folder of its own: the cargo that runs these tests may still lock its own
@@ -25,10 +25,9 @@ fn build(wrong_abi: bool) -> PathBuf {
         .and_then(Path::parent)
         .map(Path::to_path_buf)
         .unwrap_or_else(std::env::temp_dir);
-    let dir = base.join(if wrong_abi {
-        "fake-codec-abi"
-    } else {
-        "fake-codec"
+    let dir = base.join(match feature {
+        Some(f) => format!("fake-codec-{f}"),
+        None => "fake-codec".into(),
     });
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     let mut cmd = Command::new(cargo);
@@ -36,8 +35,8 @@ fn build(wrong_abi: bool) -> PathBuf {
         .args(["build", "--quiet", "-p", "rusty-air-sdr-codec-fake", "--target-dir"])
         .arg(&dir)
         .env("CARGO_INCREMENTAL", "0");
-    if wrong_abi {
-        cmd.args(["--features", "wrong-abi"]);
+    if let Some(f) = feature {
+        cmd.args(["--features", f]);
     }
     let st = cmd.status().expect("cargo build of the fake codec");
     assert!(st.success(), "the fake codec did not build");
@@ -53,12 +52,18 @@ fn build(wrong_abi: bool) -> PathBuf {
 
 pub fn fake() -> &'static Path {
     static P: OnceLock<PathBuf> = OnceLock::new();
-    P.get_or_init(|| build(false))
+    P.get_or_init(|| build(None))
+}
+
+/// The fake plug-in with `rusty_air_sdr_speech_conceal`.
+pub fn fake_conceal() -> &'static Path {
+    static P: OnceLock<PathBuf> = OnceLock::new();
+    P.get_or_init(|| build(Some("conceal")))
 }
 
 pub fn fake_wrong_abi() -> &'static Path {
     static P: OnceLock<PathBuf> = OnceLock::new();
-    P.get_or_init(|| build(true))
+    P.get_or_init(|| build(Some("wrong-abi")))
 }
 
 /// A new empty folder for one test.

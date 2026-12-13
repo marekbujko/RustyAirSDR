@@ -13,3 +13,5 @@ crate-type = ["cdylib"]
 [features]
 # The plug-in says interface version 99 (for the "wrong ABI" test).
 wrong-abi = []
+# The plug-in also exports rusty_air_sdr_speech_conceal (a lost frame: 160 samples, all 77).
+conceal = []
