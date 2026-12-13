@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-//! The Source section of the left panel: the kind of source (test signal,
-//! IQ file, RTL-SDR, rtl_tcp, other radio) and its fields. The lists of
-//! radios come from a background thread, because a USB scan can be slow.
+//! The Source section of the left panel: one list of the radios found on
+//! USB (RTL-SDR dongles and the other radios), then network radios, IQ
+//! files and the test signal, and the fields of the chosen one. Choosing a
+//! radio chooses its driver. The lists of radios come from a background
+//! thread, because a USB scan can be slow.
 
 use crate::settings::{Settings, SourceType};
 use crate::widgets::mode_picker::mode_picker;
@@ -96,27 +98,105 @@ impl DeviceLists {
 pub struct SourceUi {
     test_search: String,
     pub lists: DeviceLists,
+    /// The arguments were typed this frame: they apply on Enter or Apply.
+    typed: bool,
 }
 
-/// The source picker and the fields of the chosen source.
+/// Radios reached over the network, or not found by a USB search: driver
+/// key, name in the list, hint for the arguments.
+const NETWORK: [(&str, &str, &str); 7] = [
+    ("spyserver", "SpyServer", "host=name:5555"),
+    ("kiwisdr", "KiwiSDR", "host=name:8073"),
+    ("openwebrx", "OpenWebRX", "host=name:8073"),
+    ("sdrpp", "SDR++ server", "host=127.0.0.1:5259"),
+    ("tci", "TCI (ExpertSDR, SunSDR)", "host=127.0.0.1:40001"),
+    ("hermeslite2", "Hermes Lite 2 / HPSDR", "host=name"),
+    ("iqstream", "IQ stream", "host=name:port"),
+];
+const OTHER: [(&str, &str, &str); 2] = [("audio", "Sound card (IQ)", "device=part of its name"), ("bandsim", "Simulated band", "signals=MHz:dBFS/...")];
+
+/// The name of a USB radio's driver, for one that is not plugged in now.
+fn usb_name(driver: &str) -> &str {
+    match driver {
+        "hackrf" => "HackRF",
+        "airspy" => "Airspy",
+        "airspyhf" => "Airspy HF+",
+        "rx888" => "RX888",
+        "mirics" => "SDRplay / Mirics",
+        d => d,
+    }
+}
+
+/// The driver's entry in the network and other lists.
+fn listed(driver: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    NETWORK.iter().chain(OTHER.iter()).find(|n| n.0 == driver).copied()
+}
+
+/// A found radio is the saved one: same driver, and its serial among the
+/// saved arguments (which may carry options too).
+fn same_device(d: &rusty_air_sdr_sdr::DeviceInfo, driver: &str, args: &str) -> bool {
+    d.driver == driver && (d.args.is_empty() || args.split(',').any(|p| p.trim() == d.args))
+}
+
+/// What the Radio list shows as chosen.
+fn chosen_name(s: &Settings, lists: &DeviceLists) -> String {
+    let f = &s.source;
+    match f.kind {
+        SourceType::TestSignal | SourceType::File => f.kind.name().to_owned(),
+        SourceType::RtlTcp => "rtl_tcp (network)".to_owned(),
+        SourceType::RtlUsb => match lists.rtl.as_ref().and_then(|v| v.iter().find(|d| d.0 == f.rtl_usb_index)) {
+            Some(d) => format!("RTL-SDR: {}", d.1),
+            None if lists.rtl.is_none() => "RTL-SDR".to_owned(),
+            None => format!("RTL-SDR #{} (not found)", f.rtl_usb_index),
+        },
+        SourceType::Device => {
+            if let Some(d) = lists.sdr.as_ref().and_then(|v| v.iter().find(|d| same_device(d, &f.device_driver, &f.device_args))) {
+                return d.name.clone();
+            }
+            if let Some(n) = listed(&f.device_driver) {
+                return n.1.to_owned();
+            }
+            match (f.device_driver.is_empty(), lists.sdr.is_none()) {
+                (true, _) => "(choose a radio)".to_owned(),
+                (false, true) => usb_name(&f.device_driver).to_owned(),
+                (false, false) => format!("{} (not found)", usb_name(&f.device_driver)),
+            }
+        }
+    }
+}
+
+/// The source picker: the radios found on USB at once, then network radios
+/// and the other sources. Choosing one picks its driver; the fields of the
+/// chosen source follow.
 pub fn source_section(ui: &mut Ui, s: &mut Settings, text: &mut SourceUi, pending: bool, error: Option<&str>) -> SourceOut {
     let mut out = SourceOut::default();
-    let before = (s.source.kind, s.source.test_mode, s.source.test_follows_mode);
+    text.lists.poll();
+    if text.lists.rtl.is_none() || text.lists.sdr.is_none() {
+        text.lists.refresh();
+    }
+    let before = (s.source.kind, s.source.test_mode, s.source.test_follows_mode, s.source.rtl_usb_index, s.source.device_driver.clone(), s.source.device_args.clone());
     ui.horizontal(|ui| {
-        ui.weak("Radio");
-        egui::ComboBox::from_id_salt("source-picker").selected_text(s.source.kind.name()).width(ui.available_width() - 8.0).show_ui(
-            ui,
-            |ui| {
-                for k in SourceType::ALL {
-                    ui.selectable_value(&mut s.source.kind, k, k.name());
-                }
-            },
-        );
+        let name = ui.weak("Radio").id;
+        let current = chosen_name(s, &text.lists);
+        egui::ComboBox::from_id_salt("source-picker")
+            .selected_text(current)
+            .width(ui.available_width() - 72.0)
+            .show_ui(ui, |ui| radio_list(ui, s, &text.lists))
+            .response
+            .labelled_by(name);
+        if ui.add_enabled(!text.lists.busy(), egui::Button::new("Refresh")).on_hover_text("Look for radios again").clicked() {
+            text.lists.refresh_asked();
+        }
     });
+    if let Some(n) = text.lists.note() {
+        ui.weak(n);
+    }
     ui.horizontal_wrapped(|ui| source_fields(ui, s, &mut out, text));
-    if (s.source.kind, s.source.test_mode, s.source.test_follows_mode) != before {
+    let after = (s.source.kind, s.source.test_mode, s.source.test_follows_mode, s.source.rtl_usb_index, s.source.device_driver.clone(), s.source.device_args.clone());
+    if after != before && !text.typed {
         out.apply_source = true;
     }
+    text.typed = false;
     if text.lists.busy() {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
     }
@@ -129,59 +209,69 @@ pub fn source_section(ui: &mut Ui, s: &mut Settings, text: &mut SourceUi, pendin
     out
 }
 
+/// The entries of the Radio list.
+fn radio_list(ui: &mut Ui, s: &mut Settings, lists: &DeviceLists) {
+    let f = &mut s.source;
+    ui.weak(if lists.busy() { "Radios found (looking…)" } else { "Radios found" });
+    let rtl = lists.rtl.as_deref().unwrap_or_default();
+    let sdr = lists.sdr.as_deref().unwrap_or_default();
+    for (i, name) in rtl {
+        let on = f.kind == SourceType::RtlUsb && f.rtl_usb_index == *i;
+        if ui.selectable_label(on, format!("RTL-SDR: {name}")).clicked() {
+            (f.kind, f.rtl_usb_index) = (SourceType::RtlUsb, *i);
+        }
+    }
+    for d in sdr {
+        let on = f.kind == SourceType::Device && same_device(d, &f.device_driver, &f.device_args);
+        if ui.selectable_label(on, &d.name).clicked() && !on {
+            (f.kind, f.device_driver, f.device_args) = (SourceType::Device, d.driver.clone(), d.args.clone());
+        }
+    }
+    if rtl.is_empty() && sdr.is_empty() && !lists.busy() {
+        ui.weak("none found").on_hover_text(if cfg!(windows) {
+            "Plug the radio in. On Windows, install the WinUSB driver for it with Zadig."
+        } else {
+            "Plug the radio in. On Linux, install the udev rules (legacy/packaging/linux/60-onair-sdr.rules)."
+        });
+    }
+    ui.separator();
+    ui.weak("Network");
+    if ui.selectable_label(f.kind == SourceType::RtlTcp, "rtl_tcp").clicked() {
+        f.kind = SourceType::RtlTcp;
+    }
+    let mut pick = |ui: &mut Ui, (key, name, _): (&str, &str, &str)| {
+        let on = f.kind == SourceType::Device && f.device_driver == key;
+        if ui.selectable_label(on, name).clicked() && !on {
+            (f.kind, f.device_driver, f.device_args) = (SourceType::Device, key.to_owned(), String::new());
+        }
+    };
+    for n in NETWORK {
+        pick(ui, n);
+    }
+    ui.separator();
+    ui.weak("Other");
+    for n in OTHER {
+        pick(ui, n);
+    }
+    for k in [SourceType::File, SourceType::TestSignal] {
+        if ui.selectable_label(f.kind == k, k.name()).clicked() {
+            f.kind = k;
+        }
+    }
+}
+
 fn source_fields(ui: &mut Ui, s: &mut Settings, out: &mut SourceOut, text: &mut SourceUi) {
     let f = &mut s.source;
     let enter = |r: &egui::Response| r.lost_focus() && r.ctx.input(|i| i.key_pressed(egui::Key::Enter));
     match f.kind {
         SourceType::Device => {
-            text.lists.poll();
-            if text.lists.sdr.is_none() {
-                text.lists.refresh();
-            }
-            let empty = Vec::new();
-            let devices = text.lists.sdr.as_ref().unwrap_or(&empty);
-            let current = devices
-                .iter()
-                .find(|d| d.driver == f.device_driver && d.args == f.device_args)
-                .map(|d| d.name.clone())
-                .unwrap_or_else(|| if f.device_driver.is_empty() { "(choose)".to_owned() } else { f.device_driver.clone() });
-            let before = (f.device_driver.clone(), f.device_args.clone());
-            // nothing chosen yet: take the first radio that was found
-            if let (true, Some(d)) = (f.device_driver.is_empty(), devices.first()) {
-                f.device_driver = d.driver.clone();
-                f.device_args = d.args.clone();
-            }
-            egui::ComboBox::from_id_salt("sdr-device-picker").selected_text(current).width(ui.available_width() - 40.0).show_ui(ui, |ui| {
-                for d in devices.iter() {
-                    if ui.selectable_label(d.driver == f.device_driver && d.args == f.device_args, &d.name).clicked() {
-                        f.device_driver = d.driver.clone();
-                        f.device_args = d.args.clone();
-                    }
-                }
-                if !devices.is_empty() {
-                    ui.separator();
-                }
-                ui.weak("Drivers");
-                for drv in rusty_air_sdr_sdr::drivers() {
-                    if ui.selectable_label(f.device_driver == *drv, *drv).clicked() {
-                        f.device_driver = (*drv).to_owned();
-                    }
-                }
-                if rusty_air_sdr_sdr::drivers().is_empty() {
-                    ui.weak("No radio drivers yet");
-                }
-            });
-            if (f.device_driver.clone(), f.device_args.clone()) != before {
-                out.apply_source = true;
-            }
-            let r = ui
-                .add(egui::TextEdit::singleline(&mut f.device_args).id_salt("sdr-device-args").hint_text("arguments").desired_width(140.0));
-            out.apply_source |= enter(&r);
-            if ui.add_enabled(!text.lists.busy(), egui::Button::new("Refresh")).on_hover_text("Look for radios again").clicked() {
-                text.lists.refresh_asked();
-            }
-            if let Some(n) = text.lists.note() {
-                ui.weak(n);
+            // a radio found on USB needs nothing typed; the others their address
+            let found = text.lists.sdr.as_ref().is_some_and(|v| v.iter().any(|d| same_device(d, &f.device_driver, &f.device_args)));
+            let hint = listed(&f.device_driver).map_or("options", |n| n.2);
+            if !found || listed(&f.device_driver).is_some() {
+                let r = ui.add(egui::TextEdit::singleline(&mut f.device_args).id_salt("sdr-device-args").hint_text(hint).desired_width(180.0));
+                text.typed |= r.changed();
+                out.apply_source |= enter(&r);
             }
         }
         SourceType::TestSignal => {
@@ -217,47 +307,6 @@ fn source_fields(ui: &mut Ui, s: &mut Settings, out: &mut SourceOut, text: &mut 
             let name_lbl = ui.label(":");
             ui.add(egui::DragValue::new(&mut f.rtl_port).range(1..=65535)).labelled_by(name_lbl.id);
         }
-        SourceType::RtlUsb => {
-            text.lists.poll();
-            if text.lists.rtl.is_none() {
-                text.lists.refresh();
-            }
-            let empty = Vec::new();
-            let devices = text.lists.rtl.as_ref().unwrap_or(&empty);
-            let current = devices
-                .iter()
-                .find(|d| d.0 == f.rtl_usb_index)
-                .map(|d| d.1.clone())
-                .unwrap_or_else(|| format!("#{} (not found)", f.rtl_usb_index));
-            let before = f.rtl_usb_index;
-            egui::ComboBox::from_id_salt("rtl-usb-picker").selected_text(current).width(ui.available_width() - 40.0).show_ui(ui, |ui| {
-                if devices.is_empty() {
-                    ui.weak("No RTL-SDR found");
-                }
-                for (i, name) in devices.iter() {
-                    ui.selectable_value(&mut f.rtl_usb_index, *i, name);
-                }
-            });
-            if f.rtl_usb_index != before {
-                out.apply_source = true;
-            }
-            if ui
-                .add_enabled(!text.lists.busy(), egui::Button::new("Refresh"))
-                .on_hover_text("Look for RTL-SDR dongles on USB again")
-                .clicked()
-            {
-                text.lists.refresh_asked();
-            }
-            if let Some(n) = text.lists.note() {
-                ui.weak(n);
-            }
-            if !text.lists.busy() && text.lists.rtl.as_ref().is_some_and(Vec::is_empty) {
-                ui.weak("none found").on_hover_text(if cfg!(windows) {
-                    "Plug the dongle in. On Windows, install the WinUSB driver for it with Zadig."
-                } else {
-                    "Plug the dongle in. On Linux, install the udev rules (legacy/packaging/linux/60-onair-sdr.rules)."
-                });
-            }
-        }
+        SourceType::RtlUsb => {}
     }
 }

@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
+//! The Radio list: the radios found come first, and choosing one chooses
+//! its driver.
+
+use crate::settings::{Settings, SourceType};
+use crate::widgets::source::{SourceOut, SourceUi, source_section};
+use egui::accesskit::Role;
+use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
+use rusty_air_sdr_sdr::DeviceInfo;
+
+type State = (Settings, SourceUi, SourceOut);
+
+fn harness(s: Settings) -> Harness<'static, State> {
+    let mut ui = SourceUi::default();
+    ui.lists.rtl = Some(vec![(0, "RTL-SDR Blog V4".into())]);
+    ui.lists.sdr = Some(vec![
+        DeviceInfo { driver: "hackrf".into(), args: "serial=abc925f".into(), name: "HackRF One 925f".into() },
+        DeviceInfo { driver: "mirics".into(), args: String::new(), name: "SDRplay RSP1B".into() },
+    ]);
+    Harness::builder().with_size(egui::vec2(420.0, 700.0)).build_ui_state(
+        |ui, (s, t, out): &mut State| {
+            let o = source_section(ui, s, t, false, None);
+            out.apply_source |= o.apply_source;
+        },
+        (s, ui, SourceOut::default()),
+    )
+}
+
+fn combo<'a>(h: &'a Harness<'_, State>, text: &'a str) -> egui_kittest::Node<'a> {
+    h.get_by(move |n| n.role() == Role::ComboBox && n.value().is_some_and(|v| v == text))
+}
+
+#[test]
+fn found_radios_are_listed_and_pick_their_driver() {
+    let mut h = harness(Settings::default());
+    h.run();
+    combo(&h, "Test signal").click();
+    h.run();
+    for l in ["RTL-SDR: RTL-SDR Blog V4", "HackRF One 925f", "SDRplay RSP1B", "SpyServer", "rtl_tcp", "IQ file"] {
+        h.get_by_label(l);
+    }
+    h.get_by_label("SDRplay RSP1B").click();
+    h.run();
+    let (s, _, out) = h.state();
+    assert_eq!((s.source.kind, s.source.device_driver.as_str()), (SourceType::Device, "mirics"));
+    assert!(out.apply_source);
+    // a found radio needs no arguments typed
+    assert!(h.query_by_label("options").is_none());
+    combo(&h, "SDRplay RSP1B");
+    // a dongle
+    combo(&h, "SDRplay RSP1B").click();
+    h.run();
+    h.get_by_label("RTL-SDR: RTL-SDR Blog V4").click();
+    h.run();
+    assert_eq!(h.state().0.source.kind, SourceType::RtlUsb);
+}
+
+#[test]
+fn saved_radio_with_options_and_one_not_plugged_in() {
+    let mut s = Settings::default();
+    s.source.kind = SourceType::Device;
+    s.source.device_driver = "hackrf".into();
+    s.source.device_args = "serial=abc925f,bias=on".into();
+    let mut h = harness(s);
+    h.run();
+    combo(&h, "HackRF One 925f");
+    h.state_mut().0.source.device_args = "serial=zzzz".into();
+    h.run();
+    combo(&h, "HackRF (not found)");
+    // a network radio asks for its address
+    combo(&h, "HackRF (not found)").click();
+    h.run();
+    h.get_by_label("KiwiSDR").click();
+    h.run();
+    assert_eq!(h.state().0.source.device_driver, "kiwisdr");
+    assert_eq!(h.state().0.source.device_args, "");
+    combo(&h, "KiwiSDR");
+}

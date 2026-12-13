@@ -34,6 +34,8 @@ mod more_tests;
 mod ui_tests;
 #[cfg(test)]
 mod cleanup_tests;
+#[cfg(test)]
+mod source_tests;
 
 /// A button that acts on what a list or a state holds ("Clear", "Stop",
 /// "Send"): off while there is nothing to act on, and the hover text says
