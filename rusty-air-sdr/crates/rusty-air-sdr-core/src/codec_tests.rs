@@ -203,3 +203,37 @@ fn local_codecs_and_call_voice() {
     );
     assert_eq!(o.unwrap().samples.len(), 5);
 }
+
+/// A codec whose repeated frame comes out louder than the first time (its state differs, as at a speech onset).
+struct Louder(bool);
+impl SpeechDecoder for Louder {
+    fn sample_rate(&self) -> u32 {
+        8000
+    }
+    fn decode(&mut self, _: &[u8]) -> Vec<i16> {
+        let v = if self.0 { 4000 } else { 1000 };
+        self.0 = true;
+        vec![v; 240]
+    }
+}
+struct LouderSet;
+impl SpeechCodecs for LouderSet {
+    fn decoder(&self, id: &str) -> Option<Box<dyn SpeechDecoder>> {
+        (id == "tetra").then(|| Box::new(Louder(false)) as Box<dyn SpeechDecoder>)
+    }
+    fn available(&self, id: &str) -> bool {
+        id == "tetra"
+    }
+}
+
+#[test]
+fn a_repeated_frame_is_never_louder_than_the_speech_before_the_loss() {
+    let _g = install_local(Arc::new(LouderSet));
+    let mut v = CallVoice::new("tetra", 8000);
+    v.frame(&[0; 137]);
+    v.take_audio();
+    v.conceal(30 * 5);
+    let a = v.take_audio().unwrap();
+    let peak = a.samples.iter().fold(0f32, |m, x| m.max(x.abs())) * 32768.0;
+    assert!(peak <= 1000.5, "{peak}");
+}

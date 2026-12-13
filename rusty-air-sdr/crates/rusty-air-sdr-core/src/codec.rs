@@ -328,8 +328,9 @@ impl CallVoice {
             let at = self.pcm.len();
             self.push(&pcm, rate);
             let out = &mut self.pcm[at..];
-            // never louder than the audio before the loss
-            let g = g * (self.level / rms(out).max(1e-9)).min(1.0);
+            // never louder than the audio before the loss: the cap holds for the whole frame, the fade comes on top
+            let cap = (self.level / rms(out).max(1e-9)).min(1.0);
+            out.iter_mut().for_each(|x| *x *= cap);
             ramp(out, self.gain, g);
             self.gain = g;
             self.lost += 1;
