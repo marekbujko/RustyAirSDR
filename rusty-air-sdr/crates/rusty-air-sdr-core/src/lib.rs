@@ -390,6 +390,7 @@ pub enum SourceKind {
 /// The settings that a source can change while it is open
 /// ([`Source::controls`]). A false field means "not supported".
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SourceControls {
     /// Antenna power (bias-tee), [`Source::set_bias_tee`].
     pub bias_tee: bool,
@@ -397,14 +398,13 @@ pub struct SourceControls {
     pub ppm: bool,
     /// The RTL-SDR settings of [`RadioSettings`]: direct sampling, RTL AGC
     /// and the model overrides ([`Source::apply_radio_settings`]).
-    #[serde(default)]
     pub rtl: bool,
     /// Offset tuning (an RTL-SDR with an E4000 or FC00xx tuner).
-    #[serde(default)]
     pub offset_tuning: bool,
     /// A switchable RF amplifier (HackRF amp, Airspy HF+ preamp), [`Source::set_amp`].
-    #[serde(default)]
     pub amp: bool,
+    /// The amp is on now (the switch or `amp=on` / `preamp=on`); only with `amp`.
+    pub amp_on: bool,
 }
 
 mod gain_stage;

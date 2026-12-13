@@ -10,13 +10,13 @@ fn ids_and_settings() {
     let p = panels();
     assert!(p.iter().all(|p| p.id().starts_with("geo_")));
     let mut m = MapPanel::new(Rc::default());
-    assert!(!m.s.download, "tile downloads are off by default");
+    assert!(m.s.download, "tile downloads are on by default, as in the C++ app");
     m.load("{\"lat\": 1e400, \"download\": true}");
     m.load("not json");
     m.load("{\"lat\": 54.0, \"lon\": 25.0, \"zoom\": 99}");
     assert_eq!(m.view.zoom, 19.0);
     let s = m.save().unwrap();
-    assert!(s.contains("\"download\":false"));
+    assert!(s.contains("\"download\":true"));
     let mut ps = PassesPanel::new(Rc::default());
     ps.load("{\"tle_text\": \"garbage\"}");
     assert!(ps.sh.borrow().sats.is_empty());

@@ -15,19 +15,19 @@
 
 use super::{Panel, PanelCtx, PanelGroup};
 use egui::{
-    Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, TextureHandle, TextureOptions, Ui, Vec2,
+    Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Ui, Vec2,
 };
 use rusty_air_sdr_core::ModeId;
 use rusty_air_sdr_geo::airports::{AirportDb, airband_channels};
 use rusty_air_sdr_geo::layers::layer_of;
 use rusty_air_sdr_geo::locator::{great_circle, to_dms, to_locator};
 use rusty_air_sdr_geo::passes::{self, DopplerFollower, Observer, Satellite};
-use rusty_air_sdr_geo::tiles::{TileConfig, TileKey, TileResult, TileService, default_cache_root};
+use rusty_air_sdr_geo::tiles::default_cache_root;
 use rusty_air_sdr_geo::track::{TrackStore, unix};
 use rusty_air_sdr_geo::view::MapView;
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::rc::Rc;
 use std::time::{Instant, SystemTime};
 

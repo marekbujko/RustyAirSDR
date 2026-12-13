@@ -136,6 +136,8 @@ pub(super) struct OperatePanel {
     rows: VecDeque<Row>,
     /// Slot index -> 'T' sent, 'F' not sent, 'R' heard.
     slots: BTreeMap<i64, char>,
+    /// The receiver's mode in the last frame: a change of it halts.
+    rx_mode: Option<ModeId>,
     /// Never saved: Halt, the watchdog and a mode change clear it.
     armed: bool,
     /// The message the operator chose for the next own slot.
@@ -168,6 +170,7 @@ impl OperatePanel {
             beacon: WsprBeacon::default(),
             rows: VecDeque::new(),
             slots: BTreeMap::new(),
+            rx_mode: None,
             armed: false,
             chosen: String::new(),
             running: None,
@@ -383,8 +386,26 @@ impl OperatePanel {
         self.running = Some(Running { session: None, starting: job.0, slot: ss, msg, beacon, chosen });
     }
 
+    /// A QSO, a chosen message, a beacon or a burst is under way.
+    fn busy(&self) -> bool {
+        self.eng.active() || self.running.is_some() || self.beacon.active() || !self.chosen.is_empty()
+    }
+
+    /// The receiver's mode changed (a mode pick, which may also retune it to
+    /// that mode's usual frequency): the next burst would go out on that
+    /// dial, so stop and disarm before the dial is taken over.
+    fn halt_on_mode_change(&mut self, mode: ModeId) {
+        let changed = self.rx_mode.is_some_and(|m| m != mode);
+        self.rx_mode = Some(mode);
+        if changed && (self.busy() || self.armed) {
+            self.halt();
+            self.status = format!("Halted: the receiver's mode changed to {}", mode.0);
+        }
+    }
+
     /// Everything of one frame but the drawing.
     pub(super) fn step(&mut self, now: f64, cx: &PanelCtx<'_>, decodes: &[Decode]) {
+        self.halt_on_mode_change(cx.mode);
         let c = &mut self.eng.cfg;
         c.my_call = cx.station.callsign.clone();
         c.my_grid = self.s.grid.clone();
@@ -449,7 +470,7 @@ impl Panel for OperatePanel {
     }
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
         self.page_ui(ui, cx);
-        if self.eng.active() || self.running.is_some() || self.beacon.active() || !self.chosen.is_empty() {
+        if self.busy() {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
         }
     }

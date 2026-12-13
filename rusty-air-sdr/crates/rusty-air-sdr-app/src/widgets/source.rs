@@ -104,7 +104,7 @@ pub struct SourceUi {
 
 /// Radios reached over the network, or not found by a USB search: driver
 /// key, name in the list, hint for the arguments.
-const NETWORK: [(&str, &str, &str); 7] = [
+const NETWORK: [(&str, &str, &str); 9] = [
     ("spyserver", "SpyServer", "host=name:5555"),
     ("kiwisdr", "KiwiSDR", "host=name:8073"),
     ("openwebrx", "OpenWebRX", "host=name:8073"),
@@ -112,9 +112,12 @@ const NETWORK: [(&str, &str, &str); 7] = [
     ("tci", "TCI (ExpertSDR, SunSDR)", "host=127.0.0.1:40001"),
     ("hermeslite2", "Hermes Lite 2 / HPSDR", "host=name"),
     ("iqstream", "IQ stream", "host=name:port"),
+    ("usrp", "USRP by address (UHD)", "addr=192.168.10.2"),
+    ("pluto", "PlutoSDR (network)", "host=192.168.2.1"),
 ];
-const OTHER: [(&str, &str, &str); 3] = [
+const OTHER: [(&str, &str, &str); 4] = [
     ("audio", "Sound card (IQ)", "device=part of its name"),
+    ("soapy", "SoapySDR (by its arguments)", "driver=lime or driver=remote,remote=host"),
     ("bluefile", "BLUE file (Midas)", "path=file"),
     ("bandsim", "Simulated band", "signals=MHz:dBFS/..."),
 ];
@@ -124,10 +127,21 @@ fn usb_name(driver: &str) -> &str {
     match driver {
         "hackrf" => "HackRF",
         "airspy" => "Airspy",
+        "hydrasdr" => "HydraSDR RFOne",
         "airspyhf" => "Airspy HF+",
         "rx888" => "RX888",
+        "limesdr" => "LimeSDR",
         "mirics" => "SDRplay / Mirics",
+        "funcube" => "FUNcube Dongle",
+        "pluto" => "PlutoSDR",
         "bladerf" => "bladeRF",
+        "perseus" => "Perseus",
+        "rsa" => "Tektronix RSA",
+        "signalhound-bb" | "signalhound-sp" | "signalhound-sm" => "Signal Hound",
+        "g33ddc" => "WiNRADiO G33DDC",
+        "usrp" => "USRP",
+        "fobos" => "Fobos SDR",
+        "soapy" => "SoapySDR radio",
         d => d,
     }
 }
@@ -138,9 +152,10 @@ fn listed(driver: &str) -> Option<(&'static str, &'static str, &'static str)> {
 }
 
 /// A found radio is the saved one: same driver, and its serial among the
-/// saved arguments (which may carry options too).
+/// saved arguments (which may carry options too). A SoapySDR radio's
+/// arguments have several parts ("driver=lime,serial=1D3AC"): all of them.
 fn same_device(d: &rusty_air_sdr_sdr::DeviceInfo, driver: &str, args: &str) -> bool {
-    d.driver == driver && (d.args.is_empty() || args.split(',').any(|p| p.trim() == d.args))
+    d.driver == driver && d.args.split(',').all(|need| need.trim().is_empty() || args.split(',').any(|p| p.trim() == need.trim()))
 }
 
 /// What the Radio list shows as chosen.
@@ -265,6 +280,41 @@ fn radio_list(ui: &mut Ui, s: &mut Settings, lists: &DeviceLists) {
     }
 }
 
+/// The Driver list of a radio that has our Rust driver and the maker's
+/// library (`use=rust|vendor` in its arguments). True when the user picked
+/// another driver: the source restarts with it.
+fn driver_choice(ui: &mut Ui, driver: &str, args: &mut String) -> bool {
+    let choices = rusty_air_sdr_sdr::driver_choices(driver);
+    if choices.len() < 2 {
+        return false;
+    }
+    let now = rusty_air_sdr_sdr::choice::chosen_in(args);
+    let shown = choices.iter().find(|c| c.key == now).map_or(now.to_owned(), |c| c.label.clone());
+    let mut picked = None;
+    let name = ui.label("Driver").id;
+    egui::ComboBox::from_id_salt("sdr-driver-choice")
+        .selected_text(shown)
+        .show_ui(ui, |ui| {
+            for c in &choices {
+                let label = if c.available { c.label.clone() } else { format!("{} (not installed)", c.label) };
+                let r = ui.add_enabled(c.available, egui::Button::selectable(c.key == now, label));
+                if r.on_hover_text(&c.note).on_disabled_hover_text(&c.note).clicked() && c.key != now {
+                    picked = Some(c.key);
+                }
+            }
+        })
+        .response
+        .labelled_by(name)
+        .on_hover_text("Which driver runs this radio: our own, or the radio maker's library if ours does not work with it");
+    match picked {
+        Some(k) => {
+            *args = rusty_air_sdr_sdr::choice::with_use(args, k);
+            true
+        }
+        None => false,
+    }
+}
+
 fn source_fields(ui: &mut Ui, s: &mut Settings, out: &mut SourceOut, text: &mut SourceUi) {
     let f = &mut s.source;
     let enter = |r: &egui::Response| r.lost_focus() && r.ctx.input(|i| i.key_pressed(egui::Key::Enter));
@@ -278,6 +328,7 @@ fn source_fields(ui: &mut Ui, s: &mut Settings, out: &mut SourceOut, text: &mut 
                 .on_hover_text("Options of the radio, comma separated (serial=..., amp=on, bias=on ...)");
             text.typed |= r.changed();
             out.apply_source |= enter(&r);
+            out.apply_source |= driver_choice(ui, &f.device_driver, &mut f.device_args);
         }
         SourceType::TestSignal => {
             ui.checkbox(&mut f.test_follows_mode, "of the mode").on_hover_text("The test signal follows the selected mode");

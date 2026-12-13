@@ -43,6 +43,8 @@ struct Buf {
     pcm: Vec<i16>,
     /// Samples of sound (not silence) in it.
     loud: usize,
+    /// When the last block with sound came.
+    heard: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -126,7 +128,11 @@ impl Tapes {
         for part in [held, pcm] {
             let room = MAX_CALL.saturating_sub(buf.pcm.len());
             let part = &part[..part.len().min(room)];
-            buf.loud += loud(part);
+            let n = loud(part);
+            buf.loud += n;
+            if n > 0 {
+                buf.heard = Some(now);
+            }
             buf.pcm.extend_from_slice(part);
         }
         self.trim();
@@ -152,6 +158,11 @@ impl Tapes {
     /// Seconds of sound held of each call (0 for a call with only silence).
     pub(super) fn held(&self) -> HashMap<u64, f64> {
         self.bufs.iter().filter(|(_, b)| b.loud > 0 && b.rate > 0).map(|(id, b)| (*id, b.pcm.len() as f64 / f64::from(b.rate))).collect()
+    }
+
+    /// When sound last came for each call that had some.
+    pub(super) fn heard(&self) -> HashMap<u64, Instant> {
+        self.bufs.iter().filter_map(|(id, b)| b.heard.map(|t| (*id, t))).collect()
     }
 
     /// The sound of a call is not wanted (it turned out encrypted).
