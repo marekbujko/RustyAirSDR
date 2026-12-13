@@ -87,6 +87,8 @@ pub struct TetraReceiver {
     pub(super) mirrored: bool,
     /// The encryption state of the calls whose set-up was heard (`grant`).
     pub(super) call_enc: HashMap<i32, i32>,
+    /// Short data shown lately, to drop the network's repeats (`sds`).
+    pub(super) sds_seen: super::sds::SdsSeen,
 }
 
 impl Default for TetraReceiver {
@@ -125,6 +127,7 @@ impl TetraReceiver {
             block_pdus: (0, 0),
             mirrored: false,
             call_enc: HashMap::new(),
+            sds_seen: Default::default(),
         }
     }
 
