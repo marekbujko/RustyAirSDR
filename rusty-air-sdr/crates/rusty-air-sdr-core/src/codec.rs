@@ -161,11 +161,17 @@ pub struct CallVoice {
     level: f32,
 }
 
-/// The level at the end of each repeated frame after a loss, against the frame before the loss (about -3, -9 and
-/// -16 dB, then silence). The codec's own concealment (EN 300 395-2 for TETRA) lowers the level by 6 dB a frame; the
-/// first step is smaller because a single lost frame (a stolen half slot) is the common case. After these frames
-/// (120 ms of 30 ms frames) a loss is silent.
-const CONCEAL_GAINS: [f32; 4] = [0.7, 0.35, 0.15, 0.0];
+/// The level at the end of each repeated frame after a loss, against the frame before the loss (full level for the
+/// first three, then about -9 and -16 dB, then silence). Holes of one or two frames (a stolen half or whole slot)
+/// are the common case and a network may steal every other slot of a call for a while: the last good frame at full
+/// level is closest to the lost speech there (measured on TETRA calls with such holes). After these frames (180 ms
+/// of 30 ms frames) a loss is silent.
+const CONCEAL_GAINS: [f32; 6] = [1.0, 1.0, 1.0, 0.35, 0.15, 0.0];
+
+/// Lost frames in a row that repeat the last good frame at full level before a codec with its own concealment
+/// ([`SpeechDecoder::conceal`]) takes over with its fade. A short hole sounds closer to the lost speech as the last
+/// frame again than as the codec's fade (6 dB quieter each frame), which makes a call with many stolen slots pump.
+const CODEC_REPEAT_FIRST: usize = 3;
 
 /// The most lost frames in a row that a codec with its own concealment ([`SpeechDecoder::conceal`]) fills; after them
 /// a loss is silent. TETRA's concealment lowers the level by 6 dB a frame, so this is far below hearing (16 frames,
@@ -274,15 +280,16 @@ impl CallVoice {
     /// Adds `ms` milliseconds for a frame that was lost inside speech (taken for signalling, or its check
     /// failed).
     ///
+    /// The first lost frames go to the codec as the last good frame again: the decoder's state (its filters, pitch
+    /// and gain memory) goes on without a break, and the next good frame follows on from it as it does on the air.
+    /// The repeated audio is never louder than the frame before the loss; it stays at full level for the first three
+    /// frames and then gets quieter frame by frame ([`CONCEAL_GAINS`]); the gain changes smoothly over each frame, so
+    /// there is no step.
+    ///
     /// When the codec has its own concealment ([`SpeechDecoder::conceal`]: the TETRA plug-ins that export
-    /// `rusty_air_sdr_speech_conceal`), the codec makes the sound of each lost frame, as a TETRA radio does
+    /// `rusty_air_sdr_speech_conceal`), it takes over after [`CODEC_REPEAT_FIRST`] repeats, as a TETRA radio does
     /// (EN 300 395-2 clause 4.2.3.2: the last good parameters again, 6 dB quieter each frame), for at most
     /// [`CODEC_CONCEAL_MAX`] frames in a row.
-    ///
-    /// Else the last good frame goes to the codec again: the decoder's state (its filters, pitch and gain memory)
-    /// goes on without a break, and the next good frame follows on from it as it does on the air. The repeated audio
-    /// is never louder than the frame before the loss and gets quieter frame by frame ([`CONCEAL_GAINS`]); the gain
-    /// changes smoothly over each frame, so there is no step.
     ///
     /// Either way, a longer loss is silent, and so is a loss after a pause ([`CallVoice::silence`]) or at the start
     /// of a call.
@@ -291,6 +298,7 @@ impl CallVoice {
         let end = self.pcm.len() + n;
         while self.pcm.len() < end {
             if !self.last_coded.is_empty()
+                && self.lost >= CODEC_REPEAT_FIRST
                 && self.lost < CODEC_CONCEAL_MAX
                 && let Some(d) = self.dec.as_mut()
                 && let rate = d.sample_rate().max(1)
@@ -299,8 +307,11 @@ impl CallVoice {
                 if pcm.is_empty() {
                     break;
                 }
+                let at = self.pcm.len();
                 self.push(&pcm, rate);
-                self.gain = 1.0;
+                // the level the repeats before ended at goes on: the codec's own fade does the rest
+                let g = self.gain;
+                ramp(&mut self.pcm[at..], g, g);
                 self.lost += 1;
                 continue;
             }
