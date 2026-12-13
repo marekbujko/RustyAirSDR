@@ -84,7 +84,72 @@ The Rust port is experimental. It has most of the modes of the C++ app, but most
 All modes, by group, are in [MODES.md](MODES.md). How far each mode is proven in the Rust port (synthetic test, test vectors, real signal) and what is known to be missing is in [rusty-air-sdr/PORT_STATUS.md](rusty-air-sdr/PORT_STATUS.md); what is not checked on real signals yet is in [REAL_WORLD_CHECKLIST.md](REAL_WORLD_CHECKLIST.md).
 The design decisions of the first slice are in [rusty-air-sdr/PLAN.md](rusty-air-sdr/PLAN.md).
 
-Sources: the built-in test signal of each mode, IQ files (`.cu8 .cs8 .cs16 .cu16 .cf32`, two-channel WAV, SigMF), rtl_tcp, and an RTL-SDR on USB (own driver, no librtlsdr).
+Sources: the built-in test signal of each mode, IQ files (`.cu8 .cs8 .cs16 .cu16 .cf32`, two-channel WAV, SigMF), and radios:
+RTL-SDR on USB (own driver, no librtlsdr), HackRF, Airspy R2 / Mini and HF+, SDRplay RSP1 and MSi2500 sticks, RX888 MkII,
+Hermes-Lite 2, a sound card, and network sources (rtl_tcp, SpyServer, SDR++ server, KiwiSDR, OpenWebRX, TCI, raw IQ over TCP or UDP).
+The list with the options of each driver is in [crates/rusty-air-sdr-sdr](rusty-air-sdr/crates/rusty-air-sdr-sdr/README.md).
+The RF amplifier of a radio is only ever switched by you: it is off at each start and the app never turns it on.
+
+## What is new
+
+- **Calls tab.** Calls of DMR, P25, TETRA and the other voice modes in one list, with talkgroup and talker.
+  Pick the call that plays, hold a slot or a talkgroup, or let it follow automatically. **Record each call** saves every
+  call to its own WAV or MP3 with a JSON file beside it, also calls that run at the same time on other slots.
+- **TETRA:** talkgroups and talkers of clear calls, short data (status and text messages) and LIP location reports, which
+  are drawn on the map, one track per radio. Lost voice frames are concealed with a smooth fade.
+- **Hex view.** The selected decode shows its raw bytes (offset, hex, text) with Copy hex. The decode and History exports
+  can add the raw bytes. ADS-B, AIS, ACARS, APRS, TETRA, DMR, POCSAG, VDL2 and HFDL give them.
+- **Whole span and Wide search on all cores.** When each carrier of the span gets a receiver of its own, the receivers run
+  on a pool of DSP threads, so a busy band no longer drops blocks on one saturated core.
+- **Better sensitivity** of DMR, TETRA, ACARS, APRS and PSK31 (see [Performance](#performance)), and spectrum-mirrored
+  recordings are detected for DMR, TETRA, VDL2 and ERMES.
+- **Packages** for Debian / Ubuntu (`.deb`) and Arch Linux, and release files named by platform (see [Download](#download)).
+- **Check for updates** in the menu bar asks this repository's releases page for a newer version.
+
+## Performance
+
+Each receiver was measured against noise: its own test signal goes in with white Gaussian noise added, and the curve
+is the part of the clean decodes that still come through. **These numbers are synthetic**: there is no fading, no
+frequency error, no interference and no real radio, so an antenna needs more signal than they say. They are for
+comparing receivers with each other and with theory. SNR is in the channel width of the mode.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="rusty-air-sdr/docs/perf/readme-curves-dark.png">
+  <img src="rusty-air-sdr/docs/perf/readme-curves-light.png" width="760" alt="Decoded fraction against SNR for TETRA, POCSAG, DMR, APRS and ACARS: TETRA reaches 50 % at about 0.3 dB, POCSAG at 1.4 dB, DMR and APRS at about 4.3 dB, ACARS at 5.9 dB">
+</picture>
+
+| Mode | Channel width | 50 % decoded, dB | 90 % decoded, dB |
+|---|---:|---:|---:|
+| FT8 (one station) | 2.5 kHz | -21.0 | |
+| WSPR | 2.8 kHz | -21.1 | -17.6 |
+| TETRA | 25 kHz | 0.3 | 1.2 |
+| POCSAG | 12.5 kHz | 1.4 | 3.5 |
+| DAB / DAB+ | 1536 kHz | 1.8 | 5.2 |
+| Radiosonde | 20 kHz | 2.6 | 6.0 |
+| M17 | 12.5 kHz | 3.6 | 6.2 |
+| AIS | 25 kHz | 4.3 | 5.6 |
+| DMR | 12.5 kHz | 4.3 | 6.0 |
+| APRS | 12.5 kHz | 4.4 | 5.4 |
+| NXDN | 12.5 kHz | 5.2 | 7.4 |
+| ACARS | 8 kHz | 5.9 | 7.0 |
+| P25 phase 1 | 12.5 kHz | 6.1 | 8.1 |
+| ADS-B | 2 MHz | 10.5 | 13.7 |
+
+- All 251 measured modes, the curves and how to read them: [docs/PERFORMANCE.md](rusty-air-sdr/docs/PERFORMANCE.md)
+  (data in [docs/perf/](rusty-air-sdr/docs/perf/)).
+- The same measurement on off-air I/Q recordings from the [Signal Identification Wiki](https://www.sigidwiki.com)
+  (33 recordings; where the two can be compared, most are within about 1 dB of the synthetic result, while FLEX and Link 11 need clearly more):
+  [docs/PERFORMANCE_RECORDINGS.md](rusty-air-sdr/docs/PERFORMANCE_RECORDINGS.md).
+- The chart is drawn by `rusty-air-sdr/tools/perf_curves/readme_chart.py` from `docs/perf/curves.json`.
+
+## Voice codecs
+
+Digital voice (DMR, P25, NXDN, D-STAR, Yaesu Fusion, TETRA, TETRAPOL and others) plays through speech codec plug-ins.
+**RustyAirSDR does not include, download or ship any speech codec**, and this repository holds no codec source.
+You build or install the plug-ins yourself, and the app loads them from its codecs folder; plug-ins already installed for
+OnAir SDR also work. Pure Rust plug-ins with the same interface are being written in a separate repository and load the
+same way. How to build them, the folders that are searched and the legal note are in
+[docs/CODECS.md](rusty-air-sdr/docs/CODECS.md). Encrypted calls are never decoded.
 
 ## Download
 
