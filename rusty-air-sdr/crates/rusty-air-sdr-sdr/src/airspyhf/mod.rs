@@ -414,3 +414,5 @@ impl Drop for AirspyHfSource {
 
 #[cfg(test)]
 mod tests;
+
+pub mod vendor;

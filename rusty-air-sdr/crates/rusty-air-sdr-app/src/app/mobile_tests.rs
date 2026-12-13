@@ -82,6 +82,21 @@ fn a_desktop_window_keeps_the_desktop_layout() {
 }
 
 #[test]
+fn the_radio_tab_shows_the_driver_list_of_a_dongle() {
+    let mut app = new_app();
+    app.s.source.kind = crate::settings::SourceType::RtlUsb;
+    let mut h = harness(app, PHONE);
+    h.run();
+    h.get_by_label("Radio").click();
+    h.run();
+    // the Driver list is there on the phone too, wide enough for a finger
+    let driver = h.get_by(|n| n.role() == egui::accesskit::Role::ComboBox && n.value().is_some_and(|v| v == "Built-in (Rust)"));
+    let r = driver.rect();
+    assert!(r.right() <= PHONE.x + 0.5, "inside the screen: {r:?}");
+    assert!(r.height() >= 18.0, "{r:?}");
+}
+
+#[test]
 fn every_phone_tab_draws_at_small_sizes() {
     let mut app = new_app();
     let ctx = egui::Context::default();

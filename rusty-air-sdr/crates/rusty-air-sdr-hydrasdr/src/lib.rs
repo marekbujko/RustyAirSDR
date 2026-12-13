@@ -11,10 +11,16 @@
 //! fall back on the vendor's code, which also has the decimated rates down
 //! to about 150 ksps and the newer firmware's sample formats.
 //!
+//! The same wrapper also drives the Airspy R2 / Mini through libairspy
+//! (github.com/airspy/airspyone_host, BSD-3-Clause), whose API libhydrasdr
+//! copies under another prefix: pick the library with [`Lib`].
+//!
 //! This crate is a safe wrapper of the library ([`Device`]); the driver
 //! (gain, frequency, `Source`) is in `rusty-air-sdr-sdr`. Receive only.
 
 pub mod ffi;
+
+pub use ffi::Lib;
 
 use rusty_air_sdr_core::Complex32;
 use std::ffi::{c_char, c_int, c_void};
@@ -22,15 +28,32 @@ use std::sync::mpsc;
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
-/// How to get the library.
+/// How to get libhydrasdr.
 pub const INSTALL_HINT: &str = "install libhydrasdr from https://github.com/hydrasdr/rfone_host \
      (Linux: build it, or your distribution's hydrasdr package; Windows: put hydrasdr.dll next to the app)";
 
+/// How to get libairspy.
+pub const AIRSPY_INSTALL_HINT: &str = "install libairspy (Linux: your distribution's libairspy0 or airspy \
+     package; macOS: brew install airspy; Windows: put airspy.dll and libusb-1.0.dll next to the app)";
+
+/// How to get this library.
+pub fn install_hint(l: Lib) -> &'static str {
+    match l {
+        Lib::HydraSdr => INSTALL_HINT,
+        Lib::Airspy => AIRSPY_INSTALL_HINT,
+    }
+}
+
 /// Why the library cannot be used, or None when it is loaded.
-pub fn load_problem() -> Option<String> {
-    ffi::api()
+pub fn load_problem_of(l: Lib) -> Option<String> {
+    ffi::api(l)
         .err()
-        .map(|e| format!("libhydrasdr is not installed ({e}); {INSTALL_HINT}"))
+        .map(|e| format!("{} is not installed ({e}); {}", l.name(), install_hint(l)))
+}
+
+/// Why libhydrasdr cannot be used, or None when it is loaded.
+pub fn load_problem() -> Option<String> {
+    load_problem_of(Lib::HydraSdr)
 }
 
 /// Listing, opening and closing go one at a time; the last list is kept for
@@ -40,24 +63,36 @@ struct Registry {
     known: Vec<u64>,
 }
 
-static REG: Mutex<Registry> = Mutex::new(Registry {
-    open: 0,
-    known: Vec::new(),
-});
+static REG: [Mutex<Registry>; 2] = [
+    Mutex::new(Registry {
+        open: 0,
+        known: Vec::new(),
+    }),
+    Mutex::new(Registry {
+        open: 0,
+        known: Vec::new(),
+    }),
+];
 
-fn reg() -> MutexGuard<'static, Registry> {
-    REG.lock().unwrap_or_else(|e| e.into_inner())
+fn reg(l: Lib) -> MutexGuard<'static, Registry> {
+    let i = usize::from(l == Lib::Airspy);
+    REG[i].lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The serial numbers of the RFOnes libhydrasdr sees; empty without it.
+pub fn list() -> Vec<u64> {
+    list_of(Lib::HydraSdr)
 }
 
 /// The serial numbers of the radios the library sees; empty without it.
-pub fn list() -> Vec<u64> {
-    let Ok(a) = ffi::api() else {
+pub fn list_of(l: Lib) -> Vec<u64> {
+    let Ok(a) = ffi::api(l) else {
         return Vec::new();
     };
     let Some(list_devices) = a.list_devices else {
         return Vec::new();
     };
-    let mut r = reg();
+    let mut r = reg(l);
     if r.open > 0 {
         return r.known.clone();
     }
@@ -82,7 +117,7 @@ struct Ctx {
     sink: Mutex<Sink>,
 }
 
-/// An open RFOne.
+/// An open RFOne (libhydrasdr) or Airspy (libairspy).
 pub struct Device {
     dev: DevPtr,
     api: &'static ffi::Api,
@@ -99,7 +134,7 @@ fn check(api: &ffi::Api, what: &str, rc: c_int) -> Result<(), String> {
     if rc == 0 {
         Ok(())
     } else {
-        Err(format!("HydraSDR: {what}: {}", api.error_text(rc)))
+        Err(format!("{}: {what}: {}", api.lib.radio(), api.error_text(rc)))
     }
 }
 
@@ -130,10 +165,15 @@ unsafe extern "C" fn on_samples(t: *mut ffi::Transfer) -> c_int {
 }
 
 impl Device {
-    /// Opens the radio with this serial (0: the first one).
+    /// Opens the RFOne with this serial (0: the first one) through libhydrasdr.
     pub fn open(serial: u64) -> Result<Device, String> {
-        let api = ffi::api().map_err(|e| format!("libhydrasdr is not installed ({e})"))?;
-        let mut r = reg();
+        Self::open_with(Lib::HydraSdr, serial)
+    }
+
+    /// Opens the radio with this serial (0: the first one) through `l`.
+    pub fn open_with(l: Lib, serial: u64) -> Result<Device, String> {
+        let api = ffi::api(l).map_err(|e| format!("{} is not installed ({e})", l.name()))?;
+        let mut r = reg(l);
         let mut p: *mut ffi::Dev = std::ptr::null_mut();
         // SAFETY: p receives the handle
         let rc = unsafe {
@@ -145,7 +185,9 @@ impl Device {
         };
         if rc != 0 || p.is_null() {
             return Err(format!(
-                "HydraSDR: libhydrasdr cannot open the radio (not connected, in use by another program, or no access): {}",
+                "{}: {} cannot open the radio (not connected, in use by another program, or no access): {}",
+                l.radio(),
+                l.name(),
                 api.error_text(rc)
             ));
         }
@@ -203,8 +245,8 @@ impl Device {
     }
 
     pub fn set_freq(&mut self, hz: u64) -> Result<(), String> {
-        // SAFETY: an open handle
-        let rc = unsafe { (self.api.set_freq)(self.dev.0, hz) };
+        // SAFETY: an open handle of this library
+        let rc = unsafe { self.api.call_set_freq(self.dev.0, hz) };
         check(self.api, "set frequency", rc)
     }
 
@@ -235,7 +277,7 @@ impl Device {
     /// Antenna power on the ANT input.
     pub fn set_bias(&mut self, on: bool) -> Result<(), String> {
         let Some(f) = self.api.set_rf_bias else {
-            return Err("HydraSDR: this libhydrasdr has no antenna power".into());
+            return Err(format!("{}: this {} has no antenna power", self.api.lib.radio(), self.api.lib.name()));
         };
         self.u8_call("antenna power", f, u8::from(on))?;
         self.bias = on;
@@ -248,7 +290,7 @@ impl Device {
             return if port == 0 {
                 Ok(())
             } else {
-                Err("HydraSDR: this libhydrasdr cannot choose the RF input".into())
+                Err(format!("{}: this {} cannot choose the RF input", self.api.lib.radio(), self.api.lib.name()))
             };
         };
         // SAFETY: an open handle
@@ -320,17 +362,17 @@ impl Drop for Device {
                     {
                         f(j.dev.0, 0);
                     }
-                    let _r = reg();
+                    let _r = reg(j.api.lib);
                     (j.api.close)(j.dev.0);
                 }
                 {
-                    let mut r = reg();
+                    let mut r = reg(j.api.lib);
                     r.open = r.open.saturating_sub(1);
                 }
                 let _ = tx.send(());
             });
         if spawned.is_ok() && rx.recv_timeout(Duration::from_secs(4)).is_err() {
-            log::warn!("HydraSDR: libhydrasdr did not close the radio within 4 s; left to it");
+            log::warn!("{}: {} did not close the radio within 4 s; left to it", self.api.lib.radio(), self.api.lib.name());
         }
     }
 }

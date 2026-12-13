@@ -363,6 +363,13 @@ fn source_fields(ui: &mut Ui, s: &mut Settings, out: &mut SourceOut, text: &mut 
             let name_lbl = ui.label(":");
             ui.add(egui::DragValue::new(&mut f.rtl_port).range(1..=65535)).labelled_by(name_lbl.id);
         }
-        SourceType::RtlUsb => {}
+        SourceType::RtlUsb => {
+            // our own driver (the default) or the installed librtlsdr
+            let mut args = if f.rtl_vendor() { "use=vendor".to_owned() } else { String::new() };
+            if driver_choice(ui, "rtlsdr", &mut args) {
+                f.rtl_driver = rusty_air_sdr_sdr::choice::chosen_in(&args).to_owned();
+                out.apply_source = true;
+            }
+        }
     }
 }

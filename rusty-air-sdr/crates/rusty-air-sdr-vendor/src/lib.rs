@@ -13,6 +13,7 @@
 pub mod feed;
 pub mod g33ddc;
 pub mod load;
+pub mod native;
 pub mod perseus;
 pub mod rsa;
 pub mod signalhound;
