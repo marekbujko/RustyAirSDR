@@ -3804,6 +3804,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rusty-air-sdr-bladerf"
+version = "0.2.0"
+dependencies = [
+ "libloading 0.8.9",
+ "log",
+ "rusty-air-sdr-core",
+ "rusty-air-sdr-source",
+]
+
+[[package]]
 name = "rusty-air-sdr-cli"
 version = "0.2.0"
 dependencies = [
@@ -4915,6 +4925,7 @@ dependencies = [
  "cpal",
  "log",
  "nusb",
+ "rusty-air-sdr-bladerf",
  "rusty-air-sdr-core",
  "rusty-air-sdr-hydrasdr",
  "rusty-air-sdr-sdrplay",
