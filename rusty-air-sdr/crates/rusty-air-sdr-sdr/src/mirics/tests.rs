@@ -241,8 +241,8 @@ fn other_sdrplay_models_are_named() {
     assert!(device::unsupported_name(0x1df7, 0x9999).is_some());
     assert_eq!(device::unsupported_name(0x1d50, 0x3000), None);
     let t = unsupported_note("SDRplay RSP1A");
-    assert!(t.contains("RSP1A") && t.contains("RSP1B") && t.contains("sdrpp"), "{t}");
-    // the RSP1B runs on this driver now
-    assert_eq!(device::unsupported_name(0x1df7, 0x3050), None);
-    assert!(ids().contains(&(0x1df7, 0x3050)));
+    assert!(t.contains("RSP1A") && t.contains("SDRplay's own API"), "{t}");
+    // the RSP1B goes through SDRplay's API: off this driver's list
+    assert_eq!(device::unsupported_name(0x1df7, 0x3050), Some("SDRplay RSP1B"));
+    assert!(!ids().contains(&(0x1df7, 0x3050)));
 }
