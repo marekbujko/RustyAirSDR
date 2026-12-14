@@ -270,3 +270,36 @@ fn cancelling_a_pass_under_way_stops_it_puts_the_receiver_back_and_it_is_not_tak
         assert!(p.wanted(25544, &pass));
     }
 }
+
+#[test]
+fn a_satellite_clicked_on_the_map_window_is_selected_in_satellite_passes() {
+    let sh: SharedRc = Rc::default();
+    let mut p = PassesPanel::new(sh.clone());
+    p.load_text(ISS);
+    sh.borrow_mut().pick_sat = Some(25544);
+    let snap = Snapshot::default();
+    let st = Station::default().at(54.69, 25.28);
+    let mut r = Requests::default();
+    let mut cx = PanelCtx {
+        snapshot: &snap,
+        new_decodes: &[],
+        new_text: &[],
+        mode: ModeId("fm"),
+        center: 100e6,
+        offset: 0.0,
+        station: &st,
+        identify: None,
+        identify_all: None,
+        whole_span: false,
+        follow_calls: false,
+        muted: false,
+        source: None,
+        new_memories: &[],
+        requests: &mut r,
+    };
+    p.tick(&mut cx);
+    assert_eq!(p.s.selected, Some(25544));
+    assert!(sh.borrow().pick_sat.is_none(), "taken once");
+    p.tick(&mut cx);
+    assert_eq!(sh.borrow().selected_sat, Some(25544), "the Map window marks the selected one");
+}

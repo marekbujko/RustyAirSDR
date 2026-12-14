@@ -70,6 +70,10 @@ struct Shared {
     sats_on_map: HashSet<u64>,
     /// Airports drawn on the map (index into the built-in table).
     airports_on_map: Vec<usize>,
+    /// A satellite clicked on the Map window: the Satellite passes window selects it.
+    pick_sat: Option<u64>,
+    /// The satellite selected in the Satellite passes window (drawn larger on the Map window).
+    selected_sat: Option<u64>,
     /// A position another panel asks the map to show.
     goto: Option<(f64, f64)>,
 }

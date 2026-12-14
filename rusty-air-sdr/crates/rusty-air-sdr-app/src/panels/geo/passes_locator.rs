@@ -240,6 +240,14 @@ impl Panel for PassesPanel {
         let st = &self.s.sched;
         let wanted = now - self.shown_at < 3.0 || !st.armed.is_empty() || st.take_all || st.follow.is_some();
         self.tle_tick(wanted, now);
+        let picked = {
+            let mut sh = self.sh.borrow_mut();
+            sh.selected_sat = self.s.selected;
+            sh.pick_sat.take()
+        };
+        if let Some(n) = picked {
+            self.select(n);
+        }
         self.sched_tick(cx, now);
         if self.run.runner.active() {
             return;
