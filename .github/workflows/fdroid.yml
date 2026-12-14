@@ -82,7 +82,7 @@ jobs:
           $fdroid lint --verbose "$APPID"
           $fdroid rewritemeta --list "$APPID" | tee rewritemeta.txt
           # "fdroid rewritemeta" names the file when its layout is not the canonical one
-          ! grep -q "$APPID" rewritemeta.txt
+          if grep -q "$APPID" rewritemeta.txt; then echo "run fdroid rewritemeta on the recipe"; exit 1; fi
           (unset CI; $fdroid build --verbose --test --refresh-scanner --on-server --no-tarball "$APPID:$code")
           ls -l tmp unsigned || true
           mkdir -p "$GITHUB_WORKSPACE/out"
