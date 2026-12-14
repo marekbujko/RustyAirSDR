@@ -191,3 +191,38 @@ fn amp_from_args_only_and_not_on_rsp1() {
     assert!(expander(&log_of(&log)).is_empty());
     assert_eq!(s.gain_stages().len(), 3);
 }
+
+#[test]
+fn notch_switches_from_radio_settings() {
+    use rusty_air_sdr_core::RadioSettings;
+    let (mut src, log, _tx) = open("freq=100M");
+    let c = src.controls();
+    assert!(c.fm_notch && c.dab_notch);
+    let start = iodir(&expander(&log_of(&log)), 0);
+    assert_eq!(
+        start & (A4_FM_NOTCH | A6_DAB_NOTCH),
+        A4_FM_NOTCH | A6_DAB_NOTCH
+    );
+    // the FM notch on: its pin pulled low, nothing else moves
+    lock(&log).clear();
+    let mut r = RadioSettings {
+        fm_notch: true,
+        ..Default::default()
+    };
+    src.apply_radio_settings(&r).unwrap();
+    let now = iodir(&expander(&log_of(&log)), start);
+    assert_eq!(now, start & !A4_FM_NOTCH);
+    // the same settings again send nothing
+    lock(&log).clear();
+    src.apply_radio_settings(&r).unwrap();
+    assert!(log_of(&log).is_empty());
+    // DAB on, FM off
+    (r.fm_notch, r.dab_notch) = (false, true);
+    src.apply_radio_settings(&r).unwrap();
+    assert!(src.fe.dab_notch && !src.fe.fm_notch);
+    drop(src);
+    // `fmnotch=on` keeps the FM notch whatever the switch says
+    let (mut src, _log, _tx) = open("freq=100M,fmnotch=on");
+    src.apply_radio_settings(&RadioSettings::default()).unwrap();
+    assert!(src.fe.fm_notch);
+}

@@ -53,6 +53,8 @@ pub fn put_radio(p: &mut Preset, r: &RadioSettings, ppm: f64) {
     v.insert("radio.conv.inv".into(), PValue::Flag(c.invert));
     v.insert("radio.decim".into(), num(f64::from(r.decimation())));
     v.insert("radio.dbmOffset".into(), num(f64::from(r.dbm_offset())));
+    v.insert("radio.fmNotch".into(), PValue::Flag(r.fm_notch));
+    v.insert("radio.dabNotch".into(), PValue::Flag(r.dab_notch));
 }
 
 /// The radio settings of a preset (the values `apply_preset` gave), on top
@@ -124,6 +126,12 @@ pub fn radio_from(
     if let Some(d) = num("radio.dbmOffset") {
         r.dbm_offset_db = d as f32;
     }
+    if let Some(b) = flag("radio.fmNotch") {
+        r.fm_notch = b;
+    }
+    if let Some(b) = flag("radio.dabNotch") {
+        r.dab_notch = b;
+    }
     (r, num("ppm"))
 }
 
@@ -145,6 +153,7 @@ mod tests {
             converter: c,
             decimation: 4,
             dbm_offset_db: -12.5,
+            dab_notch: true,
             ..Default::default()
         };
         let mut p = Preset {

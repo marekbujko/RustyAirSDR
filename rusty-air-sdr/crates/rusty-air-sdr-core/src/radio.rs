@@ -260,6 +260,30 @@ impl Converter {
     }
 }
 
+/// The settings that a source can change while it is open
+/// ([`crate::Source::controls`]). A false field means "not supported".
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SourceControls {
+    /// Antenna power (bias-tee), [`crate::Source::set_bias_tee`].
+    pub bias_tee: bool,
+    /// Frequency correction in ppm, [`crate::Source::set_ppm`].
+    pub ppm: bool,
+    /// The RTL-SDR settings of [`RadioSettings`]: direct sampling, RTL AGC
+    /// and the model overrides ([`crate::Source::apply_radio_settings`]).
+    pub rtl: bool,
+    /// Offset tuning (an RTL-SDR with an E4000 or FC00xx tuner).
+    pub offset_tuning: bool,
+    /// A switchable RF amplifier (HackRF amp, Airspy HF+ preamp), [`crate::Source::set_amp`].
+    pub amp: bool,
+    /// The amp is on now (the switch or `amp=on` / `preamp=on`); only with `amp`.
+    pub amp_on: bool,
+    /// FM broadcast / DAB band notch filters (`RadioSettings::fm_notch`, `dab_notch`).
+    pub fm_notch: bool,
+    /// See `fm_notch`.
+    pub dab_notch: bool,
+}
+
 /// The radio settings of one radio (saved per radio by the UI, and in
 /// presets).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -286,6 +310,12 @@ pub struct RadioSettings {
     /// Added to a level in dBFS to give dBm for this radio (the spectrum in
     /// dBm). Only the picture changes.
     pub dbm_offset_db: f32,
+    /// The radio's FM broadcast band notch filter (SDRplay RSPs), where
+    /// [`SourceControls::fm_notch`] says it has one.
+    pub fm_notch: bool,
+    /// The radio's DAB band notch filter (SDRplay RSPs), where
+    /// [`SourceControls::dab_notch`] says it has one.
+    pub dab_notch: bool,
 }
 
 impl Default for RadioSettings {
@@ -299,6 +329,8 @@ impl Default for RadioSettings {
             converter: Converter::default(),
             decimation: 1,
             dbm_offset_db: 0.0,
+            fm_notch: false,
+            dab_notch: false,
         }
     }
 }

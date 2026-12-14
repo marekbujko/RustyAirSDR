@@ -12,6 +12,7 @@ pub mod radio;
 pub mod rawhex;
 pub use radio::{
     CONVERTER_PRESETS, Converter, ConverterMode, ConverterPreset, DirectSampling, RadioSettings,
+    SourceControls,
 };
 
 pub use num_complex::Complex32;
@@ -385,26 +386,6 @@ pub enum SourceKind {
     /// ("hackrf", "airspy", "spyserver", "kiwisdr"...), `args` is the text
     /// that the driver reads ("serial=..., host=..."; may be empty).
     Device { driver: String, args: String },
-}
-
-/// The settings that a source can change while it is open
-/// ([`Source::controls`]). A false field means "not supported".
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct SourceControls {
-    /// Antenna power (bias-tee), [`Source::set_bias_tee`].
-    pub bias_tee: bool,
-    /// Frequency correction in ppm, [`Source::set_ppm`].
-    pub ppm: bool,
-    /// The RTL-SDR settings of [`RadioSettings`]: direct sampling, RTL AGC
-    /// and the model overrides ([`Source::apply_radio_settings`]).
-    pub rtl: bool,
-    /// Offset tuning (an RTL-SDR with an E4000 or FC00xx tuner).
-    pub offset_tuning: bool,
-    /// A switchable RF amplifier (HackRF amp, Airspy HF+ preamp), [`Source::set_amp`].
-    pub amp: bool,
-    /// The amp is on now (the switch or `amp=on` / `preamp=on`); only with `amp`.
-    pub amp_on: bool,
 }
 
 mod gain_stage;

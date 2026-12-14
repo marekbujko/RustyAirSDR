@@ -403,6 +403,8 @@ impl Source for MiricsSource {
             bias_tee: rsp1b,
             amp: rsp1b,
             amp_on: rsp1b && self.fe.amp,
+            fm_notch: rsp1b,
+            dab_notch: rsp1b,
             ppm: true,
             ..Default::default()
         }
@@ -415,6 +417,19 @@ impl Source for MiricsSource {
     /// The RSP1B's amplifier. Only the user's own switch calls this.
     fn set_amp(&mut self, on: bool) -> Result<()> {
         self.set_front(|f| f.amp = on)
+    }
+
+    /// The RSP1B's FM and DAB notches; `fmnotch=on` / `dabnotch=on` keep one on.
+    fn apply_radio_settings(&mut self, s: &rusty_air_sdr_core::RadioSettings) -> Result<()> {
+        if self.cfg.flavour != Flavour::Rsp1b {
+            return Ok(());
+        }
+        let fm = s.fm_notch || self.cfg.fe.fm_notch;
+        let dab = s.dab_notch || self.cfg.fe.dab_notch;
+        if (self.fe.fm_notch, self.fe.dab_notch) == (fm, dab) {
+            return Ok(());
+        }
+        self.set_front(|f| (f.fm_notch, f.dab_notch) = (fm, dab))
     }
 
     fn set_ppm(&mut self, ppm: f64) -> Result<()> {
