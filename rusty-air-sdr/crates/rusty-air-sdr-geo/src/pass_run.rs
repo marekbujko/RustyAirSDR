@@ -10,7 +10,10 @@
 //! run in the pass's mode before it holds a change against the user; a
 //! receiver running another mode is switched by changing the mode (no stop
 //! and start in one frame); the mode is a mode id and may be empty (keep the
-//! mode). The runner never transmits and never touches the gain or the amp.
+//! mode); a receiver that already ran in the pass's mode goes back to the
+//! frequency it was on, not to the satellite's nominal downlink (a cancelled
+//! pass must not leave the receiver on its satellite). The runner never
+//! transmits and never touches the gain or the amp.
 
 use crate::passes::Pass;
 
@@ -306,10 +309,8 @@ impl PassRunner {
         if self.restore_mode {
             h.set_mode(&self.prev_mode);
             h.tune(self.prev_tuned.0, self.prev_tuned.1);
-        } else if self.following && !self.owned {
-            // the receiver stays in this mode: back on the nominal frequency
-            h.tune(self.cur.hz, 0.0);
-        } else if self.owned {
+        } else if self.following || self.owned {
+            // the receiver stays in this mode, back where it was before the pass
             h.tune(self.prev_tuned.0, self.prev_tuned.1);
         }
         if reached || why == PassOutcome::Cancelled {

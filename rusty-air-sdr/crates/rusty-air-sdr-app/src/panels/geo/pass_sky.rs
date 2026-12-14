@@ -56,7 +56,10 @@ impl PassesPanel {
             return;
         }
         let sh = self.sh.borrow();
-        self.list = sh.sats.iter().find(|s| s.norad == sel).map(|s| passes::find_passes_peak(s, o, now, now + self.s.hours * 3600.0, self.s.sched.horizon_deg, self.s.min_peak_deg)).unwrap_or_default();
+        // from before now, as the schedule does: a pass under way keeps its real rise, peak and
+        // culmination (the schedule knows a pass by its culmination)
+        self.list = sh.sats.iter().find(|s| s.norad == sel).map(|s| passes::find_passes_peak(s, o, now - 1800.0, now + self.s.hours * 3600.0, self.s.sched.horizon_deg, self.s.min_peak_deg)).unwrap_or_default();
+        self.list.retain(|p| p.los > now);
         self.list_for = Some(key);
     }
 

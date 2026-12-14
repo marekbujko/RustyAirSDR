@@ -330,7 +330,7 @@ impl PassesPanel {
     }
 
     /// The name filter of the window applies to "take every listed pass".
-    fn name_matches(&self, norad: u64) -> bool {
+    pub(super) fn name_matches(&self, norad: u64) -> bool {
         let f = self.find.trim().to_lowercase();
         f.is_empty() || self.sh.borrow().sats.iter().any(|s| s.norad == norad && s.name.to_lowercase().contains(&f))
     }
@@ -351,7 +351,8 @@ impl PassesPanel {
             start_receiver: true,
             record: st.record,
             take_over: armed || every || (st.take_all && st.take_over),
-            follow_doppler: true,
+            // as OnAir: the Iridium and LoRa satellite receivers follow the shift themselves, a retune breaks a frame
+            follow_doppler: !matches!(self.mode_of(r.norad).as_str(), "iridium" | "lora_satellites"),
             retune_tol_hz: 150.0,
         })
     }
@@ -371,7 +372,13 @@ impl PassesPanel {
 
     /// Once a frame, window open or not.
     pub(super) fn sched_tick(&mut self, cx: &mut PanelCtx<'_>, now: f64) {
-        let Some(o) = observer(cx) else { return };
+        let Some(o) = observer(cx) else {
+            // the position was taken away: a pass under way cannot be followed, and must not record for ever
+            if self.run.runner.active() {
+                self.stop_pass(cx, now);
+            }
+            return;
+        };
         self.refresh_rows(&o, now);
         if self.run.plan_dirty || now - self.run.plan_at > 20.0 {
             self.rebuild_plan(now);
@@ -381,7 +388,7 @@ impl PassesPanel {
             let cur = self.run.runner.job().clone();
             // the same pass in the new plan (new elements), else the one under way while it is
             // still wanted (a cancelled pass ends here: the runner puts the receiver back)
-            let wanted = self.wanted(cur.norad, &cur.pass);
+            let wanted = self.kept(cur.norad, &cur.pass);
             self.run.plan.slots.iter().filter_map(|s| self.job_of(s)).find(|j| j.norad == cur.norad && same_pass(&j.pass, &cur.pass, 300.0)).or(wanted.then_some(cur))
         } else {
             self.run.plan.slots.iter().find(|s| s.end > now && now >= s.start - LEAD_SEC).and_then(|s| self.job_of(s))
@@ -412,7 +419,7 @@ impl PassesPanel {
                 self.s.sched.armed.remove(i);
             }
         }
-        let Some(o) = observer(cx) else { return };
+        let o = observer(cx).unwrap_or_default();
         let mut host = CxHost { cx, sat: None, obs: o, log: &mut log };
         self.run.runner.cancel(now, &mut host, &mut done);
         self.message = log;
@@ -480,27 +487,6 @@ impl PassesPanel {
             self.run.dismissed.push((norad, *p));
         }
         self.run.plan_dirty = true;
-    }
-
-    pub(super) fn dismissed(&self, norad: u64, p: &passes::Pass) -> bool {
-        self.run.dismissed.iter().any(|d| d.0 == norad && same_pass(&d.1, p, 300.0))
-    }
-
-    /// True when the schedule takes this pass: armed, or followed or listed and not cancelled.
-    pub(super) fn wanted(&self, norad: u64, p: &passes::Pass) -> bool {
-        let st = &self.s.sched;
-        if st.armed_index(norad, p).is_some() {
-            return true;
-        }
-        let followed = st.auto_sats.contains(&norad);
-        let listed = st.take_all && p.max_el_deg >= self.s.min_peak_deg && self.name_matches(norad);
-        (followed || listed) && !self.dismissed(norad, p)
-    }
-
-    /// The schedule takes this pass (armed, planned or under way): its button cancels it.
-    pub(super) fn taken(&self, norad: u64, p: &passes::Pass) -> bool {
-        self.wanted(norad, p) && self.status(&SRow { norad, pass: *p }).is_some_and(|s| !matches!(s, Status::Skipped(_)))
-            || self.s.sched.armed_index(norad, p).is_some()
     }
 }
 

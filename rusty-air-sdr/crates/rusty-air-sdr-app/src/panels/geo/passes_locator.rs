@@ -6,7 +6,9 @@
 //! in `pass_map.rs`, the next-pass panel in `pass_sky.rs`, the pass table in
 //! `pass_sched_ui.rs` and the schedule in `pass_sched.rs`.
 
+use super::pass_sched::{SRow, Status};
 use super::*;
+use rusty_air_sdr_geo::pass_run::same_pass;
 
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
@@ -82,6 +84,9 @@ pub(super) struct PassesPanel {
     /// A Tune button was pressed for this satellite (done with the frame's context).
     pub(super) tune_req: Option<u64>,
     pub(super) follower: Option<DopplerFollower>,
+    /// Where the follower last tuned the receiver (None: not yet). Another
+    /// frequency there means the user tuned by hand: following ends.
+    pub(super) follow_hz: Option<f64>,
     pub(super) message: String,
     /// The schedule and the pass under way.
     pub(super) run: SchedRun,
@@ -110,6 +115,7 @@ impl PassesPanel {
             pos_edit: None,
             tune_req: None,
             follower: None,
+            follow_hz: None,
             message: String::new(),
             run: SchedRun::default(),
             dl: TleDownload::default(),
@@ -216,6 +222,74 @@ impl PassesPanel {
     }
 }
 
+impl PassesPanel {
+    /// Doppler following by hand (the Tune buttons, "Follow the Doppler
+    /// shift now"). It ends when a scheduled pass takes the receiver and
+    /// when the user tunes somewhere else, so it never pulls the receiver
+    /// back to a satellite the user has left.
+    pub(super) fn follow_tick(&mut self, cx: &mut PanelCtx<'_>, now: f64) {
+        if self.follower.is_none() {
+            return;
+        }
+        let tuned = cx.center + cx.offset;
+        if self.run.runner.active() || self.follow_hz.is_some_and(|f| (f - tuned).abs() > 2.0) {
+            self.follower = None;
+            if !self.run.runner.active() {
+                self.message = "The receiver was tuned by hand: no longer following the Doppler shift.".into();
+            }
+            return;
+        }
+        let (Some(f), Some(o), Some(sel)) = (self.follower.as_mut(), observer(cx), self.s.selected) else {
+            return;
+        };
+        let sh = self.sh.borrow();
+        let Some(s) = sh.sats.iter().find(|s| s.norad == sel) else {
+            return;
+        };
+        if passes::look_at(s, &o, now).is_some_and(|l| l.el_deg > -1.0)
+            && let Some(hz) = f.step(s, &o, now)
+        {
+            cx.tune(Some(hz - cx.offset), None);
+            self.follow_hz = Some(hz);
+        }
+    }
+}
+
+/// Which passes the schedule takes, and which the user cancelled.
+impl PassesPanel {
+    pub(super) fn dismissed(&self, norad: u64, p: &passes::Pass) -> bool {
+        self.run.dismissed.iter().any(|d| d.0 == norad && same_pass(&d.1, p, 300.0))
+    }
+
+    /// True when the schedule takes this pass: armed, or followed or listed and not cancelled.
+    pub(super) fn wanted(&self, norad: u64, p: &passes::Pass) -> bool {
+        let st = &self.s.sched;
+        if st.armed_index(norad, p).is_some() {
+            return true;
+        }
+        let followed = st.auto_sats.contains(&norad);
+        let listed = st.take_all && p.max_el_deg >= self.s.min_peak_deg && self.name_matches(norad);
+        (followed || listed) && !self.dismissed(norad, p)
+    }
+
+    /// True while the pass under way goes on: until it is cancelled, or the
+    /// switch that took it ("every listed pass", "Record every pass") is turned off. The
+    /// filters of the list (the name typed in the search box, the peak
+    /// elevation) choose the passes to come; they do not stop this one.
+    pub(super) fn kept(&self, norad: u64, p: &passes::Pass) -> bool {
+        let st = &self.s.sched;
+        st.armed_index(norad, p).is_some() || (st.take_all || st.auto_sats.contains(&norad)) && !self.dismissed(norad, p)
+    }
+
+    /// The schedule takes this pass (armed, planned or under way): its button cancels it.
+    pub(super) fn taken(&self, norad: u64, p: &passes::Pass) -> bool {
+        let status = self.status(&SRow { norad, pass: *p });
+        status == Some(Status::Running)
+            || self.wanted(norad, p) && status.is_some_and(|s| !matches!(s, Status::Skipped(_)))
+            || self.s.sched.armed_index(norad, p).is_some()
+    }
+}
+
 pub(super) fn observer(cx: &PanelCtx<'_>) -> Option<Observer> {
     cx.station.position.map(|(la, lo)| Observer {
         lat_deg: la,
@@ -249,23 +323,7 @@ impl Panel for PassesPanel {
             self.select(n);
         }
         self.sched_tick(cx, now);
-        if self.run.runner.active() {
-            return;
-        }
-        let (Some(f), Some(o), Some(sel)) = (self.follower.as_mut(), observer(cx), self.s.selected)
-        else {
-            return;
-        };
-        let sh = self.sh.borrow();
-        let Some(s) = sh.sats.iter().find(|s| s.norad == sel) else {
-            return;
-        };
-        let now = now_unix();
-        if passes::look_at(s, &o, now).is_some_and(|l| l.el_deg > -1.0)
-            && let Some(hz) = f.step(s, &o, now)
-        {
-            cx.tune(Some(hz - cx.offset), None);
-        }
+        self.follow_tick(cx, now);
     }
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
         self.window_ui(ui, cx);

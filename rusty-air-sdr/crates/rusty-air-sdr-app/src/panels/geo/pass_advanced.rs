@@ -62,6 +62,7 @@ impl PassesPanel {
             self.list_for = None;
         }
         self.follower = Some(DopplerFollower::new(hz, 150.0));
+        self.follow_hz = Some(hz + dop.unwrap_or(0.0));
         self.message = format!("Tuned to {name}, {:.4} MHz.", hz / 1e6);
     }
 
@@ -154,6 +155,7 @@ impl PassesPanel {
             let mut on = self.follower.is_some();
             if ui.checkbox(&mut on, "Follow the Doppler shift now").on_hover_text("Retunes the radio while the satellite is up (without the schedule).").changed() {
                 self.follower = on.then(|| DopplerFollower::new(f * 1e6, 150.0));
+                self.follow_hz = None;
             }
             if ui.add(egui::Button::new("Tune to the downlink").min_size(Vec2::new(0.0, self.touch_h(ui)))).clicked() {
                 cx.tune(Some(f * 1e6), Some(0.0));

@@ -332,3 +332,125 @@ fn weather_only_shows_the_weather_group_alone() {
     assert!(only[pass_catalog::WEATHER] && only.iter().filter(|x| **x).count() == 1);
     assert_ne!(p.s.show, only, "the usual groups are more than weather");
 }
+
+/// A frame's context with the receiver on `center` (no offset), and what the panel asked for.
+fn with_cx(center: f64, placed: bool, f: impl FnOnce(&mut PanelCtx<'_>)) -> Requests {
+    let snap = Snapshot { running: true, ..Snapshot::default() };
+    let st = if placed { Station::default().at(54.69, 25.28) } else { Station::default() };
+    let mut r = Requests::default();
+    let mut cx = PanelCtx {
+        snapshot: &snap,
+        new_decodes: &[],
+        new_text: &[],
+        mode: ModeId("nfm"),
+        center,
+        offset: 0.0,
+        station: &st,
+        identify: None,
+        identify_all: None,
+        whole_span: false,
+        follow_calls: false,
+        muted: false,
+        source: None,
+        new_memories: &[],
+        requests: &mut r,
+    };
+    f(&mut cx);
+    r
+}
+
+#[test]
+fn the_search_box_and_the_peak_filter_do_not_stop_a_pass_under_way() {
+    let mut p = PassesPanel::new(Rc::default());
+    p.load_text(ISS);
+    let pass = iss_pass(&p, 0);
+    p.s.sched.take_all = true;
+    let _ = tick_at(&mut p, pass.aos - 10.0, false, "fm");
+    let _ = tick_at(&mut p, pass.aos + 5.0, true, "nfm");
+    assert!(p.run.runner.active());
+    // looking for another satellite, and a higher peak: the choice of the passes to come
+    p.find = "noaa".into();
+    p.s.min_peak_deg = 89.0;
+    p.run.plan_dirty = true;
+    for t in [6.0, 30.0, 60.0] {
+        let r = tick_at(&mut p, pass.aos + t, true, "nfm");
+        assert!(p.run.runner.active() && r.mode.is_none() && r.record_iq != Some(false), "+{t} s: the pass goes on");
+    }
+    assert!(p.taken(25544, &pass), "the pass under way still offers Cancel");
+    // Cancel still stops it, and so does turning the switch off
+    p.disarm(25544, &pass);
+    let _ = tick_at(&mut p, pass.aos + 61.0, true, "nfm");
+    assert!(!p.run.runner.active());
+}
+
+#[test]
+fn following_by_hand_ends_when_the_user_tunes_away_or_a_scheduled_pass_starts() {
+    let mut p = PassesPanel::new(Rc::default());
+    p.load_text(ISS);
+    let pass = iss_pass(&p, 0);
+    let t = pass.aos + 30.0;
+    let c = tune_at(&mut p, 25544, t).center.unwrap();
+    // the receiver is where Tune put it: the shift is followed
+    let r = with_cx(c, true, |cx| p.follow_tick(cx, t + 1.0));
+    assert!(p.follower.is_some());
+    let c = r.center.unwrap_or(c);
+    let r = with_cx(c, true, |cx| p.follow_tick(cx, t + 120.0));
+    let c2 = r.center.expect("retuned for the shift");
+    assert!(c2 < c && p.follower.is_some());
+    // the user tunes to something else: the receiver is not pulled back
+    let r = with_cx(433.5e6, true, |cx| p.follow_tick(cx, t + 240.0));
+    assert!(r.center.is_none() && p.follower.is_none() && p.message.contains("by hand"), "{}", p.message);
+
+    // a scheduled pass takes the receiver: following by hand ends, and does not come back after it
+    let c = tune_at(&mut p, 25544, t).center.unwrap();
+    p.arm(25544, &pass);
+    let _ = tick_at(&mut p, t, true, "nfm");
+    assert!(p.run.runner.active());
+    let r = with_cx(c, true, |cx| p.follow_tick(cx, t + 1.0));
+    assert!(r.center.is_none() && p.follower.is_none());
+}
+
+#[test]
+fn the_next_pass_panel_keeps_the_real_times_of_a_pass_under_way() {
+    let mut p = PassesPanel::new(Rc::default());
+    p.load_text(ISS);
+    let pass = iss_pass(&p, 0);
+    let o = Observer { lat_deg: 54.69, lon_deg: 25.28, alt_km: 0.0 };
+    p.select(25544);
+    // late in the pass, after its peak
+    let now = pass.los - 20.0;
+    p.refresh_list(&o, now);
+    let shown = p.next_pass(now).expect("the pass under way").pass;
+    assert!((shown.aos - pass.aos).abs() < 2.0 && (shown.tca - pass.tca).abs() < 30.0 && (shown.max_el_deg - pass.max_el_deg).abs() < 1.0, "{shown:?} / {pass:?}");
+    // so its button acts on the pass the schedule runs
+    p.arm(25544, &pass);
+    assert!(p.s.sched.armed_index(25544, &shown).is_some());
+}
+
+#[test]
+fn a_pass_under_way_ends_when_the_position_is_taken_away() {
+    let mut p = PassesPanel::new(Rc::default());
+    p.load_text(ISS);
+    let pass = iss_pass(&p, 0);
+    p.arm(25544, &pass);
+    let _ = tick_at(&mut p, pass.aos - 10.0, false, "fm");
+    let r = tick_at(&mut p, pass.aos + 1.0, true, "nfm");
+    assert_eq!(r.record_iq, Some(true));
+    let r = with_cx(145.8e6, false, |cx| p.sched_tick(cx, pass.aos + 2.0));
+    assert!(!p.run.runner.active() && r.record_iq == Some(false), "the recording is stopped");
+}
+
+#[test]
+fn a_receiver_that_follows_the_shift_itself_is_not_retuned() {
+    let mut p = PassesPanel::new(Rc::default());
+    p.load_text(ISS);
+    let pass = iss_pass(&p, 0);
+    p.s.sched.modes.push((25544, "iridium".into()));
+    p.arm(25544, &pass);
+    let r = tick_at(&mut p, pass.aos - 10.0, false, "fm");
+    assert_eq!(r.center, Some(145.8e6), "the nominal downlink");
+    for t in [1.0, 100.0, 300.0] {
+        let r = tick_at(&mut p, pass.aos + t, true, "iridium");
+        assert!(r.center.is_none(), "+{t} s");
+    }
+}
