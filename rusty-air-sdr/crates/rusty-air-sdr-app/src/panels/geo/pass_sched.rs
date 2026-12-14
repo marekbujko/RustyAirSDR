@@ -64,10 +64,12 @@ pub(super) struct SchedSettings {
     pub keep_free: bool,
     pub free_from: u32,
     pub free_to: u32,
-    /// Every pass of this satellite is followed.
+    /// The satellites whose every pass is recorded ("Record every pass"):
+    /// at each rise the receiver starts, tunes and records, like an armed pass.
+    pub auto_sats: Vec<u64>,
+    /// Older settings: one followed satellite (moved into `auto_sats` on load).
+    #[serde(skip_serializing)]
     pub follow: Option<u64>,
-    pub follow_start: bool,
-    pub follow_record: bool,
     /// Finished passes, newest last.
     pub history: Vec<String>,
 }
@@ -86,9 +88,8 @@ impl Default for SchedSettings {
             keep_free: false,
             free_from: 2,
             free_to: 6,
+            auto_sats: Vec::new(),
             follow: None,
-            follow_start: false,
-            follow_record: false,
             history: Vec::new(),
         }
     }
@@ -158,6 +159,23 @@ impl SchedRun {
 }
 
 impl SchedSettings {
+    /// Settings of an older version: the one followed satellite records every pass now.
+    pub(super) fn upgrade(&mut self) {
+        if let Some(n) = self.follow.take()
+            && !self.auto_sats.contains(&n)
+        {
+            self.auto_sats.push(n);
+        }
+    }
+
+    /// "Record every pass" of a satellite on or off.
+    pub(super) fn set_auto(&mut self, norad: u64, on: bool) {
+        self.auto_sats.retain(|n| *n != norad);
+        if on {
+            self.auto_sats.push(norad);
+        }
+    }
+
     pub(super) fn priority(&self, norad: u64) -> i32 {
         self.priorities.iter().find(|p| p.0 == norad).map_or(0, |p| p.1)
     }
@@ -247,7 +265,7 @@ impl PassesPanel {
     fn sched_sats(&self) -> Vec<Satellite> {
         let sh = self.sh.borrow();
         let st = &self.s.sched;
-        let kept = |n: u64| st.armed.iter().any(|a| a.norad == n) || st.follow == Some(n) || self.s.selected == Some(n);
+        let kept = |n: u64| st.armed.iter().any(|a| a.norad == n) || st.auto_sats.contains(&n) || self.s.selected == Some(n);
         sh.sats
             .iter()
             .filter(|s| self.downlink_of(s.norad, &s.name).is_some_and(|f| f > 0.0) && (kept(s.norad) || self.shown(s.norad, &s.name)))
@@ -312,7 +330,7 @@ impl PassesPanel {
     }
 
     /// The name filter of the window applies to "take every listed pass".
-    fn name_matches(&self, norad: u64) -> bool {
+    pub(super) fn name_matches(&self, norad: u64) -> bool {
         let f = self.find.trim().to_lowercase();
         f.is_empty() || self.sh.borrow().sats.iter().any(|s| s.norad == norad && s.name.to_lowercase().contains(&f))
     }
@@ -321,7 +339,7 @@ impl PassesPanel {
         let r = self.run.rows.get(sl.sp.sat)?;
         let st = &self.s.sched;
         let armed = st.armed_index(r.norad, &r.pass).is_some();
-        let by_hand = !armed && !st.take_all; // only followed: its own switches
+        let every = st.auto_sats.contains(&r.norad);
         Some(RunJob {
             norad: r.norad,
             name: self.sat_name(r.norad),
@@ -330,9 +348,9 @@ impl PassesPanel {
             pass: r.pass,
             start: sl.start,
             end: sl.end,
-            start_receiver: if by_hand { st.follow_start } else { true },
-            record: if by_hand { st.follow_record } else { st.record },
-            take_over: armed || (st.take_all && st.take_over),
+            start_receiver: true,
+            record: st.record,
+            take_over: armed || every || (st.take_all && st.take_over),
             // as OnAir: the Iridium and LoRa satellite receivers follow the shift themselves, a retune breaks a frame
             follow_doppler: !matches!(self.mode_of(r.norad).as_str(), "iridium" | "lora_satellites"),
             retune_tol_hz: 150.0,
@@ -469,38 +487,6 @@ impl PassesPanel {
             self.run.dismissed.push((norad, *p));
         }
         self.run.plan_dirty = true;
-    }
-
-    pub(super) fn dismissed(&self, norad: u64, p: &passes::Pass) -> bool {
-        self.run.dismissed.iter().any(|d| d.0 == norad && same_pass(&d.1, p, 300.0))
-    }
-
-    /// True when the schedule takes this pass: armed, or followed or listed and not cancelled.
-    pub(super) fn wanted(&self, norad: u64, p: &passes::Pass) -> bool {
-        let st = &self.s.sched;
-        if st.armed_index(norad, p).is_some() {
-            return true;
-        }
-        let followed = st.follow == Some(norad);
-        let listed = st.take_all && p.max_el_deg >= self.s.min_peak_deg && self.name_matches(norad);
-        (followed || listed) && !self.dismissed(norad, p)
-    }
-
-    /// True while the pass under way goes on: until it is cancelled, or the
-    /// switch that took it ("every listed pass", Follow) is turned off. The
-    /// filters of the list (the name typed in the search box, the peak
-    /// elevation) choose the passes to come; they do not stop this one.
-    pub(super) fn kept(&self, norad: u64, p: &passes::Pass) -> bool {
-        let st = &self.s.sched;
-        st.armed_index(norad, p).is_some() || (st.take_all || st.follow == Some(norad)) && !self.dismissed(norad, p)
-    }
-
-    /// The schedule takes this pass (armed, planned or under way): its button cancels it.
-    pub(super) fn taken(&self, norad: u64, p: &passes::Pass) -> bool {
-        let status = self.status(&SRow { norad, pass: *p });
-        status == Some(Status::Running)
-            || self.wanted(norad, p) && status.is_some_and(|s| !matches!(s, Status::Skipped(_)))
-            || self.s.sched.armed_index(norad, p).is_some()
     }
 }
 

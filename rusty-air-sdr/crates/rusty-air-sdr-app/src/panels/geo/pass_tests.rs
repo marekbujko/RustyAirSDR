@@ -271,6 +271,68 @@ fn cancelling_a_pass_under_way_stops_it_puts_the_receiver_back_and_it_is_not_tak
     }
 }
 
+#[test]
+fn a_satellite_clicked_on_the_map_window_is_selected_in_satellite_passes() {
+    let sh: SharedRc = Rc::default();
+    let mut p = PassesPanel::new(sh.clone());
+    p.load_text(ISS);
+    sh.borrow_mut().pick_sat = Some(25544);
+    let snap = Snapshot::default();
+    let st = Station::default().at(54.69, 25.28);
+    let mut r = Requests::default();
+    let mut cx = PanelCtx {
+        snapshot: &snap,
+        new_decodes: &[],
+        new_text: &[],
+        mode: ModeId("fm"),
+        center: 100e6,
+        offset: 0.0,
+        station: &st,
+        identify: None,
+        identify_all: None,
+        whole_span: false,
+        follow_calls: false,
+        muted: false,
+        source: None,
+        new_memories: &[],
+        requests: &mut r,
+    };
+    p.tick(&mut cx);
+    assert_eq!(p.s.selected, Some(25544));
+    assert!(sh.borrow().pick_sat.is_none(), "taken once");
+    p.tick(&mut cx);
+    assert_eq!(sh.borrow().selected_sat, Some(25544), "the Map window marks the selected one");
+}
+
+#[test]
+fn record_every_pass_takes_each_pass_of_the_ticked_satellites_and_old_follow_moves_there() {
+    let mut p = PassesPanel::new(Rc::default());
+    p.load_text(ISS);
+    let (a, b) = (iss_pass(&p, 0), iss_pass(&p, 1));
+    p.s.sched.set_auto(25544, true);
+    assert!(p.wanted(25544, &a) && p.wanted(25544, &b), "every pass, without arming");
+    let r = tick_at(&mut p, a.aos - 10.0, false, "fm");
+    assert!(r.start && r.mode == Some(ModeId("nfm")), "starts at the rise");
+    let _ = tick_at(&mut p, a.aos + 1.0, true, "nfm");
+    let r = tick_at(&mut p, a.los + 1.0, true, "nfm");
+    assert_eq!(r.mode, Some(ModeId("fm")), "put back at the set");
+    assert!(p.s.sched.armed.is_empty() && p.s.sched.auto_sats == [25544], "still ticked for the next pass");
+    p.s.sched.set_auto(25544, false);
+    assert!(!p.wanted(25544, &b));
+    // the one followed satellite of older settings
+    p.load("{\"sched\": {\"follow\": 33591}}");
+    assert_eq!(p.s.sched.auto_sats, [33591]);
+    assert!(p.s.sched.follow.is_none());
+}
+
+#[test]
+fn weather_only_shows_the_weather_group_alone() {
+    let p = PassesPanel::new(Rc::default());
+    let only: [bool; 7] = std::array::from_fn(|g| g == pass_catalog::WEATHER);
+    assert!(only[pass_catalog::WEATHER] && only.iter().filter(|x| **x).count() == 1);
+    assert_ne!(p.s.show, only, "the usual groups are more than weather");
+}
+
 /// A frame's context with the receiver on `center` (no offset), and what the panel asked for.
 fn with_cx(center: f64, placed: bool, f: impl FnOnce(&mut PanelCtx<'_>)) -> Requests {
     let snap = Snapshot { running: true, ..Snapshot::default() };

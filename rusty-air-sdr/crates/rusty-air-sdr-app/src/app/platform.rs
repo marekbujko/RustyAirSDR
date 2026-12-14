@@ -66,6 +66,7 @@ impl RustyAirSdrApp {
                 .id(egui::Id::unique(("platform-panel", p.id())))
                 .open(&mut open)
                 .default_size(p.window_size())
+                .min_size(p.window_min_size())
                 // below the top bar, beside the left panel (not over the Start
                 // button); each window a step from the last, so none hides another
                 .default_pos([380.0 + 28.0 * (n % 10) as f32, 150.0 + 28.0 * (n % 10) as f32])

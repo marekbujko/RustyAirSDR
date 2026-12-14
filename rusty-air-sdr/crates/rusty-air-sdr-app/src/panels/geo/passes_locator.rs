@@ -6,7 +6,9 @@
 //! in `pass_map.rs`, the next-pass panel in `pass_sky.rs`, the pass table in
 //! `pass_sched_ui.rs` and the schedule in `pass_sched.rs`.
 
+use super::pass_sched::{SRow, Status};
 use super::*;
+use rusty_air_sdr_geo::pass_run::same_pass;
 
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
@@ -253,6 +255,41 @@ impl PassesPanel {
     }
 }
 
+/// Which passes the schedule takes, and which the user cancelled.
+impl PassesPanel {
+    pub(super) fn dismissed(&self, norad: u64, p: &passes::Pass) -> bool {
+        self.run.dismissed.iter().any(|d| d.0 == norad && same_pass(&d.1, p, 300.0))
+    }
+
+    /// True when the schedule takes this pass: armed, or followed or listed and not cancelled.
+    pub(super) fn wanted(&self, norad: u64, p: &passes::Pass) -> bool {
+        let st = &self.s.sched;
+        if st.armed_index(norad, p).is_some() {
+            return true;
+        }
+        let followed = st.auto_sats.contains(&norad);
+        let listed = st.take_all && p.max_el_deg >= self.s.min_peak_deg && self.name_matches(norad);
+        (followed || listed) && !self.dismissed(norad, p)
+    }
+
+    /// True while the pass under way goes on: until it is cancelled, or the
+    /// switch that took it ("every listed pass", "Record every pass") is turned off. The
+    /// filters of the list (the name typed in the search box, the peak
+    /// elevation) choose the passes to come; they do not stop this one.
+    pub(super) fn kept(&self, norad: u64, p: &passes::Pass) -> bool {
+        let st = &self.s.sched;
+        st.armed_index(norad, p).is_some() || (st.take_all || st.auto_sats.contains(&norad)) && !self.dismissed(norad, p)
+    }
+
+    /// The schedule takes this pass (armed, planned or under way): its button cancels it.
+    pub(super) fn taken(&self, norad: u64, p: &passes::Pass) -> bool {
+        let status = self.status(&SRow { norad, pass: *p });
+        status == Some(Status::Running)
+            || self.wanted(norad, p) && status.is_some_and(|s| !matches!(s, Status::Skipped(_)))
+            || self.s.sched.armed_index(norad, p).is_some()
+    }
+}
+
 pub(super) fn observer(cx: &PanelCtx<'_>) -> Option<Observer> {
     cx.station.position.map(|(la, lo)| Observer {
         lat_deg: la,
@@ -275,8 +312,16 @@ impl Panel for PassesPanel {
         // the schedule, the pass under way and Doppler following run also while the window is closed
         let now = now_unix();
         let st = &self.s.sched;
-        let wanted = now - self.shown_at < 3.0 || !st.armed.is_empty() || st.take_all || st.follow.is_some();
+        let wanted = now - self.shown_at < 3.0 || !st.armed.is_empty() || st.take_all || !st.auto_sats.is_empty();
         self.tle_tick(wanted, now);
+        let picked = {
+            let mut sh = self.sh.borrow_mut();
+            sh.selected_sat = self.s.selected;
+            sh.pick_sat.take()
+        };
+        if let Some(n) = picked {
+            self.select(n);
+        }
         self.sched_tick(cx, now);
         self.follow_tick(cx, now);
     }
@@ -286,12 +331,16 @@ impl Panel for PassesPanel {
     fn window_size(&self) -> [f32; 2] {
         [1180.0, 760.0]
     }
+    fn window_min_size(&self) -> [f32; 2] {
+        [720.0, 520.0]
+    }
     fn save(&self) -> Option<String> {
         serde_json::to_string(&self.s).ok()
     }
     fn load(&mut self, saved: &str) {
         if let Ok(mut s) = serde_json::from_str::<PassSettings>(saved) {
             // older settings held the built-in downlinks as if typed: the catalogue has them
+            s.sched.upgrade();
             s.downlinks.retain(|d| !passes::DOWNLINKS.iter().any(|k| k.1 == d.0 && k.2 == d.1));
             self.s = s;
             self.reload();

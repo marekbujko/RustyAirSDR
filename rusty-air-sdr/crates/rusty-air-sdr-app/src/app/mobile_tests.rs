@@ -294,6 +294,8 @@ fn satellite_passes_open_from_the_more_tab_with_touch_sized_buttons() {
     let up = h.get_by_label("Update orbits").rect();
     assert!(up.height() >= 44.0 && up.right() <= PHONE.x, "a finger needs 44 points, inside the screen: {up:?}");
     assert!(h.query_by_label("Only what my setup can hear").is_some(), "the filters are on the main page");
+    let take = h.get_by_label("Take every listed pass").rect();
+    assert!(take.right() <= PHONE.x, "beside the filters, inside the screen: {take:?}");
     h.get_by_label("Advanced").click();
     h.run();
     let dl = h.get_by_label("Download from Celestrak").rect();

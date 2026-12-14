@@ -63,6 +63,8 @@ pub(super) struct MapPanel {
     last_purge: Option<Instant>,
     pub(super) selected: Option<String>,
     show_settings: bool,
+    /// A satellite was clicked: open the Satellite passes window.
+    pub(super) open_passes: bool,
 }
 
 impl MapPanel {
@@ -74,6 +76,7 @@ impl MapPanel {
             last_purge: None,
             selected: None,
             show_settings: false,
+            open_passes: false,
         }
     }
 
@@ -233,6 +236,9 @@ impl Panel for MapPanel {
             });
         }
         self.draw_map(ui, cx);
+        if std::mem::take(&mut self.open_passes) {
+            cx.open_panel("geo_passes");
+        }
         self.s.lat = self.view.lat;
         self.s.lon = self.view.lon;
         self.s.zoom = self.view.zoom;

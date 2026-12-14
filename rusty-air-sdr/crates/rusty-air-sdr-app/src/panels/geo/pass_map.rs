@@ -20,7 +20,7 @@ impl PassesPanel {
     pub(super) fn map_ui(&mut self, ui: &mut Ui, size: Vec2, o: Option<&Observer>, now: f64) {
         // on a phone a drag scrolls the page: the map stays on the whole world there
         let phone = Self::phone(ui);
-        let (rect, resp) = ui.allocate_exact_size(size, if phone { Sense::hover() } else { Sense::click_and_drag() });
+        let (rect, resp) = ui.allocate_exact_size(size, if phone { Sense::click() } else { Sense::click_and_drag() });
         if resp.double_clicked() || phone {
             self.map_fit = true;
         }
@@ -52,6 +52,9 @@ impl PassesPanel {
         let sel = self.s.selected;
         let focus = self.focus.map(|f| f.norad).or(sel);
         let mut dots = 0;
+        // the satellite under the pointer (or the finger): a click selects it
+        let pointer = resp.hover_pos().or_else(|| resp.interact_pointer_pos());
+        let mut hit: Option<(f32, u64, String)> = None;
         for s in sh.sats.iter() {
             let picked = Some(s.norad) == sel || Some(s.norad) == focus;
             let mapped = self.s.on_map.contains(&s.norad);
@@ -80,6 +83,13 @@ impl PassesPanel {
                 continue;
             }
             painter.circle_filled(p, if picked { 6.0 } else { 2.5 }, col);
+            if let Some(m) = pointer {
+                let d = m.distance(p);
+                let reach = if phone { 22.0 } else { 10.0 };
+                if d < reach && hit.as_ref().is_none_or(|h| d < h.0) {
+                    hit = Some((d, s.norad, s.name.clone()));
+                }
+            }
             if picked || mapped {
                 painter.circle_stroke(p, 6.5, Stroke::new(1.5, Color32::WHITE));
                 let t = painter.text(p + Vec2::new(8.0, -4.0), Align2::LEFT_BOTTOM, &s.name, font.clone(), Color32::WHITE);
@@ -101,7 +111,14 @@ impl PassesPanel {
         }
         drop(sh);
         tile_map::credit_and_scale(&painter, rect, &v);
-        resp.on_hover_text("Drag to move, wheel to zoom, double-click for the whole world. Red: the receiver. Yellow: the sun. Orange: the pass on the right.");
+        if let Some((_, n, name)) = &hit {
+            if resp.clicked() {
+                self.select(*n);
+            }
+            resp.on_hover_text(format!("{name}\nclick: show its next pass"));
+        } else {
+            resp.on_hover_text("Click a satellite to select it. Drag to move, wheel to zoom, double-click for the whole world. Red: the receiver. Yellow: the sun. Orange: the pass on the right.");
+        }
     }
 
     /// Shade the night side, strip by strip (each strip is a convex quad).

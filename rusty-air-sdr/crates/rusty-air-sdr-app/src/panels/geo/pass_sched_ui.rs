@@ -64,15 +64,9 @@ impl PassesPanel {
 
     pub(super) fn sched_settings_ui(&mut self, ui: &mut Ui) {
         let mut dirty = false;
+        let th = self.touch_h(ui);
         let st = &mut self.s.sched;
         ui.horizontal_wrapped(|ui| {
-            dirty |= ui
-                .checkbox(&mut st.take_all, "Take every listed pass by itself")
-                .on_hover_text("Takes every pass of the list (peak at least the chosen elevation, name filter), highest priority first. Overlapping passes are trimmed or skipped; a pass you armed always wins.")
-                .changed();
-            if st.take_all {
-                dirty |= ui.checkbox(&mut st.take_over, "Also switch a running receiver").on_hover_text("A pass taken by itself may switch a receiver you run in another mode, and puts it back afterwards. Armed passes always do.").changed();
-            }
             ui.checkbox(&mut st.record, "Record IQ during the passes").on_hover_text("Armed passes and passes taken by itself record IQ with the Recorder's format and folder.");
         });
         // one slider a line: a slider does not wrap to the next line on a phone
@@ -86,25 +80,18 @@ impl PassesPanel {
             }
         });
         let sel = self.s.selected;
-        let following = st.follow.is_some();
+        let autos: Vec<(u64, String)> = st.auto_sats.iter().map(|n| (*n, self.sh.borrow().sats.iter().find(|s| s.norad == *n).map_or_else(|| format!("#{n}"), |s| s.name.clone()))).collect();
         ui.horizontal_wrapped(|ui| {
-            let mut on = following;
-            let name = match (st.follow, sel) {
-                (Some(n), _) | (None, Some(n)) => self.sh.borrow().sats.iter().find(|s| s.norad == n).map_or_else(|| format!("#{n}"), |s| s.name.clone()),
-                _ => "the selected satellite".into(),
-            };
-            if ui
-                .add_enabled(following || sel.is_some(), egui::Checkbox::new(&mut on, format!("Follow {name}")))
-                .on_hover_text("Every pass of this satellite, as long as this is ticked. To take one pass, arm it instead.")
-                .changed()
-            {
-                st.follow = if on { sel } else { None };
-                dirty = true;
+            ui.label("Every pass recorded:");
+            if autos.is_empty() {
+                ui.weak("none (tick \"Record every pass\" beside a satellite)");
             }
-            ui.add_enabled_ui(following, |ui| {
-                dirty |= ui.checkbox(&mut st.follow_start, "Auto start at AOS, stop at LOS").changed();
-                dirty |= ui.checkbox(&mut st.follow_record, "Auto record IQ").changed();
-            });
+            for (n, name) in &autos {
+                if ui.add(egui::Button::new(format!("{name}  ✕")).min_size(Vec2::new(0.0, th))).on_hover_text("Stop recording every pass of this satellite").clicked() {
+                    st.set_auto(*n, false);
+                    dirty = true;
+                }
+            }
         });
         if let Some(norad) = sel {
             let (mut mode, mut p) = (self.mode_of(norad), self.priority_of(norad));
@@ -162,6 +149,9 @@ impl PassesPanel {
             return;
         }
         ui.weak("Times are local. Arm a pass to take it: at the rise the receiver starts, sets the mode, follows the Doppler shift and records.");
+        if self.s.sched.take_all {
+            ui.colored_label(ui.visuals().warn_fg_color, "\"Take every listed pass\" is on: passes marked \"auto\" are taken by themselves. Skipping one lets the next overlapping pass take its place.");
+        }
         let narrow = ui.available_width() < 600.0;
         let mut act: Option<(SRow, Act)> = None;
         let mut focus: Option<SRow> = None;
@@ -227,16 +217,21 @@ impl PassesPanel {
     }
 
     fn arm_button(&self, ui: &mut Ui, r: &SRow, act: &mut Option<(SRow, Act)>) {
-        let armed = self.taken(r.norad, &r.pass);
+        let taken = self.taken(r.norad, &r.pass);
+        let by_hand = self.s.sched.armed_index(r.norad, &r.pass).is_some();
         let w = if Self::phone(ui) { 88.0 } else { 0.0 };
         let h = self.touch_h(ui);
         // Arm over Tune on a phone (the card stays narrow), side by side on a desktop
         let layout = if Self::phone(ui) { egui::Layout::top_down(egui::Align::Min) } else { egui::Layout::left_to_right(egui::Align::Center) };
         ui.with_layout(layout, |ui| {
-            let b = egui::Button::new(if armed { "Cancel" } else { "Arm" }).min_size(Vec2::new(w, h));
-            let tip = if armed { "Take this pass off the schedule (stops it if it is under way)" } else { "Track and record this pass: at the rise the receiver tunes, sets the mode, follows the Doppler shift and records" };
-            if ui.add(b).on_hover_text(tip).clicked() {
-                *act = Some((*r, if armed { Act::Disarm } else { Act::Arm }));
+            // armed by you: Cancel; taken by "every listed pass" or a followed satellite: Skip
+            let (label, tip) = match (by_hand, taken) {
+                (true, _) => ("Cancel", "You armed this pass: take it off the schedule (stops it if it is under way)"),
+                (false, true) => ("Skip", "Not armed by you: \"Take every listed pass\" (or Follow) takes it by itself. Skip it (stops it if it is under way)."),
+                _ => ("Arm", "Track and record this pass: at the rise the receiver tunes, sets the mode, follows the Doppler shift and records"),
+            };
+            if ui.add(egui::Button::new(label).min_size(Vec2::new(w, h))).on_hover_text(tip).clicked() {
+                *act = Some((*r, if taken { Act::Disarm } else { Act::Arm }));
             }
             if ui.add(egui::Button::new("Tune").min_size(Vec2::new(w, h))).on_hover_text(TUNE_TIP).clicked() {
                 *act = Some((*r, Act::Tune));
@@ -247,7 +242,12 @@ impl PassesPanel {
     fn status_label(&self, ui: &mut Ui, r: &SRow) {
         match self.status(r) {
             Some(s) => {
-                ui.colored_label(status_colour(ui, s), s.text());
+                let auto = matches!(s, Status::Planned | Status::Trimmed) && self.s.sched.armed_index(r.norad, &r.pass).is_none();
+                let text = if auto { format!("{} (auto)", s.text()) } else { s.text().to_owned() };
+                ui.colored_label(status_colour(ui, s), text).on_hover_text(if auto { "Taken by \"Take every listed pass\" or Follow, not armed by you" } else { "" });
+            }
+            None if self.dismissed(r.norad, &r.pass) => {
+                ui.weak("skipped by you").on_hover_text("You cancelled or skipped this pass: it is not taken. Arm it to take it again.");
             }
             None => {
                 ui.label("");
