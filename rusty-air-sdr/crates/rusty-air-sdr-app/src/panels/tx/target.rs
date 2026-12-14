@@ -127,10 +127,13 @@ impl TxPanel {
             if ui.radio(!self.s.net_simtx && self.s.net_tcp, "TCP, serve on").clicked() {
                 (self.s.net_simtx, self.s.net_tcp) = (false, true);
             }
-            ui.radio_value(&mut self.s.net_simtx, true, "SimTX, connect to").on_hover_text(
-                "RustyAirSDR connects to SimTX (transmission source GNU Radio IQ) and sends it the IQ, as a GNU Radio TCP sink \
-                 would. A GNU Radio TCP source in server mode takes it too.",
-            );
+            // the Android app has no SimTX (rusty_air_sdr_sdr::ANDROID_LEFT_OUT)
+            if !rusty_air_sdr_sdr::left_out("simtx") {
+                ui.radio_value(&mut self.s.net_simtx, true, "SimTX, connect to").on_hover_text(
+                    "RustyAirSDR connects to SimTX (transmission source GNU Radio IQ) and sends it the IQ, as a GNU Radio TCP sink \
+                     would. A GNU Radio TCP source in server mode takes it too.",
+                );
+            }
             let addr = if self.s.net_simtx { &mut self.s.simtx_addr } else { &mut self.s.net_addr };
             ui.add(egui::TextEdit::singleline(addr).desired_width(150.0)).on_hover_text(if self.s.net_simtx {
                 "127.0.0.1:7355: SimTX on this computer"
@@ -156,6 +159,7 @@ impl TxPanel {
             for t in [Target::Radio, Target::DummyLoad, Target::IqFile, Target::Network, Target::SoundCard] {
                 let text = match t {
                     Target::DummyLoad => "Dummy load (test, no RF)",
+                    Target::Network if rusty_air_sdr_sdr::left_out("simtx") => "Network",
                     Target::Network => "Network / SimTX",
                     _ => target_name(t),
                 };

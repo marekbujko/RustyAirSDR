@@ -266,7 +266,8 @@ fn radio_list(ui: &mut Ui, s: &mut Settings, lists: &DeviceLists) {
             (f.kind, f.device_driver, f.device_args) = (SourceType::Device, key.to_owned(), String::new());
         }
     };
-    for n in NETWORK {
+    // the Android app has no SimTX (rusty_air_sdr_sdr::ANDROID_LEFT_OUT)
+    for n in NETWORK.into_iter().filter(|n| !rusty_air_sdr_sdr::left_out(n.0)) {
         pick(ui, n);
     }
     ui.separator();

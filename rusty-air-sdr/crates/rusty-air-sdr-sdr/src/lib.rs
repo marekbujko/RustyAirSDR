@@ -76,9 +76,15 @@ pub struct DeviceInfo {
 pub const CLOSED_LIBRARY_DRIVERS: &[&str] =
     &["sdrplay", "perseus", "rsa", "signalhound-bb", "signalhound-sp", "signalhound-sm", "g33ddc"];
 
-/// This build leaves the driver out (see [`CLOSED_LIBRARY_DRIVERS`]).
+/// The drivers that the Android app leaves out: SimTX, a closed online game
+/// service (docs/FDROID.md). The desktop programs keep it.
+pub const ANDROID_LEFT_OUT: &[&str] = &["simtx"];
+
+/// This build leaves the driver out (see [`CLOSED_LIBRARY_DRIVERS`] and
+/// [`ANDROID_LEFT_OUT`]).
 pub fn left_out(driver: &str) -> bool {
-    cfg!(feature = "fdroid") && CLOSED_LIBRARY_DRIVERS.contains(&driver)
+    (cfg!(feature = "fdroid") && CLOSED_LIBRARY_DRIVERS.contains(&driver))
+        || (cfg!(target_os = "android") && ANDROID_LEFT_OUT.contains(&driver))
 }
 
 /// The driver keys that [`open`] knows.
@@ -264,7 +270,7 @@ fn usb_info(driver: &str, kind: &str, f: &usb::Found) -> DeviceInfo {
 pub fn open(driver: &str, args: &str, rate: f64) -> Result<Box<dyn Source>> {
     if left_out(driver) {
         return Err(Error::Unsupported(format!(
-            "radio driver \"{driver}\" needs a closed library of the radio's maker; this build (F-Droid) leaves it out"
+            "radio driver \"{driver}\" is not in this build (the Android app has no SimTX; the F-Droid build has no driver that needs a closed library)"
         )));
     }
     let a = Args::parse(args);
@@ -354,6 +360,7 @@ mod tests {
             assert_eq!(left_out(d), fdroid, "{d}");
         }
         assert!(drivers().contains(&"rtlsdr") && !left_out("mirics"));
+        assert_eq!(left_out("simtx"), cfg!(target_os = "android"));
         if fdroid {
             assert!(matches!(open("sdrplay", "", 2.4e6), Err(Error::Unsupported(_))));
         }

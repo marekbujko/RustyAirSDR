@@ -7,11 +7,12 @@ tells it to build. This page says what the F-Droid build of RustyAirSDR is and h
 ## The F-Droid build
 
 `FDROID=1 UNSIGNED=1 android/build-apk.sh` makes `android/build/rustyairsdr-<version>-unsigned.apk`. `FDROID=1` turns on
-the Cargo feature `fdroid` (`rusty-air-sdr-android` > `rusty-air-sdr-app` > `rusty-air-sdr-sdr`). It changes two things:
+the Cargo feature `fdroid` (`rusty-air-sdr-android` > `rusty-air-sdr-app` > `rusty-air-sdr-sdr`). Left out:
 
 | Left out | Why |
 |---|---|
 | The radio drivers that need a closed library of the radio's maker: SDRplay's API (`sdrplay`), Perseus, Tektronix RSA, Signal Hound, WiNRADiO G33DDC (`CLOSED_LIBRARY_DRIVERS` in `crates/rusty-air-sdr-sdr/src/lib.rs`) | F-Droid takes no app that needs a non-free library. SDRplay radios that the built-in Mirics driver knows still work. |
+| SimTX, the closed online game service (`ANDROID_LEFT_OUT` in the same file); this one is left out of every Android build, not only F-Droid's | F-Droid marks an app that uses a closed network service with the anti-feature `NonFreeNet`. The desktop programs keep SimTX. |
 | **Check for updates** (`update_check.rs`) | F-Droid brings the updates. An APK from GitHub has another signature, so Android would not install it over the F-Droid one. |
 
 The voice codecs are not in any build of the app ([`CODECS.md`](CODECS.md)): the user imports them
@@ -34,7 +35,7 @@ recipe for fdroiddata, kept here so that CI can test it. It:
 - installs Rust with a pinned `rustup-init` (its SHA-256 is checked) and the NDK r27c, and runs `build-apk.sh`;
 - reads new versions from the tags (`UpdateCheckMode: Tags`) and the version code from
   [`android/version.properties`](../android/version.properties) in the tag;
-- declares the anti-feature `NonFreeNet`, because SimTX (an optional radio source) is a closed online service.
+- declares no anti-feature: the Android app has no SimTX (a closed online game service).
 
 The texts and pictures of the F-Droid page are in [`fastlane/metadata/android/en-US/`](../fastlane/metadata/android/en-US/):
 `title.txt`, `short_description.txt`, `full_description.txt`, `images/` and `changelogs/<versionCode>.txt`.
