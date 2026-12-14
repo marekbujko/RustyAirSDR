@@ -1,77 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-//! The sky plot of a pass and the armed pass ("Track this pass") of the
-//! Satellite passes window.
+//! The sky plot of a pass and its "Track and record this pass" button.
 
+use super::pass_sched::mm_ss;
 use super::*;
-use rusty_air_sdr_geo::passes::{PassTracker, TrackStep};
 
-/// The radio is tuned again when the Doppler shift moved this much (Hz).
-const TOLERANCE_HZ: f64 = 150.0;
 const PLOT: f32 = 210.0;
 
-fn min_sec(sec: f64) -> String {
-    let s = sec.max(0.0) as u64;
-    if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, (s / 60) % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
-}
-
 impl PassesPanel {
-    fn sat_name(&self, norad: u64) -> String {
+    pub(super) fn sat_name(&self, norad: u64) -> String {
         self.sh.borrow().sats.iter().find(|s| s.norad == norad).map_or_else(|| format!("#{norad}"), |s| s.name.clone())
-    }
-
-    /// Arm a pass of a satellite. False when the satellite has no downlink.
-    pub(super) fn arm(&mut self, norad: u64, pass: passes::Pass) -> bool {
-        let Some(f) = self.downlink(norad).filter(|f| *f > 0.0) else {
-            self.message = "Type the downlink frequency first.".into();
-            return false;
-        };
-        self.armed = Some(PassTracker::new(norad, pass, f, TOLERANCE_HZ));
-        self.follower = None;
-        true
-    }
-
-    /// The armed pass: start the receiver at the rise, follow the Doppler
-    /// shift, stop following at the set.
-    pub(super) fn armed_tick(&mut self, cx: &mut PanelCtx<'_>, now: f64) {
-        let (Some(t), Some(o)) = (self.armed.as_mut(), observer(cx)) else { return };
-        let sh = self.sh.borrow();
-        let step = sh.sats.iter().find(|s| s.norad == t.norad).map(|s| t.step(s, &o, now));
-        drop(sh);
-        match step {
-            Some(TrackStep::Waiting(_) | TrackStep::Hold) => {}
-            Some(TrackStep::Start(hz)) => {
-                cx.tune(Some(hz), Some(0.0));
-                cx.start_receiver();
-            }
-            Some(TrackStep::Retune(hz)) => cx.tune(Some(hz - cx.offset), None),
-            Some(TrackStep::Done) => {
-                let (norad, n) = (t.norad, t.retunes());
-                self.armed = None;
-                self.message = format!("The pass of {} is over ({n} retunes).", self.sat_name(norad));
-            }
-            None => {
-                self.armed = None;
-                self.message = "The armed pass was cancelled: the elements of the satellite are gone.".into();
-            }
-        }
-    }
-
-    pub(super) fn armed_ui(&mut self, ui: &mut Ui, now: f64) {
-        let Some(t) = &self.armed else { return };
-        let (p, name) = (t.pass, self.sat_name(t.norad));
-        ui.horizontal(|ui| {
-            let text = if now < p.aos {
-                format!("Armed: {name} rises in {} (max {:.0}°). The receiver starts by itself.", min_sec(p.aos - now), p.max_el_deg)
-            } else {
-                format!("Tracking {name}: {} left.", min_sec(p.los - now))
-            };
-            ui.colored_label(ui.visuals().warn_fg_color, text);
-            if ui.small_button(if now < p.aos { "Cancel this pass" } else { "Stop this pass" }).clicked() {
-                self.armed = None;
-            }
-        });
     }
 
     /// The sky plot of the selected pass, its numbers and the Arm button.
@@ -100,7 +39,9 @@ impl PassesPanel {
                 dop = Some((passes::doppler_hz(f, a.range_rate_kms), passes::doppler_hz(f, l.range_rate_kms)));
             }
         }
-        ui.horizontal(|ui| {
+        // side by side when there is room, else the facts under the plot (a phone)
+        let layout = if ui.available_width() >= 480.0 { egui::Layout::left_to_right(egui::Align::Min) } else { egui::Layout::top_down(egui::Align::Min) };
+        ui.with_layout(layout, |ui| {
             self.sky_plot(ui, now_look.map(|l| (l.az_deg, l.el_deg)));
             ui.vertical(|ui| {
                 ui.strong(self.sat_name(norad));
@@ -108,21 +49,30 @@ impl PassesPanel {
                 ui.label(format!("Peak {} UTC, elevation {:.0}°", utc_hms(p.tca), p.max_el_deg));
                 ui.label(format!("Set {} UTC, azimuth {:.0}°", utc_hms(p.los), p.los_az_deg));
                 ui.label(if now < p.aos {
-                    format!("Starts in {}, length {}", min_sec(p.aos - now), min_sec(p.duration()))
+                    format!("Starts in {}, length {}", mm_ss(p.aos - now), mm_ss(p.duration()))
                 } else {
-                    format!("Now, {} left", min_sec(p.los - now))
+                    format!("Now, {} left", mm_ss(p.los - now))
                 });
                 if let Some((a, l)) = dop {
                     ui.label(format!("Doppler {:+.1} kHz at the rise, {:+.1} kHz at the set", a / 1e3, l / 1e3));
                 }
-                let same = self.armed.as_ref().is_some_and(|t| t.norad == norad && (t.pass.aos - p.aos).abs() < 1.0);
+                let armed = self.s.sched.armed_index(norad, &p).is_some();
+                let on = now >= p.aos;
+                let label = if armed { "Cancel this pass" } else if on { "Track and record this pass now" } else { "Track and record this pass" };
                 if ui
-                    .add_enabled(!same && f > 0.0, egui::Button::new("Track this pass"))
-                    .on_hover_text("At the rise the receiver starts, tunes to the downlink and follows the Doppler shift until the set. The mode does not change. A recording does not start by itself: use Record IQ.")
-                    .on_disabled_hover_text(if same { "This pass is armed." } else { "Type the downlink frequency first." })
+                    .add_enabled(f > 0.0, egui::Button::new(label).min_size(Vec2::new(0.0, self.touch_h(ui))))
+                    .on_hover_text("At the rise the receiver starts (or switches), sets the satellite's mode, tunes to the downlink, follows the Doppler shift and records IQ, then puts the receiver back. It goes into the pass schedule below.")
+                    .on_disabled_hover_text("Type the downlink frequency first.")
                     .clicked()
                 {
-                    self.arm(norad, p);
+                    if armed {
+                        self.disarm(norad, &p);
+                    } else {
+                        self.arm(norad, &p);
+                    }
+                }
+                if let Some(st) = self.status(&pass_sched::SRow { norad, pass: p }) {
+                    ui.label(st.text());
                 }
             });
         });

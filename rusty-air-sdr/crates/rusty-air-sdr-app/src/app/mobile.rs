@@ -209,9 +209,16 @@ impl RustyAirSdrApp {
             self.simtx_phone(ui);
             ui.add_space(8.0);
             ui.label(RichText::new("Windows").strong());
-            if big(ui, "Memory", "The memories (stored frequencies)") {
-                self.open_panel("store_memories");
-            }
+            // two to a row, so the Layout button stays on a short screen
+            let half = |ui: &mut Ui, text: &str, tip: &str| ui.add_sized(vec2((w - 8.0) / 2.0, TOUCH_H), egui::Button::new(RichText::new(text).size(16.0))).on_hover_text(tip).clicked();
+            ui.horizontal(|ui| {
+                if half(ui, "Memory", "The memories (stored frequencies)") {
+                    self.open_panel("store_memories");
+                }
+                if half(ui, "Satellite passes", "Pass schedule: arm passes, the receiver starts by itself at the rise") {
+                    self.open_panel("geo_passes");
+                }
+            });
             if big(ui, "Open IQ file", "Play a recording") {
                 self.open_file();
             }

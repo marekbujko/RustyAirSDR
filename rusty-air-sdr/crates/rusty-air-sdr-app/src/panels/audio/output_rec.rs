@@ -312,6 +312,7 @@ impl Panel for RecorderPanel {
     }
     fn tick(&mut self, cx: &mut PanelCtx<'_>) {
         self.keep_or_stop(cx);
+        crate::panels::busy::set_iq_recording(self.iq.active());
         if let Some(on) = self.calls.desk().lock().want_auto.take() {
             self.s.calls = on;
         }

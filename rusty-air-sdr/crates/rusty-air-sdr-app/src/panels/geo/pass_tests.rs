@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-//! Tests of the armed pass and the satellite table of the passes window.
+//! Tests of the pass schedule and the satellite table of the passes window.
 
 use super::*;
 use crate::panels::Requests;
@@ -11,16 +11,16 @@ use rusty_air_sdr_engine::Snapshot;
 // ISS (ZARYA), elements of 2020-07-12 (the example of the sgp4 crate).
 const ISS: &str = "ISS (ZARYA)\n1 25544U 98067A   20194.88612269 -.00002218  00000-0 -31515-4 0  9992\n2 25544  51.6461 221.2784 0001413  89.1723 280.4612 15.49507896236008\n";
 
-/// Run one tick of the armed pass at a time; gives the requests.
-fn tick_at(p: &mut PassesPanel, now: f64) -> Requests {
-    let snap = Snapshot::default();
+/// Run one tick of the panel at a time with the receiver running or not; gives the requests.
+fn tick_at(p: &mut PassesPanel, now: f64, running: bool, mode: &'static str) -> Requests {
+    let snap = Snapshot { running, ..Snapshot::default() };
     let st = Station::default().at(54.69, 25.28);
     let mut r = Requests::default();
     let mut cx = PanelCtx {
         snapshot: &snap,
         new_decodes: &[],
         new_text: &[],
-        mode: ModeId("nfm"),
+        mode: ModeId(mode),
         center: 100e6,
         offset: 0.0,
         station: &st,
@@ -33,37 +33,86 @@ fn tick_at(p: &mut PassesPanel, now: f64) -> Requests {
         new_memories: &[],
         requests: &mut r,
     };
-    p.armed_tick(&mut cx, now);
+    p.sched_tick(&mut cx, now);
     r
 }
 
+fn iss_pass(p: &PassesPanel, n: usize) -> passes::Pass {
+    let o = Observer { lat_deg: 54.69, lon_deg: 25.28, alt_km: 0.0 };
+    let sh = p.sh.borrow();
+    let s = &sh.sats[0];
+    passes::find_passes_peak(s, &o, s.epoch_unix, s.epoch_unix + 86400.0, 0.0, 20.0)[n]
+}
+
 #[test]
-fn an_armed_pass_starts_the_receiver_and_follows_the_doppler_shift() {
+fn an_armed_pass_starts_the_receiver_records_and_is_put_back() {
     let mut p = PassesPanel::new(Rc::default());
     p.load_text(ISS);
-    let o = Observer { lat_deg: 54.69, lon_deg: 25.28, alt_km: 0.0 };
-    let (norad, pass) = {
-        let sh = p.sh.borrow();
-        let s = &sh.sats[0];
-        (s.norad, passes::find_passes_peak(s, &o, s.epoch_unix, s.epoch_unix + 86400.0, 0.0, 20.0)[0])
-    };
-    assert_eq!(norad, 25544);
-    assert!(p.arm(norad, pass), "the ISS has a built-in downlink");
-    assert!(!p.arm(99, pass), "no downlink: not armed");
-    assert!(p.message.contains("downlink"));
-    assert!(p.arm(norad, pass));
+    let pass = iss_pass(&p, 0);
+    p.arm(99, &pass);
+    assert!(p.message.contains("downlink") && p.s.sched.armed.is_empty(), "no downlink: not armed");
+    p.arm(25544, &pass);
+    p.arm(25544, &pass);
+    assert_eq!(p.s.sched.armed.len(), 1);
 
-    let r = tick_at(&mut p, pass.aos - 60.0);
-    assert!(r.center.is_none() && !r.start, "nothing before the rise");
-    let r = tick_at(&mut p, pass.aos + 1.0);
-    let f = r.center.expect("tuned at the rise");
-    assert!(r.start && r.offset == Some(0.0));
-    assert!(f > 145.8e6 && f < 145.81e6, "{f}");
-    let r = tick_at(&mut p, pass.los - 1.0);
-    assert!(r.center.is_some_and(|f| f < 145.8e6) && !r.start);
-    let r = tick_at(&mut p, pass.los + 1.0);
-    assert!(r.center.is_none() && p.armed.is_none());
-    assert!(p.message.contains("is over"), "{}", p.message);
+    let r = tick_at(&mut p, pass.aos - 60.0, false, "fm");
+    assert!(r.center.is_none() && !r.start, "nothing before the warm-up");
+    assert_eq!(p.status(&pass_sched::SRow { norad: 25544, pass }).map(|s| s.text()), Some("planned"));
+    let r = tick_at(&mut p, pass.aos - 10.0, false, "fm");
+    assert!(r.start && r.mode == Some(ModeId("nfm")), "the ISS's mode: {:?}", r.mode);
+    let f = r.center.expect("tuned in the warm-up");
+    assert!(f > 145.8e6 && f < 145.81e6 && r.offset == Some(0.0), "{f}");
+    let r = tick_at(&mut p, pass.aos + 1.0, true, "nfm");
+    assert_eq!(r.record_iq, Some(true), "records at the rise");
+    assert!(p.run.banner.as_deref().is_some_and(|b| b.contains("under way")));
+    let r = tick_at(&mut p, pass.los - 1.0, true, "nfm");
+    assert!(r.center.is_some_and(|f| f < 145.8e6) && !r.start, "follows the Doppler shift");
+    let r = tick_at(&mut p, pass.los + 1.0, true, "nfm");
+    assert_eq!(r.record_iq, Some(false));
+    assert!(r.commands.iter().any(|c| matches!(c, rusty_air_sdr_engine::Command::Stop)), "the receiver it started is stopped");
+    assert_eq!(r.mode, Some(ModeId("fm")), "the mode is put back");
+    assert_eq!(r.center, Some(100e6));
+    assert!(p.s.sched.armed.is_empty());
+    assert!(p.s.sched.history.last().is_some_and(|l| l.contains("ISS") && l.contains("received") && l.contains("IQ recorded")), "{:?}", p.s.sched.history);
+}
+
+#[test]
+fn every_listed_pass_skips_the_free_hours_and_a_busy_receiver() {
+    let mut p = PassesPanel::new(Rc::default());
+    p.load_text(ISS);
+    let pass = iss_pass(&p, 0);
+    p.s.sched.take_all = true;
+    let _ = tick_at(&mut p, pass.aos - 600.0, false, "fm");
+    let row = pass_sched::SRow { norad: 25544, pass };
+    assert_eq!(p.status(&row).map(|s| s.text()), Some("planned"));
+    // the whole day kept free
+    p.s.sched.keep_free = true;
+    (p.s.sched.free_from, p.s.sched.free_to) = (0, 24);
+    p.run.plan_dirty = true;
+    let _ = tick_at(&mut p, pass.aos - 600.0, false, "fm");
+    assert_eq!(p.status(&row).map(|s| s.text()), Some("skipped: SDR kept free"));
+    p.s.sched.keep_free = false;
+    p.run.plan_dirty = true;
+    // a receiver the user runs in another mode is left alone
+    let r = tick_at(&mut p, pass.aos - 5.0, true, "fm");
+    assert!(r.mode.is_none() && r.center.is_none() && !r.start);
+    assert!(p.s.sched.history.last().is_some_and(|l| l.contains("receiver in use")));
+}
+
+#[test]
+fn schedule_settings_survive_and_old_settings_load() {
+    let mut p = PassesPanel::new(Rc::default());
+    p.s.sched.take_all = true;
+    p.s.sched.modes.push((25544, "aprs".into()));
+    p.s.sched.armed.push(pass_sched::ArmedPass { norad: 25544, aos: 1.0, los: 2.0, tca: 1.5, max_el: 30.0 });
+    let saved = p.save().unwrap();
+    let mut q = PassesPanel::new(Rc::default());
+    q.load(&saved);
+    assert!(q.s.sched == p.s.sched);
+    assert_eq!(q.s.sched.mode(25544), "aprs");
+    q.load("{\"min_peak_deg\": 15.0}");
+    assert!(!q.s.sched.take_all && q.s.sched.record && q.s.auto_tle);
+    assert_eq!(q.s.sched.mode(25544), "nfm");
 }
 
 #[test]

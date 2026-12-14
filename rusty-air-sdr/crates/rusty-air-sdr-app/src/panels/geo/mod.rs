@@ -8,7 +8,8 @@
 //!   and airports, on OpenStreetMap tiles from a disk cache. Tiles are
 //!   downloaded only when the user turns that on (off by default).
 //! * Passes: satellite passes from two-line elements, look angles, Doppler,
-//!   and Doppler following (retunes the radio).
+//!   Doppler following, and the pass schedule that starts the receiver at
+//!   the rise (armed passes, every listed pass, a followed satellite).
 //! * Locator: Maidenhead locators, coordinate text, distance and bearing.
 //! * Airports: search, airports near the station, tune to a channel.
 //! * Propagation: HF circuit prediction, path loss, link budgets.
@@ -36,7 +37,11 @@ mod locator_panel;
 mod map;
 mod map_draw;
 mod map_layers;
+mod pass_sched;
+mod pass_sched_ui;
 mod pass_sky;
+mod pass_timeline;
+mod pass_tle;
 #[cfg(test)]
 mod pass_tests;
 mod passes_locator;
@@ -47,6 +52,8 @@ mod tests;
 use airport_panel::*;
 use locator_panel::*;
 use map::*;
+use pass_sched::{SchedRun, SchedSettings};
+use pass_tle::TleDownload;
 use passes_locator::*;
 use propagation::*;
 
