@@ -259,6 +259,9 @@ impl PassesPanel {
                 let text = if auto { format!("{} (auto)", s.text()) } else { s.text().to_owned() };
                 ui.colored_label(status_colour(ui, s), text).on_hover_text(if auto { "Taken by \"Take every listed pass\" or Follow, not armed by you" } else { "" });
             }
+            None if self.dismissed(r.norad, &r.pass) => {
+                ui.weak("skipped by you").on_hover_text("You cancelled or skipped this pass: it is not taken. Arm it to take it again.");
+            }
             None => {
                 ui.label("");
             }
