@@ -106,6 +106,9 @@ pub struct SourceForm {
     pub rtl_port: u16,
     /// Number of the RTL-SDR on USB (0 = the first found).
     pub rtl_usb_index: u32,
+    /// The driver of the RTL-SDR on USB: "rust" (empty, the default: our
+    /// own) or "vendor" (the installed librtlsdr, as driver "rtlsdr").
+    pub rtl_driver: String,
     /// Driver key of another radio (`rusty_air_sdr_sdr::drivers`).
     pub device_driver: String,
     /// Arguments of that radio ("serial=...", "host=...:port").
@@ -125,6 +128,7 @@ impl Default for SourceForm {
             rtl_host: "127.0.0.1".to_owned(),
             rtl_port: 1234,
             rtl_usb_index: 0,
+            rtl_driver: String::new(),
             device_driver: String::new(),
             device_args: String::new(),
         }
@@ -168,8 +172,17 @@ impl SourceForm {
                 }
                 Ok(SourceKind::Device { driver: driver.to_owned(), args: self.device_args.trim().to_owned() })
             }
+            SourceType::RtlUsb if self.rtl_vendor() => Ok(SourceKind::Device {
+                driver: "rtlsdr".to_owned(),
+                args: format!("index={},use=vendor", self.rtl_usb_index),
+            }),
             SourceType::RtlUsb => Ok(SourceKind::RtlUsb { index: self.rtl_usb_index }),
         }
+    }
+
+    /// True when the RTL-SDR on USB runs on the installed librtlsdr.
+    pub fn rtl_vendor(&self) -> bool {
+        rusty_air_sdr_sdr::choice::chosen_in(&format!("use={}", self.rtl_driver.trim())) == rusty_air_sdr_sdr::choice::VENDOR
     }
 }
 

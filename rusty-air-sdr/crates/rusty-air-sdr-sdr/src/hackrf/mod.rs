@@ -25,6 +25,7 @@ use std::time::Duration;
 mod sink;
 mod source;
 pub mod sweep;
+pub mod vendor;
 
 use sink::short_serial;
 pub use source::{

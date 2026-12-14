@@ -48,6 +48,26 @@ pub struct TwoDrivers {
 /// The radios that offer the choice.
 pub const TWO_DRIVERS: &[TwoDrivers] = &[
     TwoDrivers {
+        driver: "rtlsdr",
+        vendor_label: "librtlsdr (osmocom / RTL-SDR Blog)",
+        vendor_status: crate::rtlsdr::vendor_status,
+    },
+    TwoDrivers {
+        driver: "hackrf",
+        vendor_label: "libhackrf (Great Scott Gadgets)",
+        vendor_status: crate::hackrf::vendor::vendor_status,
+    },
+    TwoDrivers {
+        driver: "airspy",
+        vendor_label: "libairspy (Airspy)",
+        vendor_status: crate::hydrasdr::airspy_vendor_status,
+    },
+    TwoDrivers {
+        driver: "airspyhf",
+        vendor_label: "libairspyhf (Airspy)",
+        vendor_status: crate::airspyhf::vendor::vendor_status,
+    },
+    TwoDrivers {
         driver: "funcube",
         vendor_label: "System HID driver",
         vendor_status: crate::funcube::hid::system_status,
@@ -142,7 +162,13 @@ mod tests {
 
     #[test]
     fn choices_only_for_listed_radios() {
-        assert!(driver_choices("hackrf").is_empty());
+        assert!(driver_choices("spyserver").is_empty());
+        for d in ["rtlsdr", "hackrf", "airspy", "airspyhf"] {
+            let c = driver_choices(d);
+            assert_eq!(c.len(), 2, "{d}");
+            // our own driver first: it is the default
+            assert_eq!((c[0].key, c[0].available), (RUST, true), "{d}");
+        }
         assert_eq!(driver_choices("fobos").len(), 2);
         let t = [TwoDrivers {
             driver: "x",

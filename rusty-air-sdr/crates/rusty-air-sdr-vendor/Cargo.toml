@@ -1,6 +1,6 @@
 [package]
 name = "rusty-air-sdr-vendor"
-description = "Lab and specialist receivers through their makers' own libraries, loaded at run time (the user installs them; not shipped)"
+description = "Radios through their makers' own libraries, loaded at run time (the user installs them; not shipped): lab receivers, and librtlsdr / libhackrf / libairspyhf as the alternative to the built-in drivers"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

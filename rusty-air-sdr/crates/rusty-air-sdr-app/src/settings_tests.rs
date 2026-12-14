@@ -28,6 +28,11 @@ fn source_kinds() {
     assert!(f.to_kind().is_err());
     (f.kind, f.rtl_usb_index) = (SourceType::RtlUsb, 1);
     assert_eq!(f.to_kind(), Ok(SourceKind::RtlUsb { index: 1 }));
+    // the Driver list's other choice: the same dongle on librtlsdr
+    f.rtl_driver = "vendor".into();
+    assert_eq!(f.to_kind(), Ok(SourceKind::Device { driver: "rtlsdr".into(), args: "index=1,use=vendor".into() }));
+    f.rtl_driver = "rust".into();
+    assert_eq!(f.to_kind(), Ok(SourceKind::RtlUsb { index: 1 }));
     f.kind = SourceType::Device;
     assert!(f.to_kind().is_err());
     f.device_driver = " hackrf ".into();

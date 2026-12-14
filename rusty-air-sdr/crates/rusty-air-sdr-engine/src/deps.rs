@@ -62,7 +62,13 @@ pub fn wanted_rate(kind: &SourceKind, mode: ModeId, chosen: Option<f64>, decim: 
     let base = chosen.unwrap_or_else(|| source_rate(mode));
     let r = base * f64::from(decim.max(1));
     match kind {
+        // (driver "rtlsdr" is an RTL-SDR on librtlsdr: the Driver list's
+        // other choice)
         SourceKind::RtlTcp { .. } | SourceKind::RtlUsb { .. } => {
+            let wide = chosen.is_none() && decim <= 1 && r > RTL_MAX_RATE;
+            fit_rtl_rate(r, if wide { RTL_WIDE_RATE } else { RTL_MAX_RATE })
+        }
+        SourceKind::Device { driver, .. } if driver == "rtlsdr" => {
             let wide = chosen.is_none() && decim <= 1 && r > RTL_MAX_RATE;
             fit_rtl_rate(r, if wide { RTL_WIDE_RATE } else { RTL_MAX_RATE })
         }
@@ -348,6 +354,12 @@ mod tests {
         assert_eq!(wanted_rate(&usb, ModeId("dvb"), None, 1), RTL_WIDE_RATE);
         assert_eq!(wanted_rate(&usb, ModeId("sinad"), None, 1), 240_000.0);
         assert_eq!(wanted_rate(&usb, ModeId("eloran"), None, 1), 960_000.0);
+        let lib = SourceKind::Device {
+            driver: "rtlsdr".into(),
+            args: "index=0,use=vendor".into(),
+        };
+        assert_eq!(wanted_rate(&lib, ModeId("eloran"), None, 1), 960_000.0);
+        assert_eq!(wanted_rate(&lib, ModeId("dvb"), None, 1), RTL_WIDE_RATE);
         assert_eq!(
             wanted_rate(&usb, ModeId("mpt1327_trunking"), None, 1),
             240_000.0
