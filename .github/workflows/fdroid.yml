@@ -66,11 +66,10 @@ jobs:
               -e "s|^Repo: .*|Repo: $REPO_URL|" \
               src/rusty-air-sdr/android/fdroid/$APPID.yml > "$meta"
           cat "$meta"
-          # the lists that lint checks against (categories, anti-features), from fdroiddata
-          mkdir -p "$home_vagrant/config"
-          for f in categories.yml antiFeatures.yml; do
-            curl -fsSL "https://gitlab.com/fdroid/fdroiddata/-/raw/master/config/$f" -o "$home_vagrant/config/$f"
-          done
+          # the lists that lint checks against (categories, anti-features and their icons): config/ of fdroiddata
+          git clone --depth 1 --filter=blob:none --sparse https://gitlab.com/fdroid/fdroiddata.git /tmp/fdroiddata
+          git -C /tmp/fdroiddata sparse-checkout set config
+          cp -r /tmp/fdroiddata/config "$home_vagrant/config"
           chown -R vagrant "$home_vagrant"
 
           fdroid="sudo --preserve-env --user vagrant
