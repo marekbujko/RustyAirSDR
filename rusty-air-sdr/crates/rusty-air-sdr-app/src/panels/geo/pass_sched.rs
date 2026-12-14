@@ -147,6 +147,13 @@ pub(super) struct SchedRun {
     pub banner: Option<String>,
 }
 
+impl SchedRun {
+    /// Work out the passes again at the next tick (the satellites listed changed).
+    pub(super) fn rows_changed(&mut self) {
+        self.rows_key = None;
+    }
+}
+
 impl SchedSettings {
     pub(super) fn priority(&self, norad: u64) -> i32 {
         self.priorities.iter().find(|p| p.0 == norad).map_or(0, |p| p.1)
@@ -232,10 +239,18 @@ impl PassHost for CxHost<'_, '_> {
 }
 
 impl PassesPanel {
-    /// The satellites of the schedule: loaded ones with a downlink.
+    /// The satellites of the schedule: loaded ones with a downlink, of the
+    /// shown groups (and an armed, followed or selected one in any case).
     fn sched_sats(&self) -> Vec<Satellite> {
         let sh = self.sh.borrow();
-        sh.sats.iter().filter(|s| self.downlink(s.norad).is_some_and(|f| f > 0.0)).take(MAX_SCHED_SATS).cloned().collect()
+        let st = &self.s.sched;
+        let kept = |n: u64| st.armed.iter().any(|a| a.norad == n) || st.follow == Some(n) || self.s.selected == Some(n);
+        sh.sats
+            .iter()
+            .filter(|s| self.downlink_of(s.norad, &s.name).is_some_and(|f| f > 0.0) && (kept(s.norad) || self.shown(s.norad, &s.name)))
+            .take(MAX_SCHED_SATS)
+            .cloned()
+            .collect()
     }
 
     /// Work out the passes again when the position, the elements, the
@@ -279,7 +294,7 @@ impl PassesPanel {
             let followed = st.follow == Some(r.norad);
             let listed = st.take_all && r.pass.max_el_deg >= self.s.min_peak_deg && self.name_matches(r.norad);
             if armed || followed || listed {
-                ps.push(SchedPass { sat: i, priority: queue_priority(st.priority(r.norad), armed), pass: r.pass });
+                ps.push(SchedPass { sat: i, priority: queue_priority(self.priority_of(r.norad), armed), pass: r.pass });
             }
         }
         let mut busy = Vec::new();
@@ -309,7 +324,7 @@ impl PassesPanel {
         Some(RunJob {
             norad: r.norad,
             name: self.sat_name(r.norad),
-            mode: st.mode(r.norad),
+            mode: self.mode_of(r.norad),
             hz: self.downlink(r.norad)?,
             pass: r.pass,
             start: sl.start,

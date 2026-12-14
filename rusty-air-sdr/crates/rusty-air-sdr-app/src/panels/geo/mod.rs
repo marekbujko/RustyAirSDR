@@ -37,11 +37,15 @@ mod locator_panel;
 mod map;
 mod map_draw;
 mod map_layers;
+mod pass_advanced;
+mod pass_catalog;
+mod pass_map;
 mod pass_sched;
 mod pass_sched_ui;
 mod pass_sky;
 mod pass_timeline;
 mod pass_tle;
+mod pass_window;
 #[cfg(test)]
 mod pass_tests;
 mod passes_locator;

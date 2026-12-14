@@ -115,6 +115,10 @@ pub trait Panel {
     /// The window title and the menu entry.
     fn title(&self) -> &str;
     fn group(&self) -> PanelGroup;
+    /// The size of the window when it first opens.
+    fn window_size(&self) -> [f32; 2] {
+        [420.0, 320.0]
+    }
     /// The engine started (also after a restart): add taps and keep the
     /// decode injector if you need them. Taps of the old engine are gone.
     fn attach(&mut self, engine: &mut EngineHost<'_>) {
