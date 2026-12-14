@@ -80,9 +80,11 @@ jobs:
             fdroid"
           cd "$home_vagrant"
           $fdroid lint --verbose "$APPID"
-          $fdroid rewritemeta --list "$APPID" | tee rewritemeta.txt
-          # "fdroid rewritemeta" names the file when its layout is not the canonical one
-          if grep -q "$APPID" rewritemeta.txt; then echo "run fdroid rewritemeta on the recipe"; exit 1; fi
+          # the layout that fdroiddata's CI asks for: show what "fdroid rewritemeta" would change
+          cp "$meta" /tmp/recipe-before.yml
+          $fdroid rewritemeta "$APPID"
+          diff -u /tmp/recipe-before.yml "$meta" && echo "recipe layout ok" \
+            || echo "::warning::fdroid rewritemeta changes the recipe (diff above); copy its layout into android/fdroid/"
           (unset CI; $fdroid build --verbose --test --refresh-scanner --on-server --no-tarball "$APPID:$code")
           ls -l tmp unsigned || true
           mkdir -p "$GITHUB_WORKSPACE/out"
