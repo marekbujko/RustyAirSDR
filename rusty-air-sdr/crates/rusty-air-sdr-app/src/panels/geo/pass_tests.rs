@@ -195,3 +195,47 @@ fn the_next_pass_panel_shows_the_clicked_then_the_selected_then_the_planned_pass
     let (q, why) = p.quality(&pass_sched::SRow { norad: 25544, pass: a }, &o);
     assert!((1..=5).contains(&q) && why.contains("max"), "{q} {why}");
 }
+
+/// Press Tune for a satellite at a time; gives the requests.
+fn tune_at(p: &mut PassesPanel, norad: u64, now: f64) -> Requests {
+    let snap = Snapshot::default();
+    let st = Station::default().at(54.69, 25.28);
+    let mut r = Requests::default();
+    let mut cx = PanelCtx {
+        snapshot: &snap,
+        new_decodes: &[],
+        new_text: &[],
+        mode: ModeId("fm"),
+        center: 100e6,
+        offset: 0.0,
+        station: &st,
+        identify: None,
+        identify_all: None,
+        whole_span: false,
+        follow_calls: false,
+        muted: false,
+        source: None,
+        new_memories: &[],
+        requests: &mut r,
+    };
+    p.tune_to(&mut cx, norad, now);
+    r
+}
+
+#[test]
+fn tune_sets_the_mode_and_the_shifted_downlink_and_follows_without_arming() {
+    let mut p = PassesPanel::new(Rc::default());
+    p.load_text(ISS);
+    let pass = iss_pass(&p, 0);
+    // at 145.8 MHz the shift is never more than 4 kHz
+    let r = tune_at(&mut p, 25544, pass.aos + 30.0);
+    assert_eq!(r.mode.map(|m| m.0), Some("nfm"));
+    let c = r.center.unwrap();
+    assert!((c - 145.8e6).abs() < 4_000.0 && c != 145.8e6, "{c}");
+    assert_eq!(r.offset, Some(0.0));
+    assert!(!r.start && r.record_iq.is_none() && p.s.sched.armed.is_empty(), "nothing armed, started or recorded");
+    assert!(p.follower.is_some() && p.s.selected == Some(25544));
+    // no downlink known: nothing is tuned
+    let r = tune_at(&mut p, 99999, pass.aos);
+    assert!(r.center.is_none() && p.message.contains("No downlink"));
+}

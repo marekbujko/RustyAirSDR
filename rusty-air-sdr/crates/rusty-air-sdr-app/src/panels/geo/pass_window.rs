@@ -44,6 +44,9 @@ impl PassesPanel {
         } else {
             egui::ScrollArea::vertical().id_salt("geo-page").auto_shrink([false, false]).show(ui, |ui| self.passes_page(ui, cx, now, phone));
         }
+        if let Some(n) = self.tune_req.take() {
+            self.tune_to(cx, n, now);
+        }
         ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
     }
 
