@@ -66,13 +66,6 @@ impl PassesPanel {
         let mut dirty = false;
         let st = &mut self.s.sched;
         ui.horizontal_wrapped(|ui| {
-            dirty |= ui
-                .checkbox(&mut st.take_all, "Take every listed pass by itself")
-                .on_hover_text("Takes every pass of the list (peak at least the chosen elevation, name filter), highest priority first. Overlapping passes are trimmed or skipped; a pass you armed always wins.")
-                .changed();
-            if st.take_all {
-                dirty |= ui.checkbox(&mut st.take_over, "Also switch a running receiver").on_hover_text("A pass taken by itself may switch a receiver you run in another mode, and puts it back afterwards. Armed passes always do.").changed();
-            }
             ui.checkbox(&mut st.record, "Record IQ during the passes").on_hover_text("Armed passes and passes taken by itself record IQ with the Recorder's format and folder.");
         });
         // one slider a line: a slider does not wrap to the next line on a phone
@@ -163,7 +156,7 @@ impl PassesPanel {
         }
         ui.weak("Times are local. Arm a pass to take it: at the rise the receiver starts, sets the mode, follows the Doppler shift and records.");
         if self.s.sched.take_all {
-            ui.colored_label(ui.visuals().warn_fg_color, "\"Take every listed pass\" is on (Advanced): passes marked \"auto\" are taken by themselves. Skipping one lets the next overlapping pass take its place.");
+            ui.colored_label(ui.visuals().warn_fg_color, "\"Take every listed pass\" is on: passes marked \"auto\" are taken by themselves. Skipping one lets the next overlapping pass take its place.");
         }
         let narrow = ui.available_width() < 600.0;
         let mut act: Option<(SRow, Act)> = None;

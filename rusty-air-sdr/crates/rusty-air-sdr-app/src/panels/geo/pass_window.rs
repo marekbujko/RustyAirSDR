@@ -182,6 +182,14 @@ impl PassesPanel {
                     }
                 });
             }
+            let st = &mut self.s.sched;
+            dirty |= ui
+                .checkbox(&mut st.take_all, "Take every listed pass")
+                .on_hover_text("Records every pass of the table by itself, without arming: highest priority first (priorities per group under Advanced). Overlapping passes are trimmed or skipped; a pass you armed always wins. Off: only the passes you arm.")
+                .changed();
+            if st.take_all {
+                dirty |= ui.checkbox(&mut st.take_over, "Also switch a running receiver").on_hover_text("A pass taken by itself may switch a receiver you run in another mode, and puts it back afterwards. Armed passes always do.").changed();
+            }
         });
         if dirty {
             self.run.plan_dirty = true;
