@@ -226,7 +226,11 @@ fn radio_settings_direct_sampling_and_models() {
     assert!(s.controls().rtl);
     assert_eq!(s.sample_rates().len(), RTL_RATES.len());
     // generic dongle at 7.1 MHz: Auto samples the Q input, with a note
-    assert!(s.notes().iter().any(|n| n.contains("Q input")), "{:?}", s.notes());
+    assert!(
+        s.notes().iter().any(|n| n.contains("Q input")),
+        "{:?}",
+        s.notes()
+    );
     let mut r = rusty_air_sdr_core::RadioSettings {
         rtl_agc: true,
         ..Default::default()
@@ -252,13 +256,21 @@ fn android_filter_has_every_dongle() {
     let xml = include_str!("../../../../android/res/xml/usb_device_filter.xml");
     for (vid, pid, name) in KNOWN_DEVICES {
         let entry = format!("<usb-device vendor-id=\"{vid}\" product-id=\"{pid}\" />");
-        assert!(xml.contains(&entry), "{name} ({vid:04x}:{pid:04x}) is not in android/res/xml/usb_device_filter.xml");
+        assert!(
+            xml.contains(&entry),
+            "{name} ({vid:04x}:{pid:04x}) is not in android/res/xml/usb_device_filter.xml"
+        );
     }
 }
 
 #[test]
 fn transfers_hold_about_10_ms_at_any_rate() {
-    let plan = |rate: u32| source::transfer_plan(&RtlUsbConfig { sample_rate: rate, ..RtlUsbConfig::default() });
+    let plan = |rate: u32| {
+        source::transfer_plan(&RtlUsbConfig {
+            sample_rate: rate,
+            ..RtlUsbConfig::default()
+        })
+    };
     // 2.4 MS/s: the default (49 152 bytes, 10 ms; 15 queued)
     assert_eq!(plan(2_400_000), (15, 3 * 32 * 512));
     // 3.2 MS/s: more transfers, so the queue holds the same time
@@ -272,7 +284,74 @@ fn transfers_hold_about_10_ms_at_any_rate() {
     for rate in [225_001, 300_000, 900_001, 1_024_000, 2_048_000] {
         let (n, size) = plan(rate);
         assert!(size % 512 == 0 && size > 0 && size <= 49_152, "{rate}");
-        assert!(size as f64 / (2.0 * rate as f64) <= 0.0125, "{rate}: {size}");
+        assert!(
+            size as f64 / (2.0 * rate as f64) <= 0.0125,
+            "{rate}: {size}"
+        );
         assert!((1..=64).contains(&n), "{rate}: {n}");
     }
+}
+
+fn r828d(vendor: &'static str, product: &'static str) -> Dev {
+    let mut f = FakeRtl::new(FakeChip::R828D);
+    f.vendor = vendor;
+    f.product = product;
+    RtlSdr::open(AnyUsb(Box::new(f))).map_err(|e| e.0).unwrap()
+}
+
+#[test]
+fn v4_crystal_when_its_strings_were_not_read() {
+    // no strings: taken as a V4, the 28.8 MHz crystal (not 16 MHz: 446 MHz would be heard at about 246 MHz)
+    let mut d = r828d("", "");
+    assert_eq!(d.get_xtal_freq().1, 16_000_000);
+    v4_model(&mut d, "fake", false, None);
+    assert!(d.check_dongle_model("RTLSDRBlog", "Blog V4"));
+    assert_eq!(d.get_xtal_freq().1, 28_800_000);
+    // the system listed "Blog V4" (Windows keeps the product string but not the manufacturer)
+    let mut d = r828d("", "Blog V4");
+    v4_model(&mut d, "fake", false, Some("Blog V4"));
+    assert_eq!(d.get_xtal_freq().1, 28_800_000);
+    // no strings read, but the system lists another product: not guessed to be a V4, the 16 MHz crystal stays
+    let mut d = r828d("", "");
+    v4_model(&mut d, "fake", false, Some("RTL2838UHIDIR"));
+    assert_eq!(d.get_xtal_freq().1, 16_000_000);
+    assert!(!d.check_dongle_model("RTLSDRBlog", "Blog V4"));
+    // an empty listed name is no name: the guess applies
+    let mut d = r828d("", "");
+    v4_model(&mut d, "fake", false, Some(" "));
+    assert_eq!(d.get_xtal_freq().1, 28_800_000);
+    let mut d = r828d("Realtek", "RTL2838UHIDIR");
+    v4_model(&mut d, "fake", false, Some("RTL2838UHIDIR"));
+    assert_eq!(d.get_xtal_freq().1, 16_000_000);
+    v4_model(&mut d, "fake", true, None);
+    assert_eq!(d.get_xtal_freq().1, 28_800_000);
+    // a detected V4 and an R820T are left as they are
+    let mut d = r828d("RTLSDRBlog", "Blog V4");
+    v4_model(&mut d, "fake", false, None);
+    assert_eq!(d.get_xtal_freq().1, 28_800_000);
+    let mut f = FakeRtl::new(FakeChip::R820T);
+    f.vendor = "";
+    f.product = "";
+    let mut d = RtlSdr::open(AnyUsb(Box::new(f))).map_err(|e| e.0).unwrap();
+    v4_model(&mut d, "fake", false, None);
+    assert_eq!(d.get_xtal_freq().1, 28_800_000);
+    assert!(!d.check_dongle_model("RTLSDRBlog", "Blog V4"));
+}
+
+#[test]
+fn usb_string_descriptors() {
+    let raw = [
+        18, 3, b'B', 0, b'l', 0, b'o', 0, b'g', 0, b' ', 0, b'V', 0, b'4', 0, 0, 0,
+    ];
+    let s = transfer::decode_string_descriptor(&raw).unwrap();
+    let mut out = [0u8; 32];
+    let n = transfer::copy_ascii(&s, &mut out) as usize;
+    assert_eq!(&out[..n], b"Blog V4");
+    assert!(transfer::decode_string_descriptor(&[4, 2, 0, 0]).is_none());
+    assert!(transfer::decode_string_descriptor(&[]).is_none());
+    // a length past the data is cut to the data
+    assert_eq!(
+        transfer::decode_string_descriptor(&[40, 3, b'A', 0]).as_deref(),
+        Some("A")
+    );
 }

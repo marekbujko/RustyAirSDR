@@ -224,6 +224,30 @@ impl<T: UsbTransfer> RtlSdr<T> {
         c_str(&self.manufact) == manufact.as_bytes() && c_str(&self.product) == product.as_bytes()
     }
 
+    /// Sets the manufacturer and product strings after open, for when the platform could not read them (not in librtlsdr). An R828D
+    /// gets the crystal that `open` would have chosen for these strings (28.8 MHz on an RTL-SDR Blog V4, else 16 MHz) and is tuned
+    /// again. Without this an RTL-SDR Blog V4 whose strings were not read uses 16 MHz for its 28.8 MHz crystal and every frequency
+    /// comes out 1.8 times too high (446 MHz is received when about 246 MHz is set).
+    pub fn set_dongle_model(&mut self, manufact: &str, product: &str) -> i32 {
+        for (buf, s) in [(&mut self.manufact, manufact), (&mut self.product, product)] {
+            buf.fill(0);
+            let n = s.len().min(buf.len() - 1);
+            buf[..n].copy_from_slice(&s.as_bytes()[..n]);
+        }
+        if self.tuner_type != Tuner::R828D {
+            return 0;
+        }
+        let xtal = if self.check_dongle_model("RTLSDRBlog", "Blog V4") { self.rtl_xtal } else { R828D_XTAL_FREQ };
+        // the band (input) selection of the V4 and of a plain R828D use different codes: force a switch on the next tune
+        self.r82.input = 0xff;
+        self.tun_xtal = xtal;
+        self.r82.xtal = self.get_xtal_freq().1;
+        if self.freq != 0 {
+            return self.set_center_freq(self.freq);
+        }
+        0
+    }
+
     /// The manufacturer and product strings read at open (NUL terminated buffers).
     pub fn usb_strings(&self) -> (&[u8], &[u8]) {
         (c_str(&self.manufact), c_str(&self.product))
