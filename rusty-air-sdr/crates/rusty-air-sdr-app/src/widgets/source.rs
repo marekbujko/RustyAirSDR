@@ -104,7 +104,7 @@ pub struct SourceUi {
 
 /// Radios reached over the network, or not found by a USB search: driver
 /// key, name in the list, hint for the arguments.
-const NETWORK: [(&str, &str, &str); 9] = [
+const NETWORK: [(&str, &str, &str); 10] = [
     ("spyserver", "SpyServer", "host=name:5555"),
     ("kiwisdr", "KiwiSDR", "host=name:8073"),
     ("openwebrx", "OpenWebRX", "host=name:8073"),
@@ -114,6 +114,7 @@ const NETWORK: [(&str, &str, &str); 9] = [
     ("iqstream", "IQ stream", "host=name:port"),
     ("usrp", "USRP by address (UHD)", "addr=192.168.10.2"),
     ("pluto", "PlutoSDR (network)", "host=192.168.2.1"),
+    ("simtx", "SimTX (game world)", "host=argon.simtx.net:5556"),
 ];
 const OTHER: [(&str, &str, &str); 4] = [
     ("audio", "Sound card (IQ)", "device=part of its name"),

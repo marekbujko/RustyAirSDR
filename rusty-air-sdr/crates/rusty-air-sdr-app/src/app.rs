@@ -32,6 +32,7 @@ mod right;
 mod rx_page;
 mod settings_window;
 mod side;
+pub(crate) mod simtx;
 mod status;
 mod tour_ui;
 mod view_menu;
@@ -47,8 +48,7 @@ use crate::widgets::about::about_window;
 use crate::widgets::decodes::DecodePanel;
 use crate::widgets::outputs::{ImagesPanel, ParamsPanel, TablesPanel, TextPanel};
 use crate::widgets::source::SourceUi;
-use crate::widgets::spectrum::{Band, SpectrumView};
-use crate::widgets::toolbar::{ToolbarText, workspace_tabs};
+use crate::widgets::{spectrum::{Band, SpectrumView}, toolbar::ToolbarText};
 use crate::widgets::waterfall::Waterfall;
 use right::Tab;
 use egui::{Panel, Ui};
@@ -426,7 +426,7 @@ impl eframe::App for RustyAirSdrApp {
         } else {
             crate::widgets::sheet::set_area(&ctx, None);
             Panel::top("menu-bar").show(ui, |ui| self.menu(ui));
-            Panel::top("workspace-tabs").show(ui, |ui| workspace_tabs(ui, &mut self.s));
+            Panel::top("workspace-tabs").show(ui, |ui| self.top_tabs(ui));
             self.extras.panel_top = ui.available_rect_before_wrap().top();
             if self.s.workspace == Workspace::Rx {
                 self.rx_page(ui);

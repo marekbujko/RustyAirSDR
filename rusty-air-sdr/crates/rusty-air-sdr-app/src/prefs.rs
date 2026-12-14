@@ -61,6 +61,8 @@ pub struct Prefs {
     pub first_run_done: bool,
     /// Rows the Decodes table keeps (0: [`crate::widgets::decodes::MAX_ROWS`]).
     pub decode_rows: usize,
+    /// Where the receiver stands in the SimTX world (the Real | SimTX switch).
+    pub simtx: crate::app::simtx::SimTxPrefs,
 }
 
 /// When the window uses the phone layout: one column, tabs at the bottom.

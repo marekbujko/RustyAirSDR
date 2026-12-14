@@ -398,6 +398,7 @@ impl RustyAirSdrApp {
                     self.geom.spectrum = Some(out.response.rect);
                 }
                 shade_no_signal(ui.painter(), out.response.rect, axis, data, snap.dc_shift, true);
+                self.simtx_marks(&ui.painter_at(out.response.rect), out.response.rect, axis);
                 self.scale_drag(ui, &out, axis);
                 self.plot_mouse(ui, &out.response, band, axis, max_zoom);
                 self.divider(ui, plot_w, full_h);

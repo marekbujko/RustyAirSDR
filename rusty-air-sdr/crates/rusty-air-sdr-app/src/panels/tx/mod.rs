@@ -91,6 +91,8 @@ struct TxPanel {
     ptt: ptt::PttState,
     /// When the microphone closes, and its device list.
     mic_state: mic::MicState,
+    /// The receiver is in SimTX: the target before Transmit went into SimTX (put back after).
+    simtx_prev: Option<(Target, bool)>,
 }
 
 impl Default for TxPanel {
@@ -119,6 +121,7 @@ impl Default for TxPanel {
             ptt_start: false,
             ptt: ptt::PttState::default(),
             mic_state: mic::MicState::default(),
+            simtx_prev: None,
         }
     }
 }
@@ -135,6 +138,22 @@ fn modes_with_generator() -> Vec<(&'static str, &'static str, bool)> {
 impl TxPanel {
     fn mode_id(&self, cx: &PanelCtx<'_>) -> ModeId {
         self.s.mode.as_deref().and_then(rusty_air_sdr_modes::registry::lookup).map_or(cx.mode, |d| d.info.id)
+    }
+
+    /// While the receiver is in SimTX (the top bar's Real | SimTX), Transmit goes into the SimTX app on
+    /// this computer, as in OnAir; back in Real, the target the user had comes back. Never while sending.
+    fn follow_simtx(&mut self, simtx: bool) {
+        if self.sending() || simtx == self.simtx_prev.is_some() {
+            return;
+        }
+        if simtx {
+            self.simtx_prev = Some((self.s.target, self.s.net_simtx));
+            self.s.target = Target::Network;
+            self.s.net_simtx = true;
+        } else if let Some((t, n)) = self.simtx_prev.take() {
+            self.s.target = t;
+            self.s.net_simtx = n;
+        }
     }
 
     fn sending(&self) -> bool {
@@ -292,6 +311,8 @@ impl Panel for TxPanel {
         self.poll_session();
         self.ptt_tick();
         self.mic_tick();
+        let simtx = matches!(cx.source, Some(rusty_air_sdr_core::SourceKind::Device { driver, .. }) if driver == "simtx");
+        self.follow_simtx(simtx);
     }
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
         self.top_ui(ui, cx);

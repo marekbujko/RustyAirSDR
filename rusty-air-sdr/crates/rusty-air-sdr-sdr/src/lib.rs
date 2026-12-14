@@ -7,7 +7,7 @@
 //! (USRP through UHD, LimeSDR through LimeSuite in `rusty-air-sdr-lime`,
 //! libhydrasdr, libiio and libfobos with `use=vendor`, lab receivers in
 //! `rusty-air-sdr-vendor`, any radio through SoapySDR), and network radios (SpyServer,
-//! KiwiSDR, OpenWebRX, SDR++ server, TCI, HPSDR, IQ streams). A radio is
+//! KiwiSDR, OpenWebRX, SDR++ server, TCI, HPSDR, IQ streams), and the SimTX game world. A radio is
 //! named by a [`SourceKind::Device`]: a driver key and an argument text
 //! (see [`args::Args`]).
 //!
@@ -43,6 +43,7 @@ pub mod realiq;
 pub mod rx888;
 pub mod sdrplay;
 pub mod sdrpp;
+pub mod simtx;
 pub mod soapy;
 pub mod soundcard;
 pub mod spyserver;
@@ -99,6 +100,7 @@ pub fn drivers() -> &'static [&'static str] {
         "signalhound-sm",
         "g33ddc",
         "pluto",
+        "simtx",
     ]
 }
 
@@ -271,6 +273,7 @@ pub fn open(driver: &str, args: &str, rate: f64) -> Result<Box<dyn Source>> {
         "bandsim" => Box::new(open_band_sim(&a, rate)?),
         d if vendor::DRIVERS.contains(&d) => vendor::open(d, args, rate)?,
         "pluto" => Box::new(pluto::PlutoSource::open(&a, rate)?),
+        "simtx" => Box::new(simtx::SimTxSource::open(&a, rate)?),
         _ => {
             return Err(Error::Unsupported(format!(
                 "radio driver \"{driver}\" is not available"

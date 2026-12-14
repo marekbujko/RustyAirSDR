@@ -60,6 +60,7 @@ const WORDS: &[&str] = &[
     "hpsdr",
     "hermes",
     "iqstream",
+    "simtx",
 ];
 
 /// The page is off limits on a real radio.

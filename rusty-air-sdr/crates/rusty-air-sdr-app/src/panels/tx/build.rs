@@ -12,7 +12,7 @@ use rusty_air_sdr_tx::msg;
 use rusty_air_sdr_tx::payload::Carrier;
 use rusty_air_sdr_tx::radio;
 use rusty_air_sdr_tx::safety::Target;
-use rusty_air_sdr_tx::sink::{self, AudioOut, DummyLoad, IqFileSink, NetMode, NetSink, SoundCardSink};
+use rusty_air_sdr_tx::sink::{self, AudioOut, DummyLoad, IqFileSink, ListenerSink, NetMode, NetSink, SoundCardSink};
 use rusty_air_sdr_tx::voice::{AudioSource, VoicePayload};
 use rusty_air_sdr_tx::{ModePayload, Payload};
 use std::sync::Arc;
@@ -112,6 +112,7 @@ pub(super) fn open_sink(s: &Saved, center: f64, label: &str) -> Result<Box<dyn S
             let path = sink::file_path(&folder, &base, s.format);
             Box::new(IqFileSink::create(&path, s.format, s.rate, center, label, false).map_err(|e| e.to_string())?)
         }
+        Target::Network if s.net_simtx => Box::new(ListenerSink::open(&s.simtx_addr, s.rate, center).map_err(|e| e.to_string())?),
         Target::Network => {
             let mode = if s.net_tcp { NetMode::Tcp } else { NetMode::Udp };
             Box::new(NetSink::open(mode, &s.net_addr, s.rate, center).map_err(|e| e.to_string())?)

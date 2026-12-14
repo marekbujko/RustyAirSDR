@@ -2,7 +2,8 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 //! The places a transmission can go that are not a radio (ports of `tx_iqfile.cpp`, `tx_netsink.cpp` and the
-//! packet of `tx_iqstream.cpp`): a dummy load (nothing goes out), an IQ file, and an IQ stream on the network.
+//! packet of `tx_iqstream.cpp`): a dummy load (nothing goes out), an IQ file, an IQ stream on the network, and bare
+//! IQ into a listening program (SimTX's GNU Radio IQ input).
 //! Radios come from `rusty_air_sdr_sdr::open_sink`. All of these are an `rusty_air_sdr_core::Sink`.
 
 use rusty_air_sdr_core::{Complex32, Error, Hz, Result, Sink};
@@ -15,9 +16,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+mod listener;
 mod sinks;
 mod sound;
 
+pub use listener::{ListenerSink, SIMTX_IQ_PORT, listener_rate};
 pub use sinks::{file_base_name, file_path, iq_packet, parse_iq_packet_header};
 pub use sound::{AudioOut, SoundCardSink, SoundMode, to_frames};
 
