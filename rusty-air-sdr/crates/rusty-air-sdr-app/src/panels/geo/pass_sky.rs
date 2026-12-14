@@ -164,7 +164,7 @@ impl PassesPanel {
                 ui.weak(text);
             }
         }
-        let armed = self.s.sched.armed_index(norad, &p).is_some();
+        let armed = self.taken(norad, &p);
         let label = if armed { "Cancel this pass" } else if now >= p.aos { "Track and record this pass now" } else { "Track and record this pass" };
         ui.horizontal_wrapped(|ui| {
             let b = egui::Button::new(egui::RichText::new(label).strong()).min_size(Vec2::new(0.0, self.touch_h(ui).max(28.0)));

@@ -239,3 +239,34 @@ fn tune_sets_the_mode_and_the_shifted_downlink_and_follows_without_arming() {
     let r = tune_at(&mut p, 99999, pass.aos);
     assert!(r.center.is_none() && p.message.contains("No downlink"));
 }
+
+#[test]
+fn cancelling_a_pass_under_way_stops_it_puts_the_receiver_back_and_it_is_not_taken_again() {
+    for take_all in [false, true] {
+        let mut p = PassesPanel::new(Rc::default());
+        p.load_text(ISS);
+        let pass = iss_pass(&p, 0);
+        p.s.sched.take_all = take_all;
+        if !take_all {
+            p.arm(25544, &pass);
+        }
+        let r = tick_at(&mut p, pass.aos - 10.0, false, "fm");
+        assert!(r.start, "take_all {take_all}: starts");
+        let _ = tick_at(&mut p, pass.aos + 5.0, true, "nfm");
+        assert!(p.run.runner.active() && p.taken(25544, &pass));
+        // the Cancel button of the table or the next-pass panel
+        p.disarm(25544, &pass);
+        let r = tick_at(&mut p, pass.aos + 6.0, true, "nfm");
+        assert!(!p.run.runner.active(), "take_all {take_all}: stopped");
+        assert_eq!((r.mode, r.center), (Some(ModeId("fm")), Some(100e6)), "the mode and the frequency are put back");
+        // no more retuning to the satellite for the rest of the pass
+        for t in [10.0, 60.0, 200.0] {
+            let r = tick_at(&mut p, pass.aos + t, true, "fm");
+            assert!(r.center.is_none() && r.mode.is_none() && !r.start, "take_all {take_all}, +{t} s: {:?}", r.center);
+        }
+        assert!(!p.taken(25544, &pass));
+        // arming it again takes it again
+        p.arm(25544, &pass);
+        assert!(p.wanted(25544, &pass));
+    }
+}

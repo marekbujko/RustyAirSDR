@@ -27,10 +27,17 @@ impl PassesPanel {
         if !phone && tile_map::pan_zoom(ui, &resp, &mut self.map_view) {
             self.map_fit = false;
         }
-        if self.map_fit {
-            // the whole world across the map
-            self.map_view = MapView { lat: 15.0, lon: o.map_or(0.0, |o| o.lon_deg), zoom: (f64::from(rect.width()) / 256.0).log2().max(0.0) };
+        if !phone && resp.hovered() {
+            // the wheel zooms the map: the page under it must not scroll too
+            ui.input_mut(|i| i.smooth_scroll_delta = Vec2::ZERO);
         }
+        // never smaller than the map: no second copy of the world, no empty band past the poles
+        let min_zoom = (f64::from(rect.width().max(rect.height())) / 256.0).log2().max(1.0);
+        if self.map_fit {
+            self.map_view = MapView { lat: 15.0, lon: o.map_or(0.0, |o| o.lon_deg), zoom: min_zoom };
+        }
+        self.map_view.zoom = self.map_view.zoom.max(min_zoom);
+        keep_poles_out(&mut self.map_view, rect);
         let v = self.map_view;
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0.0, Color32::from_rgb(28, 44, 62));
@@ -72,7 +79,7 @@ impl PassesPanel {
             if !rect.contains(p) {
                 continue;
             }
-            painter.circle_filled(p, if picked { 6.0 } else { 3.5 }, col);
+            painter.circle_filled(p, if picked { 6.0 } else { 2.5 }, col);
             if picked || mapped {
                 painter.circle_stroke(p, 6.5, Stroke::new(1.5, Color32::WHITE));
                 let t = painter.text(p + Vec2::new(8.0, -4.0), Align2::LEFT_BOTTOM, &s.name, font.clone(), Color32::WHITE);
@@ -99,24 +106,46 @@ impl PassesPanel {
 
     /// Shade the night side, strip by strip (each strip is a convex quad).
     fn night(&self, painter: &egui::Painter, rect: Rect, v: &MapView, now: f64) {
-        let line = terminator(now, 72);
+        let line = terminator(now, 180);
         let (sun_lat, _) = subsolar(now);
         // night is on the pole away from the sun
         let pole = if sun_lat >= 0.0 { -85.0 } else { 85.0 };
         let shade = Color32::from_black_alpha(90);
+        // one mesh without anti-aliasing: the strips meet without seams
+        let mut mesh = egui::Mesh::default();
+        let world = rusty_air_sdr_geo::view::TILE_PX * 2f64.powf(v.zoom);
         for w in line.windows(2) {
             let (a, b) = (w[0], w[1]);
             let (xa, _) = v.to_screen(a.0, a.1);
             let (xb, _) = v.to_screen(b.0, b.1);
-            if (xb - xa).abs() > f64::from(rect.width()) {
+            // the strip at the far side of the world: its ends are a world apart on the screen
+            if (xb - xa).abs() > world / 2.0 {
                 continue;
             }
             let at = |la: f64, lo: f64| tile_map::to_screen(v, rect, la.clamp(-85.0, 85.0), lo);
-            let quad = vec![at(a.0, a.1), at(b.0, b.1), at(pole, b.1), at(pole, a.1)];
-            painter.add(egui::Shape::convex_polygon(quad, shade, Stroke::NONE));
+            let i = mesh.vertices.len() as u32;
+            for p in [at(a.0, a.1), at(b.0, b.1), at(pole, b.1), at(pole, a.1)] {
+                mesh.colored_vertex(p, shade);
+            }
+            mesh.add_triangle(i, i + 1, i + 2);
+            mesh.add_triangle(i, i + 2, i + 3);
         }
+        painter.add(egui::Shape::mesh(mesh));
         let clamped: Vec<(f64, f64)> = line.iter().map(|&(la, lo)| (la.clamp(-85.0, 85.0), lo)).collect();
         self::line(painter, v, rect, &clamped, Stroke::new(1.0, Color32::from_rgb(255, 214, 80).gamma_multiply(0.5)));
+    }
+}
+
+/// Move the view so that the map shows nothing past 85° north or south.
+fn keep_poles_out(v: &mut MapView, rect: Rect) {
+    let h = f64::from(rect.height()) / 2.0;
+    let (_, top) = v.to_screen(85.0, v.lon);
+    if top > -h {
+        v.pan(0.0, -(top + h));
+    }
+    let (_, bottom) = v.to_screen(-85.0, v.lon);
+    if bottom < h {
+        v.pan(0.0, h - bottom);
     }
 }
 
@@ -138,5 +167,23 @@ fn line(painter: &egui::Painter, v: &MapView, rect: Rect, pts: &[(f64, f64)], st
     }
     if run.len() > 1 {
         painter.add(egui::Shape::line(run, stroke));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_view_keeps_the_poles_out() {
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(600.0, 340.0));
+        let mut v = MapView { lat: 80.0, lon: 0.0, zoom: (600.0f64 / 256.0).log2() };
+        keep_poles_out(&mut v, rect);
+        let (_, top) = v.to_screen(85.0, 0.0);
+        assert!(top <= -169.0, "{top}");
+        v.lat = -80.0;
+        keep_poles_out(&mut v, rect);
+        let (_, bottom) = v.to_screen(-85.0, 0.0);
+        assert!(bottom >= 169.0, "{bottom}");
     }
 }

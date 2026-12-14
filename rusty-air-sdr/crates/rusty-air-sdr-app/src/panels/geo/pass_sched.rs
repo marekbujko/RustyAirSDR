@@ -145,6 +145,9 @@ pub(super) struct SchedRun {
     /// The slot the reminder was given for.
     notified: f64,
     pub banner: Option<String>,
+    /// Passes the user cancelled: not taken again by "every listed pass" or
+    /// a followed satellite, and stopped if under way.
+    pub dismissed: Vec<(u64, passes::Pass)>,
 }
 
 impl SchedRun {
@@ -291,9 +294,7 @@ impl PassesPanel {
                 continue; // the pass under way is kept to its end
             }
             let armed = st.armed_index(r.norad, &r.pass).is_some();
-            let followed = st.follow == Some(r.norad);
-            let listed = st.take_all && r.pass.max_el_deg >= self.s.min_peak_deg && self.name_matches(r.norad);
-            if armed || followed || listed {
+            if self.wanted(r.norad, &r.pass) {
                 ps.push(SchedPass { sat: i, priority: queue_priority(self.priority_of(r.norad), armed), pass: r.pass });
             }
         }
@@ -357,10 +358,13 @@ impl PassesPanel {
         if self.run.plan_dirty || now - self.run.plan_at > 20.0 {
             self.rebuild_plan(now);
         }
+        self.run.dismissed.retain(|d| d.1.los > now);
         let job = if self.run.runner.active() {
             let cur = self.run.runner.job().clone();
-            // the same pass in the new plan (new elements), else the one under way
-            self.run.plan.slots.iter().filter_map(|s| self.job_of(s)).find(|j| j.norad == cur.norad && same_pass(&j.pass, &cur.pass, 300.0)).or(Some(cur))
+            // the same pass in the new plan (new elements), else the one under way while it is
+            // still wanted (a cancelled pass ends here: the runner puts the receiver back)
+            let wanted = self.wanted(cur.norad, &cur.pass);
+            self.run.plan.slots.iter().filter_map(|s| self.job_of(s)).find(|j| j.norad == cur.norad && same_pass(&j.pass, &cur.pass, 300.0)).or(wanted.then_some(cur))
         } else {
             self.run.plan.slots.iter().find(|s| s.end > now && now >= s.start - LEAD_SEC).and_then(|s| self.job_of(s))
         };
@@ -378,9 +382,19 @@ impl PassesPanel {
 
     /// Stop the pass under way (the Stop button).
     pub(super) fn stop_pass(&mut self, cx: &mut PanelCtx<'_>, now: f64) {
-        let Some(o) = observer(cx) else { return };
         let mut done = Vec::new();
         let mut log = String::new();
+        if self.run.runner.active() {
+            let j = self.run.runner.job();
+            let (n, p) = (j.norad, j.pass);
+            if !self.dismissed(n, &p) {
+                self.run.dismissed.push((n, p));
+            }
+            if let Some(i) = self.s.sched.armed_index(n, &p) {
+                self.s.sched.armed.remove(i);
+            }
+        }
+        let Some(o) = observer(cx) else { return };
         let mut host = CxHost { cx, sat: None, obs: o, log: &mut log };
         self.run.runner.cancel(now, &mut host, &mut done);
         self.message = log;
@@ -430,17 +444,45 @@ impl PassesPanel {
             self.message = "Type the downlink frequency first.".into();
             return;
         }
+        self.run.dismissed.retain(|d| !(d.0 == norad && same_pass(&d.1, p, 300.0)));
         if self.s.sched.armed_index(norad, p).is_none() {
             self.s.sched.armed.push(ArmedPass::of(norad, p));
             self.run.plan_dirty = true;
         }
     }
 
+    /// Cancel a pass: off the armed list, and not taken by itself either
+    /// ("every listed pass", a followed satellite). Under way, it stops at
+    /// the next tick and the receiver is put back.
     pub(super) fn disarm(&mut self, norad: u64, p: &passes::Pass) {
         if let Some(i) = self.s.sched.armed_index(norad, p) {
             self.s.sched.armed.remove(i);
         }
+        if !self.dismissed(norad, p) {
+            self.run.dismissed.push((norad, *p));
+        }
         self.run.plan_dirty = true;
+    }
+
+    pub(super) fn dismissed(&self, norad: u64, p: &passes::Pass) -> bool {
+        self.run.dismissed.iter().any(|d| d.0 == norad && same_pass(&d.1, p, 300.0))
+    }
+
+    /// True when the schedule takes this pass: armed, or followed or listed and not cancelled.
+    pub(super) fn wanted(&self, norad: u64, p: &passes::Pass) -> bool {
+        let st = &self.s.sched;
+        if st.armed_index(norad, p).is_some() {
+            return true;
+        }
+        let followed = st.follow == Some(norad);
+        let listed = st.take_all && p.max_el_deg >= self.s.min_peak_deg && self.name_matches(norad);
+        (followed || listed) && !self.dismissed(norad, p)
+    }
+
+    /// The schedule takes this pass (armed, planned or under way): its button cancels it.
+    pub(super) fn taken(&self, norad: u64, p: &passes::Pass) -> bool {
+        self.wanted(norad, p) && self.status(&SRow { norad, pass: *p }).is_some_and(|s| !matches!(s, Status::Skipped(_)))
+            || self.s.sched.armed_index(norad, p).is_some()
     }
 }
 

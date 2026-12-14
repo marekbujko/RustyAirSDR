@@ -227,14 +227,14 @@ impl PassesPanel {
     }
 
     fn arm_button(&self, ui: &mut Ui, r: &SRow, act: &mut Option<(SRow, Act)>) {
-        let armed = self.s.sched.armed_index(r.norad, &r.pass).is_some();
+        let armed = self.taken(r.norad, &r.pass);
         let w = if Self::phone(ui) { 88.0 } else { 0.0 };
         let h = self.touch_h(ui);
         // Arm over Tune on a phone (the card stays narrow), side by side on a desktop
         let layout = if Self::phone(ui) { egui::Layout::top_down(egui::Align::Min) } else { egui::Layout::left_to_right(egui::Align::Center) };
         ui.with_layout(layout, |ui| {
             let b = egui::Button::new(if armed { "Cancel" } else { "Arm" }).min_size(Vec2::new(w, h));
-            let tip = if armed { "Take this pass off the schedule" } else { "Track and record this pass: at the rise the receiver tunes, sets the mode, follows the Doppler shift and records" };
+            let tip = if armed { "Take this pass off the schedule (stops it if it is under way)" } else { "Track and record this pass: at the rise the receiver tunes, sets the mode, follows the Doppler shift and records" };
             if ui.add(b).on_hover_text(tip).clicked() {
                 *act = Some((*r, if armed { Act::Disarm } else { Act::Arm }));
             }
