@@ -107,10 +107,10 @@ A move to a newer mbelib-neo, which no longer needs the mirror, is discussed in 
 
 Some plug-ins also exist as a Rust port of the same mbelib-neo code
 ([rusty-air-sdr-codecs](https://github.com/ruslanjan/rusty-air-sdr-codecs), GPL-2.0-or-later). For now those are
-`ambe2`, `tetra` and `ysf`. A Rust plug-in has the same file name and the same C interface as the C one, so the app needs no
+`ambe2`, `tetra`, `ysf` and `imbe`. A Rust plug-in has the same file name and the same C interface as the C one, so the app needs no
 setting. It gives the same sound, sample for sample, as mbelib-neo built without SIMD, host tuning and fused
-multiply-add. For `ambe2` and `ysf` the C plug-ins of the helpers use those, so on real speech they differ from the Rust plug-in
-by 1 or 2 steps (of 32768) in some samples. The TETRA codec is integer arithmetic only: the C and the Rust `tetra`
+multiply-add. For `ambe2`, `ysf` and `imbe` the C plug-ins of the helpers use those, so on real speech they differ from the
+Rust plug-in by a few steps (of 32768) in some samples (up to 7 for `imbe` on real P25 calls). The TETRA codec is integer arithmetic only: the C and the Rust `tetra`
 plug-ins give the same sound on every computer. (Its codebooks are ETSI numeric data that mbelib-neo carries under its
 own terms, `LicenseRef-ETSI-EN-300-395-2-data`, in the C and in the Rust plug-in alike.)
 
