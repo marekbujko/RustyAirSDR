@@ -1,0 +1,92 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
+# F-Droid: builds the app the way F-Droid's build server does, from the F-Droid recipe in
+# rusty-air-sdr/android/fdroid/ (the file that goes to fdroiddata), on the commit of the run.
+# It runs fdroid lint, the source scanner and `fdroid build --on-server` in F-Droid's own
+# build server image, as the "fdroid build" job of fdroiddata's CI does. See rusty-air-sdr/docs/FDROID.md.
+name: F-Droid
+
+on:
+  pull_request:
+    paths:
+      - 'rusty-air-sdr/android/**'
+      - 'rusty-air-sdr/fastlane/**'
+      - 'rusty-air-sdr/crates/rusty-air-sdr-android/**'
+      - '.github/workflows/fdroid.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fdroid-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: F-Droid build (recipe, scanner, APK)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    container:
+      image: registry.gitlab.com/fdroid/fdroidserver:buildserver-trixie
+    env:
+      APPID: io.github.ruslanjan.rustyairsdr
+      ANDROID_HOME: /opt/android-sdk
+      COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+      REPO_URL: ${{ github.event.pull_request.head.repo.clone_url || format('{0}/{1}.git', github.server_url, github.repository) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: src
+      - name: Run the recipe like F-Droid's build server
+        shell: bash
+        run: |
+          set -euxo pipefail
+          test -n "${fdroidserver:-}" || source /etc/profile.d/bsenv.sh
+          : "${home_vagrant:=/home/vagrant}"
+          apt-get update
+          apt-get install -y sudo
+
+          # fdroidserver from git, the commit that fdroiddata's CI pins
+          rm -rf "$fdroidserver"
+          git clone --shallow-since=2026-07-13 https://gitlab.com/fdroid/fdroidserver.git "$fdroidserver"
+          git -C "$fdroidserver" checkout -B master a35fdfddd9c66823987a410566a6101186e39c84
+          git -C "$fdroidserver" pull origin master --ff-only
+
+          # the recipe of this commit: the commit and the version of this run
+          props=src/rusty-air-sdr/android/version.properties
+          name=$(sed -n 's/^versionName=//p' "$props")
+          code=$(sed -n 's/^versionCode=//p' "$props")
+          meta="$home_vagrant/metadata/$APPID.yml"
+          mkdir -p "$home_vagrant/metadata" "$home_vagrant/tmp" "$home_vagrant/unsigned" "$home_vagrant/logs"
+          sed -e "s|^    commit: .*|    commit: $COMMIT|" \
+              -e "s|^    versionName: .*|    versionName: $name|" \
+              -e "s|^    versionCode: .*|    versionCode: $code|" \
+              -e "s|^Repo: .*|Repo: $REPO_URL|" \
+              src/rusty-air-sdr/android/fdroid/$APPID.yml > "$meta"
+          cat "$meta"
+          chown -R vagrant "$home_vagrant"
+
+          fdroid="sudo --preserve-env --user vagrant
+            env PATH=$fdroidserver:$(sudo --user vagrant -i printenv PATH)
+            env PYTHONPATH=$fdroidserver:$fdroidserver/examples
+            env PYTHONUNBUFFERED=true
+            env HOME=$home_vagrant
+            fdroid"
+          cd "$home_vagrant"
+          $fdroid lint --verbose "$APPID"
+          $fdroid rewritemeta --list "$APPID" | tee rewritemeta.txt
+          # "fdroid rewritemeta" names the file when its layout is not the canonical one
+          ! grep -q "$APPID" rewritemeta.txt
+          (unset CI; $fdroid build --verbose --test --refresh-scanner --on-server --no-tarball "$APPID:$code")
+          ls -l tmp unsigned || true
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          cp tmp/"${APPID}_${code}".apk "$GITHUB_WORKSPACE/out/" || cp unsigned/*.apk "$GITHUB_WORKSPACE/out/"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: fdroid-unsigned-apk
+          path: out/
+          if-no-files-found: warn
+          retention-days: 14

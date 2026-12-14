@@ -1,0 +1,46 @@
+AntiFeatures:
+  NonFreeNet:
+    en-US: SimTX, an optional radio source, is a closed online game service (simtx.net).
+Categories:
+  - Radio
+  - Science & Education
+License: GPL-3.0-or-later
+SourceCode: https://github.com/ruslanjan/RustyAirSDR
+IssueTracker: https://github.com/ruslanjan/RustyAirSDR/issues
+Changelog: https://github.com/ruslanjan/RustyAirSDR/releases
+
+AutoName: RustyAirSDR
+
+RepoType: git
+Repo: https://github.com/ruslanjan/RustyAirSDR.git
+
+Builds:
+  - versionName: 0.2.42
+    versionCode: 24200
+    commit: v0.2.42
+    subdir: rusty-air-sdr
+    sudo:
+      - apt-get update
+      - apt-get install -y build-essential zip
+    output: android/build/rustyairsdr-$$VERSION$$-unsigned.apk
+    scandelete:
+      - legacy
+    build:
+      - sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - curl -Lo rustup-init https://static.rust-lang.org/rustup/archive/1.29.3/x86_64-unknown-linux-gnu/rustup-init
+      - echo 'b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55  rustup-init'
+        | sha256sum -c
+      - chmod +x rustup-init
+      - ./rustup-init -y --no-modify-path --profile minimal --default-toolchain 1.97.0
+        --target aarch64-linux-android
+      - rm rustup-init
+      - source $HOME/.cargo/env
+      - FDROID=1 UNSIGNED=1 ABIS=arm64-v8a VERSION_NAME=$$VERSION$$ VERSION_CODE=$$VERCODE$$
+        ANDROID_NDK_HOME=$$NDK$$ android/build-apk.sh
+    ndk: r27c
+
+AutoUpdateMode: Version
+UpdateCheckMode: Tags ^v[0-9.]+$
+UpdateCheckData: rusty-air-sdr/android/version.properties|versionCode=(\d+)|.|versionName=([\d.]+)
+CurrentVersion: 0.2.42
+CurrentVersionCode: 24200

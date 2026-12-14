@@ -1,0 +1,1 @@
+First release on F-Droid: the F-Droid build of RustyAirSDR, without the radio drivers that need closed libraries.

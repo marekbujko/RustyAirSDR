@@ -69,43 +69,59 @@ pub struct DeviceInfo {
     pub name: String,
 }
 
+/// The drivers that need a closed library of a radio's maker: SDRplay's API
+/// and the lab receivers of `rusty-air-sdr-vendor`. The F-Droid build
+/// (feature `fdroid`, docs/FDROID.md) leaves them out, because F-Droid takes
+/// only programs that need no non-free library.
+pub const CLOSED_LIBRARY_DRIVERS: &[&str] =
+    &["sdrplay", "perseus", "rsa", "signalhound-bb", "signalhound-sp", "signalhound-sm", "g33ddc"];
+
+/// This build leaves the driver out (see [`CLOSED_LIBRARY_DRIVERS`]).
+pub fn left_out(driver: &str) -> bool {
+    cfg!(feature = "fdroid") && CLOSED_LIBRARY_DRIVERS.contains(&driver)
+}
+
 /// The driver keys that [`open`] knows.
 pub fn drivers() -> &'static [&'static str] {
-    &[
-        "hackrf",
-        "rtlsdr",
-        "airspy",
-        "hydrasdr",
-        "airspyhf",
-        "spyserver",
-        "kiwisdr",
-        "openwebrx",
-        "sdrpp",
-        "tci",
-        "iqstream",
-        "hermeslite2",
-        "audio",
-        "rx888",
-        "mirics",
-        "funcube",
-        "bladerf",
-        "sdrplay",
-        "usrp",
-        "limesdr",
-        "fobos",
-        "soapy",
-        "bluefile",
-        "bandsim",
-        "perseus",
-        "rsa",
-        "signalhound-bb",
-        "signalhound-sp",
-        "signalhound-sm",
-        "g33ddc",
-        "pluto",
-        "simtx",
-    ]
+    static KEYS: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
+    KEYS.get_or_init(|| ALL_DRIVERS.iter().copied().filter(|d| !left_out(d)).collect())
 }
+
+/// Every driver key of this crate, also the ones this build leaves out.
+const ALL_DRIVERS: &[&str] = &[
+    "hackrf",
+    "rtlsdr",
+    "airspy",
+    "hydrasdr",
+    "airspyhf",
+    "spyserver",
+    "kiwisdr",
+    "openwebrx",
+    "sdrpp",
+    "tci",
+    "iqstream",
+    "hermeslite2",
+    "audio",
+    "rx888",
+    "mirics",
+    "funcube",
+    "bladerf",
+    "sdrplay",
+    "usrp",
+    "limesdr",
+    "fobos",
+    "soapy",
+    "bluefile",
+    "bandsim",
+    "perseus",
+    "rsa",
+    "signalhound-bb",
+    "signalhound-sp",
+    "signalhound-sm",
+    "g33ddc",
+    "pluto",
+    "simtx",
+];
 
 /// The radios connected now (USB) or announced (network). Never blocks for
 /// more than about one second.
@@ -131,7 +147,7 @@ pub fn list_devices() -> Vec<DeviceInfo> {
     }
     // SDRplay radios through SDRplay's API when it is installed; the
     // built-in Mirics driver then leaves them to it
-    let rsps = sdrplay::list();
+    let rsps = if left_out("sdrplay") { Vec::new() } else { sdrplay::list() };
     let api_has_rsps = !rsps.is_empty();
     v.extend(rsps);
     for f in usb::find(&mirics::ids()) {
@@ -173,7 +189,7 @@ pub fn list_devices() -> Vec<DeviceInfo> {
     // bladeRFs through libbladeRF (or, without it, listed with what is missing)
     v.extend(bladerf::list());
     // lab and specialist receivers through their makers' libraries
-    v.extend(vendor::list());
+    v.extend(vendor::list().into_iter().filter(|d| !left_out(&d.driver)));
     // LimeSDRs through the LimeSuite library, when it is installed
     v.extend(limesdr::list());
     v.extend(fobos::list());
@@ -246,6 +262,11 @@ fn usb_info(driver: &str, kind: &str, f: &usb::Found) -> DeviceInfo {
 /// (`ModeInfo::source_rate`); the driver uses the nearest rate the radio has
 /// and reports it in `Source::sample_rate`.
 pub fn open(driver: &str, args: &str, rate: f64) -> Result<Box<dyn Source>> {
+    if left_out(driver) {
+        return Err(Error::Unsupported(format!(
+            "radio driver \"{driver}\" needs a closed library of the radio's maker; this build (F-Droid) leaves it out"
+        )));
+    }
     let a = Args::parse(args);
     Ok(match driver {
         "hackrf" => match choice::chosen(&a)? {
@@ -323,6 +344,20 @@ pub fn open_sink(driver: &str, args: &str, rate: f64) -> Result<Box<dyn Sink>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn closed_library_drivers_follow_the_fdroid_feature() {
+        let fdroid = cfg!(feature = "fdroid");
+        for d in CLOSED_LIBRARY_DRIVERS {
+            assert!(ALL_DRIVERS.contains(d), "{d}");
+            assert_eq!(drivers().contains(d), !fdroid, "{d}");
+            assert_eq!(left_out(d), fdroid, "{d}");
+        }
+        assert!(drivers().contains(&"rtlsdr") && !left_out("mirics"));
+        if fdroid {
+            assert!(matches!(open("sdrplay", "", 2.4e6), Err(Error::Unsupported(_))));
+        }
+    }
 
     #[test]
     fn unknown_driver_is_an_error() {

@@ -22,6 +22,8 @@ doctest = false
 default = ["all"]
 all = ["rusty-air-sdr-app/all"]
 lite = ["rusty-air-sdr-app/lite"]
+# The F-Droid build (docs/FDROID.md): build-apk.sh with FDROID=1 adds it.
+fdroid = ["rusty-air-sdr-app/fdroid"]
 
 [target.'cfg(target_os = "android")'.dependencies]
 rusty-air-sdr-app = { path = "../rusty-air-sdr-app", default-features = false }

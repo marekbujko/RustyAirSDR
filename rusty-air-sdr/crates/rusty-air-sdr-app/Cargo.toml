@@ -71,6 +71,9 @@ ham = ["rusty-air-sdr-modes/ham"]
 hf = ["rusty-air-sdr-modes/hf"]
 tools = ["rusty-air-sdr-modes/tools"]
 custom = ["rusty-air-sdr-modes/custom"]
+# The F-Droid build (docs/FDROID.md): no closed-library radio drivers, and no
+# "Check for updates" (F-Droid brings the updates).
+fdroid = ["rusty-air-sdr-sdr/fdroid"]
 
 # The file dialogs of the system. Android has none for a native app (src/filedlg.rs).
 [target.'cfg(not(target_os = "android"))'.dependencies]
