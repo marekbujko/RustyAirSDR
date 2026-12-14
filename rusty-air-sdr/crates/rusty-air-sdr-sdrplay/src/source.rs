@@ -223,6 +223,8 @@ impl SdrplaySource {
             stages: None,
             bias: a.bias,
         };
+        // from here Drop releases the radio, and takes it off the open list
+        super::opened(s.hw, &s.dev.serial());
         s.setup(a, rate)?;
         s.start()?;
         Ok(s)
@@ -342,6 +344,7 @@ impl SdrplaySource {
 
 impl Drop for SdrplaySource {
     fn drop(&mut self) {
+        super::closed(&self.dev.serial());
         if self.bias {
             let _ = self.set_bias(false);
         }

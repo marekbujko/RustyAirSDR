@@ -135,3 +135,14 @@ fn hackrf_airspy_and_hf_plus_have_the_driver_list() {
         combo(&h, "Built-in (Rust)");
     }
 }
+
+#[test]
+fn sdrplay_api_radio_not_plugged_in_has_a_readable_name() {
+    let mut s = Settings::default();
+    s.source.kind = SourceType::Device;
+    s.source.device_driver = "sdrplay".into();
+    s.source.device_args = "serial=2405210760".into();
+    let mut h = harness(s);
+    h.run();
+    combo(&h, "SDRplay (not found)");
+}
