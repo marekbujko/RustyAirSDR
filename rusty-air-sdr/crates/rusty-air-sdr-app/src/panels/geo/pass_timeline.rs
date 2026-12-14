@@ -72,11 +72,8 @@ impl PassesPanel {
         if let Some((row, text)) = hit {
             let clicked = resp.clicked();
             resp.on_hover_text(text);
-            if clicked && let Some(r) = self.run.rows.get(row) {
-                self.s.selected = Some(r.norad);
-                self.follower = None;
-                self.list_for = None;
-                self.pick = 0;
+            if clicked && let Some(r) = self.run.rows.get(row).copied() {
+                self.focus_row(r);
             }
         }
     }

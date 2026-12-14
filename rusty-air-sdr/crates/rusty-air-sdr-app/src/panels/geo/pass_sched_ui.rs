@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-//! The Pass schedule section of the Satellite passes window: the settings of
-//! OnAir's Follow and schedule page, the 24-hour timeline, the list of every
-//! pass with Arm / Cancel and what the plan does with it, and Finished
-//! passes. In the phone layout the list is one card per pass with
-//! touch-sized buttons.
+//! The table of passes of the Satellite passes window (every pass of the
+//! listed satellites with its quality, Arm / Cancel and what the plan does
+//! with it) and the settings of OnAir's Follow and schedule page. In the
+//! phone layout the table is one card per pass with touch-sized buttons.
 
 use super::pass_sched::{SRow, Status, compass, local_time, mm_ss};
 use super::*;
@@ -53,24 +52,7 @@ impl PassesPanel {
         });
     }
 
-    pub(super) fn sched_ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>, now: f64) {
-        let _ = cx;
-        egui::CollapsingHeader::new("Pass schedule").id_salt("geo-sched").default_open(true).show(ui, |ui| {
-            self.sched_settings_ui(ui);
-            self.timeline_ui(ui, now);
-            self.sched_list_ui(ui, now);
-            egui::CollapsingHeader::new("Finished passes").id_salt("geo-sched-done").show(ui, |ui| {
-                if self.s.sched.history.is_empty() {
-                    ui.weak("None yet.");
-                }
-                for l in self.s.sched.history.iter().rev() {
-                    ui.label(l);
-                }
-            });
-        });
-    }
-
-    fn sched_settings_ui(&mut self, ui: &mut Ui) {
+    pub(super) fn sched_settings_ui(&mut self, ui: &mut Ui) {
         let mut dirty = false;
         let st = &mut self.s.sched;
         ui.horizontal_wrapped(|ui| {
@@ -115,15 +97,15 @@ impl PassesPanel {
             });
         });
         if let Some(norad) = sel {
+            let (mut mode, mut p) = (self.mode_of(norad), self.priority_of(norad));
+            let st = &mut self.s.sched;
             ui.horizontal_wrapped(|ui| {
                 ui.label("Mode at AOS");
-                let mut mode = st.mode(norad);
                 if mode_combo(ui, &mut mode) {
                     st.modes.retain(|m| m.0 != norad);
                     st.modes.push((norad, mode));
                 }
                 ui.label("Priority");
-                let mut p = st.priority(norad);
                 if ui.add(egui::DragValue::new(&mut p).range(0..=9)).on_hover_text("Higher wins when passes overlap.").changed() {
                     st.priorities.retain(|x| x.0 != norad);
                     st.priorities.push((norad, p));
@@ -159,11 +141,11 @@ impl PassesPanel {
         }
     }
 
-    fn sched_list_ui(&mut self, ui: &mut Ui, now: f64) {
+    pub(super) fn table_ui(&mut self, ui: &mut Ui, o: &Observer, now: f64) {
         let rows = self.list_rows(now);
         if rows.is_empty() {
             ui.weak(if self.run.rows.is_empty() {
-                "No passes: the schedule lists the satellites with a downlink frequency (select one and type its downlink)."
+                "No passes: the table lists the satellites of the shown groups that have a known downlink (turn on more groups with the chips, or type a downlink under Advanced)."
             } else {
                 "No passes match the elevation and the name filter in the next two days."
             });
@@ -172,29 +154,34 @@ impl PassesPanel {
         ui.weak("Times are local. Arm a pass to take it: at the rise the receiver starts, sets the mode, follows the Doppler shift and records.");
         let narrow = ui.available_width() < 600.0;
         let mut act: Option<(SRow, bool)> = None;
+        let mut focus: Option<SRow> = None;
+        let max_h = (ui.available_height() - 70.0).max(220.0);
         if Self::phone(ui) {
             // the sheet scrolls already: the cards without a scroll area of their own
             for r in rows.iter().take(MAX_PHONE) {
-                self.pass_card(ui, r, now, &mut act);
+                self.pass_card(ui, r, o, now, &mut act, &mut focus);
             }
         } else {
-            egui::ScrollArea::vertical().id_salt("geo-sched-list").max_height(300.0).show(ui, |ui| {
+            egui::ScrollArea::vertical().id_salt("geo-sched-list").max_height(max_h).auto_shrink([false, true]).show(ui, |ui| {
                 if narrow {
                     for r in &rows {
-                        self.pass_card(ui, r, now, &mut act);
+                        self.pass_card(ui, r, o, now, &mut act, &mut focus);
                     }
                 } else {
-                    egui::Grid::new("geo-sched-grid").striped(true).show(ui, |ui| {
-                        for h in ["Satellite", "Starts", "Max el", "Length", "Direction", "Downlink", "Mode", "", ""] {
+                    egui::Grid::new("geo-sched-grid").striped(true).min_col_width(40.0).show(ui, |ui| {
+                        for h in ["Satellite", "Quality", "Starts", "Max el", "Length", "Direction", "Downlink", "Mode", "", ""] {
                             ui.strong(h);
                         }
                         ui.end_row();
                         for r in &rows {
-                            self.pass_row(ui, r, now, &mut act);
+                            self.pass_row(ui, r, o, now, &mut act, &mut focus);
                         }
                     });
                 }
             });
+        }
+        if let Some(r) = focus {
+            self.focus_row(r);
         }
         if let Some((r, arm)) = act {
             if arm {
@@ -207,10 +194,27 @@ impl PassesPanel {
 
     fn row_facts(&self, r: &SRow) -> (String, String, String) {
         let name = self.sat_name(r.norad);
-        let f: Hz = self.downlink(r.norad).unwrap_or(0.0);
-        let mode = self.s.sched.mode(r.norad);
+        let f: Hz = self.downlink_of(r.norad, &name).unwrap_or(0.0);
+        let label = self.link_of(r.norad, &name).map_or(String::new(), |l| format!("{} ", l.label));
+        let mode = self.mode_of(r.norad);
         let mode = if mode.is_empty() { "mode kept".to_owned() } else { rusty_air_sdr_modes::registry::lookup(&mode).map_or(mode, |d| d.info.name.to_owned()) };
-        (name, format!("{:.3} MHz", f / 1e6), mode)
+        (name, format!("{label}{:.3} MHz", f / 1e6), mode)
+    }
+
+    /// The satellite's name in its group's colour (green while it is up);
+    /// a click shows the pass in the next-pass panel.
+    fn name_button(&self, ui: &mut Ui, r: &SRow, name: &str, now: f64, focus: &mut Option<SRow>) {
+        let g = Self::group_of(r.norad, name);
+        let (rc, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
+        ui.painter().circle_filled(rc.center(), 4.0, pass_catalog::group_colour(g));
+        let mut t = egui::RichText::new(name);
+        if r.pass.aos <= now {
+            t = t.color(Color32::from_rgb(90, 190, 100));
+        }
+        let on = self.next_pass(now).is_some_and(|f| f.norad == r.norad && f.pass.aos == r.pass.aos);
+        if ui.selectable_label(on, t).on_hover_text("Show this pass on the map and the sky plot").clicked() {
+            *focus = Some(*r);
+        }
     }
 
     fn arm_button(&self, ui: &mut Ui, r: &SRow, act: &mut Option<(SRow, bool)>) {
@@ -233,13 +237,11 @@ impl PassesPanel {
         }
     }
 
-    fn pass_row(&self, ui: &mut Ui, r: &SRow, now: f64, act: &mut Option<(SRow, bool)>) {
+    fn pass_row(&self, ui: &mut Ui, r: &SRow, o: &Observer, now: f64, act: &mut Option<(SRow, bool)>, focus: &mut Option<SRow>) {
         let (name, f, mode) = self.row_facts(r);
-        if r.pass.aos <= now {
-            ui.colored_label(Color32::from_rgb(90, 190, 100), name);
-        } else {
-            ui.label(name);
-        }
+        ui.horizontal(|ui| self.name_button(ui, r, &name, now, focus));
+        let (q, why) = self.quality(r, o);
+        super::pass_sky::stars(ui, q).on_hover_text(why);
         ui.label(Self::starts(r, now));
         ui.label(format!("{:.0}°", r.pass.max_el_deg));
         ui.label(mm_ss(r.pass.duration()));
@@ -251,12 +253,16 @@ impl PassesPanel {
         ui.end_row();
     }
 
-    fn pass_card(&self, ui: &mut Ui, r: &SRow, now: f64, act: &mut Option<(SRow, bool)>) {
+    fn pass_card(&self, ui: &mut Ui, r: &SRow, o: &Observer, now: f64, act: &mut Option<(SRow, bool)>, focus: &mut Option<SRow>) {
         let (name, f, mode) = self.row_facts(r);
+        let (q, _) = self.quality(r, o);
         ui.horizontal(|ui| {
             self.arm_button(ui, r, act);
             ui.vertical(|ui| {
-                ui.strong(name);
+                ui.horizontal_wrapped(|ui| {
+                    self.name_button(ui, r, &name, now, focus);
+                    super::pass_sky::stars(ui, q);
+                });
                 ui.label(format!("{}  max {:.0}°  {}  {} > {}", Self::starts(r, now), r.pass.max_el_deg, mm_ss(r.pass.duration()), compass(r.pass.aos_az_deg), compass(r.pass.los_az_deg)));
                 ui.horizontal_wrapped(|ui| {
                     ui.weak(format!("{f}  {mode}"));

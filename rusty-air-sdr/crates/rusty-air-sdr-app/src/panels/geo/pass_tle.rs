@@ -12,13 +12,19 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Duration;
 
 /// The Celestrak groups fetched: the weather satellites, the space stations,
-/// the amateur satellites and the CubeSats.
+/// the amateur satellites, the CubeSats and the Orbcomm, Globalstar and
+/// Iridium constellations (the groups of the window's chips).
 pub(super) const SOURCES: &[&str] = &[
     "https://celestrak.org/NORAD/elements/gp.php?GROUP=weather&FORMAT=tle",
     "https://celestrak.org/NORAD/elements/gp.php?GROUP=stations&FORMAT=tle",
     "https://celestrak.org/NORAD/elements/gp.php?GROUP=amateur&FORMAT=tle",
     "https://celestrak.org/NORAD/elements/gp.php?GROUP=cubesat&FORMAT=tle",
+    "https://celestrak.org/NORAD/elements/gp.php?GROUP=orbcomm&FORMAT=tle",
+    "https://celestrak.org/NORAD/elements/gp.php?GROUP=globalstar&FORMAT=tle",
+    "https://celestrak.org/NORAD/elements/gp.php?GROUP=iridium-NEXT&FORMAT=tle",
 ];
+/// The names of those lists, as shown.
+pub(super) const NAMES: &[&str] = &["weather", "space stations", "amateur", "CubeSats", "Orbcomm", "Globalstar", "Iridium NEXT"];
 const MAX_LIST: u64 = 4_000_000;
 const DAY: f64 = 86400.0;
 /// A failed automatic download is tried again after this long.

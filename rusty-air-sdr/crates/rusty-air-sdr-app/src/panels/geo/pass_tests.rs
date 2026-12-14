@@ -116,19 +116,6 @@ fn schedule_settings_survive_and_old_settings_load() {
 }
 
 #[test]
-fn the_table_lists_the_names_that_match() {
-    let mut p = PassesPanel::new(Rc::default());
-    let rows: Vec<(u64, String, f64, f64)> = (0..500).map(|n| (n, format!("SAT {n}"), 0.0, 90.0)).collect();
-    assert_eq!(p.listed(rows.clone()).len(), 200, "a long table is cut");
-    p.s.selected = Some(450);
-    let v = p.listed(rows.clone());
-    assert!(v.len() == 201 && v.iter().any(|s| s.0 == 450), "the selected satellite stays");
-    p.find = "sat 49".into();
-    let v = p.listed(rows);
-    assert_eq!(v.iter().filter(|s| s.1.starts_with("SAT 49")).count(), 11);
-}
-
-#[test]
 fn the_map_hides_the_layers_that_are_off() {
     use rusty_air_sdr_core::Decode;
     use rusty_air_sdr_geo::layers::Layer;
@@ -155,4 +142,56 @@ fn the_map_hides_the_layers_that_are_off() {
     assert!(m2.s.shows("adsb"));
     m.set_layer(Layer::Aircraft, true);
     assert!(m.s.hidden_layers.is_empty());
+}
+
+const MORE: &str = "NOAA 19\n1 33591U 20001A   20194.50000000  .00000100  00000-0  10000-3 0  9990\n2 33591  99.1000  80.0000 0013000  90.0000 100.0000 14.12500000 10008\nORBCOMM FM110\n1 41187U 20001A   20194.50000000  .00000100  00000-0  10000-3 0  9990\n2 41187  47.0000 200.0000 0010000  90.0000 100.0000 14.40000000 10007\nSOMESAT\n1 99001U 20001A   20194.50000000  .00000100  00000-0  10000-3 0  9998\n2 99001  97.5000 300.0000 0010000  90.0000 100.0000 15.00000000 10003\n";
+
+#[test]
+fn the_groups_retired_switch_and_antenna_choose_the_satellites() {
+    let mut p = PassesPanel::new(Rc::default());
+    p.load_text(&format!("{ISS}{MORE}"));
+    assert_eq!(p.sh.borrow().sats.len(), 4, "{}", p.message);
+    // downlinks come from the catalogue (ISS, NOAA 19, Orbcomm by name), none for an unknown satellite
+    assert_eq!(p.downlink(25544), Some(145.8e6));
+    assert_eq!(p.downlink(41187), Some(137.25e6));
+    assert_eq!(p.downlink(99001), None);
+    assert_eq!(p.mode_of(25544), "nfm");
+    assert_eq!(p.mode_of(41187), "orbcomm");
+    // older settings held the built-in downlinks as typed ones
+    p.load("{\"downlinks\": [[25544, 145800000.0], [57166, 137100000.0]]}");
+    assert_eq!(p.s.downlinks, [(57166, 137.1e6)]);
+    p.s.downlinks.clear();
+    assert!(p.shown(25544, "ISS (ZARYA)"));
+    assert!(!p.shown(33591, "NOAA 19"), "retired: hidden");
+    assert!(!p.shown(41187, "ORBCOMM FM110"), "Orbcomm is off by default");
+    p.s.show_retired = true;
+    p.s.show[pass_catalog::ORBCOMM] = true;
+    assert!(p.shown(33591, "NOAA 19") && p.shown(41187, "ORBCOMM FM110"));
+    p.s.antenna = 2; // UHF only: the 145.8 MHz and 137 MHz downlinks are not heard
+    assert!(!p.shown(25544, "ISS (ZARYA)") && !p.shown(41187, "ORBCOMM FM110"));
+    p.s.only_hearable = false;
+    assert!(p.shown(25544, "ISS (ZARYA)"));
+    // a typed downlink wins over the catalogue's, and the group's priority applies until the satellite has its own
+    p.s.downlinks.push((25544, 437.8e6));
+    assert_eq!(p.downlink(25544), Some(437.8e6));
+    assert_eq!(p.priority_of(25544), 2);
+    p.s.sched.priorities.push((25544, 7));
+    assert_eq!(p.priority_of(25544), 7);
+}
+
+#[test]
+fn the_next_pass_panel_shows_the_clicked_then_the_selected_then_the_planned_pass() {
+    let mut p = PassesPanel::new(Rc::default());
+    p.load_text(ISS);
+    let (a, b) = (iss_pass(&p, 0), iss_pass(&p, 1));
+    let now = a.aos - 600.0;
+    p.run.rows = vec![pass_sched::SRow { norad: 25544, pass: a }, pass_sched::SRow { norad: 25544, pass: b }];
+    assert_eq!(p.next_pass(now).map(|r| r.pass.aos), Some(a.aos), "nothing chosen: the next good pass");
+    p.focus_row(pass_sched::SRow { norad: 25544, pass: b });
+    assert_eq!(p.s.selected, Some(25544));
+    assert_eq!(p.next_pass(now).map(|r| r.pass.aos), Some(b.aos), "the clicked pass");
+    assert!(p.next_pass(b.los + 1.0).is_none_or(|r| r.pass.aos != b.aos), "a pass that ended is not shown");
+    let o = Observer { lat_deg: 54.69, lon_deg: 25.28, alt_km: 0.0 };
+    let (q, why) = p.quality(&pass_sched::SRow { norad: 25544, pass: a }, &o);
+    assert!((1..=5).contains(&q) && why.contains("max"), "{q} {why}");
 }
