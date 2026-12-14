@@ -311,7 +311,15 @@ fn v4_crystal_when_its_strings_were_not_read() {
     let mut d = r828d("", "Blog V4");
     v4_model(&mut d, "fake", false, Some("Blog V4"));
     assert_eq!(d.get_xtal_freq().1, 28_800_000);
-    // another R828D dongle keeps its 16 MHz crystal unless the user says it is a V4
+    // no strings read, but the system lists another product: not guessed to be a V4, the 16 MHz crystal stays
+    let mut d = r828d("", "");
+    v4_model(&mut d, "fake", false, Some("RTL2838UHIDIR"));
+    assert_eq!(d.get_xtal_freq().1, 16_000_000);
+    assert!(!d.check_dongle_model("RTLSDRBlog", "Blog V4"));
+    // an empty listed name is no name: the guess applies
+    let mut d = r828d("", "");
+    v4_model(&mut d, "fake", false, Some(" "));
+    assert_eq!(d.get_xtal_freq().1, 28_800_000);
     let mut d = r828d("Realtek", "RTL2838UHIDIR");
     v4_model(&mut d, "fake", false, Some("RTL2838UHIDIR"));
     assert_eq!(d.get_xtal_freq().1, 16_000_000);

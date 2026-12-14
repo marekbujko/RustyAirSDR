@@ -11,16 +11,19 @@ use super::*;
 /// frequency comes out 1.8 times too high (446 MHz at about 246 MHz). An
 /// R828D is taken as a V4 when the user says so, when the system's own
 /// copy of the product string says "Blog V4", or when no string could be
-/// read (nearly every R828D in use is a V4, as [`model::effective_model`]
-/// also assumes).
+/// read and the system lists no product name either (nearly every R828D in
+/// use is a V4, as [`model::effective_model`] also assumes). A product
+/// name listed by the system that is not the V4's (another R828D dongle,
+/// 16 MHz crystal) is never overruled by the guess.
 pub(super) fn v4_model(dev: &mut Dev, name: &str, treat_as_v4: bool, listed: Option<&str>) {
     if dev.get_tuner_type() != Tuner::R828D || dev.check_dongle_model("RTLSDRBlog", "Blog V4") {
         log_crystal(dev, name);
         return;
     }
     let (m, p) = dev.usb_strings();
-    let unread = m.is_empty() && p.is_empty();
-    let listed_v4 = listed.map(str::trim) == Some("Blog V4");
+    let listed = listed.map(str::trim).filter(|s| !s.is_empty());
+    let unread = m.is_empty() && p.is_empty() && listed.is_none();
+    let listed_v4 = listed == Some("Blog V4");
     if treat_as_v4 || listed_v4 || unread {
         let why = if treat_as_v4 {
             "set to be treated as one"
