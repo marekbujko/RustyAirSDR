@@ -82,6 +82,9 @@ pub(super) struct PassesPanel {
     /// A Tune button was pressed for this satellite (done with the frame's context).
     pub(super) tune_req: Option<u64>,
     pub(super) follower: Option<DopplerFollower>,
+    /// Where the follower last tuned the receiver (None: not yet). Another
+    /// frequency there means the user tuned by hand: following ends.
+    pub(super) follow_hz: Option<f64>,
     pub(super) message: String,
     /// The schedule and the pass under way.
     pub(super) run: SchedRun,
@@ -110,6 +113,7 @@ impl PassesPanel {
             pos_edit: None,
             tune_req: None,
             follower: None,
+            follow_hz: None,
             message: String::new(),
             run: SchedRun::default(),
             dl: TleDownload::default(),
@@ -216,6 +220,39 @@ impl PassesPanel {
     }
 }
 
+impl PassesPanel {
+    /// Doppler following by hand (the Tune buttons, "Follow the Doppler
+    /// shift now"). It ends when a scheduled pass takes the receiver and
+    /// when the user tunes somewhere else, so it never pulls the receiver
+    /// back to a satellite the user has left.
+    pub(super) fn follow_tick(&mut self, cx: &mut PanelCtx<'_>, now: f64) {
+        if self.follower.is_none() {
+            return;
+        }
+        let tuned = cx.center + cx.offset;
+        if self.run.runner.active() || self.follow_hz.is_some_and(|f| (f - tuned).abs() > 2.0) {
+            self.follower = None;
+            if !self.run.runner.active() {
+                self.message = "The receiver was tuned by hand: no longer following the Doppler shift.".into();
+            }
+            return;
+        }
+        let (Some(f), Some(o), Some(sel)) = (self.follower.as_mut(), observer(cx), self.s.selected) else {
+            return;
+        };
+        let sh = self.sh.borrow();
+        let Some(s) = sh.sats.iter().find(|s| s.norad == sel) else {
+            return;
+        };
+        if passes::look_at(s, &o, now).is_some_and(|l| l.el_deg > -1.0)
+            && let Some(hz) = f.step(s, &o, now)
+        {
+            cx.tune(Some(hz - cx.offset), None);
+            self.follow_hz = Some(hz);
+        }
+    }
+}
+
 pub(super) fn observer(cx: &PanelCtx<'_>) -> Option<Observer> {
     cx.station.position.map(|(la, lo)| Observer {
         lat_deg: la,
@@ -241,23 +278,7 @@ impl Panel for PassesPanel {
         let wanted = now - self.shown_at < 3.0 || !st.armed.is_empty() || st.take_all || st.follow.is_some();
         self.tle_tick(wanted, now);
         self.sched_tick(cx, now);
-        if self.run.runner.active() {
-            return;
-        }
-        let (Some(f), Some(o), Some(sel)) = (self.follower.as_mut(), observer(cx), self.s.selected)
-        else {
-            return;
-        };
-        let sh = self.sh.borrow();
-        let Some(s) = sh.sats.iter().find(|s| s.norad == sel) else {
-            return;
-        };
-        let now = now_unix();
-        if passes::look_at(s, &o, now).is_some_and(|l| l.el_deg > -1.0)
-            && let Some(hz) = f.step(s, &o, now)
-        {
-            cx.tune(Some(hz - cx.offset), None);
-        }
+        self.follow_tick(cx, now);
     }
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
         self.window_ui(ui, cx);

@@ -146,12 +146,21 @@ fn a_receiver_in_another_mode_is_skipped_unless_taken_over() {
 
 #[test]
 fn the_same_mode_keeps_running_and_an_empty_mode_keeps_the_mode() {
-    let mut f = Fake { running: true, mode: "nfm".into(), ..Fake::default() };
+    let mut f = Fake { running: true, mode: "nfm".into(), tuned: (145.5e6, 12_500.0), ..Fake::default() };
     let (mut r, mut out) = (PassRunner::default(), Vec::new());
-    run(&mut r, &mut f, Some(&job("")), 90.0, 702.0, &mut out);
+    run(&mut r, &mut f, Some(&job("")), 90.0, 400.0, &mut out);
+    assert!(r.following() && (f.tuned.0 - 145.8e6).abs() < 5_000.0 && f.tuned.1 == 0.0, "on the satellite: {:?}", f.tuned);
+    run(&mut r, &mut f, Some(&job("")), 400.0, 702.0, &mut out);
     assert_eq!(out[0].outcome, PassOutcome::Completed);
     assert!(f.running && f.mode == "nfm");
-    assert_eq!(f.tuned, (145.8e6, 0.0));
+    assert_eq!(f.tuned, (145.5e6, 12_500.0), "back where the user was");
+
+    // cancelled in the middle: also back, not left on the satellite
+    let (mut r, mut out) = (PassRunner::default(), Vec::new());
+    run(&mut r, &mut f, Some(&job("")), 90.0, 300.0, &mut out);
+    run(&mut r, &mut f, None, 300.0, 302.0, &mut out);
+    assert_eq!(out[0].outcome, PassOutcome::Cancelled);
+    assert_eq!(f.tuned, (145.5e6, 12_500.0));
 }
 
 #[test]
