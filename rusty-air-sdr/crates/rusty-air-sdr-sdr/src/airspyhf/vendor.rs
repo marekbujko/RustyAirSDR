@@ -1,0 +1,228 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
+//! The Airspy HF+ through Airspy's libairspyhf: driver "airspyhf" with
+//! `use=vendor` (the FFI is `rusty_air_sdr_vendor::native::airspyhf`). Our
+//! own driver ([`AirspyHfSource`]) stays the default; the Source section's
+//! Driver list (see [`crate::choice`]) lets the user fall back on the
+//! maker's library, which does its own IQ correction and fine tuning.
+//!
+//! Arguments as the own driver: `serial=`, `gain=` (0..48 dB: the
+//! attenuator), `preamp=on` (only ever switched by the user), `agc=`,
+//! `bias=on`, `ppm=`, `rate=`, `freq=`.
+
+use super::*;
+use rusty_air_sdr_vendor::native::airspyhf as lib;
+
+/// Whether libairspyhf loads, for the Driver list (cached by the loader).
+pub fn vendor_status() -> std::result::Result<(), String> {
+    match lib::load_problem() {
+        None => Ok(()),
+        Some(p) => Err(p),
+    }
+}
+
+fn dev(e: String) -> Error {
+    Error::Device(e)
+}
+
+/// `serial=` as libairspyhf's number: the hex digits after "SN:".
+pub fn parse_serial(s: &str) -> Result<u64> {
+    let t = s.trim();
+    let t = t.rsplit_once("SN:").map_or(t, |(_, n)| n).trim();
+    u64::from_str_radix(t.trim_start_matches("0x"), 16)
+        .map_err(|_| Error::Format(format!("Airspy HF+: serial={s} is not a hex serial number")))
+}
+
+/// An Airspy HF+ receiving through libairspyhf.
+pub struct AirspyHfLibSource {
+    dev: lib::Device,
+    feed: Arc<Feed>,
+    cfg: HfConfig,
+    rate: f64,
+    center: Hz,
+    has_bias: bool,
+}
+
+/// Opens the HF+ that `args` names through libairspyhf.
+pub fn open(args: &Args, rate: f64) -> Result<AirspyHfLibSource> {
+    if let Some(p) = lib::load_problem() {
+        return Err(Error::Device(format!("Airspy HF+: {p}")));
+    }
+    let cfg = HfConfig::from_args(args, rate)?;
+    let serial = match args.get("serial") {
+        Some(s) => parse_serial(s)?,
+        None => {
+            let i = args.num_or("index", 0.0)?.max(0.0) as usize;
+            if i == 0 {
+                0
+            } else {
+                let all = lib::list();
+                *all.get(i).ok_or_else(|| {
+                    Error::Device(format!(
+                        "Airspy HF+: libairspyhf sees {} radio(s); there is no index={i}",
+                        all.len()
+                    ))
+                })?
+            }
+        }
+    };
+    let mut d = lib::Device::open(serial).map_err(dev)?;
+    let rates = d.samplerates();
+    let (_, r) = crate::airspy::pick_rate(&rates, cfg.rate)
+        .ok_or_else(|| Error::Device("Airspy HF+: libairspyhf lists no sample rates".into()))?;
+    d.set_samplerate(r).map_err(dev)?;
+    // the radio's own calibration, then the user's ppm on top (this
+    // session only: nothing is written to the radio)
+    let ppb = d.calibration() - (cfg.ppm * 1000.0).round() as i32;
+    if cfg.ppm != 0.0 {
+        d.set_calibration(ppb).map_err(dev)?;
+    }
+    d.set_freq(cfg.center).map_err(dev)?;
+    match cfg.agc {
+        Some(high) => d.set_agc(Some(high)).map_err(dev)?,
+        None => {
+            d.set_agc(None).map_err(dev)?;
+            d.set_att(att_for(cfg.gain, cfg.preamp).0).map_err(dev)?;
+        }
+    }
+    // off unless the user asked for it, whatever the radio was left in
+    d.set_preamp(cfg.preamp).map_err(dev)?;
+    let has_bias = d.has_bias_tee();
+    if cfg.bias && has_bias {
+        d.set_bias_tee(true).map_err(dev)?;
+    }
+    let version = d.version();
+    let name = if serial == 0 {
+        "Airspy HF+ (library)".to_owned()
+    } else {
+        let t = format!("{serial:016X}");
+        format!("Airspy HF+ {} (library)", &t[12..])
+    };
+    if !version.is_empty() {
+        log::info!("{name}: firmware {version}");
+    }
+    let feed = Feed::new(name, feed::DEFAULT_QUEUE);
+    let f = feed.clone();
+    d.start(Box::new(move |s: &[Complex32]| f.push(s)))
+        .map_err(dev)?;
+    Ok(AirspyHfLibSource {
+        dev: d,
+        feed,
+        rate: f64::from(r),
+        center: cfg.center,
+        cfg,
+        has_bias,
+    })
+}
+
+impl AirspyHfLibSource {
+    pub fn set_bias_tee(&mut self, on: bool) -> Result<()> {
+        if !self.has_bias {
+            return Err(Error::Unsupported(
+                "this Airspy HF+ has no antenna power".into(),
+            ));
+        }
+        self.dev.set_bias_tee(on).map_err(dev)
+    }
+}
+
+impl Source for AirspyHfLibSource {
+    fn sample_rate(&self) -> f64 {
+        self.rate
+    }
+
+    fn center_frequency(&self) -> Hz {
+        self.center
+    }
+
+    fn set_center_frequency(&mut self, f: Hz) -> Result<Hz> {
+        self.dev.set_freq(f).map_err(dev)?;
+        self.center = f;
+        Ok(f)
+    }
+
+    /// `db`: 0..48 (the attenuator); None = the radio's AGC.
+    fn set_gain(&mut self, db: Option<f32>) -> Result<()> {
+        match db {
+            None => {
+                self.dev.set_agc(Some(false)).map_err(dev)?;
+                self.cfg.agc = Some(false);
+            }
+            Some(db) => {
+                self.dev.set_agc(None).map_err(dev)?;
+                self.dev
+                    .set_att(att_for(db, self.cfg.preamp).0)
+                    .map_err(dev)?;
+                self.cfg.agc = None;
+                self.cfg.gain = db;
+            }
+        }
+        Ok(())
+    }
+
+    fn read(&mut self, out: &mut [Complex32]) -> Result<usize> {
+        let n = self.feed.read(out)?;
+        if n == 0 && !self.dev.is_streaming() {
+            self.feed
+                .fail("libairspyhf stopped the stream (the radio unplugged, or a USB error)");
+        }
+        Ok(n)
+    }
+
+    fn is_realtime(&self) -> bool {
+        true
+    }
+
+    fn controls(&self) -> rusty_air_sdr_core::SourceControls {
+        rusty_air_sdr_core::SourceControls {
+            bias_tee: self.has_bias,
+            amp: true,
+            amp_on: self.cfg.preamp,
+            ..Default::default()
+        }
+    }
+
+    /// The preamp (+6 dB). Only the user's own switch calls this.
+    fn set_amp(&mut self, on: bool) -> Result<()> {
+        self.dev.set_preamp(on).map_err(dev)?;
+        self.cfg.preamp = on;
+        Ok(())
+    }
+
+    fn set_bias_tee(&mut self, on: bool) -> Result<()> {
+        AirspyHfLibSource::set_bias_tee(self, on)
+    }
+
+    fn describe(&self) -> String {
+        let g = match self.cfg.agc {
+            Some(h) => format!("AGC {}", if h { "high" } else { "low" }),
+            None => format!("gain {} dB", self.cfg.gain),
+        };
+        self.feed.describe(&format!("{} kHz, {g}", self.rate / 1e3))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn serials() {
+        assert_eq!(
+            parse_serial("AIRSPYHF SN:3B52AB5DADA81A5C").unwrap(),
+            0x3b52_ab5d_ada8_1a5c
+        );
+        assert_eq!(parse_serial("1f").unwrap(), 0x1f);
+        assert!(parse_serial("xyz").is_err());
+    }
+
+    #[test]
+    fn missing_library_is_an_error_not_a_crash() {
+        assert_eq!(crate::choice::driver_choices("airspyhf").len(), 2);
+        if lib::load_problem().is_some() {
+            assert!(open(&Args::parse(""), 768e3).is_err());
+            assert!(crate::open("airspyhf", "use=vendor", 768e3).is_err());
+        }
+    }
+}

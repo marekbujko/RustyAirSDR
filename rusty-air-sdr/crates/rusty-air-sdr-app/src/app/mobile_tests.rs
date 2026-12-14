@@ -82,6 +82,21 @@ fn a_desktop_window_keeps_the_desktop_layout() {
 }
 
 #[test]
+fn the_radio_tab_shows_the_driver_list_of_a_dongle() {
+    let mut app = new_app();
+    app.s.source.kind = crate::settings::SourceType::RtlUsb;
+    let mut h = harness(app, PHONE);
+    h.run();
+    h.get_by_label("Radio").click();
+    h.run();
+    // the Driver list is there on the phone too, wide enough for a finger
+    let driver = h.get_by(|n| n.role() == egui::accesskit::Role::ComboBox && n.value().is_some_and(|v| v == "Built-in (Rust)"));
+    let r = driver.rect();
+    assert!(r.right() <= PHONE.x + 0.5, "inside the screen: {r:?}");
+    assert!(r.height() >= 18.0, "{r:?}");
+}
+
+#[test]
 fn every_phone_tab_draws_at_small_sizes() {
     let mut app = new_app();
     let ctx = egui::Context::default();
@@ -249,4 +264,21 @@ fn a_pinch_zooms_and_does_not_tune() {
     // the fingers went from 80 to 200 points apart: about 2.5 times
     assert!(r.app.s.zoom > 1.8 && r.app.s.zoom < 3.2, "zoom {}", r.app.s.zoom);
     assert_eq!(r.app.s.offset, 0.0, "a pinch does not tune");
+}
+
+#[test]
+fn simtx_switch_is_on_the_more_tab() {
+    let mut h = harness(new_app(), PHONE);
+    h.run();
+    h.get_by_label("More").click();
+    h.run();
+    let real = h.get_by_label("Real").rect();
+    assert!(real.height() >= 44.0, "a finger needs 44 points: {real:?}");
+    h.get_by_label("SimTX").click();
+    h.run();
+    assert!(h.state().0.simtx_on());
+    assert!(h.query_by_label("SimTX settings").is_some());
+    h.get_by_label("Real").click();
+    h.run();
+    assert!(!h.state().0.simtx_on());
 }

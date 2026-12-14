@@ -31,6 +31,8 @@ pub(super) struct Extras {
     pub touch_applied: Option<(bool, bool)>,
     /// The sample rate of the last snapshot (`RustyAirSdrApp::keep_channel_in_band`).
     pub seen_rate: f64,
+    /// The Real | SimTX switch (`simtx`).
+    pub simtx: super::simtx::SimTxState,
 }
 
 /// A command that a menu, a key or the command palette can run.

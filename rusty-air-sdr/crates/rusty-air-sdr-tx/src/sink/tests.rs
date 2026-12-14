@@ -157,3 +157,35 @@ fn dummy_load_paces() {
     assert!(e > 0.15 && e < 1.0, "{e}");
     assert_eq!(d.counters.samples.load(Ordering::Relaxed), 20_000);
 }
+
+#[test]
+fn listener_gets_bare_float_iq_and_a_silent_end() {
+    // a GNU Radio TCP source in server mode (SimTX's GNU Radio IQ input): takes bare float32 I, Q
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap().to_string();
+    let reader = std::thread::spawn(move || {
+        let (mut c, _) = l.accept().unwrap();
+        let mut all = Vec::new();
+        c.read_to_end(&mut all).unwrap();
+        all
+    });
+    let mut s = ListenerSink::open(&addr, 48_000.0, 7.074e6).unwrap();
+    let x = ramp(480);
+    assert_eq!(s.write(&x).unwrap(), 480);
+    s.finish().unwrap();
+    assert_eq!(s.counters.samples.load(Ordering::Relaxed), 480);
+    let got = reader.join().unwrap();
+    assert!(got.len() >= 480 * 8 + 4096 * 8, "the IQ, then a run of zeros");
+    let f = |i: usize| f32::from_le_bytes(got[i * 4..i * 4 + 4].try_into().unwrap());
+    for (k, z) in x.iter().enumerate() {
+        assert_eq!((f(2 * k), f(2 * k + 1)), (z.re, z.im));
+    }
+    assert!(got[480 * 8..].iter().all(|&b| b == 0));
+    // nobody listening: what to do in SimTX
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string();
+    let e = ListenerSink::open(&free, 48_000.0, 0.0).err().unwrap().to_string();
+    assert!(e.contains("GNU Radio IQ"), "{e}");
+    assert_eq!(listener_rate(0.0, 2_500.0), 48_000.0);
+    assert_eq!(listener_rate(0.0, 150_000.0), 192_000.0);
+    assert_eq!(listener_rate(2_700.0, 2_500.0), 2_700.0);
+}

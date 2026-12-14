@@ -4985,6 +4985,7 @@ dependencies = [
  "hidapi",
  "log",
  "nusb",
+ "rustls",
  "rusty-air-sdr-bladerf",
  "rusty-air-sdr-core",
  "rusty-air-sdr-fobos",
@@ -4997,6 +4998,7 @@ dependencies = [
  "rusty-air-sdr-uhd",
  "rusty-air-sdr-vendor",
  "rusty_air_sdr_net",
+ "webpki-roots",
 ]
 
 [[package]]

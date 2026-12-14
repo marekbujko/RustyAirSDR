@@ -5,9 +5,10 @@
 //! HydraSDR RFOne, Airspy HF+, RX888, Mirics, FUNcube Dongle, Fobos SDR, PlutoSDR)
 //! over `nusb`, radios through their makers' libraries loaded at run time
 //! (USRP through UHD, LimeSDR through LimeSuite in `rusty-air-sdr-lime`,
-//! libhydrasdr, libiio and libfobos with `use=vendor`, lab receivers in
+//! librtlsdr, libhackrf, libairspy, libairspyhf, libhydrasdr, libiio and
+//! libfobos with `use=vendor`, lab receivers in
 //! `rusty-air-sdr-vendor`, any radio through SoapySDR), and network radios (SpyServer,
-//! KiwiSDR, OpenWebRX, SDR++ server, TCI, HPSDR, IQ streams). A radio is
+//! KiwiSDR, OpenWebRX, SDR++ server, TCI, HPSDR, IQ streams), and the SimTX game world. A radio is
 //! named by a [`SourceKind::Device`]: a driver key and an argument text
 //! (see [`args::Args`]).
 //!
@@ -40,9 +41,11 @@ pub mod net;
 pub mod openwebrx;
 pub mod pluto;
 pub mod realiq;
+pub mod rtlsdr;
 pub mod rx888;
 pub mod sdrplay;
 pub mod sdrpp;
+pub mod simtx;
 pub mod soapy;
 pub mod soundcard;
 pub mod spyserver;
@@ -70,6 +73,7 @@ pub struct DeviceInfo {
 pub fn drivers() -> &'static [&'static str] {
     &[
         "hackrf",
+        "rtlsdr",
         "airspy",
         "hydrasdr",
         "airspyhf",
@@ -99,6 +103,7 @@ pub fn drivers() -> &'static [&'static str] {
         "signalhound-sm",
         "g33ddc",
         "pluto",
+        "simtx",
     ]
 }
 
@@ -243,13 +248,23 @@ fn usb_info(driver: &str, kind: &str, f: &usb::Found) -> DeviceInfo {
 pub fn open(driver: &str, args: &str, rate: f64) -> Result<Box<dyn Source>> {
     let a = Args::parse(args);
     Ok(match driver {
-        "hackrf" => Box::new(hackrf::HackRfSource::open(&a, rate)?),
-        "airspy" => Box::new(airspy::AirspySource::open(&a, rate)?),
+        "hackrf" => match choice::chosen(&a)? {
+            choice::VENDOR => Box::new(hackrf::vendor::open(&a, rate)?),
+            _ => Box::new(hackrf::HackRfSource::open(&a, rate)?),
+        },
+        "rtlsdr" => rtlsdr::open(&a, rate)?,
+        "airspy" => match choice::chosen(&a)? {
+            choice::VENDOR => Box::new(hydrasdr::open_airspy(&a, rate)?),
+            _ => Box::new(airspy::AirspySource::open(&a, rate)?),
+        },
         "hydrasdr" => match choice::chosen(&a)? {
             choice::VENDOR => Box::new(hydrasdr::open(&a, rate)?),
             _ => Box::new(airspy::AirspySource::open_hydra(&a, rate)?),
         },
-        "airspyhf" => Box::new(airspyhf::AirspyHfSource::open(&a, rate)?),
+        "airspyhf" => match choice::chosen(&a)? {
+            choice::VENDOR => Box::new(airspyhf::vendor::open(&a, rate)?),
+            _ => Box::new(airspyhf::AirspyHfSource::open(&a, rate)?),
+        },
         "spyserver" => Box::new(spyserver::SpyServerSource::open(&a, rate)?),
         "kiwisdr" => Box::new(kiwisdr::KiwiSource::open(&a, rate)?),
         "openwebrx" => Box::new(openwebrx::OpenWebRxSource::open(&a, rate)?),
@@ -271,6 +286,7 @@ pub fn open(driver: &str, args: &str, rate: f64) -> Result<Box<dyn Source>> {
         "bandsim" => Box::new(open_band_sim(&a, rate)?),
         d if vendor::DRIVERS.contains(&d) => vendor::open(d, args, rate)?,
         "pluto" => Box::new(pluto::PlutoSource::open(&a, rate)?),
+        "simtx" => Box::new(simtx::SimTxSource::open(&a, rate)?),
         _ => {
             return Err(Error::Unsupported(format!(
                 "radio driver \"{driver}\" is not available"

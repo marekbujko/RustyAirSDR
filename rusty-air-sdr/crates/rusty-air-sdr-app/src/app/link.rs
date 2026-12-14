@@ -259,6 +259,7 @@ impl RustyAirSdrApp {
 
     /// Read the latest state of the engine.
     pub(super) fn poll(&mut self) {
+        self.simtx_tick();
         let had_engine = self.engine.is_ok();
         if let Some(snap) = self.engine.snapshot() {
             if snap.tune_seq != self.tune_seq {

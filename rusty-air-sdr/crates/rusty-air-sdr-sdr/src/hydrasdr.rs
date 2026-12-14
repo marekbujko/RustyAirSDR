@@ -1,21 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-//! The HydraSDR RFOne through the vendor's libhydrasdr: driver "hydrasdr"
-//! with `use=vendor` (the FFI is the crate `rusty-air-sdr-hydrasdr`). Our
-//! own driver for the RFOne, the default, is [`crate::airspy`] with
-//! [`Board::HydraSdr`](crate::airspy::Board); the Source section's Driver
-//! list (see [`crate::choice`]) lets the user fall back on the vendor's code.
+//! The HydraSDR RFOne through the vendor's libhydrasdr (driver "hydrasdr"
+//! with `use=vendor`) and the Airspy R2 / Mini through libairspy (driver
+//! "airspy" with `use=vendor`); the FFI is the crate `rusty-air-sdr-hydrasdr`,
+//! one wrapper for both since libhydrasdr is libairspy's API renamed. Our
+//! own driver for both radios, the default, is [`crate::airspy`]; the
+//! Source section's Driver list (see [`crate::choice`]) lets the user fall
+//! back on the vendor's code.
 //!
 //! Arguments as the own driver: `serial=`, `gain=`, `gainmode=`, `lna=`,
-//! `mixer=`, `vga=`, `bias=on`, `port=ant|cable1|cable2`, `ppm=`, `freq=`.
+//! `mixer=`, `vga=`, `bias=on`, `port=ant|cable1|cable2` (RFOne), `ppm=`, `freq=`.
 
 use crate::airspy::{self, AirspyConfig, AirspyGain, Board, hydra, pick_rate, stages_for};
 use crate::args::Args;
 use crate::feed::{DEFAULT_QUEUE, Feed};
 use crate::usb::Found;
 use rusty_air_sdr_core::{Complex32, Error, GainStage, Hz, Result, Source};
-use rusty_air_sdr_hydrasdr::Device;
+use rusty_air_sdr_hydrasdr::{Device, Lib};
 use std::sync::Arc;
 
 /// The Radio list name of an RFOne on the app's own driver.
@@ -32,22 +34,36 @@ pub fn vendor_status() -> std::result::Result<(), String> {
     }
 }
 
-/// `serial=` as libhydrasdr's number: the hex digits after "HYDRASDR SN:".
+/// Whether libairspy loads, for the Driver list (cached by the loader).
+pub fn airspy_vendor_status() -> std::result::Result<(), String> {
+    match rusty_air_sdr_hydrasdr::load_problem_of(Lib::Airspy) {
+        None => Ok(()),
+        Some(p) => Err(p),
+    }
+}
+
+/// `serial=` as the library's number: the hex digits after "HYDRASDR SN:"
+/// or "AIRSPY SN:".
 pub fn parse_serial(s: &str) -> Result<u64> {
     let t = s.trim();
-    let t = t
-        .strip_prefix("HYDRASDR SN:")
-        .unwrap_or(t)
-        .trim_start_matches("0x");
+    let t = t.rsplit_once("SN:").map_or(t, |(_, n)| n).trim();
+    let t = t.trim_start_matches("0x");
     u64::from_str_radix(t, 16)
-        .map_err(|_| Error::Format(format!("HydraSDR: serial={s} is not a hex serial number")))
+        .map_err(|_| Error::Format(format!("serial={s} is not a hex serial number")))
+}
+
+fn lib_of(b: Board) -> Lib {
+    match b {
+        Board::HydraSdr => Lib::HydraSdr,
+        Board::Airspy => Lib::Airspy,
+    }
 }
 
 fn dev(e: String) -> Error {
     Error::Device(e)
 }
 
-/// An RFOne receiving through libhydrasdr.
+/// An RFOne receiving through libhydrasdr, or an Airspy through libairspy.
 pub struct HydraLibSource {
     dev: Device,
     feed: Arc<Feed>,
@@ -56,23 +72,39 @@ pub struct HydraLibSource {
     center: Hz,
 }
 
+/// The RFOne through libhydrasdr.
 pub fn open(a: &Args, rate: f64) -> Result<HydraLibSource> {
-    if let Some(p) = rusty_air_sdr_hydrasdr::load_problem() {
-        return Err(Error::Device(format!("HydraSDR: {p}")));
+    open_board(Board::HydraSdr, a, rate)
+}
+
+/// The Airspy R2 / Mini through libairspy.
+pub fn open_airspy(a: &Args, rate: f64) -> Result<HydraLibSource> {
+    open_board(Board::Airspy, a, rate)
+}
+
+fn open_board(board: Board, a: &Args, rate: f64) -> Result<HydraLibSource> {
+    let lib = lib_of(board);
+    let label = board.label();
+    if let Some(p) = rusty_air_sdr_hydrasdr::load_problem_of(lib) {
+        return Err(Error::Device(format!("{label}: {p}")));
     }
     let mut cfg = AirspyConfig::from_args(a, rate)?;
-    cfg.board = Board::HydraSdr;
+    cfg.board = board;
     let serial = a.get("serial").map_or(Ok(0), parse_serial)?;
-    let mut d = Device::open(serial).map_err(dev)?;
+    let mut d = Device::open_with(lib, serial).map_err(dev)?;
     let rates = d.samplerates();
     let (_, r) = pick_rate(&rates, cfg.rate)
-        .ok_or_else(|| Error::Device("HydraSDR: libhydrasdr lists no sample rates".into()))?;
+        .ok_or_else(|| Error::Device(format!("{label}: {} lists no sample rates", lib.name())))?;
     d.set_samplerate(r).map_err(dev)?;
-    if cfg.bias && cfg.port != 0 {
-        log::warn!("HydraSDR: antenna power is on the ANT input only; left off");
-        cfg.bias = false;
+    if board == Board::HydraSdr {
+        if cfg.bias && cfg.port != 0 {
+            log::warn!("HydraSDR: antenna power is on the ANT input only; left off");
+            cfg.bias = false;
+        }
+        d.set_port(cfg.port).map_err(dev)?;
+    } else {
+        cfg.port = 0;
     }
-    d.set_port(cfg.port).map_err(dev)?;
     d.set_freq(airspy::freq_word(cfg.center, cfg.ppm))
         .map_err(dev)?;
     gain(&mut d, cfg.gain)?;
@@ -81,7 +113,15 @@ pub fn open(a: &Args, rate: f64) -> Result<HydraLibSource> {
     }
     let version = d.version();
     let tail = format!("{serial:016X}");
-    let name = format!("HydraSDR RFOne {} (library)", &tail[12..]);
+    let model = match board {
+        Board::HydraSdr => "HydraSDR RFOne",
+        Board::Airspy => "Airspy",
+    };
+    let name = if serial == 0 {
+        format!("{model} (library)")
+    } else {
+        format!("{model} {} (library)", &tail[12..])
+    };
     if !version.is_empty() {
         log::info!("{name}: firmware {version}");
     }
@@ -126,7 +166,7 @@ impl HydraLibSource {
     }
 
     pub fn set_bias_tee(&mut self, on: bool) -> Result<()> {
-        if on && self.cfg.port != 0 {
+        if on && self.cfg.board == Board::HydraSdr && self.cfg.port != 0 {
             return Err(Error::Unsupported(
                 "HydraSDR: antenna power is on the ANT input only".into(),
             ));
@@ -170,30 +210,46 @@ impl Source for HydraLibSource {
 
     fn gain_stages(&self) -> Vec<GainStage> {
         let (l, m, v) = self.stage_values();
+        let f = self.cfg.board.family();
         vec![
-            GainStage::new("hydrasdr.lna", "LNA", (0.0, 14.0), 1.0, "", f32::from(l)),
             GainStage::new(
-                "hydrasdr.mixer",
+                &format!("{f}.lna"),
+                "LNA",
+                (0.0, 14.0),
+                1.0,
+                "",
+                f32::from(l),
+            ),
+            GainStage::new(
+                &format!("{f}.mixer"),
                 "Mixer",
                 (0.0, 15.0),
                 1.0,
                 "",
                 f32::from(m),
             ),
-            GainStage::new("hydrasdr.vga", "VGA", (0.0, 15.0), 1.0, "", f32::from(v)),
+            GainStage::new(
+                &format!("{f}.vga"),
+                "VGA",
+                (0.0, 15.0),
+                1.0,
+                "",
+                f32::from(v),
+            ),
         ]
     }
 
     fn set_gain_stage(&mut self, key: &str, value: f32) -> Result<()> {
         let stages = self.gain_stages();
         let Some(st) = stages.iter().find(|s| s.key == key) else {
-            return Err(Error::Unsupported(format!("HydraSDR: gain stage {key}")));
+            let b = self.cfg.board.label();
+            return Err(Error::Unsupported(format!("{b}: gain stage {key}")));
         };
         let x = st.snap(value) as u8;
         let (mut lna, mut mixer, mut vga) = self.stage_values();
-        match key {
-            "hydrasdr.lna" => lna = x,
-            "hydrasdr.mixer" => mixer = x,
+        match key.rsplit('.').next() {
+            Some("lna") => lna = x,
+            Some("mixer") => mixer = x,
             _ => vga = x,
         }
         self.set_hydra_gain(AirspyGain::Stages { lna, mixer, vga })
@@ -202,8 +258,10 @@ impl Source for HydraLibSource {
     fn read(&mut self, out: &mut [Complex32]) -> Result<usize> {
         let n = self.feed.read(out)?;
         if n == 0 && !self.dev.is_streaming() {
-            self.feed
-                .fail("libhydrasdr stopped the stream (the radio unplugged, or a USB error)");
+            let lib = lib_of(self.cfg.board).name();
+            self.feed.fail(format!(
+                "{lib} stopped the stream (the radio unplugged, or a USB error)"
+            ));
         }
         Ok(n)
     }
@@ -219,9 +277,12 @@ impl Source for HydraLibSource {
             AirspyGain::Step { step, .. } => format!("gain {step}"),
             AirspyGain::Stages { .. } => format!("LNA {l} mixer {m} VGA {v}"),
         };
-        let port = hydra::PORTS[usize::from(self.cfg.port.min(2))];
+        let port = match self.cfg.board {
+            Board::HydraSdr => format!(", {}", hydra::PORTS[usize::from(self.cfg.port.min(2))]),
+            Board::Airspy => String::new(),
+        };
         self.feed
-            .describe(&format!("{} Msps, {g}, {port}", self.rate / 1e6))
+            .describe(&format!("{} Msps, {g}{port}", self.rate / 1e6))
     }
 }
 
@@ -236,6 +297,10 @@ mod tests {
             0x0123_4567_89ab_cdef
         );
         assert_eq!(parse_serial("0x1f").unwrap(), 0x1f);
+        assert_eq!(
+            parse_serial("AIRSPY SN:A0A863C829487B63").unwrap(),
+            0xa0a8_63c8_2948_7b63
+        );
         assert!(parse_serial("zz").is_err());
         assert_eq!(hydra::parse_port("cable2").unwrap(), 2);
         assert_eq!(hydra::parse_port("1").unwrap(), 1);
@@ -249,5 +314,10 @@ mod tests {
         assert!(open(&Args::parse("serial=1"), 2.4e6).is_err());
         assert!(crate::open("hydrasdr", "serial=1,use=vendor", 2.4e6).is_err());
         assert_eq!(crate::choice::driver_choices("hydrasdr").len(), 2);
+        if rusty_air_sdr_hydrasdr::load_problem_of(Lib::Airspy).is_some() {
+            assert!(open_airspy(&Args::parse("serial=1"), 2.5e6).is_err());
+            assert!(crate::open("airspy", "serial=1,use=vendor", 2.5e6).is_err());
+        }
+        assert_eq!(crate::choice::driver_choices("airspy").len(), 2);
     }
 }

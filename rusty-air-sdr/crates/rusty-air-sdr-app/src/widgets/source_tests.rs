@@ -98,3 +98,40 @@ fn soapy_radio_with_several_arguments_stays_chosen() {
     h.run();
     combo(&h, "SoapySDR (by its arguments)");
 }
+
+#[test]
+fn a_dongle_offers_the_maker_library_but_starts_on_ours() {
+    let mut s = Settings::default();
+    s.source.kind = SourceType::RtlUsb;
+    let mut h = harness(s);
+    h.run();
+    // our own driver is the default
+    combo(&h, "Built-in (Rust)").click();
+    h.run();
+    let lib = rusty_air_sdr_sdr::driver_choices("rtlsdr").remove(1);
+    if lib.available {
+        h.get_by_label(&lib.label).click();
+        h.run();
+        let (s, _, out) = h.state();
+        assert_eq!(s.source.rtl_driver, "vendor");
+        assert!(out.apply_source);
+        combo(&h, &lib.label);
+    } else {
+        // not installed here: shown, but cannot be picked
+        h.get_by_label(&format!("{} (not installed)", lib.label));
+        assert_eq!(h.state().0.source.rtl_driver, "");
+    }
+}
+
+#[test]
+fn hackrf_airspy_and_hf_plus_have_the_driver_list() {
+    for (driver, args) in [("hackrf", "serial=abc925f"), ("airspy", ""), ("airspyhf", "")] {
+        let mut s = Settings::default();
+        s.source.kind = SourceType::Device;
+        s.source.device_driver = driver.into();
+        s.source.device_args = args.into();
+        let mut h = harness(s);
+        h.run();
+        combo(&h, "Built-in (Rust)");
+    }
+}

@@ -1,21 +1,72 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-//! The libhydrasdr functions this driver calls, found at run time. The
-//! declarations follow `hydrasdr.h` of github.com/hydrasdr/rfone_host (MIT,
-//! Benjamin Vernoux); the library itself is not shipped.
+//! The libhydrasdr / libairspy functions this driver calls, found at run
+//! time. The declarations follow `hydrasdr.h` of github.com/hydrasdr/rfone_host
+//! (MIT, Benjamin Vernoux) and `airspy.h` of github.com/airspy/airspyone_host
+//! (BSD-3-Clause), which are the same API under two prefixes (libhydrasdr
+//! began as libairspy); the libraries themselves are not shipped.
 
 use libloading::Library;
 use std::ffi::{c_char, c_int, c_void};
 use std::sync::OnceLock;
 
-/// `struct hydrasdr_device` (opaque).
+/// Which of the two libraries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lib {
+    /// libhydrasdr, for the HydraSDR RFOne.
+    HydraSdr,
+    /// libairspy, for the Airspy R2 and Mini.
+    Airspy,
+}
+
+impl Lib {
+    /// The prefix of its function names.
+    pub fn prefix(self) -> &'static str {
+        match self {
+            Lib::HydraSdr => "hydrasdr",
+            Lib::Airspy => "airspy",
+        }
+    }
+
+    /// Its name in messages ("libairspy").
+    pub fn name(self) -> &'static str {
+        match self {
+            Lib::HydraSdr => "libhydrasdr",
+            Lib::Airspy => "libairspy",
+        }
+    }
+
+    /// The radio's name in messages.
+    pub fn radio(self) -> &'static str {
+        match self {
+            Lib::HydraSdr => "HydraSDR",
+            Lib::Airspy => "Airspy",
+        }
+    }
+
+    fn env(self) -> &'static str {
+        match self {
+            Lib::HydraSdr => "RUSTY_AIR_SDR_LIBHYDRASDR",
+            Lib::Airspy => "RUSTY_AIR_SDR_LIBAIRSPY",
+        }
+    }
+
+    fn index(self) -> usize {
+        match self {
+            Lib::HydraSdr => 0,
+            Lib::Airspy => 1,
+        }
+    }
+}
+
+/// `struct hydrasdr_device` / `struct airspy_device` (opaque).
 #[repr(C)]
 pub struct Dev {
     _p: [u8; 0],
 }
 
-/// `hydrasdr_transfer_t`.
+/// `hydrasdr_transfer_t` / `airspy_transfer_t` (the same layout).
 #[repr(C)]
 pub struct Transfer {
     pub device: *mut Dev,
@@ -26,7 +77,7 @@ pub struct Transfer {
     pub sample_type: c_int,
 }
 
-/// `HYDRASDR_SAMPLE_FLOAT32_IQ`.
+/// `HYDRASDR_SAMPLE_FLOAT32_IQ` / `AIRSPY_SAMPLE_FLOAT32_IQ`.
 pub const SAMPLE_FLOAT32_IQ: c_int = 0;
 
 /// `hydrasdr_sample_block_cb_fn` (the default C calling convention).
@@ -34,8 +85,16 @@ pub type Callback = unsafe extern "C" fn(*mut Transfer) -> c_int;
 
 pub type DevU8 = unsafe extern "C" fn(*mut Dev, u8) -> c_int;
 
+/// `set_freq`: libhydrasdr takes a 64-bit frequency, libairspy a 32-bit one.
+#[derive(Clone, Copy)]
+pub enum SetFreq {
+    U64(unsafe extern "C" fn(*mut Dev, u64) -> c_int),
+    U32(unsafe extern "C" fn(*mut Dev, u32) -> c_int),
+}
+
 pub struct Api {
     _lib: Library,
+    pub lib: Lib,
     pub path: String,
     pub list_devices: Option<unsafe extern "C" fn(*mut u64, c_int) -> c_int>,
     pub open_sn: unsafe extern "C" fn(*mut *mut Dev, u64) -> c_int,
@@ -44,7 +103,7 @@ pub struct Api {
     pub get_samplerates: unsafe extern "C" fn(*mut Dev, *mut u32, u32) -> c_int,
     pub set_samplerate: unsafe extern "C" fn(*mut Dev, u32) -> c_int,
     pub set_sample_type: unsafe extern "C" fn(*mut Dev, c_int) -> c_int,
-    pub set_freq: unsafe extern "C" fn(*mut Dev, u64) -> c_int,
+    pub set_freq: SetFreq,
     pub set_lna_gain: DevU8,
     pub set_mixer_gain: DevU8,
     pub set_vga_gain: DevU8,
@@ -60,34 +119,39 @@ pub struct Api {
 }
 
 /// The names the library has once installed, most likely first. The
-/// environment variable `RUSTY_AIR_SDR_LIBHYDRASDR` names another file.
-fn candidates() -> Vec<String> {
-    let mut v: Vec<String> = std::env::var("RUSTY_AIR_SDR_LIBHYDRASDR")
+/// environment variable `RUSTY_AIR_SDR_LIBHYDRASDR` (`RUSTY_AIR_SDR_LIBAIRSPY`)
+/// names another file.
+fn candidates(lib: Lib) -> Vec<String> {
+    let mut v: Vec<String> = std::env::var(lib.env())
         .ok()
         .filter(|p| !p.trim().is_empty())
         .into_iter()
         .collect();
-    let names: &[&str] = if cfg!(windows) {
-        &["hydrasdr.dll", "libhydrasdr.dll"]
+    let base = lib.prefix();
+    if cfg!(windows) {
+        v.push(format!("{base}.dll"));
+        v.push(format!("lib{base}.dll"));
     } else if cfg!(target_os = "macos") {
-        &[
-            "libhydrasdr.0.dylib",
-            "libhydrasdr.dylib",
-            "/usr/local/lib/libhydrasdr.0.dylib",
-            "/usr/local/lib/libhydrasdr.dylib",
-            "/opt/homebrew/lib/libhydrasdr.0.dylib",
-            "/opt/homebrew/lib/libhydrasdr.dylib",
-        ]
+        for dir in [
+            "",
+            "/usr/local/lib/",
+            "/opt/homebrew/lib/",
+            "/opt/local/lib/",
+        ] {
+            v.push(format!("{dir}lib{base}.0.dylib"));
+            v.push(format!("{dir}lib{base}.dylib"));
+        }
     } else {
-        &[
-            "libhydrasdr.so.0",
-            "libhydrasdr.so.1",
-            "libhydrasdr.so",
-            "/usr/local/lib/libhydrasdr.so.0",
-            "/usr/local/lib/libhydrasdr.so",
-        ]
-    };
-    v.extend(names.iter().map(|s| (*s).to_owned()));
+        for name in [
+            format!("lib{base}.so.0"),
+            format!("lib{base}.so.1"),
+            format!("lib{base}.so"),
+            format!("/usr/local/lib/lib{base}.so.0"),
+            format!("/usr/local/lib/lib{base}.so"),
+        ] {
+            v.push(name);
+        }
+    }
     v
 }
 
@@ -100,75 +164,101 @@ unsafe fn sym<T: Copy>(lib: &Library, name: &str) -> Option<T> {
     unsafe { lib.get::<T>(name.as_bytes()).ok().map(|s| *s) }
 }
 
-fn load_from(path: &str) -> Result<Api, String> {
-    // SAFETY: loading runs the library's initialisers; libhydrasdr has none
-    // beyond libusb's, and the file is the one the user installed
-    let lib = unsafe { Library::new(path) }.map_err(|e| e.to_string())?;
-    let need = |n: &str| format!("{path} has no {n} (too old a libhydrasdr?)");
-    // SAFETY: each type is the declaration in hydrasdr.h
-    unsafe {
-        Ok(Api {
-            list_devices: sym(&lib, "hydrasdr_list_devices"),
-            open_sn: sym(&lib, "hydrasdr_open_sn").ok_or_else(|| need("hydrasdr_open_sn"))?,
-            open: sym(&lib, "hydrasdr_open").ok_or_else(|| need("hydrasdr_open"))?,
-            close: sym(&lib, "hydrasdr_close").ok_or_else(|| need("hydrasdr_close"))?,
-            get_samplerates: sym(&lib, "hydrasdr_get_samplerates")
-                .ok_or_else(|| need("hydrasdr_get_samplerates"))?,
-            set_samplerate: sym(&lib, "hydrasdr_set_samplerate")
-                .ok_or_else(|| need("hydrasdr_set_samplerate"))?,
-            set_sample_type: sym(&lib, "hydrasdr_set_sample_type")
-                .ok_or_else(|| need("hydrasdr_set_sample_type"))?,
-            set_freq: sym(&lib, "hydrasdr_set_freq").ok_or_else(|| need("hydrasdr_set_freq"))?,
-            set_lna_gain: sym(&lib, "hydrasdr_set_lna_gain")
-                .ok_or_else(|| need("hydrasdr_set_lna_gain"))?,
-            set_mixer_gain: sym(&lib, "hydrasdr_set_mixer_gain")
-                .ok_or_else(|| need("hydrasdr_set_mixer_gain"))?,
-            set_vga_gain: sym(&lib, "hydrasdr_set_vga_gain")
-                .ok_or_else(|| need("hydrasdr_set_vga_gain"))?,
-            set_lna_agc: sym(&lib, "hydrasdr_set_lna_agc")
-                .ok_or_else(|| need("hydrasdr_set_lna_agc"))?,
-            set_mixer_agc: sym(&lib, "hydrasdr_set_mixer_agc")
-                .ok_or_else(|| need("hydrasdr_set_mixer_agc"))?,
-            set_rf_bias: sym(&lib, "hydrasdr_set_rf_bias"),
-            set_rf_port: sym(&lib, "hydrasdr_set_rf_port"),
-            start_rx: sym(&lib, "hydrasdr_start_rx").ok_or_else(|| need("hydrasdr_start_rx"))?,
-            stop_rx: sym(&lib, "hydrasdr_stop_rx").ok_or_else(|| need("hydrasdr_stop_rx"))?,
-            is_streaming: sym(&lib, "hydrasdr_is_streaming"),
-            error_name: sym(&lib, "hydrasdr_error_name"),
-            version_string_read: sym(&lib, "hydrasdr_version_string_read"),
-            path: path.to_owned(),
-            _lib: lib,
-        })
+impl Api {
+    /// Calls the library's set_freq (a frequency above 4.29 GHz is cut for
+    /// libairspy, whose radios stop at 1.8 GHz anyway).
+    ///
+    /// # Safety
+    /// `dev` is an open handle of this library.
+    pub unsafe fn call_set_freq(&self, dev: *mut Dev, hz: u64) -> c_int {
+        // SAFETY: as the caller promises
+        unsafe {
+            match self.set_freq {
+                SetFreq::U64(f) => f(dev, hz),
+                SetFreq::U32(f) => f(dev, hz.min(u64::from(u32::MAX)) as u32),
+            }
+        }
     }
 }
 
-static API: OnceLock<Result<Api, String>> = OnceLock::new();
+fn load_from(l: Lib, path: &str) -> Result<Api, String> {
+    // SAFETY: loading runs the library's initialisers; libhydrasdr and
+    // libairspy have none beyond libusb's, and the file is the one the user
+    // installed
+    let lib = unsafe { Library::new(path) }.map_err(|e| e.to_string())?;
+    let p = l.prefix();
+    let need = |n: &str| format!("{path} has no {p}_{n} (too old a {}?)", l.name());
+    macro_rules! req {
+        ($n:literal) => {
+            // SAFETY: the type is the declaration in the header
+            unsafe { sym(&lib, &format!("{p}_{}", $n)) }.ok_or_else(|| need($n))?
+        };
+    }
+    macro_rules! opt {
+        ($n:literal) => {
+            // SAFETY: as req!
+            unsafe { sym(&lib, &format!("{p}_{}", $n)) }
+        };
+    }
+    let set_freq = match l {
+        Lib::HydraSdr => SetFreq::U64(req!("set_freq")),
+        Lib::Airspy => SetFreq::U32(req!("set_freq")),
+    };
+    Ok(Api {
+        list_devices: opt!("list_devices"),
+        open_sn: req!("open_sn"),
+        open: req!("open"),
+        close: req!("close"),
+        get_samplerates: req!("get_samplerates"),
+        set_samplerate: req!("set_samplerate"),
+        set_sample_type: req!("set_sample_type"),
+        set_freq,
+        set_lna_gain: req!("set_lna_gain"),
+        set_mixer_gain: req!("set_mixer_gain"),
+        set_vga_gain: req!("set_vga_gain"),
+        set_lna_agc: req!("set_lna_agc"),
+        set_mixer_agc: req!("set_mixer_agc"),
+        set_rf_bias: opt!("set_rf_bias"),
+        set_rf_port: opt!("set_rf_port"),
+        start_rx: req!("start_rx"),
+        stop_rx: req!("stop_rx"),
+        is_streaming: opt!("is_streaming"),
+        error_name: opt!("error_name"),
+        version_string_read: opt!("version_string_read"),
+        lib: l,
+        path: path.to_owned(),
+        _lib: lib,
+    })
+}
+
+static API: [OnceLock<Result<Api, String>>; 2] = [OnceLock::new(), OnceLock::new()];
 
 /// The library, loaded once (and never unloaded); Err says why not.
-pub fn api() -> Result<&'static Api, &'static str> {
-    API.get_or_init(|| {
-        let mut tried = Vec::new();
-        for p in candidates() {
-            match load_from(&p) {
-                Ok(a) => {
-                    log::info!("libhydrasdr: loaded {p}");
-                    return Ok(a);
+pub fn api(l: Lib) -> Result<&'static Api, &'static str> {
+    API[l.index()]
+        .get_or_init(|| {
+            let mut tried = Vec::new();
+            for p in candidates(l) {
+                match load_from(l, &p) {
+                    Ok(a) => {
+                        log::info!("{}: loaded {p}", l.name());
+                        return Ok(a);
+                    }
+                    // a file that is there but wrong tells most
+                    Err(e) if e.contains("has no") => return Err(e),
+                    Err(_) => tried.push(p),
                 }
-                // a file that is there but wrong tells most
-                Err(e) if e.contains("has no") => return Err(e),
-                Err(_) => tried.push(p),
             }
-        }
-        Err(format!("not found as {}", tried.join(", ")))
-    })
-    .as_ref()
-    .map_err(String::as_str)
+            Err(format!("not found as {}", tried.join(", ")))
+        })
+        .as_ref()
+        .map_err(String::as_str)
 }
 
 impl Api {
     /// "libhydrasdr error -5 HYDRASDR_ERROR_LIBUSB".
     pub fn error_text(&self, rc: c_int) -> String {
-        let mut s = format!("libhydrasdr error {rc}");
+        let mut s = format!("{} error {rc}", self.lib.name());
         if let Some(f) = self.error_name {
             // SAFETY: returns a static C string or null
             let p = unsafe { f(rc) };

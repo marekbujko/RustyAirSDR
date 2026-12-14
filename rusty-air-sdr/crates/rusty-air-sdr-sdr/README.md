@@ -9,10 +9,14 @@ Platform package `sdr`: see [docs/PLATFORM_PLAN.md](../../docs/PLATFORM_PLAN.md)
 | Key | Radio | Notes |
 |---|---|---|
 | `hackrf` | HackRF One, Jawbreaker, rad1o | RX and TX (`open_sink`). With no gain set, a software AGC sets the LNA and VGA. |
+| `hackrf` + `use=vendor` | HackRF | Great Scott Gadgets' libhackrf, loaded at run time when installed (`rusty_air_sdr_vendor::native::hackrf`). Receive only; the amp is set off at open unless `amp=on`. |
+| `rtlsdr` | RTL-SDR dongles | Our own USB driver (as `SourceKind::RtlUsb`), or with `use=vendor` the installed librtlsdr (osmocom or RTL-SDR Blog build, `rusty_air_sdr_vendor::native::rtlsdr`). `index=`, `gain=`, `ppm=`, `bias=on`. The app's RTL-SDR source shows the choice as its Driver list. |
 | `airspy` | Airspy R2 and Mini | Real 12-bit samples to IQ (fs/4 shift, half-band filter). Gain modes: linearity, sensitivity, or by stage. |
+| `airspy` + `use=vendor` | Airspy R2 and Mini | Airspy's libairspy, loaded at run time when installed (the libhydrasdr wrapper of `rusty-air-sdr-hydrasdr`: the same API). |
 | `hydrasdr` | HydraSDR RFOne | The Airspy driver with the RFOne's requests (64-bit frequency, antenna power, three inputs `port=ant\|cable1\|cable2`, filter bandwidth). 12-bit real rates only. |
 | `hydrasdr` + `use=vendor` | HydraSDR RFOne | The vendor's libhydrasdr, loaded at run time when installed (crate `rusty-air-sdr-hydrasdr`): the Driver list of the Source section, so that the user can fall back on it. |
 | `airspyhf` | Airspy HF+ Dual, Discovery | Low-IF tuning with a software mixer. |
+| `airspyhf` + `use=vendor` | Airspy HF+ Dual, Discovery | Airspy's libairspyhf, loaded at run time when installed (`rusty_air_sdr_vendor::native::airspyhf`): its own IQ correction and fine tuning. The preamp is set off at open unless `preamp=on`. |
 | `rx888` | RX888 MkII | FX3 firmware upload (the user gives `firmware=SDDC_FX3.img`), HF and VHF inputs, real 16-bit DDC. |
 | `bladerf` | bladeRF 1 (x40, x115), bladeRF 2.0 micro (xA4, xA9) | Through Nuand's libbladeRF, loaded at run time when installed (crate `rusty-air-sdr-bladerf`); FPGA image loaded when the radio has none (`fpga=` or `~/RustyAirSDR/Data/bladeRF`); `port=0\|1` (RX1/RX2), `gainmode=`, `xb200=on`, `bias=on`. Receive only. Not tested on a real bladeRF. |
 | `mirics` | SDRplay RSP1 (and clones, USB id 1df7:2500) and MSi2500 + MSi001 TV sticks | Bulk USB, 14/12/10/8-bit formats. On Windows the radio needs the WinUSB driver (Zadig). Not the RSP1A, RSP1B, RSP2, RSPduo or RSPdx: those need SDRplay's API (use them through `sdrpp`). |

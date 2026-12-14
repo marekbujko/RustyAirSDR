@@ -104,7 +104,7 @@ pub struct SourceUi {
 
 /// Radios reached over the network, or not found by a USB search: driver
 /// key, name in the list, hint for the arguments.
-const NETWORK: [(&str, &str, &str); 9] = [
+const NETWORK: [(&str, &str, &str); 10] = [
     ("spyserver", "SpyServer", "host=name:5555"),
     ("kiwisdr", "KiwiSDR", "host=name:8073"),
     ("openwebrx", "OpenWebRX", "host=name:8073"),
@@ -114,6 +114,7 @@ const NETWORK: [(&str, &str, &str); 9] = [
     ("iqstream", "IQ stream", "host=name:port"),
     ("usrp", "USRP by address (UHD)", "addr=192.168.10.2"),
     ("pluto", "PlutoSDR (network)", "host=192.168.2.1"),
+    ("simtx", "SimTX (game world)", "host=argon.simtx.net:5556"),
 ];
 const OTHER: [(&str, &str, &str); 4] = [
     ("audio", "Sound card (IQ)", "device=part of its name"),
@@ -363,6 +364,13 @@ fn source_fields(ui: &mut Ui, s: &mut Settings, out: &mut SourceOut, text: &mut 
             let name_lbl = ui.label(":");
             ui.add(egui::DragValue::new(&mut f.rtl_port).range(1..=65535)).labelled_by(name_lbl.id);
         }
-        SourceType::RtlUsb => {}
+        SourceType::RtlUsb => {
+            // our own driver (the default) or the installed librtlsdr
+            let mut args = if f.rtl_vendor() { "use=vendor".to_owned() } else { String::new() };
+            if driver_choice(ui, "rtlsdr", &mut args) {
+                f.rtl_driver = rusty_air_sdr_sdr::choice::chosen_in(&args).to_owned();
+                out.apply_source = true;
+            }
+        }
     }
 }

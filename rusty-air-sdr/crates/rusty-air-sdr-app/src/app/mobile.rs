@@ -205,6 +205,9 @@ impl RustyAirSdrApp {
                 }
             }
             ui.add_space(8.0);
+            ui.label(RichText::new("SimTX game world").strong());
+            self.simtx_phone(ui);
+            ui.add_space(8.0);
             ui.label(RichText::new("Windows").strong());
             if big(ui, "Memory", "The memories (stored frequencies)") {
                 self.open_panel("store_memories");
