@@ -311,6 +311,7 @@ impl Panel for TxPanel {
         self.poll_session();
         self.ptt_tick();
         self.mic_tick();
+        crate::panels::busy::set_transmitting(self.sending());
         let simtx = matches!(cx.source, Some(rusty_air_sdr_core::SourceKind::Device { driver, .. }) if driver == "simtx");
         self.follow_simtx(simtx);
     }

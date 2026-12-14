@@ -14,12 +14,20 @@ const MAX_ROWS: usize = 200;
 pub(super) struct PassSettings {
     /// The elements the user loaded (TLE text), kept with the settings.
     tle_text: String,
-    min_peak_deg: f64,
+    pub(super) min_peak_deg: f64,
     hours: f64,
     /// Downlink frequency per NORAD number, Hz.
     downlinks: Vec<(u64, f64)>,
     on_map: Vec<u64>,
     pub(super) selected: Option<u64>,
+    /// The last download from Celestrak (replaced by the next one).
+    pub(super) tle_dl: String,
+    /// Download the elements by itself once a day.
+    pub(super) auto_tle: bool,
+    /// Unix seconds of the last good download and of the last try (0: never).
+    pub(super) tle_ok: f64,
+    pub(super) tle_try: f64,
+    pub(super) sched: SchedSettings,
 }
 
 impl Default for PassSettings {
@@ -31,6 +39,11 @@ impl Default for PassSettings {
             downlinks: passes::DOWNLINKS.iter().map(|d| (d.1, d.2)).collect(),
             on_map: Vec::new(),
             selected: None,
+            tle_dl: String::new(),
+            auto_tle: true,
+            tle_ok: 0.0,
+            tle_try: 0.0,
+            sched: SchedSettings::default(),
         }
     }
 }
@@ -40,13 +53,12 @@ pub(super) struct PassesPanel {
     pub(super) s: PassSettings,
     paste: String,
     pub(super) list: Vec<passes::Pass>,
-    list_for: Option<(u64, f64, f64, f64)>,
+    pub(super) list_for: Option<(u64, f64, f64, f64)>,
     pub(super) follower: Option<DopplerFollower>,
     pub(super) message: String,
-    /// The one-radio plan of the satellites on the map (made on request).
-    plan: Option<rusty_air_sdr_geo::sched::SchedPlan>,
-    /// The pass that the receiver tracks by itself.
-    pub(super) armed: Option<passes::PassTracker>,
+    /// The schedule and the pass under way.
+    pub(super) run: SchedRun,
+    pub(super) dl: TleDownload,
     /// The pass of the list that the sky plot shows.
     pub(super) pick: usize,
     /// The sky track of that pass, and the pass it is for.
@@ -54,6 +66,8 @@ pub(super) struct PassesPanel {
     pub(super) sky_for: Option<(u64, f64)>,
     /// Only the satellites whose name has this text are listed.
     pub(super) find: String,
+    /// When the window was last drawn (the daily download waits for it).
+    shown_at: f64,
 }
 
 impl PassesPanel {
@@ -66,82 +80,33 @@ impl PassesPanel {
             list_for: None,
             follower: None,
             message: String::new(),
-            plan: None,
-            armed: None,
+            run: SchedRun::default(),
+            dl: TleDownload::default(),
             pick: 0,
             sky: Vec::new(),
             sky_for: None,
             find: String::new(),
+            shown_at: f64::NEG_INFINITY,
         }
     }
 
     pub(super) fn load_text(&mut self, text: &str) {
-        let v = passes::parse_tle_text(text);
-        self.message = format!("{} satellites read.", v.len());
-        if !v.is_empty() {
+        let n = passes::parse_tle_text(text).len();
+        self.message = format!("{n} satellites read.");
+        if n > 0 {
             self.s.tle_text = text.chars().take(4_000_000).collect();
+            self.reload();
         }
+    }
+
+    /// The satellites of the elements the user loaded and of the last download.
+    pub(super) fn reload(&mut self) {
+        let v = passes::parse_tle_text(&format!("{}\n{}", self.s.tle_text, self.s.tle_dl));
         let mut sh = self.sh.borrow_mut();
         sh.sats = v;
         sh.sats_on_map = self.s.on_map.iter().copied().collect();
         self.list_for = None;
-    }
-
-    /// One radio for the satellites ticked for the map: which passes it
-    /// can take without overlap (see `rusty_air_sdr_geo::sched`).
-    pub(super) fn plan_ui(&mut self, ui: &mut Ui, o: &Observer, now: f64) {
-        use rusty_air_sdr_geo::sched;
-        ui.collapsing("Plan for one radio (the satellites on the map)", |ui| {
-            if ui.button("Make the plan").clicked() {
-                let sh = self.sh.borrow();
-                let mut v = Vec::new();
-                for (i, s) in sh.sats.iter().enumerate() {
-                    if !self.s.on_map.contains(&s.norad) {
-                        continue;
-                    }
-                    let t1 = now + self.s.hours * 3600.0;
-                    for pass in passes::find_passes(s, o, now, t1, 0.0) {
-                        v.push(sched::SchedPass {
-                            sat: i,
-                            priority: 0,
-                            pass,
-                        });
-                    }
-                }
-                let prm = sched::SchedParams {
-                    min_el_deg: self.s.min_peak_deg,
-                    ..Default::default()
-                };
-                self.plan = Some(sched::plan_passes(&v, &[], now, &prm));
-            }
-            let Some(plan) = &self.plan else { return };
-            let sh = self.sh.borrow();
-            let name = |i: usize| sh.sats.get(i).map(|s| s.name.as_str()).unwrap_or("?");
-            egui::Grid::new("geo-plan-grid")
-                .striped(true)
-                .show(ui, |ui| {
-                    for h in ["Satellite", "From (UTC)", "To", "Max el", "Note"] {
-                        ui.strong(h);
-                    }
-                    ui.end_row();
-                    for s in &plan.slots {
-                        ui.label(name(s.sp.sat));
-                        ui.label(utc_hms(s.start));
-                        ui.label(utc_hms(s.end));
-                        ui.label(format!("{:.0}°", s.sp.pass.max_el_deg));
-                        ui.label(if s.trimmed { "part of the pass" } else { "" });
-                        ui.end_row();
-                    }
-                    for d in &plan.dropped {
-                        ui.weak(name(d.sp.sat));
-                        ui.weak(utc_hms(d.sp.pass.aos));
-                        ui.weak(utc_hms(d.sp.pass.los));
-                        ui.weak(format!("{:.0}°", d.sp.pass.max_el_deg));
-                        ui.weak(format!("not taken: {}", d.why.text()));
-                        ui.end_row();
-                    }
-                });
-        });
+        self.run.plan_dirty = true;
     }
 
     /// The satellites that the table lists: the name has the text of the
@@ -182,9 +147,13 @@ impl Panel for PassesPanel {
         PanelGroup::Map
     }
     fn tick(&mut self, cx: &mut PanelCtx<'_>) {
-        // the armed pass and Doppler following run also while the window is closed
-        self.armed_tick(cx, now_unix());
-        if self.armed.as_ref().is_some_and(|a| a.started()) {
+        // the schedule, the pass under way and Doppler following run also while the window is closed
+        let now = now_unix();
+        let st = &self.s.sched;
+        let wanted = now - self.shown_at < 3.0 || !st.armed.is_empty() || st.take_all || st.follow.is_some();
+        self.tle_tick(wanted, now);
+        self.sched_tick(cx, now);
+        if self.run.runner.active() {
             return;
         }
         let (Some(f), Some(o), Some(sel)) = (self.follower.as_mut(), observer(cx), self.s.selected)
@@ -203,7 +172,25 @@ impl Panel for PassesPanel {
         }
     }
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
-        ui.horizontal(|ui| {
+        let now = now_unix();
+        self.shown_at = now;
+        if let Some(area) = crate::widgets::sheet::area(ui.ctx()) {
+            // a finger needs taller buttons and boxes; the text wraps at the screen's width
+            ui.spacing_mut().interact_size.y = crate::widgets::phone_bar::TOUCH_H;
+            ui.set_max_width(crate::widgets::sheet::content_size(area).x - 24.0);
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+        }
+        self.banner_ui(ui, cx, now);
+        ui.horizontal_wrapped(|ui| {
+            if ui.add_enabled(!self.dl.busy(), egui::Button::new("Download from Celestrak")).on_hover_text(pass_tle::SOURCES.join("\n")).clicked() {
+                self.start_download(now);
+            }
+            ui.checkbox(&mut self.s.auto_tle, "Automatic update").on_hover_text("Downloads the elements again once a day, only while this window is open or the schedule has a pass to take.");
+            if self.s.tle_ok > 0.0 {
+                ui.weak(format!("downloaded {} ago", age_text(now - self.s.tle_ok)));
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
             if ui.button("Open TLE file…").clicked()
                 && let Some(p) = crate::filedlg::FileDialog::new()
                     .add_filter("Elements", &["txt", "tle", "3le"])
@@ -232,7 +219,6 @@ impl Panel for PassesPanel {
             ui.label("Set the station position (Station… in the top bar) to see passes.");
             return;
         };
-        let now = now_unix();
         let sats: Vec<(u64, String, f64, f64)> = {
             let sh = self.sh.borrow();
             sh.sats
@@ -273,6 +259,8 @@ impl Panel for PassesPanel {
                     .suffix(" h"),
             );
         });
+        let phone = Self::phone(ui);
+        egui::CollapsingHeader::new("Satellites").id_salt("geo-sats-head").default_open(!phone).show(ui, |ui| {
         egui::ScrollArea::vertical()
             .id_salt("geo-sats")
             .max_height(140.0)
@@ -283,7 +271,9 @@ impl Panel for PassesPanel {
                         ui.strong("Satellite");
                         ui.strong("Az");
                         ui.strong("El");
-                        ui.strong("Elements");
+                        if !phone {
+                            ui.strong("Elements");
+                        }
                         ui.strong("Map");
                         ui.end_row();
                         let sh = self.sh.borrow();
@@ -310,7 +300,9 @@ impl Panel for PassesPanel {
                                 }
                             }
                             let fresh = passes::tle_freshness(*age);
-                            ui.label(format!("{age:.1} d ({fresh:?})"));
+                            if !phone {
+                                ui.label(format!("{age:.1} d ({fresh:?})"));
+                            }
                             let mut on = self.s.on_map.contains(norad);
                             if crate::widgets::named_checkbox(ui, &mut on, &format!("Show {norad} on the map")).changed() {
                                 self.s.on_map.retain(|n| n != norad);
@@ -322,8 +314,9 @@ impl Panel for PassesPanel {
                         }
                     });
             });
+        });
         self.sh.borrow_mut().sats_on_map = self.s.on_map.iter().copied().collect();
-        self.plan_ui(ui, &o, now);
+        self.sched_ui(ui, cx, now);
         let Some(sel) = self.s.selected else { return };
         let key = (sel, self.s.min_peak_deg, self.s.hours, (now / 60.0).floor());
         if self.list_for != Some(key) {
@@ -383,10 +376,8 @@ impl Panel for PassesPanel {
             drop(sh);
             let mut on = self.follower.is_some();
             if ui
-                .checkbox(
-                    &mut on,
-                    "Follow the Doppler shift (retunes the radio while the satellite is up)",
-                )
+                .checkbox(&mut on, "Follow the Doppler shift now")
+                .on_hover_text("Retunes the radio while the satellite is up (without the schedule).")
                 .changed()
             {
                 self.follower = on.then(|| DopplerFollower::new(f * 1e6, 150.0));
@@ -395,7 +386,6 @@ impl Panel for PassesPanel {
                 cx.tune(Some(f * 1e6), Some(0.0));
             }
         }
-        self.armed_ui(ui, now);
         self.sky_ui(ui, &o, now);
         ui.label("Passes (UTC):");
         egui::ScrollArea::vertical()
@@ -405,10 +395,9 @@ impl Panel for PassesPanel {
                 egui::Grid::new("geo-pass-grid")
                     .striped(true)
                     .show(ui, |ui| {
-                        for h in [
-                            "Rise", "Peak", "Set", "Max el", "Rise az", "Set az", "Length",
-                        ] {
-                            ui.strong(h);
+                        let heads: &[&str] = if phone { &["Rise", "Max el", "Length"] } else { &["Rise", "Peak", "Set", "Max el", "Rise az", "Set az", "Length"] };
+                        for h in heads {
+                            ui.strong(*h);
                         }
                         ui.end_row();
                         for (i, p) in self.list.iter().enumerate() {
@@ -421,11 +410,15 @@ impl Panel for PassesPanel {
                             if ui.selectable_label(i == self.pick, format!("{}{tag}", utc_hms(p.aos))).on_hover_text("Show this pass on the sky plot").clicked() {
                                 self.pick = i;
                             }
-                            ui.label(utc_hms(p.tca));
-                            ui.label(utc_hms(p.los));
+                            if !phone {
+                                ui.label(utc_hms(p.tca));
+                                ui.label(utc_hms(p.los));
+                            }
                             ui.label(format!("{:.0}°", p.max_el_deg));
-                            ui.label(format!("{:.0}°", p.aos_az_deg));
-                            ui.label(format!("{:.0}°", p.los_az_deg));
+                            if !phone {
+                                ui.label(format!("{:.0}°", p.aos_az_deg));
+                                ui.label(format!("{:.0}°", p.los_az_deg));
+                            }
                             ui.label(format!("{:.0} min", p.duration() / 60.0));
                             ui.end_row();
                         }
@@ -440,10 +433,7 @@ impl Panel for PassesPanel {
     fn load(&mut self, saved: &str) {
         if let Ok(s) = serde_json::from_str::<PassSettings>(saved) {
             self.s = s;
-            let t = self.s.tle_text.clone();
-            if !t.is_empty() {
-                self.load_text(&t);
-            }
+            self.reload();
         }
     }
 }

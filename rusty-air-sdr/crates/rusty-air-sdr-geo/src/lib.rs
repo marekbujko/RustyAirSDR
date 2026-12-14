@@ -10,6 +10,7 @@ pub mod airports;
 pub mod kin;
 pub mod layers;
 pub mod locator;
+pub mod pass_run;
 pub mod passes;
 pub mod satnogs;
 pub mod satnogs_fetch;

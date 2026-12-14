@@ -282,3 +282,16 @@ fn simtx_switch_is_on_the_more_tab() {
     h.run();
     assert!(!h.state().0.simtx_on());
 }
+
+#[test]
+fn satellite_passes_open_from_the_more_tab_with_touch_sized_buttons() {
+    let mut h = harness(new_app(), PHONE);
+    h.run();
+    h.get_by_label("More").click();
+    h.run();
+    h.get_by_label("Satellite passes").click();
+    h.run();
+    let dl = h.get_by_label("Download from Celestrak").rect();
+    assert!(dl.height() >= 44.0 && dl.right() <= PHONE.x, "a finger needs 44 points, inside the screen: {dl:?}");
+    assert!(h.query_by_label("Automatic update").is_some());
+}
