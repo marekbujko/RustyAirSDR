@@ -79,6 +79,8 @@ pub(super) struct PassesPanel {
     pub(super) map_fit: bool,
     /// The position typed in the header.
     pub(super) pos_edit: Option<(f64, f64)>,
+    /// A Tune button was pressed for this satellite (done with the frame's context).
+    pub(super) tune_req: Option<u64>,
     pub(super) follower: Option<DopplerFollower>,
     pub(super) message: String,
     /// The schedule and the pass under way.
@@ -106,6 +108,7 @@ impl PassesPanel {
             map_view: MapView::default(),
             map_fit: true,
             pos_edit: None,
+            tune_req: None,
             follower: None,
             message: String::new(),
             run: SchedRun::default(),

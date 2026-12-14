@@ -18,6 +18,16 @@ const SAT_GROUPS: &[&str] = &["Mobile & Data Satellites", "CubeSats & Small Sats
 /// Other modes offered there (voice and packet downlinks).
 const OTHER_MODES: &[&str] = &["nfm", "fm", "aprs", "sstv", "usb", "cw"];
 
+/// What a button of the table asks for.
+#[derive(Clone, Copy)]
+enum Act {
+    Arm,
+    Disarm,
+    Tune,
+}
+
+pub(super) const TUNE_TIP: &str = "Tune to this satellite now: sets its mode and downlink and follows the Doppler shift while it is up. Nothing is armed or recorded; the receiver is not started.";
+
 fn status_colour(ui: &Ui, s: Status) -> Color32 {
     match s {
         Status::Running | Status::Planned => Color32::from_rgb(90, 190, 100),
@@ -153,7 +163,7 @@ impl PassesPanel {
         }
         ui.weak("Times are local. Arm a pass to take it: at the rise the receiver starts, sets the mode, follows the Doppler shift and records.");
         let narrow = ui.available_width() < 600.0;
-        let mut act: Option<(SRow, bool)> = None;
+        let mut act: Option<(SRow, Act)> = None;
         let mut focus: Option<SRow> = None;
         let max_h = (ui.available_height() - 70.0).max(220.0);
         if Self::phone(ui) {
@@ -169,7 +179,7 @@ impl PassesPanel {
                     }
                 } else {
                     egui::Grid::new("geo-sched-grid").striped(true).min_col_width(40.0).show(ui, |ui| {
-                        for h in ["Satellite", "Quality", "Starts", "Max el", "Length", "Direction", "Downlink", "Mode", "", ""] {
+                        for h in ["Satellite", "Quality", "Starts", "Max el", "Length", "Direction", "Downlink", "Mode", "Arm / Tune", ""] {
                             ui.strong(h);
                         }
                         ui.end_row();
@@ -183,12 +193,11 @@ impl PassesPanel {
         if let Some(r) = focus {
             self.focus_row(r);
         }
-        if let Some((r, arm)) = act {
-            if arm {
-                self.arm(r.norad, &r.pass);
-            } else {
-                self.disarm(r.norad, &r.pass);
-            }
+        match act {
+            Some((r, Act::Arm)) => self.arm(r.norad, &r.pass),
+            Some((r, Act::Disarm)) => self.disarm(r.norad, &r.pass),
+            Some((r, Act::Tune)) => self.tune_req = Some(r.norad),
+            None => {}
         }
     }
 
@@ -217,13 +226,22 @@ impl PassesPanel {
         }
     }
 
-    fn arm_button(&self, ui: &mut Ui, r: &SRow, act: &mut Option<(SRow, bool)>) {
-        let armed = self.s.sched.armed_index(r.norad, &r.pass).is_some();
-        let b = egui::Button::new(if armed { "Cancel" } else { "Arm" }).min_size(Vec2::new(if Self::phone(ui) { 88.0 } else { 0.0 }, self.touch_h(ui)));
-        let tip = if armed { "Take this pass off the schedule" } else { "Track and record this pass: at the rise the receiver tunes, sets the mode, follows the Doppler shift and records" };
-        if ui.add(b).on_hover_text(tip).clicked() {
-            *act = Some((*r, !armed));
-        }
+    fn arm_button(&self, ui: &mut Ui, r: &SRow, act: &mut Option<(SRow, Act)>) {
+        let armed = self.taken(r.norad, &r.pass);
+        let w = if Self::phone(ui) { 88.0 } else { 0.0 };
+        let h = self.touch_h(ui);
+        // Arm over Tune on a phone (the card stays narrow), side by side on a desktop
+        let layout = if Self::phone(ui) { egui::Layout::top_down(egui::Align::Min) } else { egui::Layout::left_to_right(egui::Align::Center) };
+        ui.with_layout(layout, |ui| {
+            let b = egui::Button::new(if armed { "Cancel" } else { "Arm" }).min_size(Vec2::new(w, h));
+            let tip = if armed { "Take this pass off the schedule (stops it if it is under way)" } else { "Track and record this pass: at the rise the receiver tunes, sets the mode, follows the Doppler shift and records" };
+            if ui.add(b).on_hover_text(tip).clicked() {
+                *act = Some((*r, if armed { Act::Disarm } else { Act::Arm }));
+            }
+            if ui.add(egui::Button::new("Tune").min_size(Vec2::new(w, h))).on_hover_text(TUNE_TIP).clicked() {
+                *act = Some((*r, Act::Tune));
+            }
+        });
     }
 
     fn status_label(&self, ui: &mut Ui, r: &SRow) {
@@ -237,7 +255,7 @@ impl PassesPanel {
         }
     }
 
-    fn pass_row(&self, ui: &mut Ui, r: &SRow, o: &Observer, now: f64, act: &mut Option<(SRow, bool)>, focus: &mut Option<SRow>) {
+    fn pass_row(&self, ui: &mut Ui, r: &SRow, o: &Observer, now: f64, act: &mut Option<(SRow, Act)>, focus: &mut Option<SRow>) {
         let (name, f, mode) = self.row_facts(r);
         ui.horizontal(|ui| self.name_button(ui, r, &name, now, focus));
         let (q, why) = self.quality(r, o);
@@ -253,7 +271,7 @@ impl PassesPanel {
         ui.end_row();
     }
 
-    fn pass_card(&self, ui: &mut Ui, r: &SRow, o: &Observer, now: f64, act: &mut Option<(SRow, bool)>, focus: &mut Option<SRow>) {
+    fn pass_card(&self, ui: &mut Ui, r: &SRow, o: &Observer, now: f64, act: &mut Option<(SRow, Act)>, focus: &mut Option<SRow>) {
         let (name, f, mode) = self.row_facts(r);
         let (q, _) = self.quality(r, o);
         ui.horizontal(|ui| {

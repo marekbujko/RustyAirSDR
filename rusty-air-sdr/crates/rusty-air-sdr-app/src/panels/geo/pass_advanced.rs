@@ -31,6 +31,40 @@ impl PassesPanel {
         }
     }
 
+    /// Tune to a satellite now (the Tune buttons): its mode, its downlink
+    /// with the Doppler shift of now, then Doppler following while it is up.
+    /// Nothing is armed or recorded, and the receiver is not started.
+    pub(super) fn tune_to(&mut self, cx: &mut PanelCtx<'_>, norad: u64, now: f64) {
+        let name = self.sat_name(norad);
+        let Some(hz) = self.downlink_of(norad, &name) else {
+            self.message = format!("No downlink known for {name}: type it under Advanced.");
+            return;
+        };
+        if self.run.runner.active() {
+            self.message = "A scheduled pass is under way: stop it first.".into();
+            return;
+        }
+        let mode = self.mode_of(norad);
+        if !mode.is_empty()
+            && mode != cx.mode.0
+            && let Some(d) = rusty_air_sdr_modes::registry::lookup(&mode)
+        {
+            cx.set_mode(d.info.id);
+        }
+        let dop = observer(cx).and_then(|o| {
+            let sh = self.sh.borrow();
+            let s = sh.sats.iter().find(|s| s.norad == norad)?;
+            passes::look_at(s, &o, now).filter(|l| l.el_deg > -1.0).map(|l| passes::doppler_hz(hz, l.range_rate_kms))
+        });
+        cx.tune(Some(hz + dop.unwrap_or(0.0)), Some(0.0));
+        if self.s.selected != Some(norad) {
+            self.s.selected = Some(norad);
+            self.list_for = None;
+        }
+        self.follower = Some(DopplerFollower::new(hz, 150.0));
+        self.message = format!("Tuned to {name}, {:.4} MHz.", hz / 1e6);
+    }
+
     fn tle_ui(&mut self, ui: &mut Ui, now: f64) {
         let h = self.touch_h(ui);
         ui.horizontal_wrapped(|ui| {

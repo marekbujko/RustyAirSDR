@@ -164,7 +164,7 @@ impl PassesPanel {
                 ui.weak(text);
             }
         }
-        let armed = self.s.sched.armed_index(norad, &p).is_some();
+        let armed = self.taken(norad, &p);
         let label = if armed { "Cancel this pass" } else if now >= p.aos { "Track and record this pass now" } else { "Track and record this pass" };
         ui.horizontal_wrapped(|ui| {
             let b = egui::Button::new(egui::RichText::new(label).strong()).min_size(Vec2::new(0.0, self.touch_h(ui).max(28.0)));
@@ -180,10 +180,21 @@ impl PassesPanel {
                     self.arm(norad, &p);
                 }
             }
+            if ui.add_enabled(f > 0.0, egui::Button::new("Tune").min_size(Vec2::new(0.0, self.touch_h(ui).max(28.0)))).on_hover_text(super::pass_sched_ui::TUNE_TIP).clicked() {
+                self.tune_req = Some(norad);
+            }
             if let Some(st) = self.status(&r) {
                 ui.label(st.text());
             }
         });
+        if self.follower.is_some() && self.s.selected == Some(norad) {
+            ui.horizontal_wrapped(|ui| {
+                ui.colored_label(Color32::from_rgb(90, 190, 100), "Tuned: following the Doppler shift while it is up.");
+                if ui.add(egui::Button::new("Stop following").min_size(Vec2::new(0.0, self.touch_h(ui)))).clicked() {
+                    self.follower = None;
+                }
+            });
+        }
         self.sky_plot(ui, now_look.map(|l| (l.az_deg, l.el_deg)), now);
     }
 
