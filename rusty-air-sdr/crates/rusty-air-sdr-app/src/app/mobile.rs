@@ -48,6 +48,9 @@ pub(super) struct MobileUi {
 /// Time that a notice stays on the screen, seconds.
 const NOTICE_TIME: f64 = 20.0;
 
+/// Height of the buttons of the phone's spectrum header, points.
+pub(super) const PHONE_HEADER_H: f32 = 34.0;
+
 /// Why a zoom control is off.
 pub(super) const ZOOM_OFF: &str = "Start the receiver to zoom (or the view is at the end of the zoom)";
 
@@ -242,8 +245,25 @@ impl RustyAirSdrApp {
     }
 
     /// The header of the spectrum in the phone layout: the centre, the
-    /// tuning step buttons, the zoom buttons and the width of the view.
+    /// tuning step buttons, the zoom buttons and the width of the view, and
+    /// under them the switches of the desktop header (Labels, Identify, the
+    /// settings of the picture, Whole span, Follow calls), wrapped to the
+    /// width of the screen.
     pub(super) fn phone_spectrum_header(&mut self, ui: &mut Ui, band: Band, vis: Band) {
+        self.phone_header_steps(ui, band, vis);
+        ui.horizontal_wrapped(|ui| {
+            // finger-sized buttons: 34 points high, as the buttons of the row above
+            ui.spacing_mut().button_padding = vec2(10.0, 8.0);
+            ui.spacing_mut().interact_size.y = PHONE_HEADER_H;
+            ui.toggle_value(&mut self.s.show_labels, "Labels").on_hover_text("The channel label on the spectrum");
+            self.identify_toggle(ui);
+            self.spectrum_settings_button(ui, "Display");
+            self.whole_span_buttons(ui);
+        });
+    }
+
+    /// The first row of the phone header.
+    fn phone_header_steps(&mut self, ui: &mut Ui, band: Band, vis: Band) {
         ui.horizontal(|ui| {
             let b = |ui: &mut Ui, text: &str, tip: &str| ui.add(egui::Button::new(text).min_size(vec2(40.0, 34.0))).on_hover_text(tip).clicked();
             if b(ui, "<", "One tuning step down") {

@@ -16,37 +16,38 @@ impl RustyAirSdrApp {
         let ok = mode_supports_whole_span(self.s.mode);
         let off_text =
             "This mode has one wide channel. Whole span is for modes with narrow channels.";
-        ui.add_enabled_ui(ok, |ui| {
-            let text = if self.s.whole_span { "Whole span: on" } else { "Whole span" };
-            if ui
-                .toggle_value(&mut self.s.whole_span, text)
-                .on_hover_text("Decode every signal in the span, not only the tuned one (the Wide search window shows the list)")
-                .on_disabled_hover_text(off_text)
-                .clicked()
-                && !self.s.whole_span
+        // each switch on its own (no child scope), so that the wrapped
+        // header of the phone layout wraps them as the other buttons
+        let toggle = |ui: &mut Ui, on: &mut bool, text: &str, tip: &str| {
+            let r = ui.add_enabled(ok, egui::Button::selectable(*on, text)).on_hover_text(tip).on_disabled_hover_text(off_text);
+            if r.clicked() {
+                *on = !*on;
+            }
+            r.clicked()
+        };
+        let text = if self.s.whole_span { "Whole span: on" } else { "Whole span" };
+        if toggle(ui, &mut self.s.whole_span, text, "Decode every signal in the span, not only the tuned one (the Wide search window shows the list)")
+            && !self.s.whole_span
+        {
+            // Follow calls needs the receivers of Whole span
+            self.s.follow_calls = false;
+        }
+        if self.mode_reports_calls() {
+            let text = if self.s.follow_calls { "Follow calls: on" } else { "Follow calls" };
+            if toggle(
+                ui,
+                &mut self.s.follow_calls,
+                text,
+                "Go to the carrier that has a voice call, and stay until the call stops. \
+                 For trunked systems (DMR Capacity Plus) that put each call on another carrier. \
+                 On a control channel that grants the calls (DMR Tier III) the receiver stays on it and \
+                 each call is followed from its grant, with a retune for a call outside the capture \
+                 (a radio, not a recording). Channel frequencies are learnt while listening.",
+            ) && self.s.follow_calls
             {
-                // Follow calls needs the receivers of Whole span
-                self.s.follow_calls = false;
+                self.s.whole_span = true;
             }
-            if self.mode_reports_calls() {
-                let text = if self.s.follow_calls { "Follow calls: on" } else { "Follow calls" };
-                if ui
-                    .toggle_value(&mut self.s.follow_calls, text)
-                    .on_hover_text(
-                        "Go to the carrier that has a voice call, and stay until the call stops. \
-                         For trunked systems (DMR Capacity Plus) that put each call on another carrier. \
-                         On a control channel that grants the calls (DMR Tier III) the receiver stays on it and \
-                         each call is followed from its grant, with a retune for a call outside the capture \
-                         (a radio, not a recording). Channel frequencies are learnt while listening.",
-                    )
-                    .on_disabled_hover_text(off_text)
-                    .clicked()
-                    && self.s.follow_calls
-                {
-                    self.s.whole_span = true;
-                }
-            }
-        });
+        }
         // the search of the Wide search window runs in the background, whatever the mode is
         if self.search_on {
             let mut on = true;
