@@ -87,6 +87,8 @@ impl RustyAirSdrApp {
                 self.corrections_part(ui);
                 sub_heading(ui, "Antenna power");
                 self.antenna_part(ui);
+                sub_heading(ui, "Notch filters");
+                self.notch_part(ui);
                 let r = CollapsingHeader::new("Radio settings").open(self.more.show_once("radio")).show(ui, |ui| self.radio_part(ui));
                 self.more.scroll_once("radio", &r.header_response);
                 self.panel_slot(ui, Slot::Presets);
@@ -249,6 +251,19 @@ impl RustyAirSdrApp {
                 "The amplifier at the radio's input (HackRF amp, Airspy HF+ preamp, SDRplay RSP1B amp, which works from 30 MHz up and is bypassed on HF). Only this switch turns it on or off: the automatic gain and the gain slider never touch it. It is off at every start. A strong signal can damage it.",
             )
             .on_disabled_hover_text("Open a radio that has a switchable RF amplifier to use this.");
+    }
+
+    /// The radio's own FM / DAB notch filters (SDRplay RSPs). They go out with
+    /// the radio settings (`Command::SetRadioSettings`).
+    fn notch_part(&mut self, ui: &mut Ui) {
+        const NO_NOTCH: &str = "Open a radio that has this notch filter (SDRplay RSP1A, RSP1B, RSPduo, RSPdx; the RSP2 has the FM notch only).";
+        let c = self.snap.controls;
+        ui.add_enabled(c.is_some_and(|c| c.fm_notch), egui::Checkbox::new(&mut self.s.radio.fm_notch, "FM notch (88-108 MHz)"))
+            .on_hover_text("The radio's filter that blocks the FM broadcast band, so that strong FM stations do not overload it on other bands. Leave it off to receive FM broadcast.")
+            .on_disabled_hover_text(NO_NOTCH);
+        ui.add_enabled(c.is_some_and(|c| c.dab_notch), egui::Checkbox::new(&mut self.s.radio.dab_notch, "DAB notch (174-240 MHz)"))
+            .on_hover_text("The radio's filter that blocks the DAB band III, so that strong DAB multiplexes do not overload it on other bands. Leave it off to receive DAB or other signals in band III.")
+            .on_disabled_hover_text(NO_NOTCH);
     }
 
     fn radio_part(&mut self, ui: &mut Ui) {

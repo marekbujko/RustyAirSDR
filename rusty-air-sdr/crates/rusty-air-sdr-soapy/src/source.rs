@@ -45,11 +45,15 @@ pub struct SoapySource {
     bias_key: Option<String>,
     bias: bool,
     has_ppm: bool,
+    /// The FM and DAB notches the module offers (`notch::NOTCH_KEYS`), on or off now.
+    notch: [Option<bool>; 2],
     notes: Vec<String>,
 }
 
 // SAFETY: the pointers are used by the owning thread and the reader only
 unsafe impl Send for SoapySource {}
+
+mod notch;
 
 fn cstr(s: &str) -> Result<CString> {
     CString::new(s).map_err(|_| Error::Format(format!("SoapySDR: argument {s:?} holds a NUL")))
@@ -94,6 +98,7 @@ impl SoapySource {
             bias_key: None,
             bias: false,
             has_ppm: false,
+            notch: [None; 2],
             notes: Vec::new(),
         };
         // from here on, Drop unmakes the device on every error
@@ -170,6 +175,7 @@ impl SoapySource {
         if o.bias {
             self.set_bias(true)?;
         }
+        self.read_notches();
         Ok(())
     }
 
@@ -447,12 +453,18 @@ impl Source for SoapySource {
             bias_tee: self.bias_key.is_some(),
             ppm: self.has_ppm,
             amp: self.amp.is_some(),
+            fm_notch: self.notch[0].is_some(),
+            dab_notch: self.notch[1].is_some(),
             ..Default::default()
         }
     }
 
     fn set_bias_tee(&mut self, on: bool) -> Result<()> {
         self.set_bias(on)
+    }
+
+    fn apply_radio_settings(&mut self, r: &rusty_air_sdr_core::RadioSettings) -> Result<()> {
+        self.set_notches([r.fm_notch, r.dab_notch])
     }
 
     /// Only the user's own switch calls this.

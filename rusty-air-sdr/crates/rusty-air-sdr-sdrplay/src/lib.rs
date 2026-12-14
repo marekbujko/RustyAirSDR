@@ -19,6 +19,7 @@ pub mod api;
 mod feed;
 pub mod ffi;
 pub mod gain;
+mod notch;
 mod setup;
 mod source;
 

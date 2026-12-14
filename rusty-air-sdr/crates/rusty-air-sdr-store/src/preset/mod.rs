@@ -73,7 +73,7 @@ pub use values::{
     suggested_file_name, to_json, validate,
 };
 
-pub const SETTING_SPECS: [SettingSpec; 42] = [
+pub const SETTING_SPECS: [SettingSpec; 44] = [
     spec!("freqMhz", Num, 0.001, 1_000_000.0, Tuning, false),
     spec!("bandwidthMhz", Num, 0.0001, 100.0, Tuning, false),
     spec!("sampleRate", Num, 10e3, 1e9, Radio, false),
@@ -99,6 +99,8 @@ pub const SETTING_SPECS: [SettingSpec; 42] = [
     spec!("radio.conv.inv", Flag, 0.0, 1.0, Radio, false),
     spec!("radio.decim", Num, 1.0, 16.0, Radio, false),
     spec!("radio.dbmOffset", Num, -200.0, 200.0, Radio, false),
+    spec!("radio.fmNotch", Flag, 0.0, 1.0, Radio, false),
+    spec!("radio.dabNotch", Flag, 0.0, 1.0, Radio, false),
     spec!("squelchDb", Num, -140.0, 20.0, Audio, false),
     spec!("audio.volume", Num, 0.0, 2.0, Audio, false),
     spec!("audio.muted", Flag, 0.0, 1.0, Audio, false),

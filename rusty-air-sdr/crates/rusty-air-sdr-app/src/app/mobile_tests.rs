@@ -302,3 +302,24 @@ fn satellite_passes_open_from_the_more_tab_with_touch_sized_buttons() {
     assert!(dl.height() >= 44.0 && dl.right() <= PHONE.x, "{dl:?}");
     assert!(h.query_by_label("Automatic update").is_some() && h.query_by_label("Back to passes").is_some());
 }
+
+#[test]
+fn notch_filters_are_on_the_radio_tab() {
+    let mut app = new_app();
+    let controls = rusty_air_sdr_core::SourceControls { fm_notch: true, dab_notch: true, ..Default::default() };
+    app.snap = Arc::new(Snapshot { running: true, controls: Some(controls), ..Snapshot::default() });
+    let mut h = harness(app, PHONE);
+    h.run();
+    h.get_by_label("Radio").click();
+    h.run();
+    h.get_by_label("FM notch (88-108 MHz)").scroll_to_me();
+    h.run();
+    let fm = h.get_by_label("FM notch (88-108 MHz)").rect();
+    assert!(fm.right() <= PHONE.x + 0.5 && fm.height() >= 22.0, "inside the screen, finger sized: {fm:?}");
+    h.get_by_label("FM notch (88-108 MHz)").click();
+    h.run();
+    h.get_by_label("DAB notch (174-240 MHz)").click();
+    h.run();
+    let r = &h.state().0.s.radio;
+    assert!(r.fm_notch && r.dab_notch);
+}

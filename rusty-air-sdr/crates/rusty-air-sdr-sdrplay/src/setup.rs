@@ -91,6 +91,7 @@ impl SdrplaySource {
             // SAFETY: as above
             unsafe { (*self.devp).rspDxParams.biasTEnable = bias.into() };
         }
+        self.notch = (fm, dab);
         Ok(())
     }
 }

@@ -428,6 +428,7 @@ impl Source for RtlTcpSource {
             offset_tuning: true,
             amp: false,
             amp_on: false,
+            ..Default::default()
         }
     }
 

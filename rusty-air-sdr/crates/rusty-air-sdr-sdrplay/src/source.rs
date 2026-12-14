@@ -111,6 +111,10 @@ pub struct SdrplaySource {
     /// Stages set one by one: (LNA state, IF gain reduction).
     pub(crate) stages: Option<(u8, i32)>,
     pub(crate) bias: bool,
+    /// The notches the arguments ask for (`fmnotch=on`, `dabnotch=on`).
+    pub(crate) arg_notch: (bool, bool),
+    /// The notches the radio has on now: (FM, DAB).
+    pub(crate) notch: (bool, bool),
 }
 
 // SAFETY: the raw pointers are the API's parameter blocks of the selected
@@ -222,6 +226,8 @@ impl SdrplaySource {
             gain_db: a.gain_db.unwrap_or(60.0),
             stages: None,
             bias: a.bias,
+            arg_notch: (a.fm_notch, a.dab_notch),
+            notch: (false, false),
         };
         // from here Drop releases the radio, and takes it off the open list
         super::opened(s.hw, &s.dev.serial());
@@ -267,7 +273,7 @@ impl SdrplaySource {
 
     /// One `Update` for what changed; the API refuses a new one while the
     /// last is being applied, so it is tried again a few times.
-    fn update(&mut self, why: u32, why1: u32) -> Result<()> {
+    pub(crate) fn update(&mut self, why: u32, why1: u32) -> Result<()> {
         if why == ffi::UPDATE_NONE && why1 == ffi::EXT1_NONE {
             return Ok(());
         }
@@ -453,12 +459,18 @@ impl Source for SdrplaySource {
         SourceControls {
             bias_tee: self.has_bias(),
             ppm: !self.devp.is_null(),
+            fm_notch: self.notches().0,
+            dab_notch: self.notches().1,
             ..Default::default()
         }
     }
 
     fn set_bias_tee(&mut self, on: bool) -> Result<()> {
         self.set_bias(on)
+    }
+
+    fn apply_radio_settings(&mut self, s: &rusty_air_sdr_core::RadioSettings) -> Result<()> {
+        self.set_notches(s.fm_notch, s.dab_notch)
     }
 
     fn set_ppm(&mut self, ppm: f64) -> Result<()> {

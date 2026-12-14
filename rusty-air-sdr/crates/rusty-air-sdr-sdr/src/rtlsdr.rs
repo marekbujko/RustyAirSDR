@@ -250,6 +250,7 @@ impl Source for RtlLibSource {
             offset_tuning: true,
             amp: false,
             amp_on: false,
+            ..Default::default()
         }
     }
 
