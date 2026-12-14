@@ -238,7 +238,7 @@ impl Panel for PassesPanel {
         // the schedule, the pass under way and Doppler following run also while the window is closed
         let now = now_unix();
         let st = &self.s.sched;
-        let wanted = now - self.shown_at < 3.0 || !st.armed.is_empty() || st.take_all || st.follow.is_some();
+        let wanted = now - self.shown_at < 3.0 || !st.armed.is_empty() || st.take_all || !st.auto_sats.is_empty();
         self.tle_tick(wanted, now);
         let picked = {
             let mut sh = self.sh.borrow_mut();
@@ -273,12 +273,16 @@ impl Panel for PassesPanel {
     fn window_size(&self) -> [f32; 2] {
         [1180.0, 760.0]
     }
+    fn window_min_size(&self) -> [f32; 2] {
+        [720.0, 520.0]
+    }
     fn save(&self) -> Option<String> {
         serde_json::to_string(&self.s).ok()
     }
     fn load(&mut self, saved: &str) {
         if let Ok(mut s) = serde_json::from_str::<PassSettings>(saved) {
             // older settings held the built-in downlinks as if typed: the catalogue has them
+            s.sched.upgrade();
             s.downlinks.retain(|d| !passes::DOWNLINKS.iter().any(|k| k.1 == d.0 && k.2 == d.1));
             self.s = s;
             self.reload();

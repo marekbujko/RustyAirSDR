@@ -303,3 +303,32 @@ fn a_satellite_clicked_on_the_map_window_is_selected_in_satellite_passes() {
     p.tick(&mut cx);
     assert_eq!(sh.borrow().selected_sat, Some(25544), "the Map window marks the selected one");
 }
+
+#[test]
+fn record_every_pass_takes_each_pass_of_the_ticked_satellites_and_old_follow_moves_there() {
+    let mut p = PassesPanel::new(Rc::default());
+    p.load_text(ISS);
+    let (a, b) = (iss_pass(&p, 0), iss_pass(&p, 1));
+    p.s.sched.set_auto(25544, true);
+    assert!(p.wanted(25544, &a) && p.wanted(25544, &b), "every pass, without arming");
+    let r = tick_at(&mut p, a.aos - 10.0, false, "fm");
+    assert!(r.start && r.mode == Some(ModeId("nfm")), "starts at the rise");
+    let _ = tick_at(&mut p, a.aos + 1.0, true, "nfm");
+    let r = tick_at(&mut p, a.los + 1.0, true, "nfm");
+    assert_eq!(r.mode, Some(ModeId("fm")), "put back at the set");
+    assert!(p.s.sched.armed.is_empty() && p.s.sched.auto_sats == [25544], "still ticked for the next pass");
+    p.s.sched.set_auto(25544, false);
+    assert!(!p.wanted(25544, &b));
+    // the one followed satellite of older settings
+    p.load("{\"sched\": {\"follow\": 33591}}");
+    assert_eq!(p.s.sched.auto_sats, [33591]);
+    assert!(p.s.sched.follow.is_none());
+}
+
+#[test]
+fn weather_only_shows_the_weather_group_alone() {
+    let p = PassesPanel::new(Rc::default());
+    let only: [bool; 7] = std::array::from_fn(|g| g == pass_catalog::WEATHER);
+    assert!(only[pass_catalog::WEATHER] && only.iter().filter(|x| **x).count() == 1);
+    assert_ne!(p.s.show, only, "the usual groups are more than weather");
+}

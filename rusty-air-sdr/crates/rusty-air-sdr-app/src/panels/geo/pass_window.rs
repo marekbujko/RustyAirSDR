@@ -143,6 +143,12 @@ impl PassesPanel {
                 self.map_ui(ui, Vec2::new(w, (w * 0.55).clamp(160.0, 260.0)), o.as_ref(), now);
             }
         }
+        if !wide {
+            // pick a satellite here (open in a narrow window; closed on a phone, where the page is long)
+            egui::CollapsingHeader::new("Satellites: pick one, tick it to record every pass").id_salt("geo-sats-head").default_open(!phone).show(ui, |ui| {
+                self.sat_list_ui(ui, o.as_ref(), now, if phone { f32::INFINITY } else { 220.0 });
+            });
+        }
         ui.separator();
         self.filter_ui(ui);
         if let Some(o) = &o {
@@ -156,11 +162,6 @@ impl PassesPanel {
         }
         ui.add_space(4.0);
         self.timeline_ui(ui, now);
-        if !wide {
-            egui::CollapsingHeader::new("Satellites").id_salt("geo-sats-head").default_open(false).show(ui, |ui| {
-                self.sat_list_ui(ui, o.as_ref(), now, if phone { f32::INFINITY } else { 240.0 });
-            });
-        }
         let _ = cx;
     }
 
@@ -211,6 +212,12 @@ impl PassesPanel {
                     dirty = true;
                 }
             }
+            let only = self.s.show.iter().enumerate().all(|(g, on)| *on == (g == pass_catalog::WEATHER));
+            let b = egui::Button::new("Weather only").selected(only).min_size(Vec2::new(0.0, self.touch_h(ui)));
+            if ui.add(b).on_hover_text("Show only the weather satellites (click again for the usual groups)").clicked() {
+                self.s.show = if only { PassSettings::default().show } else { std::array::from_fn(|g| g == pass_catalog::WEATHER) };
+                dirty = true;
+            }
             dirty |= ui.checkbox(&mut self.s.show_retired, "Retired").on_hover_text("Also the satellites that are off the air for good (NOAA 15, 18, 19)").changed();
         });
         if dirty {
@@ -243,10 +250,18 @@ impl PassesPanel {
             ui.weak("No satellite of the shown groups.");
             return;
         }
+        ui.weak("Click a name to see its next pass; tick it to record every pass.");
         let mut pick = None;
         egui::ScrollArea::vertical().id_salt("geo-sat-list").max_height(max_h).auto_shrink([false, true]).show(ui, |ui| {
             for (norad, name, g, el) in &rows {
                 ui.horizontal(|ui| {
+                    let mut auto = self.s.sched.auto_sats.contains(norad);
+                    let has_link = self.downlink(*norad).is_some();
+                    let tip = if has_link { "Record every pass of this satellite: at each rise the receiver starts, tunes and records" } else { "No downlink known: type it under Advanced first" };
+                    if ui.add_enabled(has_link, egui::Checkbox::without_text(&mut auto)).on_hover_text(tip).on_disabled_hover_text(tip).changed() {
+                        self.s.sched.set_auto(*norad, auto);
+                        self.run.plan_dirty = true;
+                    }
                     let (r, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
                     ui.painter().circle_filled(r.center(), 4.0, group_colour(*g));
                     let up = el.is_some_and(|e| e > 0.0);
