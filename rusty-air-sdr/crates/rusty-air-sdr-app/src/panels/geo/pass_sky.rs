@@ -188,6 +188,15 @@ impl PassesPanel {
                 ui.label(st.text());
             }
         });
+        let mut auto = self.s.sched.auto_sats.contains(&norad);
+        if ui
+            .add_enabled(f > 0.0, egui::Checkbox::new(&mut auto, egui::RichText::new("Record every pass automatically").strong()))
+            .on_hover_text("At each rise of this satellite the receiver starts (or switches), sets its mode, tunes, follows the Doppler shift and records IQ, then puts the receiver back. Also the tick beside it in the satellite list.")
+            .changed()
+        {
+            self.s.sched.set_auto(norad, auto);
+            self.run.plan_dirty = true;
+        }
         if self.follower.is_some() && self.s.selected == Some(norad) {
             ui.horizontal_wrapped(|ui| {
                 ui.colored_label(Color32::from_rgb(90, 190, 100), "Tuned: following the Doppler shift while it is up.");

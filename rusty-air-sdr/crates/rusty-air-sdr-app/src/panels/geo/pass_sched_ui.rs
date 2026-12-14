@@ -64,6 +64,7 @@ impl PassesPanel {
 
     pub(super) fn sched_settings_ui(&mut self, ui: &mut Ui) {
         let mut dirty = false;
+        let th = self.touch_h(ui);
         let st = &mut self.s.sched;
         ui.horizontal_wrapped(|ui| {
             ui.checkbox(&mut st.record, "Record IQ during the passes").on_hover_text("Armed passes and passes taken by itself record IQ with the Recorder's format and folder.");
@@ -79,25 +80,18 @@ impl PassesPanel {
             }
         });
         let sel = self.s.selected;
-        let following = st.follow.is_some();
+        let autos: Vec<(u64, String)> = st.auto_sats.iter().map(|n| (*n, self.sh.borrow().sats.iter().find(|s| s.norad == *n).map_or_else(|| format!("#{n}"), |s| s.name.clone()))).collect();
         ui.horizontal_wrapped(|ui| {
-            let mut on = following;
-            let name = match (st.follow, sel) {
-                (Some(n), _) | (None, Some(n)) => self.sh.borrow().sats.iter().find(|s| s.norad == n).map_or_else(|| format!("#{n}"), |s| s.name.clone()),
-                _ => "the selected satellite".into(),
-            };
-            if ui
-                .add_enabled(following || sel.is_some(), egui::Checkbox::new(&mut on, format!("Follow {name}")))
-                .on_hover_text("Every pass of this satellite, as long as this is ticked. To take one pass, arm it instead.")
-                .changed()
-            {
-                st.follow = if on { sel } else { None };
-                dirty = true;
+            ui.label("Every pass recorded:");
+            if autos.is_empty() {
+                ui.weak("none (tick \"Record every pass\" beside a satellite)");
             }
-            ui.add_enabled_ui(following, |ui| {
-                dirty |= ui.checkbox(&mut st.follow_start, "Auto start at AOS, stop at LOS").changed();
-                dirty |= ui.checkbox(&mut st.follow_record, "Auto record IQ").changed();
-            });
+            for (n, name) in &autos {
+                if ui.add(egui::Button::new(format!("{name}  ✕")).min_size(Vec2::new(0.0, th))).on_hover_text("Stop recording every pass of this satellite").clicked() {
+                    st.set_auto(*n, false);
+                    dirty = true;
+                }
+            }
         });
         if let Some(norad) = sel {
             let (mut mode, mut p) = (self.mode_of(norad), self.priority_of(norad));

@@ -70,7 +70,9 @@ impl MapPanel {
                 }
             }
         }
-        // satellites: footprint, ground track, sub-point
+        // satellites: footprint, ground track, sub-point; a click selects one in Satellite passes
+        let mouse = resp.hover_pos();
+        let mut sat_hit: Option<(f32, u64, String)> = None;
         if self.s.show_sats {
             for s in sh.sats.iter().filter(|s| sh.sats_on_map.contains(&s.norad)) {
                 let Some((la, lo, alt)) = passes::sub_point(s, now) else {
@@ -101,6 +103,15 @@ impl MapPanel {
                 );
                 let p = to(&v, la, lo);
                 painter.circle_filled(p, 5.0, Color32::from_rgb(230, 140, 0));
+                if sh.selected_sat == Some(s.norad) {
+                    painter.circle_stroke(p, 8.0, Stroke::new(2.0, Color32::from_rgb(200, 40, 40)));
+                }
+                if let Some(m) = mouse {
+                    let d = m.distance(p);
+                    if d < 12.0 && sat_hit.as_ref().is_none_or(|h| d < h.0) {
+                        sat_hit = Some((d, s.norad, s.name.clone()));
+                    }
+                }
                 painter.text(
                     p + Vec2::new(7.0, 0.0),
                     Align2::LEFT_CENTER,
@@ -111,8 +122,7 @@ impl MapPanel {
             }
         }
         // tracks
-        let mut hover: Option<(f32, String)> = None;
-        let mouse = resp.hover_pos();
+        let mut hover: Option<(f32, String)> = sat_hit.as_ref().map(|h| (h.0, format!("{}\nclick: its passes in Satellite passes", h.2)));
         if self.s.show_loose {
             for (mode, p, summary) in sh.tracks.loose.iter() {
                 if !self.s.shows(mode) {
@@ -277,6 +287,12 @@ impl MapPanel {
                 FontId::monospace(11.0),
                 Color32::BLACK,
             );
+        }
+        if resp.clicked()
+            && let Some((_, norad, _)) = sat_hit
+        {
+            self.sh.borrow_mut().pick_sat = Some(norad);
+            self.open_passes = true;
         }
         if let Some((_, h)) = hover {
             resp.on_hover_text(h);
