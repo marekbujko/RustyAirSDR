@@ -226,6 +226,7 @@ pub fn reset_page(s: &mut Settings, cat: Category) {
             s.spec_max_db = d.spec_max_db;
             s.wf_min_db = d.wf_min_db;
             s.wf_max_db = d.wf_max_db;
+            s.waterfall = d.waterfall;
             s.peak_hold = d.peak_hold;
             s.show_labels = d.show_labels;
             s.prefs.wheel_zooms = d.prefs.wheel_zooms;

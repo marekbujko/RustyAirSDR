@@ -169,6 +169,15 @@ pub fn rows() -> Vec<Row> {
         },
         Row {
             cat: Category::Spectrum,
+            label: "Waterfall contrast and smoothing",
+            keys: "weak signal noise satellite brightness filter average",
+            differs: |s, d| s.waterfall != d.waterfall,
+            ui: |ui, s| {
+                ui.vertical(|ui| s.waterfall.controls(ui, s.auto_range));
+            },
+        },
+        Row {
+            cat: Category::Spectrum,
             label: "Peak hold",
             keys: "max hold trace",
             differs: |s, d| s.peak_hold != d.peak_hold,

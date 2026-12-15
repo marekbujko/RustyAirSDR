@@ -384,6 +384,7 @@ impl RustyAirSdrApp {
                         auto_range: self.s.auto_range,
                         spec_range: (self.s.spec_min_db, self.s.spec_max_db),
                         wf_range: (self.s.wf_min_db, self.s.wf_max_db),
+                        wf_look: self.s.waterfall,
                         height: spec_h,
                         labels: self.s.show_labels,
                         grid: !self.s.prefs.hide_grid,
@@ -446,7 +447,7 @@ impl RustyAirSdrApp {
         let spectrum = no_signal_blank(&snap.spectrum, (0.0, 1.0), data.rate, snap.dc_shift);
         let detail_db = snap.detail.as_deref().map(|d| no_signal_blank(&d.spectrum, d.span, data.rate, snap.dc_shift));
         let detail = snap.detail.as_deref().zip(detail_db.as_deref()).map(|(d, db)| DetailRow { db, span: d.span, fft: d.fft_size, fresh: d.seq == snap.spectrum_seq });
-        self.waterfall.feed(&spectrum, snap.spectrum_seq, detail);
+        self.waterfall.feed_smoothed(&spectrum, snap.spectrum_seq, detail, self.s.waterfall.smooth_s, super::SPECTRUM_FPS);
         let part = |f: Hz| if data.rate > 0.0 { (f - data.lo()) / data.rate } else { 0.0 };
         let view = (part(axis.view.lo()), part(axis.view.hi()));
         self.waterfall.paint(ui, rect, view, self.s.colormap, out.wf_range.0, out.wf_range.1);
