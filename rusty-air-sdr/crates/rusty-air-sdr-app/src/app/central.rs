@@ -400,6 +400,12 @@ impl RustyAirSdrApp {
                 }
                 shade_no_signal(ui.painter(), out.response.rect, axis, data, snap.dc_shift, true);
                 self.simtx_marks(&ui.painter_at(out.response.rect), out.response.rect, axis);
+                if self.s.faint_marks
+                    && let Some(f) = snap.faint.as_deref()
+                {
+                    let x = |hz: f64| axis.x(hz);
+                    crate::widgets::faint_marks::paint(&ui.painter_at(out.response.rect), out.response.rect, (vis.lo(), vis.hi()), data.center, f, self.s.show_labels, &x);
+                }
                 self.scale_drag(ui, &out, axis);
                 self.plot_mouse(ui, &out.response, band, axis, max_zoom);
                 self.divider(ui, plot_w, full_h);

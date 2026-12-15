@@ -37,6 +37,7 @@ pub mod cleanup;
 pub mod clock;
 pub mod condition;
 pub mod demod;
+pub mod faint;
 pub mod fir;
 pub mod fixed_fft;
 pub mod goertzel;

@@ -211,6 +211,9 @@ pub struct Settings {
     pub wf_max_db: f32,
     /// Contrast, brightness and smoothing of the waterfall.
     pub waterfall: crate::widgets::waterfall_look::WfLook,
+    /// Mark the signals that the long average of the spectrum finds, also
+    /// those too faint to see.
+    pub faint_marks: bool,
     /// Show the decode panel.
     pub show_decodes: bool,
     /// Receiver settings the user changed: mode id -> key -> value.
@@ -308,6 +311,7 @@ impl Default for Settings {
             wf_min_db: -100.0,
             wf_max_db: -40.0,
             waterfall: Default::default(),
+            faint_marks: true,
             show_decodes: true,
             params: BTreeMap::new(),
             station: Station::default(),
