@@ -133,3 +133,19 @@ fn shift_moves_the_rows() {
     r.shift(9);
     assert!(r.row_by_age(0).iter().all(|v| *v == f32::NEG_INFINITY));
 }
+
+#[test]
+fn smoothed_rows_average_the_frames_before() {
+    let mut w = Waterfall::default();
+    for seq in 0..200u64 {
+        let v = if seq % 2 == 0 { -90.0 } else { -80.0 };
+        assert!(w.feed_smoothed(&[v; 64], seq, None, 1.0, 30.0));
+    }
+    // the same frame again adds nothing
+    assert!(!w.feed_smoothed(&[-80.0; 64], 199, None, 1.0, 30.0));
+    let row = w.ring.row_by_age(0);
+    assert!(row.iter().all(|v| (v + 82.6).abs() < 0.5), "{}", row[0]);
+    // off: the rows as they come
+    w.feed_smoothed(&[-70.0; 64], 200, None, 0.0, 30.0);
+    assert_eq!(w.ring.row_by_age(0)[0], -70.0);
+}

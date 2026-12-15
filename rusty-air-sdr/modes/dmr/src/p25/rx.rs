@@ -75,6 +75,8 @@ pub struct P25Receiver {
     /// Per identifier: base Hz, spacing Hz, and the TDMA slots per carrier (1: FDMA).
     idens: [Option<(f64, f64, u32)>; 16],
     recent_tsbk: Vec<(u64, u64)>,
+    /// The service options of recent grants: (talkgroup, channel), options, when (grant.rs `recall_opts`).
+    grant_opts: Vec<((i64, i64), u64, u64)>,
     level_db: f32,
     snr_db: Option<f32>,
     last_good: u64,
@@ -147,6 +149,7 @@ impl P25Receiver {
             adjacent: Vec::new(),
             idens: [None; 16],
             recent_tsbk: Vec::new(),
+            grant_opts: Vec::new(),
             level_db: -120.0,
             snr_db: None,
             last_good: 0,

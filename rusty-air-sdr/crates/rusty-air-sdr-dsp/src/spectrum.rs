@@ -1,9 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Power spectrum for the spectrum plot and the waterfall.
 //!
-//! Blackman-Harris (4-term) window, `rustfft`, exponential averaging in
-//! linear power, output in dBFS with DC in the middle (index `size / 2`).
-//! Scale: a complex tone of amplitude 1 reads 0 dBFS in its bin.
+//! Blackman-Harris (4-term) window, `rustfft`, output in dBFS with DC in the
+//! middle (index `size / 2`). Scale: a complex tone of amplitude 1 reads
+//! 0 dBFS in its bin.
+//!
+//! A frame is the mean power of every whole block of `size` samples that
+//! came in since the last frame (Welch, no overlap; at most
+//! [`SAMPLES_PER_SECOND`] samples a second are transformed), so the noise
+//! of each bin is far flatter than one transform's: a wide signal a dB or
+//! two over the noise shows as a band, not lost in the speckle. When a
+//! frame period is shorter than a block, the frame is one transform of the
+//! newest `size` samples. Frames are then averaged exponentially in linear
+//! power ([`Spectrum::set_averaging`]).
 
 use crate::util::power_to_db;
 use rusty_air_sdr_core::Complex32;
@@ -17,6 +26,9 @@ pub const MAX_SIZE: usize = 65536;
 /// Equivalent noise bandwidth of the window, in bins (4-term
 /// Blackman-Harris).
 pub const WINDOW_ENBW_BINS: f64 = 2.0044;
+/// The most samples a second that the blocks of the frames take (the rest
+/// are skipped): 2.4 MS/s are all transformed, 20 MS/s about a third.
+pub const SAMPLES_PER_SECOND: f64 = 8e6;
 
 /// Streaming averaged power spectrum.
 pub struct Spectrum {
@@ -31,9 +43,21 @@ pub struct Spectrum {
     wpos: usize,
     filled: usize,
     since: usize,
+    /// Samples since the last whole block (0 ..< size).
+    fresh: usize,
+    /// Blocks summed into `acc` for the frame being made, and the most a frame takes.
+    blocks: usize,
+    max_blocks: usize,
+    acc: Vec<f32>,
     buf: Vec<Complex32>,
     scratch: Vec<Complex32>,
     avg: Vec<f32>,
+    /// The newest frame before the averaging over frames, and its blocks.
+    raw: Vec<f32>,
+    raw_blocks: usize,
+    /// Counts the resets and rate changes (the long averages built on the
+    /// frames start again when it moves).
+    epoch: u64,
     alpha: f32,
     have_avg: bool,
     ready: bool,
@@ -93,9 +117,16 @@ impl Spectrum {
             wpos: 0,
             filled: 0,
             since: 0,
+            fresh: 0,
+            blocks: 0,
+            max_blocks: 1,
+            acc: vec![0.0; size],
             buf: vec![Complex32::default(); size],
             scratch,
             avg: vec![0.0; size],
+            raw: vec![0.0; size],
+            raw_blocks: 0,
+            epoch: 0,
             alpha: 0.3,
             have_avg: false,
             ready: false,
@@ -117,8 +148,17 @@ impl Spectrum {
             25.0
         };
         self.hop = ((self.sample_rate / self.fps as f64).round() as usize).max(1);
+        self.epoch += 1;
         // a lower rate gives a shorter hop: the count of the old one must not pass it
         self.since = self.since.min(self.hop - 1);
+        let budget = (SAMPLES_PER_SECOND / f64::from(self.fps)).min(self.hop as f64);
+        self.max_blocks = ((budget / self.size as f64) as usize).max(1);
+    }
+
+    /// Whole blocks a frame averages at most (1 when a frame period is
+    /// shorter than a block).
+    pub fn blocks_per_frame(&self) -> usize {
+        self.max_blocks
     }
 
     /// Weight of a new frame in the average: 1.0 = no averaging, 0.05 = heavy.
@@ -133,6 +173,10 @@ impl Spectrum {
     /// FFT size (bins per frame).
     pub fn size(&self) -> usize {
         self.size
+    }
+    /// Frames per second.
+    pub fn fps(&self) -> f32 {
+        self.fps
     }
     /// Input sample rate.
     pub fn sample_rate(&self) -> f64 {
@@ -156,30 +200,41 @@ impl Spectrum {
     pub fn push(&mut self, input: &[Complex32]) {
         let mut rest = input;
         while !rest.is_empty() {
-            let n = rest.len().min(self.hop - self.since);
+            // up to the end of the frame period or of the block, whichever is first
+            let n = rest.len().min(self.hop - self.since).min(self.size - self.fresh);
             let (chunk, tail) = rest.split_at(n);
             rest = tail;
-            // Only the newest `size` samples can matter.
-            let keep = &chunk[chunk.len().saturating_sub(self.size)..];
             // two block copies (the ring wraps one time at most); a bad
-            // sample is made zero in `frame`, only for the frames in use
-            let first = keep.len().min(self.size - self.wpos);
-            self.ring[self.wpos..self.wpos + first].copy_from_slice(&keep[..first]);
-            self.ring[..keep.len() - first].copy_from_slice(&keep[first..]);
-            self.wpos = (self.wpos + keep.len()) % self.size;
-            self.filled = (self.filled + keep.len()).min(self.size);
+            // sample is made zero in `transform`
+            let first = n.min(self.size - self.wpos);
+            self.ring[self.wpos..self.wpos + first].copy_from_slice(&chunk[..first]);
+            self.ring[..n - first].copy_from_slice(&chunk[first..]);
+            self.wpos = (self.wpos + n) % self.size;
+            self.filled = (self.filled + n).min(self.size);
             self.since += n;
+            self.fresh += n;
+            if self.fresh >= self.size {
+                self.fresh = 0;
+                if self.blocks < self.max_blocks {
+                    self.transform();
+                }
+            }
             if self.since >= self.hop {
                 self.since = 0;
                 if self.filled >= self.size {
+                    if self.blocks == 0 {
+                        // a frame period shorter than a block: the newest samples
+                        self.transform();
+                    }
                     self.frame();
                 }
             }
         }
     }
 
-    fn frame(&mut self) {
-        let n = self.size;
+    /// Window and transform the newest `size` samples (the ring) and add
+    /// their power to the frame being made.
+    fn transform(&mut self) {
         // Oldest sample is at wpos.
         let (new, old) = self.ring.split_at(self.wpos);
         for ((b, &x), &w) in self
@@ -196,17 +251,31 @@ impl Spectrum {
         }
         self.fft
             .process_with_scratch(&mut self.buf, &mut self.scratch);
-        let half = n / 2;
-        for (k, v) in self.buf.iter().enumerate() {
-            let p = v.norm_sqr() * self.norm;
+        let half = self.size / 2;
+        let (lo, hi) = self.buf.split_at(half);
+        // DC in the middle: the upper half of the transform goes first
+        for (a, v) in self.acc.iter_mut().zip(hi.iter().chain(lo)) {
+            *a += v.norm_sqr();
+        }
+        self.blocks += 1;
+    }
+
+    /// The mean of the blocks becomes a frame (averaged with the frames before).
+    fn frame(&mut self) {
+        let k = self.norm / self.blocks.max(1) as f32;
+        for ((avg, a), raw) in self.avg.iter_mut().zip(self.acc.iter_mut()).zip(&mut self.raw) {
+            let p = *a * k;
             let p = if p.is_finite() { p } else { 0.0 };
-            let i = (k + half) % n;
+            *a = 0.0;
+            *raw = p;
             if self.have_avg {
-                self.avg[i] += self.alpha * (p - self.avg[i]);
+                *avg += self.alpha * (p - *avg);
             } else {
-                self.avg[i] = p;
+                *avg = p;
             }
         }
+        self.raw_blocks = self.blocks.max(1);
+        self.blocks = 0;
         self.have_avg = true;
         self.ready = true;
     }
@@ -221,12 +290,29 @@ impl Spectrum {
         Some(self.avg.iter().map(|&p| power_to_db(p)).collect())
     }
 
+    /// The newest frame in linear power before the averaging over frames
+    /// (the mean of its blocks, DC at `size / 2`) and the count of blocks
+    /// in it: the input of [`crate::faint::FaintDetector::add`].
+    pub fn frame_power(&self) -> (&[f32], usize) {
+        (&self.raw, self.raw_blocks)
+    }
+
+    /// Moves at each [`Spectrum::reset`] and [`Spectrum::set_rate`]: an
+    /// average of earlier frames holds another frequency or rate then.
+    pub fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
     /// Forget the input and the average.
     pub fn reset(&mut self) {
+        self.epoch += 1;
         self.ring.iter_mut().for_each(|v| *v = Complex32::default());
         self.wpos = 0;
         self.filled = 0;
         self.since = 0;
+        self.fresh = 0;
+        self.blocks = 0;
+        self.acc.iter_mut().for_each(|a| *a = 0.0);
         self.have_avg = false;
         self.ready = false;
     }
@@ -304,6 +390,39 @@ mod tests {
         s.push(&[Complex32::new(1.0, 0.0); 1000]);
     }
 
+    /// Every block of a frame period goes into the frame: the noise of a
+    /// bin is flat (one transform's spreads about 5.6 dB), so a wide signal
+    /// 1 dB over the noise stands out of it.
+    #[test]
+    fn a_frame_averages_every_block_of_its_period() {
+        let mut seed = 7u64;
+        let mut gauss = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            let u = ((seed & 0xffff_ffff) as f64 + 0.5) / 4_294_967_296.0;
+            let v = (seed >> 32) as f64 / 4_294_967_296.0;
+            let r = (-u.ln()).sqrt();
+            Complex32::new((r * (TAU * v).cos()) as f32, (r * (TAU * v).sin()) as f32)
+        };
+        let fs = 2.4e6;
+        let mut s = Spectrum::new(2048, fs, 25.0);
+        s.set_averaging(1.0); // no averaging over frames: only the blocks of one
+        assert_eq!(s.blocks_per_frame(), 46);
+        let x: Vec<Complex32> = (0..96_000).map(|_| gauss()).collect();
+        s.push(&x);
+        let f = s.take().expect("a frame");
+        let mean = f.iter().map(|&v| f64::from(v)).sum::<f64>() / f.len() as f64;
+        let sd = (f.iter().map(|&v| (f64::from(v) - mean).powi(2)).sum::<f64>() / f.len() as f64).sqrt();
+        assert!(sd < 1.2, "spread {sd} dB");
+        // 20 MS/s: the samples a second are capped
+        let s = Spectrum::new(2048, 20e6, 25.0);
+        assert_eq!(s.blocks_per_frame(), 156);
+        // a frame period shorter than a block: one transform of the newest samples
+        let s = Spectrum::new(4096, 48_000.0, 25.0);
+        assert_eq!(s.blocks_per_frame(), 1);
+    }
+
     /// The noise floor per bin is the noise power times ENBW / N: a larger
     /// FFT shows weak stations further above it (finding F7).
     #[test]
@@ -330,12 +449,13 @@ mod tests {
                     last = Some(f);
                 }
             }
-            let mut f = last.expect("frames");
-            f.sort_by(f32::total_cmp);
-            let mean_db = f[f.len() / 2] + 1.6; // the median of an exponential is 1.6 dB low
+            let f = last.expect("frames");
+            // the mean power (the blocks of a frame make a bin's spread small)
+            let mean = f.iter().map(|&v| 10f64.powf(f64::from(v) / 10.0)).sum::<f64>() / f.len() as f64;
+            let mean_db = 10.0 * mean.log10();
             let want = 10.0 * (WINDOW_ENBW_BINS / n as f64).log10();
             assert!(
-                (f64::from(mean_db) - want).abs() < 1.0,
+                (mean_db - want).abs() < 1.0,
                 "{n}: {mean_db} dB, want {want}"
             );
             assert!((s.rbw_hz() - 2.4e6 / n as f64 * 2.0044).abs() < 1e-6);

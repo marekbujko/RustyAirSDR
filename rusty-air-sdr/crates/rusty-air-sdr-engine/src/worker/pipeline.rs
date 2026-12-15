@@ -151,6 +151,7 @@ impl Worker {
             spectrum_due: false,
             meter: Default::default(),
             detail: Default::default(),
+            faint: Default::default(),
             status: RxStatus::default(),
             status_stale: false,
             info_cache: std::cell::Cell::new((cfg.mode, registry::info(cfg.mode))),

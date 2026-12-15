@@ -95,17 +95,38 @@ impl Proc {
         match self.child.wait() {
             Ok(st) => {
                 #[cfg(unix)]
-                if let Some(sig) = std::os::unix::process::ExitStatusExt::signal(&st) {
-                    return format!("signal {sig}");
-                }
-                match st.code() {
-                    Some(c) => format!("exit code {c}"),
-                    None => "ended".into(),
-                }
+                let signal = std::os::unix::process::ExitStatusExt::signal(&st);
+                #[cfg(not(unix))]
+                let signal = None;
+                describe_end(st.code(), signal)
             }
             Err(e) => e.to_string(),
         }
     }
+}
+
+/// Windows' STATUS_ILLEGAL_INSTRUCTION (0xC000001D) as a process exit code.
+const WIN_ILLEGAL_INSTRUCTION: i32 = 0xC000_001D_u32 as i32;
+/// SIGILL on Linux, macOS and Android.
+const SIGILL: i32 = 4;
+
+/// How the helper ended, for the message: the exit code or signal, and what
+/// it means when it says more than "crashed".
+fn describe_end(code: Option<i32>, signal: Option<i32>) -> String {
+    let what = match (signal, code) {
+        (Some(sig), _) => format!("signal {sig}"),
+        (None, Some(c)) => format!("exit code {c}"),
+        (None, None) => return "ended".into(),
+    };
+    if signal == Some(SIGILL) || (signal.is_none() && code == Some(WIN_ILLEGAL_INSTRUCTION)) {
+        // A plug-in compiled for the CPU of the computer that built it (-march=native, for example AVX-512)
+        // stops with an illegal instruction on a CPU that lacks those instructions.
+        return format!(
+            "{what}, illegal instruction: the plug-in uses processor instructions this computer does not have, \
+             it was probably built on another computer. Build it again on this computer with the build helper"
+        );
+    }
+    what
 }
 
 enum State {
@@ -360,5 +381,34 @@ impl SpeechDecoder for GuardedDecoder {
 impl Drop for GuardedDecoder {
     fn drop(&mut self) {
         self.guard.call(wire::OP_CLOSE, self.handle, &[]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::describe_end;
+
+    #[test]
+    fn illegal_instruction_is_explained() {
+        // what a Windows user saw for a plug-in built with -march=native on an AVX-512 computer
+        let w = describe_end(Some(-1073741795), None);
+        assert!(
+            w.starts_with("exit code -1073741795, illegal instruction"),
+            "{w}"
+        );
+        assert!(w.contains("Build it again on this computer"), "{w}");
+        let u = describe_end(None, Some(4));
+        assert!(u.starts_with("signal 4, illegal instruction"), "{u}");
+    }
+
+    #[test]
+    fn other_ends_stay_short() {
+        assert_eq!(
+            describe_end(Some(-1073741819), None),
+            "exit code -1073741819"
+        );
+        assert_eq!(describe_end(None, Some(11)), "signal 11");
+        assert_eq!(describe_end(Some(1), None), "exit code 1");
+        assert_eq!(describe_end(None, None), "ended");
     }
 }

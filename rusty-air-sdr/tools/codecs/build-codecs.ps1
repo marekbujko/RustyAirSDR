@@ -232,7 +232,11 @@ if ($pffftSha -eq $PffftPin -and -not (Test-Path (Join-Path $SrcDir "third_party
 }
 
 Write-Host "Building mbelib-neo ($generator) ..."
+# MBELIB_ENABLE_NATIVE=OFF: without it mbelib-neo's Release build uses -march=native, so a plug-in built on a CPU with
+# AVX-512 crashes on load (exit code -1073741795, illegal instruction) on any CPU without it, for example when the files
+# are copied to another computer. SIMD stays on: SSE2, which every x86-64 CPU has, and AVX2 kernels picked at run time.
 Run-Checked 'cmake' (@('-S', $SrcDir, '-B', $Build, '-G', $generator, '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_C_COMPILER=gcc',
+    '-DMBELIB_ENABLE_NATIVE=OFF',
     '-DBUILD_SHARED_LIBS=OFF', '-DMBELIB_BUILD_TESTS=OFF', '-DMBELIB_BUILD_EXAMPLES=OFF', '-DMBELIB_WARNINGS_AS_ERRORS=OFF') + $pffftArgs) 'cmake configure'
 Run-Checked 'cmake' @('--build', $Build) 'build'
 

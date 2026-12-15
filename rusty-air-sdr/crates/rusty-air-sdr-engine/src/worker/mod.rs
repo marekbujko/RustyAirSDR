@@ -166,6 +166,7 @@ pub(crate) struct Worker {
     /// The SNR of the tuned channel, from the spectrum (margin.rs).
     meter: crate::margin::ChannelMeter,
     detail: crate::detail::Detail,
+    faint: crate::faint::FaintWatch,
     status: RxStatus,
     /// The receiver ran after `status` was read. The status is read again
     /// only before a use (a publish, a status tap, the station search).

@@ -218,3 +218,55 @@ fn follow_calls_puts_the_main_receiver_back_on_the_control_channel() {
     let r = frame(&mut p, &[], -713_000.0, 40.0);
     assert_eq!(r.offset, None);
 }
+
+/// Follow calls above the spectrum on a P25 control channel follows a grant that carries its frequency, and on an NXDN
+/// control channel a grant whose channel the site named as its control channel (the main receiver's own carrier).
+#[test]
+fn follow_calls_above_the_spectrum_on_p25_and_nxdn() {
+    let home = 451.0e6;
+    let snap = Snapshot { running: true, center: home, sample_rate: 2.4e6, ..Default::default() };
+    let frame = |p: &mut TrunkingPanel, mode: &'static str, decodes: &[Decode], now: f64| {
+        let mut r = crate::panels::Requests::default();
+        let station = Station::default();
+        let mut cx = crate::panels::PanelCtx {
+            snapshot: &snap,
+            new_decodes: decodes,
+            new_text: &[],
+            mode: ModeId(mode),
+            center: home,
+            offset: 0.0,
+            station: &station,
+            identify: None,
+            identify_all: None,
+            whole_span: false,
+            follow_calls: true,
+            source: None,
+            new_memories: &[],
+            muted: false,
+            requests: &mut r,
+        };
+        p.step(&mut cx, now);
+        r
+    };
+    let mut p = TrunkingPanel::new(temp_dir("trunking-top-p25"));
+    frame(&mut p, "p25", &[], 0.0);
+    assert!(p.active);
+    let g = Decode::new(ModeId("p25"), "GRP_V_CH_GRANT")
+        .field("type", "grant")
+        .field("tg", 101)
+        .field("channel_id", "1-18")
+        .field("freq_hz", "451112500")
+        .field("encrypted", "no");
+    let r = frame(&mut p, "p25", &[g], 1.0);
+    assert!(matches!(r.commands.as_slice(), [Command::SetSecondMode(Some(s))] if s.mode.0 == "p25" && s.freq == 451_112_500.0), "{:?}", r.commands);
+
+    let mut p = TrunkingPanel::new(temp_dir("trunking-top-nxdn"));
+    let site = Decode::new(ModeId("nxdn"), "NXDN site").field("type", "site").field("control_channel", 3);
+    frame(&mut p, "nxdn", &[site], 0.0);
+    assert_eq!(p.f.learner.freq(3).map(|x| x.0), Some(home));
+    // a call granted on the control channel's own number is heard there: the second receiver goes to it
+    let g = Decode::new(ModeId("nxdn"), "NXDN VCALL_ASSGN").field("type", "grant").field("src", 5).field("dst", 9).field("channel", 3);
+    let r = frame(&mut p, "nxdn", &[g], 1.0);
+    assert!(matches!(r.commands.as_slice(), [Command::SetSecondMode(Some(s))] if s.mode.0 == "nxdn" && s.freq == home), "{:?}", r.commands);
+    draw(&mut p, &Station::default());
+}

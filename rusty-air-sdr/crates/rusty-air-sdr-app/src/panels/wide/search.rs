@@ -29,6 +29,12 @@ pub fn mode_supports_whole_span(mode: ModeId) -> bool {
     registry::lookup(mode.0).is_some_and(|d| d.info.sample_rate <= 100_000.0)
 }
 
+/// The mode's calls are followed from the grants of its control channel alone (P25, NXDN, TETRA...), with or without
+/// Whole span. DMR also needs Whole span for Capacity Plus, which has no grants.
+pub fn follows_grants_only(mode: ModeId) -> bool {
+    mode.0 != "dmr" && rusty_air_sdr_scan::trunkfollow::is_trunk_mode(mode.0)
+}
+
 #[derive(serde::Serialize, serde::Deserialize, Default)]
 #[serde(default)]
 struct SearchSaved {
@@ -102,7 +108,9 @@ impl Search {
             self.on = on;
         }
         cx.requests.search_on = Some(self.on);
-        let forced = (cx.whole_span || cx.follow_calls) && mode_supports_whole_span(cx.mode);
+        // Follow calls brings the receivers of Whole span, except where the control channel's grants are enough
+        let follow_wide = cx.follow_calls && !follows_grants_only(cx.mode);
+        let forced = (cx.whole_span || follow_wide) && mode_supports_whole_span(cx.mode);
         self.force = if forced {
             cx.mode.0.to_owned()
         } else {

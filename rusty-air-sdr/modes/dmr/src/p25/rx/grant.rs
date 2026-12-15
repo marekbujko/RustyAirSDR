@@ -21,14 +21,15 @@ pub(super) struct Grant {
     /// -1 when the TSBK does not say.
     pub src: i64,
     pub group: bool,
-    /// The service options octet (0x80 emergency, 0x40 encrypted); 0 when the TSBK has none.
-    pub opts: u64,
+    /// The service options octet (0x80 emergency, 0x40 encrypted); `None` when the TSBK has none (an update): then
+    /// [`P25Receiver::recall_opts`] gives those of the call's own grant, if it was heard.
+    pub opts: Option<u64>,
 }
 
 /// The grants of a TSBK of the standard feature set (MFID 0 or 1): group voice channel grant (0x00), its update (0x02), its
 /// explicit update (0x03), unit to unit grant (0x04) and its update (0x06); empty for any other opcode.
 pub(super) fn grants(opcode: i32, a: u64) -> Vec<Grant> {
-    let g = |ch: u64, tg: u64, src: i64, group: bool, opts: u64| Grant {
+    let g = |ch: u64, tg: u64, src: i64, group: bool, opts: Option<u64>| Grant {
         ch: ch as i64,
         tg: tg as i64,
         src,
@@ -41,20 +42,20 @@ pub(super) fn grants(opcode: i32, a: u64) -> Vec<Grant> {
             (a >> 24) & 0xFFFF,
             (a & 0xFF_FFFF) as i64,
             true,
-            a >> 56,
+            Some(a >> 56),
         )],
         0x02 => vec![
-            g((a >> 48) & 0xFFFF, (a >> 32) & 0xFFFF, -1, true, 0),
-            g((a >> 16) & 0xFFFF, a & 0xFFFF, -1, true, 0),
+            g((a >> 48) & 0xFFFF, (a >> 32) & 0xFFFF, -1, true, None),
+            g((a >> 16) & 0xFFFF, a & 0xFFFF, -1, true, None),
         ],
         // options, reserved, transmit channel, receive channel, group: the first channel is the one heard (as OP25)
-        0x03 => vec![g((a >> 32) & 0xFFFF, a & 0xFFFF, -1, true, a >> 56)],
+        0x03 => vec![g((a >> 32) & 0xFFFF, a & 0xFFFF, -1, true, Some(a >> 56))],
         0x04 | 0x06 => vec![g(
             (a >> 48) & 0xFFFF,
             (a >> 24) & 0xFF_FFFF,
             (a & 0xFF_FFFF) as i64,
             false,
-            0,
+            None,
         )],
         _ => Vec::new(),
     }
@@ -74,17 +75,48 @@ pub(super) fn vendor_grants(mfid: i32, opcode: i32, a: u64) -> Vec<Grant> {
     }
 }
 
+/// How long the service options of a grant are remembered for its updates (in samples at 48 kHz).
+const OPTS_KEPT: u64 = 60 * 48_000;
+
 impl P25Receiver {
+    /// The service options of grants: those of a grant are kept per talkgroup and channel, and an update (which has none) gets
+    /// them back. An update of a call whose grant was not heard stays without: "encrypted" is then not known, never "no".
+    pub(super) fn recall_opts(&mut self, gs: &mut [Grant]) {
+        let now = self.ring.n;
+        self.grant_opts
+            .retain(|&(_, _, at)| now.saturating_sub(at) < OPTS_KEPT);
+        for g in gs.iter_mut() {
+            let key = (g.tg, g.ch);
+            match g.opts {
+                Some(o) => {
+                    self.grant_opts.retain(|&(k, _, _)| k != key);
+                    self.grant_opts.push((key, o, now));
+                    if self.grant_opts.len() > 256 {
+                        self.grant_opts.remove(0);
+                    }
+                }
+                None => {
+                    if let Some(e) = self.grant_opts.iter_mut().find(|e| e.0 == key) {
+                        g.opts = Some(e.1);
+                        e.2 = now;
+                    }
+                }
+            }
+        }
+    }
+
     /// Add the follower's fields of these grants to a decode.
     pub(super) fn grant_fields(&self, mut d: Decode, gs: &[Grant]) -> Decode {
         for (i, g) in gs.iter().take(2).enumerate() {
             let sfx = if i == 0 { "" } else { "2" };
             if i == 0 {
-                d = d
-                    .field("type", "grant")
-                    .field("group", g.group)
-                    .field("emergency", if g.opts & 0x80 != 0 { "yes" } else { "no" })
-                    .field("encrypted", if g.opts & 0x40 != 0 { "yes" } else { "no" });
+                d = d.field("type", "grant").field("group", g.group);
+                // an update without the options of its grant: emergency and encryption are not known
+                if let Some(o) = g.opts {
+                    d = d
+                        .field("emergency", if o & 0x80 != 0 { "yes" } else { "no" })
+                        .field("encrypted", if o & 0x40 != 0 { "yes" } else { "no" });
+                }
                 if g.src >= 0 {
                     d = d.field("src", g.src);
                 }
@@ -128,7 +160,7 @@ mod tests {
                 tg: 0x2345,
                 src: 0x0A_BCDE,
                 group: true,
-                opts: 0x40
+                opts: Some(0x40)
             }]
         );
     }
@@ -154,7 +186,7 @@ mod tests {
         );
         let e = (0x80u64 << 56) | (0x1007 << 32) | (0x1107 << 16) | 77;
         let g = grants(0x03, e)[0];
-        assert_eq!((g.ch, g.tg, g.opts), (0x1007, 77, 0x80));
+        assert_eq!((g.ch, g.tg, g.opts), (0x1007, 77, Some(0x80)));
     }
 
     #[test]
@@ -175,6 +207,31 @@ mod tests {
         assert_eq!(get("channel_id").as_deref(), Some("1-2"));
         assert_eq!(get("tg").as_deref(), Some("5"));
         assert_eq!(get("type").as_deref(), Some("grant"));
+    }
+
+    /// An update has no service options: it says "encrypted" only when the call's own grant was heard, with that grant's options.
+    #[test]
+    fn update_takes_the_options_of_its_grant() {
+        let field = |d: &Decode, k: &str| {
+            d.fields
+                .iter()
+                .find(|(n, _)| n == k)
+                .map(|(_, v)| v.clone())
+        };
+        let mut r = P25Receiver::new();
+        let upd = (0x1123u64 << 48) | (404 << 32);
+        let mut gs = grants(0x02, upd);
+        r.recall_opts(&mut gs);
+        let d = r.grant_fields(Decode::new(super::super::super::ID, "x"), &gs);
+        assert_eq!(field(&d, "encrypted"), None);
+        // the grant of TG 404 on 1-0x123 says encrypted; its update then does too
+        let mut gs = grants(0x00, (0x40u64 << 56) | (0x1123 << 40) | (404 << 24) | 7);
+        r.recall_opts(&mut gs);
+        let mut gs = grants(0x02, upd);
+        r.recall_opts(&mut gs);
+        let d = r.grant_fields(Decode::new(super::super::super::ID, "x"), &gs);
+        assert_eq!(field(&d, "encrypted").as_deref(), Some("yes"));
+        assert_eq!(field(&d, "emergency").as_deref(), Some("no"));
     }
 
     #[test]

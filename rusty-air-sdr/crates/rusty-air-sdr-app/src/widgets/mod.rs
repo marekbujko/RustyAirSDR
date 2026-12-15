@@ -11,6 +11,7 @@ pub mod cleanup_popup;
 pub mod codecs;
 mod plugins;
 pub mod decodes;
+pub mod faint_marks;
 pub mod freq_entry;
 pub mod hexview;
 pub mod icons;
@@ -29,6 +30,7 @@ pub mod tuner;
 pub mod view;
 pub mod waterfall;
 pub mod waterfall_detail;
+pub mod waterfall_look;
 pub mod waterfall_scale;
 #[cfg(test)]
 mod more_tests;

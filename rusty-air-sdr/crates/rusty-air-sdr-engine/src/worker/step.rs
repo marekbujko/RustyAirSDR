@@ -128,6 +128,7 @@ impl Worker {
             self.dirty = true;
             new_frame = true;
             self.meter_frame();
+            self.faint.frame(&self.spectrum, self.beside.shift);
         }
         // the spectrum taps get the frame after it is published (`spectrum_taps`)
         self.spectrum_due |= new_frame && self.tap_mask.contains(TapMask::SPECTRUM);
@@ -332,6 +333,7 @@ impl Worker {
             spectrum: self.spec_out.clone(),
             spectrum_seq: self.spec_seq,
             detail: self.detail.out(),
+            faint: self.faint.out(),
             status: self.status.clone(),
             receiver_status: self.status.clone(),
             error: self.error.clone().or_else(|| self.audio_error.clone()),

@@ -33,6 +33,7 @@ use std::time::Duration;
 
 mod audio;
 mod deps;
+pub mod faint;
 pub mod margin;
 mod detail;
 pub mod tap;
@@ -226,6 +227,9 @@ pub struct Snapshot {
     /// A finer spectrum of the part that the plot shows, when the plot is
     /// zoomed in far enough to need it (`Command::SetSpectrumView`).
     pub detail: Option<Arc<SpectrumDetail>>,
+    /// Signals that the long average of the spectrum shows, also those too
+    /// faint to see (None: not searched yet since the last retune).
+    pub faint: Option<Arc<faint::FaintFinds>>,
     /// The status of the tuned receiver. Two changes by the engine:
     /// `decodes` is at least [`Snapshot::decodes`] (every decode, from all
     /// paths), and while the tuned receiver is not locked and the whole-span

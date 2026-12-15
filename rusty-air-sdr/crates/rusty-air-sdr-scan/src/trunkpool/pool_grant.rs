@@ -185,7 +185,12 @@ impl TrunkPool {
                 id
             }
         };
-        if g.encrypted {
+        // a call already logged as encrypted stays so: a grant update has no service options (P25 0x02/0x04/0x06), so
+        // its "not encrypted" is "not known"
+        let was_encrypted = revive
+            .and_then(|id| self.row(id))
+            .is_some_and(|k| self.log[k].encrypted);
+        if g.encrypted || was_encrypted {
             if revive.is_none() {
                 let k = self.row(id).expect("row");
                 self.log[k].encrypted = true;

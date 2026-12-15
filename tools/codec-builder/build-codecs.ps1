@@ -103,7 +103,9 @@ Run-Checked 'git' @('-C', $PffftDir, 'checkout', '-q', 'FETCH_HEAD') 'PFFFT chec
 if ((& git -C $PffftDir rev-parse 'HEAD^{tree}').Trim() -ne $PffftTree) { Stop-Here 'PFFFT check failed' }
 
 Write-Host 'Building mbelib-neo ...'
-Run-Checked 'cmake' @('-S', $Src, '-B', $Build, '-G', 'MinGW Makefiles', '-DCMAKE_BUILD_TYPE=Release',
+# MBELIB_ENABLE_NATIVE=OFF: without it the Release build uses -march=native, and a plug-in built on a CPU with AVX-512
+# crashes on load (exit code -1073741795, illegal instruction) on a CPU without it. SIMD stays on (SSE2, AVX2 at run time).
+Run-Checked 'cmake' @('-S', $Src, '-B', $Build, '-G', 'MinGW Makefiles', '-DCMAKE_BUILD_TYPE=Release', '-DMBELIB_ENABLE_NATIVE=OFF',
     '-DMBELIB_BUILD_TESTS=OFF', '-DMBELIB_BUILD_EXAMPLES=OFF', '-DMBELIB_WARNINGS_AS_ERRORS=OFF',
     "-DFETCHCONTENT_SOURCE_DIR_MBELIB_PFFFT=$PffftDir") 'cmake configure'
 Run-Checked 'cmake' @('--build', $Build) 'build'

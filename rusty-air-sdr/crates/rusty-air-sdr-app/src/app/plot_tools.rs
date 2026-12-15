@@ -43,6 +43,9 @@ impl RustyAirSdrApp {
             }
             ui.checkbox(&mut self.s.auto_range, "Automatic levels").on_hover_text("The levels follow the noise floor (also the auto button under the Min slider)");
             ui.checkbox(&mut self.s.show_labels, "Labels");
+            ui.checkbox(&mut self.s.faint_marks, "Mark faint signals").on_hover_text(crate::widgets::faint_marks::SWITCH_HELP);
+            ui.separator();
+            self.s.waterfall.controls(ui, self.s.auto_range);
             ui.separator();
             // Lists in the pop-up, not combo boxes: egui keeps one pop-up
             // open, so a combo box here closed this pop-up.
