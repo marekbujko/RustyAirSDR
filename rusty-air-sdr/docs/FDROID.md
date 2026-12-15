@@ -42,10 +42,21 @@ The texts and pictures of the F-Droid page are in [`fastlane/metadata/android/en
 
 ### The CI check
 
-The workflow `.github/workflows/fdroid.yml` runs on pull requests that change the Android files, and by hand. It runs
-`fdroid lint`, `fdroid rewritemeta` and `fdroid build --on-server` with this recipe, on the commit of the run, in
-F-Droid's own build server image (`registry.gitlab.com/fdroid/fdroidserver:buildserver-trixie`), as the "fdroid build"
-job of fdroiddata does. That build includes F-Droid's source scanner. The unsigned APK is an artifact of the run.
+The workflow `.github/workflows/fdroid.yml` runs `fdroid lint`, `fdroid rewritemeta` and `fdroid build --on-server`
+with this recipe exactly as it is in the repository (the file is not edited), in F-Droid's own build server image
+(`registry.gitlab.com/fdroid/fdroidserver:buildserver-trixie`), as the "fdroid build" job of fdroiddata does. That
+build includes F-Droid's source scanner. The unsigned APK is an artifact of the run. It first checks that the recipe's
+last build, `CurrentVersion` and the changelog match `android/version.properties`, and that `commit` is
+`v<versionName>`.
+
+- On the push of a `v*` tag, and when started by hand, the build fetches the recipe's tag from GitHub, as F-Droid does.
+- On a pull request (Android files changed) the tag is not made yet. The run serves the repository from a copy in the
+  container, in which the recipe's tag is the commit of the pull request (git's `url.<copy>.insteadOf <Repo>`), so the
+  recipe still builds "its" tag. When that tag exists already on GitHub, the run warns: the published recipe builds
+  the old tag, so raise `version.properties` for the next F-Droid release.
+
+A second job runs `build-apk.sh` on macOS with the system's `/bin/bash` (3.2), `touch` and `date` (BSD), and checks the
+file times in the APK.
 
 ## A release on F-Droid
 
@@ -53,9 +64,12 @@ F-Droid looks at the tags of the repository about once a day. It builds a new ta
 `android/version.properties` of that tag is larger than the one it has. So:
 
 1. Change both lines of `android/version.properties` (`versionCode` = major × 1000000 + minor × 10000 + patch × 100;
-   `build-apk.sh` stops when the two do not match) and add `fastlane/metadata/android/en-US/changelogs/<versionCode>.txt`
-   (at most 500 characters).
-2. Merge, then make the tag `v<versionName>` as usual.
+   `build-apk.sh` stops when the two do not match), pick a version that has no tag yet, and add
+   `fastlane/metadata/android/en-US/changelogs/<versionCode>.txt` (at most 500 characters). In the recipe here, set the
+   last build's `versionName`, `versionCode` and `commit: v<versionName>`, and `CurrentVersion`/`CurrentVersionCode`
+   (the CI check stops when they differ).
+2. Merge, then make the tag `v<versionName>` (lowercase `v`) as usual. The push of the tag runs the F-Droid check on
+   the real tag.
 
 A tag without a new `version.properties` is released on GitHub as before, and F-Droid skips it.
 

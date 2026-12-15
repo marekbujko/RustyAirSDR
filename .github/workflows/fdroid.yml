@@ -1,13 +1,22 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-# F-Droid: builds the app the way F-Droid's build server does, from the F-Droid recipe in
-# rusty-air-sdr/android/fdroid/ (the file that goes to fdroiddata), on the commit of the run.
+# F-Droid: builds the app the way F-Droid's build server does, with the F-Droid recipe in
+# rusty-air-sdr/android/fdroid/ (the file that goes to fdroiddata) exactly as it is: the recipe is not edited.
 # It runs fdroid lint, the source scanner and `fdroid build --on-server` in F-Droid's own
 # build server image, as the "fdroid build" job of fdroiddata's CI does. See rusty-air-sdr/docs/FDROID.md.
+#
+# The recipe builds a release tag (`commit: v<versionName>` of android/version.properties):
+# - on the push of a v* tag, and by hand, the build fetches that tag from GitHub, as F-Droid does;
+# - on a pull request the tag of the recipe is not made yet, so the run serves the repository from a copy
+#   in the container (git's url.<copy>.insteadOf <Repo of the recipe>) in which that tag is the commit of
+#   the pull request. The recipe file, its Repo and its commit stay as they are.
+# A second job runs build-apk.sh on macOS with its own bash 3.2, touch and date (BSD).
 name: F-Droid
 
 on:
+  push:
+    tags: ['v*']
   pull_request:
     paths:
       - 'rusty-air-sdr/android/**'
@@ -33,12 +42,13 @@ jobs:
     env:
       APPID: io.github.ruslanjan.rustyairsdr
       ANDROID_HOME: /opt/android-sdk
-      COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
-      REPO_URL: ${{ github.event.pull_request.head.repo.clone_url || format('{0}/{1}.git', github.server_url, github.repository) }}
+      # "copy": serve the commit of the run as the tag of the recipe; "github": fetch the tag from GitHub
+      SOURCE: ${{ github.event_name == 'pull_request' && 'copy' || 'github' }}
     steps:
       - uses: actions/checkout@v7
         with:
           path: src
+          fetch-depth: 0
       - name: Run the recipe like F-Droid's build server
         shell: bash
         run: |
@@ -47,6 +57,8 @@ jobs:
           : "${home_vagrant:=/home/vagrant}"
           apt-get update
           apt-get install -y sudo
+          # root reads the checkout and vagrant's build folder
+          git config --global --add safe.directory '*'
 
           # fdroidserver from git, the commit that fdroiddata's CI pins
           rm -rf "$fdroidserver"
@@ -54,18 +66,39 @@ jobs:
           git -C "$fdroidserver" checkout -B master a35fdfddd9c66823987a410566a6101186e39c84
           git -C "$fdroidserver" pull origin master --ff-only
 
-          # the recipe of this commit: the commit and the version of this run
-          props=src/rusty-air-sdr/android/version.properties
+          # the recipe as it is; it must build the tag of version.properties, and name that version
+          src="$GITHUB_WORKSPACE/src"
+          props=$src/rusty-air-sdr/android/version.properties
+          recipe=$src/rusty-air-sdr/android/fdroid/$APPID.yml
           name=$(sed -n 's/^versionName=//p' "$props")
           code=$(sed -n 's/^versionCode=//p' "$props")
+          tag=$(sed -n 's/^    commit: //p' "$recipe" | tail -1)
+          repo=$(sed -n 's/^Repo: //p' "$recipe")
+          bad=0
+          [ "$tag" = "v$name" ] || { echo "::error::the recipe builds $tag, version.properties is $name: its commit must be v$name"; bad=1; }
+          [ "$(sed -n 's/^  - versionName: //p' "$recipe" | tail -1)" = "$name" ] || { echo "::error::versionName of the recipe's last build is not $name"; bad=1; }
+          [ "$(sed -n 's/^    versionCode: //p' "$recipe" | tail -1)" = "$code" ] || { echo "::error::versionCode of the recipe's last build is not $code"; bad=1; }
+          grep -qx "CurrentVersion: $name" "$recipe" || { echo "::error::CurrentVersion of the recipe is not $name"; bad=1; }
+          grep -qx "CurrentVersionCode: $code" "$recipe" || { echo "::error::CurrentVersionCode of the recipe is not $code"; bad=1; }
+          [ -f "$src/rusty-air-sdr/fastlane/metadata/android/en-US/changelogs/$code.txt" ] \
+            || { echo "::error::no fastlane/metadata/android/en-US/changelogs/$code.txt"; bad=1; }
+          [ "$bad" = 0 ]
+          if [ "$SOURCE" = copy ]; then
+            if git -C "$src" ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
+              echo "::warning::the tag $tag exists already: the published recipe builds that tag, not this pull request. Raise version.properties for the next F-Droid release."
+            fi
+            copy=/srv/rustyairsdr.git
+            git init -q --bare "$copy"
+            git -C "$src" push -q "$copy" "HEAD:refs/heads/main"
+            git -C "$copy" symbolic-ref HEAD refs/heads/main
+            git -C "$copy" tag "$tag" main
+            chown -R vagrant "$copy"
+            git config --file "$home_vagrant/.gitconfig" "url.file://$copy.insteadOf" "$repo"
+            echo "$repo is served from $copy, where $tag is $(git -C "$src" rev-parse HEAD)"
+          fi
           meta="$home_vagrant/metadata/$APPID.yml"
           mkdir -p "$home_vagrant/metadata" "$home_vagrant/tmp" "$home_vagrant/unsigned" "$home_vagrant/logs"
-          sed -e "s|^    commit: .*|    commit: $COMMIT|" \
-              -e "s|^    versionName: .*|    versionName: $name|" \
-              -e "s|^    versionCode: .*|    versionCode: $code|" \
-              -e "s|^Repo: .*|Repo: $REPO_URL|" \
-              src/rusty-air-sdr/android/fdroid/$APPID.yml > "$meta"
-          cat "$meta"
+          cp "$recipe" "$meta"
           # the lists that lint checks against (categories, anti-features and their icons): config/ of fdroiddata
           git clone --depth 1 --filter=blob:none --sparse https://gitlab.com/fdroid/fdroiddata.git /tmp/fdroiddata
           git -C /tmp/fdroiddata sparse-checkout set config
@@ -85,7 +118,21 @@ jobs:
           $fdroid rewritemeta "$APPID"
           diff -u /tmp/recipe-before.yml "$meta" && echo "recipe layout ok" \
             || echo "::warning::fdroid rewritemeta changes the recipe (diff above); copy its layout into android/fdroid/"
+          # the build uses the recipe as it is in the repository, byte for byte
+          cp "$recipe" "$meta"
+          chown vagrant "$meta"
+          cmp "$recipe" "$meta"
           (unset CI; $fdroid build --verbose --test --refresh-scanner --on-server --no-tarball "$APPID:$code")
+          # the build must have used the tag of the recipe
+          checkout="$home_vagrant/build/$APPID"
+          if [ -d "$checkout/.git" ]; then
+            built=$(git -C "$checkout" rev-parse HEAD)
+            echo "built $tag = $built"
+            [ "$built" = "$(git -C "$checkout" rev-parse "$tag^{commit}")" ]
+            if [ "$SOURCE" = copy ]; then [ "$built" = "$(git -C "$src" rev-parse HEAD)" ]; fi
+          else
+            echo "::warning::no $checkout after the build; the commit that was built is in the log above"
+          fi
           ls -l tmp unsigned || true
           mkdir -p "$GITHUB_WORKSPACE/out"
           cp tmp/"${APPID}_${code}".apk "$GITHUB_WORKSPACE/out/" || cp unsigned/*.apk "$GITHUB_WORKSPACE/out/"
@@ -96,3 +143,31 @@ jobs:
           path: out/
           if-no-files-found: warn
           retention-days: 14
+
+  # build-apk.sh with the tools of a stock Mac: /bin/bash 3.2, BSD touch, date and zip
+  macos:
+    name: build-apk.sh on macOS (F-Droid build)
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      # The runner has the Android SDK (ANDROID_HOME) and the NDK (ANDROID_NDK_LATEST_HOME).
+      - name: Build the unsigned F-Droid APK with /bin/bash (ci profile)
+        env:
+          FDROID: "1"
+          UNSIGNED: "1"
+          PROFILE: ci
+        run: |
+          set -euo pipefail
+          /bin/bash --version | head -1
+          if touch --version >/dev/null 2>&1; then echo "::error::touch is GNU touch, not the one of macOS"; exit 1; fi
+          /bin/bash rusty-air-sdr/android/build-apk.sh
+          name=$(sed -n 's/^versionName=//p' rusty-air-sdr/android/version.properties)
+          apk="rusty-air-sdr/android/build/rustyairsdr-$name-unsigned.apk"
+          ls -l "$apk"
+          # every file that the script adds has the time of SOURCE_DATE_EPOCH (default 1 January 1980, 00:00 UTC)
+          zipinfo -T "$apk" | grep -E ' (lib/|classes\.dex)' | tee /tmp/times.txt
+          if grep -v ' 19800101\.000000 ' /tmp/times.txt; then echo "::error::files with another time (above)"; exit 1; fi

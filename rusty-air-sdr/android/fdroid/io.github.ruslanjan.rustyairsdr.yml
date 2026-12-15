@@ -12,9 +12,9 @@ RepoType: git
 Repo: https://github.com/ruslanjan/RustyAirSDR.git
 
 Builds:
-  - versionName: 0.2.42
-    versionCode: 24200
-    commit: v0.2.42
+  - versionName: 0.2.46
+    versionCode: 24600
+    commit: v0.2.46
     subdir: rusty-air-sdr
     sudo:
       - apt-get update
@@ -42,5 +42,5 @@ AutoUpdateMode: Version
 UpdateCheckMode: Tags ^v[0-9.]+$
 UpdateCheckData: 
   rusty-air-sdr/android/version.properties|versionCode=(\d+)|.|versionName=([\d.]+)
-CurrentVersion: 0.2.42
-CurrentVersionCode: 24200
+CurrentVersion: 0.2.46
+CurrentVersionCode: 24600

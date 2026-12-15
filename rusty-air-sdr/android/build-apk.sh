@@ -104,7 +104,8 @@ for ABI in $ABIS; do
     # this checkout and of Cargo's registry are cut from the library, so that a build in
     # another folder (F-Droid's build server) makes the same file (docs/FDROID.md).
     export "CARGO_TARGET_${UP}_RUSTFLAGS=-C link-arg=-Wl,-z,max-page-size=16384 --remap-path-prefix=$REPO=/src --remap-path-prefix=$CARGO_DIR=/cargo"
-    (cd "$RS" && cargo build --locked --profile "$PROFILE" -p rusty-air-sdr-android --target "$TRIPLE" "${FEATURES[@]}")
+    # ${FEATURES[@]+...}: the bash 3.2 of macOS calls an empty array unbound under "set -u"
+    (cd "$RS" && cargo build --locked --profile "$PROFILE" -p rusty-air-sdr-android --target "$TRIPLE" ${FEATURES[@]+"${FEATURES[@]}"})
     DIR="$PROFILE"; [ "$PROFILE" = dev ] && DIR=debug
     SO="$RS/target/$TRIPLE/$DIR/librustyairsdr_android.so"
     [ -f "$SO" ] || die "the build made no $SO"
@@ -131,9 +132,13 @@ javac -source 11 -target 11 -Xlint:-options -classpath "$JAR" -d "$OUT/classes" 
 find "$OUT/classes" -name '*.class' >"$OUT/java-classes.txt"
 "$BT/d8" --release --min-api "$MIN_SDK" --lib "$JAR" --output "$OUT/apk" @"$OUT/java-classes.txt"
 [ -f "$OUT/apk/classes.dex" ] || die "d8 made no classes.dex"
-# the same file times and order in every build (SOURCE_DATE_EPOCH, or 1 January 1980)
-find "$OUT/apk" -exec touch -h -d "@${SOURCE_DATE_EPOCH:-315532800}" {} +
-(cd "$OUT/apk" && find lib classes.dex -type f | LC_ALL=C sort | zip -q -X -9 "$OUT/unaligned.apk" -@)
+# the same file times and order in every build (SOURCE_DATE_EPOCH, or 1 January 1980). "touch -t" in UTC,
+# because the touch of macOS (BSD) has no "-d @<seconds>"; zip writes the local time, so it runs in UTC too.
+EPOCH="${SOURCE_DATE_EPOCH:-315532800}"
+STAMP="$(date -u -d "@$EPOCH" +%Y%m%d%H%M.%S 2>/dev/null || date -u -r "$EPOCH" +%Y%m%d%H%M.%S)" \
+    || die "SOURCE_DATE_EPOCH is not a number of seconds: $EPOCH"
+find "$OUT/apk" -exec env TZ=UTC touch -h -t "$STAMP" {} +
+(cd "$OUT/apk" && find lib classes.dex -type f | LC_ALL=C sort | TZ=UTC zip -q -X -9 "$OUT/unaligned.apk" -@)
 
 # ---- align and sign
 APK="$OUT/rustyairsdr-$VERSION_NAME.apk"
