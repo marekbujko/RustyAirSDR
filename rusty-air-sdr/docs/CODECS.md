@@ -258,6 +258,11 @@ and sends each frame to the helper over a pipe.
 - That codec is then stopped for the rest of the run: its calls give no sound, the codec table shows "stopped" and why,
   and the log has one line. The receiver, the other codecs and the program go on. "Look again" in the codec help
   (`Codecs::rescan`) starts a new helper.
+- "Illegal instruction" (Windows exit code -1073741795, 0xC000001D; signal 4 on Linux and macOS): the plug-in uses
+  processor instructions this CPU lacks. mbelib-neo's Release build tunes for the CPU of the computer that builds it
+  (`-march=native`), so plug-ins built on a CPU with AVX-512 and copied to another computer stopped this way. The build
+  helpers now pass `-DMBELIB_ENABLE_NATIVE=OFF` (SSE2, with AVX2 kernels picked at run time), so their files run on any
+  x86-64 CPU. Plug-ins built by an older helper on another computer: build them again on this one.
 - The messages have size limits: a frame of more than 16 KB is not sent, and at most 16000 samples of one frame are believed.
 - Threading: all calls into one plug-in file are made on the one thread of its helper, one after the other. A plug-in
   never sees two calls at the same time, also when two receivers use the same codec.
