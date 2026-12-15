@@ -264,6 +264,9 @@ impl ListenChan {
     /// recording queue and, when the channel plays, into the mix.
     fn take_output(&mut self, out: &mut RxOutput, mix: &mut Mix) {
         out.retune = None; // a channel never moves the radio
+        // its calls' own sound (`streams`) is not dispatched, at a block or at the end: a stream is named only by its
+        // slot, so the call recorder would file it under a call of the first mode; the channel's sound has `audio_out`
+        out.streams.clear();
         self.state.decodes += out.decodes.len() as u64;
         mix.decodes.append(&mut out.decodes);
         let audio = out.audio.take();

@@ -151,6 +151,8 @@ fn end_of_file_during_speech_plays_the_whole_tail() {
 fn end_of_file_flushes_the_second_mode_and_the_channels() {
     let (f, c) = talking(0.25, false);
     let e = Engine::spawn_with(c, false, f);
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    e.add_tap(Box::new(RecTap(seen.clone()))).unwrap();
     assert!(e.send(Command::SetSecondMode(Some(crate::SecondSpec {
         mode: ModeId("dmr"),
         freq: 100.02e6,
@@ -183,4 +185,42 @@ fn end_of_file_flushes_the_second_mode_and_the_channels() {
     // the channel's recording queue gets its tail
     let a = rx.try_recv().expect("the channel's tail");
     assert_eq!(a.samples.len(), TAIL);
+    // the taps get the first mode's call stream and sound only: the streams of the second mode and the channel are
+    // named by their slot alone, so they would be filed under the first mode's call (as during the file)
+    wait_for(&e, 5.0, |_| seen.lock().unwrap().iter().any(|s| s == "end"));
+    let seen = seen.lock().unwrap().clone();
+    assert_eq!(
+        seen,
+        vec![
+            format!("stream 2 {TAIL}"),
+            format!("audio {TAIL}"),
+            "end".to_owned()
+        ]
+    );
+}
+
+#[test]
+fn end_of_file_plays_the_tail_of_a_second_mode_that_plays() {
+    let (f, c) = talking(0.25, true);
+    let e = Engine::spawn_with(c, false, f);
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    e.add_tap(Box::new(RecTap(seen.clone()))).unwrap();
+    assert!(e.send(Command::SetSecondMode(Some(crate::SecondSpec {
+        mode: ModeId("dmr"),
+        freq: 100.02e6,
+        audio: true,
+    }))));
+    assert!(e.send(Command::Start));
+    wait_for(&e, 10.0, |s| s.finished);
+    wait_for(&e, 5.0, |_| seen.lock().unwrap().iter().any(|s| s == "end"));
+    let seen = seen.lock().unwrap().clone();
+    // the first mode's call stream, then the second mode's sound in place of the first's, then the end
+    assert_eq!(
+        seen,
+        vec![
+            format!("stream 2 {TAIL}"),
+            format!("audio {TAIL}"),
+            "end".to_owned()
+        ]
+    );
 }

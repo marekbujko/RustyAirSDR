@@ -198,6 +198,9 @@ impl Worker {
             Ok((mut out, status)) => {
                 self.second_state.status = status;
                 out.retune = None;
+                // its calls' own sound (`streams`) stays here, as during the file: a stream is named only by its
+                // slot, so the call recorder would file it under a call of the first mode with that slot
+                out.streams.clear();
                 for d in out.decodes.drain(..) {
                     self.deliver_decode(d);
                 }
