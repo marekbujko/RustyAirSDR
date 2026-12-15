@@ -167,6 +167,53 @@ pub fn encode_velocity(icao: u32, gs_kt: f64, track_deg: f64, vrate_fpm: f64) ->
     m
 }
 
+/// DF17 surface position (TC 7) with the movement code (`movement`, 1 - 124) and the ground track.
+#[cfg(test)] // the tracker tests
+pub fn encode_surface_position(
+    icao: u32,
+    lat: f64,
+    lon: f64,
+    movement: u32,
+    track_deg: f64,
+    odd: bool,
+) -> [u8; 14] {
+    let mut m = header(icao);
+    bits::set(&mut m, 33, 5, 7);
+    bits::set(&mut m, 38, 7, movement);
+    bits::set(&mut m, 45, 1, 1);
+    bits::set(
+        &mut m,
+        46,
+        7,
+        ((track_deg.rem_euclid(360.0) * 128.0 / 360.0).round() as u32) % 128,
+    );
+    bits::set(&mut m, 54, 1, odd as u32);
+    let (la, lo) = cpr::encode_surface(lat, lon, odd);
+    bits::set(&mut m, 55, 17, la as u32);
+    bits::set(&mut m, 72, 17, lo as u32);
+    finish(&mut m);
+    m
+}
+
+/// DF17 airborne velocity as airspeed and magnetic heading (TC 19, subtype 3); `tas` picks true airspeed.
+#[cfg(test)] // the tracker tests
+pub fn encode_airspeed(icao: u32, airspeed_kt: f64, tas: bool, heading_deg: f64) -> [u8; 14] {
+    let mut m = header(icao);
+    bits::set(&mut m, 33, 5, 19);
+    bits::set(&mut m, 38, 3, 3);
+    bits::set(&mut m, 46, 1, 1); // heading available
+    bits::set(
+        &mut m,
+        47,
+        10,
+        ((heading_deg.rem_euclid(360.0) * 1024.0 / 360.0).round() as u32) % 1024,
+    );
+    bits::set(&mut m, 57, 1, tas as u32);
+    bits::set(&mut m, 58, 10, ((airspeed_kt.round() as u32) + 1).min(1023));
+    finish(&mut m);
+    m
+}
+
 /// Pulses (start, end in microseconds from the start of the preamble) of a frame.
 fn pulses(frame: &[u8; 14], nbits: usize) -> Vec<(f64, f64)> {
     let mut iv: Vec<(f64, f64)> = vec![(0.0, 0.5), (1.0, 1.5), (3.5, 4.0), (4.5, 5.0)];

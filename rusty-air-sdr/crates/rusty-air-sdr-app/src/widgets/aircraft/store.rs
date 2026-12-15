@@ -192,7 +192,7 @@ impl Report {
         r.speed_kt = num(d, "speed_kt").or_else(|| num(d, "speed_ms").map(|v| v / 0.514_444)).or_else(|| num(d, "speed_kmh").map(|v| v / 1.852));
         r.track_deg = num(d, "track_deg").or_else(|| num(d, "heading_deg")).map(|v| v.rem_euclid(360.0));
         r.vrate_fpm = num(d, "vrate_fpm").or_else(|| num(d, "vertical_rate_fpm")).or_else(|| num(d, "climb_ms").map(|v| v * 196.85));
-        r.on_ground = field(d, "message") == Some("surface position") || field(d, "altitude") == Some("ground");
+        r.on_ground = field(d, "on_ground") == Some("true") || field(d, "message") == Some("surface position") || field(d, "altitude") == Some("ground");
         r.snr_db = num(d, "snr_db");
         r.position = d.position.filter(|(la, lo)| la.is_finite() && lo.is_finite() && la.abs() <= 90.0 && lo.abs() <= 180.0 && (*la, *lo) != (0.0, 0.0));
         let text = field(d, "text").or_else(|| field(d, "detail"));

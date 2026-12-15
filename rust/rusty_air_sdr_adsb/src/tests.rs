@@ -94,6 +94,24 @@ fn encode_then_decode_a_position() {
     assert!((p.lat - 52.2572).abs() < 1e-3 && (p.lon - 3.91937).abs() < 1e-3);
 }
 
+/// A pair whose latitudes sit in different NL zones has no unique longitude (each frame's longitude was encoded with its own zone count): it is
+/// dropped in both arrival orders, where it used to decode 22 degrees east. The review's numbers: 55.44 N (NL 37) and 55.45 N (NL 36) at 25 E.
+#[test]
+fn cpr_pair_across_a_zone_boundary_is_dropped() {
+    let (le, lne) = cpr::encode_airborne(55.44, 25.0, false);
+    let (lo, lno) = cpr::encode_airborne(55.45, 25.0, true);
+    assert_eq!((le, lne, lo, lno), (31457, 47332, 11487, 29127));
+    assert_ne!(cpr::nl(55.44), cpr::nl(55.45));
+    assert!(cpr::global_airborne(le, lne, lo, lno, true).is_none());
+    assert!(cpr::global_airborne(le, lne, lo, lno, false).is_none());
+    // the next even frame, inside the odd one's zone, pairs and decodes where the aircraft is
+    let (le, lne) = cpr::encode_airborne(55.46, 25.0, false);
+    for odd_latest in [false, true] {
+        let p = cpr::global_airborne(le, lne, lo, lno, odd_latest).unwrap();
+        assert!((p.lat - if odd_latest { 55.45 } else { 55.46 }).abs() < 1e-3 && (p.lon - 25.0).abs() < 1e-3, "{} {}", p.lat, p.lon);
+    }
+}
+
 #[test]
 fn geometry_and_text() {
     assert!((geo::distance_nm(0.0, 0.0, 0.0, 1.0) - 60.04).abs() < 0.05);

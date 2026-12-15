@@ -44,6 +44,15 @@ fn reads_adsb() {
 }
 
 #[test]
+fn adsb_on_ground_holds_for_every_message() {
+    // the tracker marks every line of a taxiing aircraft, not only its surface positions
+    let id = Decode::new(ModeId("adsb"), "x").field("icao", "4CA1B2").field("message", "identification").field("on_ground", true);
+    assert!(Report::of(&id).unwrap().on_ground);
+    let air = Decode::new(ModeId("adsb"), "x").field("icao", "4CA1B2").field("message", "identification").field("on_ground", false);
+    assert!(!Report::of(&air).unwrap().on_ground);
+}
+
+#[test]
 fn reads_other_aviation_modes() {
     // VDL2: the source address when the source is an aircraft, never the ground station's
     let v = Decode::new(ModeId("vdl2"), "x").field("src", "4CA1B2").field("src_type", "aircraft").field("dst", "123456").field("dst_type", "ground (DEL)").field("reg", ".G-ABCD");
