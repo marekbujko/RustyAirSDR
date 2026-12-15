@@ -389,6 +389,23 @@ fn the_waterfall_contrast_controls_are_in_the_display_pop_up() {
 }
 
 #[test]
+fn the_levels_per_row_switch_is_in_the_display_pop_up() {
+    let mut h = harness(new_app(), PHONE);
+    h.run();
+    assert!(h.state().0.s.waterfall.per_row, "on by default");
+    h.get_by_label("Display").click();
+    h.run();
+    let n = h.get_by_label("Levels per row");
+    n.scroll_to_me();
+    let r = n.rect();
+    assert!(r.left() >= 0.0 && r.right() <= PHONE.x + 0.5, "inside the screen: {r:?}");
+    assert!(r.height() >= 14.0, "big enough to tap: {r:?}");
+    n.click();
+    h.run();
+    assert!(!h.state().0.s.waterfall.per_row);
+}
+
+#[test]
 fn the_faint_signal_switch_is_in_the_display_pop_up() {
     let mut h = harness(new_app(), PHONE);
     h.run();

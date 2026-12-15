@@ -7,6 +7,7 @@
 //! "Auto: range" and "Waterfall time smoothing"). The controls are in the
 //! pop-up of the spectrum settings, on the desktop and on the phone.
 
+use super::waterfall::WfLevels;
 use egui::Ui;
 use serde::{Deserialize, Serialize};
 
@@ -30,11 +31,16 @@ pub struct WfLook {
     /// Each row averaged with the rows before it, in seconds (0: off).
     /// Smooths the noise; a short burst is smeared over a few rows.
     pub smooth_s: f32,
+    /// Automatic levels taken for each row from its own noise floor, not
+    /// for the whole view (OnAir has no such switch: its range follows
+    /// slowly). A gain change then shows at once and leaves the colours of
+    /// the old rows as they were; the colour scale reads dB over the floor.
+    pub per_row: bool,
 }
 
 impl Default for WfLook {
     fn default() -> Self {
-        WfLook { span_db: 40.0, below_db: 3.0, smooth_s: 0.0 }
+        WfLook { span_db: 40.0, below_db: 3.0, smooth_s: 0.0, per_row: true }
     }
 }
 
@@ -47,6 +53,7 @@ impl WfLook {
             span_db: fix(self.span_db, SPAN_DB, d.span_db),
             below_db: fix(self.below_db, BELOW_DB, d.below_db),
             smooth_s: fix(self.smooth_s, (0.0, MAX_SMOOTH_S), d.smooth_s),
+            per_row: self.per_row,
         }
     }
 
@@ -54,6 +61,17 @@ impl WfLook {
     pub fn range(&self, floor: f32) -> (f32, f32) {
         let lo = floor - self.below_db;
         (lo, lo + self.span_db.max(SPAN_DB.0))
+    }
+
+    /// How the waterfall colours its rows: with `auto` levels, per row or
+    /// from `range` (the automatic range of the whole view); without, from
+    /// `range` (Min and Max).
+    pub fn levels(&self, auto: bool, range: (f32, f32)) -> WfLevels {
+        if auto && self.per_row {
+            WfLevels::PerRow { below: self.below_db, span: self.span_db.max(SPAN_DB.0) }
+        } else {
+            WfLevels::Fixed(range.0, range.1)
+        }
     }
 
     /// The sliders. `auto`: the levels follow the noise floor (the
@@ -68,6 +86,9 @@ impl WfLook {
             ui.add(egui::Slider::new(&mut self.below_db, BELOW_DB.0..=BELOW_DB.1).suffix(" dB").step_by(0.5))
                 .on_hover_text("How far under the noise floor the colours start: more lifts the noise, and what is just over it, out of the black.")
                 .on_disabled_hover_text("Turn on Automatic levels, or set Min and Max by hand");
+            ui.checkbox(&mut self.per_row, "Levels per row")
+                .on_hover_text("Each waterfall row takes its colours from its own noise floor: after a gain change a weak signal shows at once and the older rows keep their colours. The scale then reads dB over the floor. Off: one range for the whole view, which follows the floor slowly.")
+                .on_disabled_hover_text("Turn on Automatic levels");
         });
         ui.label("Waterfall smoothing");
         ui.add(
@@ -126,8 +147,16 @@ mod tests {
     fn range_and_sane_values() {
         let l = WfLook::default();
         assert_eq!(l.range(-100.0), (-103.0, -63.0));
-        let bad = WfLook { span_db: f32::NAN, below_db: 99.0, smooth_s: -1.0 }.sane();
-        assert_eq!(bad, WfLook { span_db: 40.0, below_db: BELOW_DB.1, smooth_s: 0.0 });
+        let bad = WfLook { span_db: f32::NAN, below_db: 99.0, smooth_s: -1.0, per_row: false }.sane();
+        assert_eq!(bad, WfLook { span_db: 40.0, below_db: BELOW_DB.1, smooth_s: 0.0, per_row: false });
+        // per row only with automatic levels
+        assert_eq!(l.levels(true, (-100.0, -60.0)), WfLevels::PerRow { below: 3.0, span: 40.0 });
+        assert_eq!(l.levels(false, (-100.0, -60.0)), WfLevels::Fixed(-100.0, -60.0));
+        let whole = WfLook { per_row: false, ..l };
+        assert_eq!(whole.levels(true, (-100.0, -60.0)), WfLevels::Fixed(-100.0, -60.0));
+        // a settings file from before the switch: per row
+        let old: WfLook = ron::from_str("(span_db: 30.0, below_db: 2.0, smooth_s: 0.5)").unwrap();
+        assert!(old.per_row);
     }
 
     #[test]

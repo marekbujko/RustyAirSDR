@@ -7,7 +7,7 @@
 //! does the tuning, the zoom and the pan with the plot's response.
 
 use super::view::{bin_range, bins_band};
-use super::waterfall::reduce_max;
+use super::waterfall::{WfLevels, reduce_max};
 use super::waterfall_detail::{covers, noise_gain_db, remap};
 use super::waterfall_look::WfLook;
 use crate::format::format_freq;
@@ -117,9 +117,16 @@ pub fn carry_peak(peak: &mut Vec<f32>, old: (usize, (f64, f64)), new: &Trace<'_>
     *peak = next;
 }
 
-/// Exponential smoothing of the display range (so it does not flicker).
-fn smooth(old: &mut Option<(f32, f32)>, new: (f32, f32), k: f32) -> (f32, f32) {
+/// A move of the floor (dB) that the display range follows at once: a
+/// gain change, not the jitter of the noise (the floor of a Welch frame
+/// moves a few tenths of a dB from one frame to the next).
+pub const RANGE_JUMP_DB: f32 = 3.0;
+
+/// Exponential smoothing of the display range (so it does not flicker),
+/// with a jump of the bottom by [`RANGE_JUMP_DB`] or more taken at once.
+pub fn smooth(old: &mut Option<(f32, f32)>, new: (f32, f32), k: f32) -> (f32, f32) {
     let v = match *old {
+        Some((a, _)) if (new.0 - a).abs() >= RANGE_JUMP_DB => new,
         Some((a, b)) => (a + (new.0 - a) * k, b + (new.1 - b) * k),
         None => new,
     };
@@ -167,8 +174,9 @@ pub struct SpectrumOut {
     pub response: egui::Response,
     /// Screen x of the low and high edges of the view (the waterfall lines up with them).
     pub x_range: (f32, f32),
-    /// The waterfall range to use (auto or fixed).
-    pub wf_range: (f32, f32),
+    /// How the waterfall colours its rows: the range to use (auto or
+    /// fixed), or per row.
+    pub wf_levels: WfLevels,
 }
 
 pub struct SpectrumParams<'a> {
@@ -347,7 +355,8 @@ impl SpectrumView {
         let x1 = t.position_from_point_x(hi);
         let rect = resp.response.rect;
         paint_center_arrow(&ui.painter_at(rect), rect, t.position_from_point_x(p.tuned / 1e6));
-        SpectrumOut { response: resp.response, x_range: (x0, x1), wf_range }
+        let wf_levels = p.wf_look.levels(p.auto_range, wf_range);
+        SpectrumOut { response: resp.response, x_range: (x0, x1), wf_levels }
     }
 }
 
@@ -382,7 +391,7 @@ mod tests {
         let ((a, b), (c, d)) = auto_ranges(-90.0, -85.0, &WfLook::default());
         assert_eq!((a, b), (-100.0, -60.0));
         assert_eq!((c, d), (-93.0, -53.0));
-        let look = WfLook { span_db: 15.0, below_db: 1.0, smooth_s: 0.0 };
+        let look = WfLook { span_db: 15.0, below_db: 1.0, ..WfLook::default() };
         assert_eq!(auto_ranges(-90.0, -85.0, &look).1, (-91.0, -76.0));
     }
 

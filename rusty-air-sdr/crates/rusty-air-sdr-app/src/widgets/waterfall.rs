@@ -142,6 +142,59 @@ impl Ring {
     }
 }
 
+/// How the waterfall maps dB to colours.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum WfLevels {
+    /// The same dB range for every row (set by hand, or the automatic
+    /// levels of the whole view): (bottom, top).
+    Fixed(f32, f32),
+    /// Each row from its own noise floor (automatic levels, "Levels per
+    /// row"): the colours start `below` dB under the floor of the row as
+    /// it is on the screen and span `span` dB. A gain change then shows at
+    /// once, does not colour the old rows again, and the noise sits at the
+    /// same colour however many bins a column of the screen takes.
+    PerRow { below: f32, span: f32 },
+}
+
+impl WfLevels {
+    /// The dB range for `row`, the row as it is on the screen.
+    pub fn for_row(&self, row: &[f32]) -> (f32, f32) {
+        match *self {
+            WfLevels::Fixed(lo, hi) => (lo, hi),
+            WfLevels::PerRow { below, span } => match row_floor(row) {
+                Some(f) => (f - below, f - below + span),
+                // no data: all black
+                None => (0.0, 1.0),
+            },
+        }
+    }
+
+    /// True when the colours of the rows drawn with `self` differ from the
+    /// ones with `other` enough to draw them all again.
+    fn differs(&self, other: &WfLevels) -> bool {
+        match (*self, *other) {
+            (WfLevels::Fixed(a, b), WfLevels::Fixed(c, d)) => (a - c).abs() >= 1.0 || (b - d).abs() >= 1.0,
+            (WfLevels::PerRow { below: a, span: b }, WfLevels::PerRow { below: c, span: d }) => (a - c).abs() >= 0.25 || (b - d).abs() >= 0.25,
+            _ => true,
+        }
+    }
+}
+
+/// The noise floor of a row as the screen shows it: its 10th percentile
+/// (as OnAir's waterfall). Low enough that a band mostly filled by signals
+/// still has its floor under them; the columns hold the most of their
+/// bins, so this is the floor of what is drawn, not of the bins. None when
+/// the row has no data.
+pub fn row_floor(row: &[f32]) -> Option<f32> {
+    let mut v: Vec<f32> = row.iter().copied().filter(|x| x.is_finite()).collect();
+    if v.is_empty() {
+        return None;
+    }
+    let k = v.len() / 10;
+    let (_, f, _) = v.select_nth_unstable_by(k, f32::total_cmp);
+    Some(*f)
+}
+
 /// Colour one row with a 256-entry table.
 fn color_row(db: &[f32], lut: &[Color32; 256], min_db: f32, max_db: f32, out: &mut Vec<Color32>) {
     out.clear();
@@ -156,8 +209,8 @@ pub struct Waterfall {
     ring: Ring,
     texture: Option<TextureHandle>,
     last_seq: Option<u64>,
-    /// (map, min, max) of the colours in the texture.
-    colored: Option<(ColorMap, f32, f32)>,
+    /// The map and the levels of the colours in the texture.
+    colored: Option<(ColorMap, WfLevels)>,
     lut: [Color32; 256],
     full_upload: bool,
     scratch: Vec<Color32>,
@@ -245,11 +298,13 @@ impl Waterfall {
     }
 
     /// Colour the part of a row that is on the screen.
-    fn render_row(&mut self, stored: usize, lo: f32, hi: f32) {
+    fn render_row(&mut self, stored: usize, levels: WfLevels) {
         let (cols, tex_w) = self.shown.clone();
         let row = self.active().stored_row(stored);
         let part = row.get(cols).unwrap_or(row);
-        color_row(&reduce_max(part, tex_w), &self.lut, lo, hi, &mut self.scratch);
+        let shown = reduce_max(part, tex_w);
+        let (lo, hi) = levels.for_row(&shown);
+        color_row(&shown, &self.lut, lo, hi, &mut self.scratch);
         self.scratch.resize(tex_w, Color32::BLACK);
     }
 
@@ -302,10 +357,10 @@ impl Waterfall {
             f.push(&row, spectrum.len(), d);
         }
         if !self.full_upload
-            && let (true, Some((_, lo, hi))) = (self.texture.is_some(), self.colored)
+            && let (true, Some((_, levels))) = (self.texture.is_some(), self.colored)
         {
             let head = self.active().head();
-            self.render_row(head, lo, hi);
+            self.render_row(head, levels);
             let img = ColorImage::new([self.shown.1, 1], std::mem::take(&mut self.scratch));
             if let Some(tex) = self.texture.as_mut() {
                 tex.set_partial([0, head], img, TextureOptions::LINEAR);
@@ -315,13 +370,13 @@ impl Waterfall {
     }
 
     fn upload(&mut self, ui: &Ui) {
-        let Some((_, lo, hi)) = self.colored else {
+        let Some((_, levels)) = self.colored else {
             return;
         };
         let (w, h) = (self.shown.1, self.active().height());
         let mut px = Vec::with_capacity(w * h);
         for r in 0..h {
-            self.render_row(r, lo, hi);
+            self.render_row(r, levels);
             px.extend_from_slice(&self.scratch);
         }
         let img = ColorImage::new([w, h], px);
@@ -335,7 +390,7 @@ impl Waterfall {
     /// Draw into `rect` the part `view` of the band (fractions of the band,
     /// low and high edge). The history has one row per physical pixel of
     /// height, and the texture at most one column per pixel of width.
-    pub fn paint(&mut self, ui: &Ui, rect: Rect, view: (f64, f64), map: ColorMap, min_db: f32, max_db: f32) {
+    pub fn paint(&mut self, ui: &Ui, rect: Rect, view: (f64, f64), map: ColorMap, levels: WfLevels) {
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0.0, Color32::BLACK);
         if rect.width() < 1.0 || rect.height() < 1.0 {
@@ -366,14 +421,14 @@ impl Waterfall {
             self.full_upload = true;
         }
         let recolor = match self.colored {
-            Some((m, lo, hi)) => m != map || (lo - min_db).abs() >= 1.0 || (hi - max_db).abs() >= 1.0,
+            Some((m, l)) => m != map || l.differs(&levels),
             None => true,
         };
         if recolor {
             if self.colored.map(|c| c.0) != Some(map) {
                 self.lut = map.lut();
             }
-            self.colored = Some((map, min_db, max_db));
+            self.colored = Some((map, levels));
             self.full_upload = true;
         }
         if self.full_upload || self.texture.is_none() {
