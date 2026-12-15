@@ -72,7 +72,12 @@ pub(super) fn power_db(x: &[Complex32]) -> Option<f32> {
     if x.is_empty() {
         return None;
     }
-    let p = x.iter().map(|s| s.norm_sqr()).filter(|v| v.is_finite()).sum::<f32>() / x.len() as f32;
+    let p = x
+        .iter()
+        .map(|s| s.norm_sqr())
+        .filter(|v| v.is_finite())
+        .sum::<f32>()
+        / x.len() as f32;
     Some(10.0 * p.max(1e-20).log10())
 }
 
@@ -93,7 +98,10 @@ impl Worker {
     pub(super) fn set_listen(&mut self, specs: Vec<ListenSpec>) {
         let mut old = std::mem::take(&mut self.listen);
         for s in specs.into_iter().take(MAX_LISTEN) {
-            let mut c = match old.iter().position(|c| c.spec.id == s.id && c.spec.mode == s.mode) {
+            let mut c = match old
+                .iter()
+                .position(|c| c.spec.id == s.id && c.spec.mode == s.mode)
+            {
                 Some(i) => old.swap_remove(i),
                 None => ListenChan {
                     spec: s.clone(),
@@ -101,7 +109,11 @@ impl Worker {
                     rate: 0.0,
                     center: f64::NAN,
                     shift: f64::NAN,
-                    state: ListenState { id: s.id, level_db: -200.0, ..ListenState::default() },
+                    state: ListenState {
+                        id: s.id,
+                        level_db: -200.0,
+                        ..ListenState::default()
+                    },
                     rs: None,
                 },
             };
@@ -133,13 +145,8 @@ impl Worker {
         }
         let center = self.tuned_center();
         let (rate, station) = (self.rate, self.station.clone());
-        // the rate of the sound card and its clock correction (as `play_audio`)
-        let dev_rate = self.audio.as_ref().map(|(d, _)| (d.rate(), d.feed.trim()));
-        let live = self.source.as_ref().is_none_or(|s| s.is_realtime());
         let mut chans = std::mem::take(&mut self.listen);
-        let mut mix: Vec<[f32; 2]> = Vec::new();
-        let mut played = false;
-        let mut decodes = Vec::new();
+        let mut mix = self.new_mix();
         for c in &mut chans {
             if !c.sync(rate, center, &station, &self.f.make_receiver) {
                 continue;
@@ -148,7 +155,11 @@ impl Worker {
             p.channel.process(block, &mut p.resampled);
             if let Some(db) = power_db(&p.resampled) {
                 let l = &mut c.state.level_db;
-                *l = if *l <= -199.0 { db } else { *l + LEVEL_AVG * (db - *l) };
+                *l = if *l <= -199.0 {
+                    db
+                } else {
+                    *l + LEVEL_AVG * (db - *l)
+                };
             }
             p.out.clear();
             let (rx, iq, out) = (&mut p.rx, &p.resampled, &mut p.out);
@@ -156,65 +167,123 @@ impl Worker {
                 rx.process(iq, out);
                 (rx.status(), rx.voice_active())
             }));
+            let mut out = std::mem::take(&mut p.out);
             match ok {
                 Ok((st, voice)) => {
                     c.state.status = st;
                     c.state.voice = voice;
                 }
                 Err(e) => {
-                    c.state.note = Some(format!("receiver {} failed ({}); restarted it", registry::name(c.spec.mode), panic_text(e.as_ref())));
+                    c.state.note = Some(format!(
+                        "receiver {} failed ({}); restarted it",
+                        registry::name(c.spec.mode),
+                        panic_text(e.as_ref())
+                    ));
                     c.state.active = false;
                     c.p = None; // built again at the next block
                     continue;
                 }
             }
-            p.out.retune = None; // a channel never moves the radio
-            c.state.decodes += p.out.decodes.len() as u64;
-            decodes.append(&mut p.out.decodes);
-            let audio = p.out.audio.take();
-            c.state.sound = audio.is_some();
-            if let Some(a) = audio {
-                if let Some(tx) = &c.spec.audio_out {
-                    let _ = tx.try_send(a.clone());
+            c.take_output(&mut out, &mut mix);
+            if let Some(p) = c.p.as_mut() {
+                p.out = out;
+            }
+        }
+        self.listen = chans;
+        let _ = self.play_mix(mix, false);
+    }
+
+    /// The input ended: the decodes and the sound that each channel's
+    /// receiver still holds (a call that was on the air at the end).
+    pub(super) fn listen_flush(&mut self) -> Flow {
+        if self.listen.is_empty() {
+            return Flow::Go;
+        }
+        let mut chans = std::mem::take(&mut self.listen);
+        let mut mix = self.new_mix();
+        for c in &mut chans {
+            let Some(p) = c.p.as_mut() else { continue };
+            let rx = &mut p.rx;
+            match catch_unwind(AssertUnwindSafe(|| (rx.flush(), rx.status()))) {
+                Ok((mut out, st)) => {
+                    c.state.status = st;
+                    c.take_output(&mut out, &mut mix);
                 }
-                if c.spec.play
-                    && let Some((r, trim)) = dev_rate
-                {
-                    let rs = c.rs.get_or_insert_with(|| AudioResampler::new(r));
-                    rs.set_trim(trim);
-                    let mut frames = Vec::new();
-                    rs.process(&a, &mut frames);
-                    mix_into(&mut mix, &frames);
-                    played = true;
+                Err(e) => {
+                    c.state.note = Some(format!(
+                        "receiver {} failed in flush ({})",
+                        registry::name(c.spec.mode),
+                        panic_text(e.as_ref())
+                    ));
                 }
             }
         }
         self.listen = chans;
-        for d in decodes {
+        self.play_mix(mix, true)
+    }
+
+    /// An empty mix, at the rate of the sound card and with its clock correction (as `play_audio`).
+    fn new_mix(&self) -> Mix {
+        Mix {
+            dev: self.audio.as_ref().map(|(d, _)| (d.rate(), d.feed.trim())),
+            frames: Vec::new(),
+            played: false,
+            decodes: Vec::new(),
+        }
+    }
+
+    /// The decodes of the channels to the queue, their mixed sound to the
+    /// speakers (`whole`: the end of a file, as `push_frames`).
+    fn play_mix(&mut self, mix: Mix, whole: bool) -> Flow {
+        for d in mix.decodes {
             self.deliver_decode(d);
         }
-        if played
-            && let Some((dev, _)) = self.audio.as_mut()
-        {
-            if let Some(cl) = self.cleanup.as_mut() {
-                cl.process(mix.as_flattened_mut());
-            }
-            let ok = if live {
-                dev.feed.push_live(&mix)
-            } else if self.cfg.unpaced {
-                dev.feed.push_plain(&mix)
-            } else {
-                dev.feed.push_file(&mix)
-            };
-            if !ok {
-                self.shared.dropped.fetch_add(1, Ordering::Relaxed);
-            }
-        }
         self.dirty = true;
+        let mut frames = mix.frames;
+        if !mix.played || self.audio.is_none() {
+            return Flow::Go;
+        }
+        if let Some(cl) = self.cleanup.as_mut() {
+            cl.process(frames.as_flattened_mut());
+        }
+        self.push_frames(&frames, whole)
     }
 }
 
+/// What the channels gave in one block: their decodes and their mixed sound.
+struct Mix {
+    /// The rate of the sound card and its clock correction.
+    dev: Option<(u32, f64)>,
+    frames: Vec<[f32; 2]>,
+    played: bool,
+    decodes: Vec<Decode>,
+}
+
 impl ListenChan {
+    /// One output of the receiver: its decodes to the mix, its sound to the
+    /// recording queue and, when the channel plays, into the mix.
+    fn take_output(&mut self, out: &mut RxOutput, mix: &mut Mix) {
+        out.retune = None; // a channel never moves the radio
+        self.state.decodes += out.decodes.len() as u64;
+        mix.decodes.append(&mut out.decodes);
+        let audio = out.audio.take();
+        self.state.sound = audio.is_some();
+        let Some(a) = audio else { return };
+        if let Some(tx) = &self.spec.audio_out {
+            let _ = tx.try_send(a.clone());
+        }
+        if self.spec.play
+            && let Some((r, trim)) = mix.dev
+        {
+            let rs = self.rs.get_or_insert_with(|| AudioResampler::new(r));
+            rs.set_trim(trim);
+            let mut frames = Vec::new();
+            rs.process(&a, &mut frames);
+            mix_into(&mut mix.frames, &frames);
+            mix.played = true;
+        }
+    }
+
     /// Build, move or stop the receiver to agree with the capture. True
     /// when it runs.
     fn sync(&mut self, rate: f64, center: Hz, station: &Station, make: &RxFn) -> bool {
@@ -223,8 +292,11 @@ impl ListenChan {
             self.p = None;
             self.state.active = false;
             if registry::info(self.spec.mode).is_some() {
-                self.state.note =
-                    Some(if rate > 0.0 { "does not fit in the captured band".into() } else { "starts with the radio".into() });
+                self.state.note = Some(if rate > 0.0 {
+                    "does not fit in the captured band".into()
+                } else {
+                    "starts with the radio".into()
+                });
             }
             return false;
         }
@@ -240,7 +312,9 @@ impl ListenChan {
             }
             return true;
         }
-        let Some(info) = registry::info(self.spec.mode) else { return false };
+        let Some(info) = registry::info(self.spec.mode) else {
+            return false;
+        };
         let mode = self.spec.mode;
         let mut rx = match guarded(mode, || make(mode)) {
             Ok(Some(rx)) => rx,

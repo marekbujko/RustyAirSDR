@@ -160,6 +160,12 @@ impl Feed {
         self.backlog.len()
     }
 
+    /// Frames the ring holds when full (a block of a file up to this size
+    /// loses nothing: what has no room waits in the backlog).
+    pub(crate) fn capacity(&self) -> usize {
+        self.ring.capacity()
+    }
+
     /// Frames of a file that wait for room.
     pub(crate) fn backlog(&self) -> usize {
         self.backlog.len()
