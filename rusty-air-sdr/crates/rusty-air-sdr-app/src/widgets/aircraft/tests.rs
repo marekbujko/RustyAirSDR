@@ -53,6 +53,35 @@ fn adsb_on_ground_holds_for_every_message() {
 }
 
 #[test]
+fn adsb_landing_and_take_off_drop_stale_values() {
+    let mut s = AircraftStore::default();
+    let line = |g: bool, alt: Option<i32>, speed: Option<&str>, msg: &str| {
+        let mut d = Decode::new(ModeId("adsb"), "x").field("icao", "4CA1B2").field("message", msg).field("on_ground", g);
+        if let Some(a) = alt {
+            d = d.field("altitude_ft", a);
+        }
+        if let Some(v) = speed {
+            d = d.field("speed_kt", v).field("track_deg", "90").field("vrate_fpm", -640);
+        }
+        Report::of(&d).unwrap()
+    };
+    s.add("adsb", 1.0, line(false, Some(1500), Some("140"), "velocity"));
+    // landing: the tracker sends no altitude and the taxi speed only
+    s.add("adsb", 2.0, line(true, None, None, "surface position"));
+    let a = s.iter().next().unwrap();
+    assert!(a.on_ground && a.alt_ft.is_none() && a.speed_kt.is_none() && a.track_deg.is_none() && a.vrate_fpm.is_none());
+    s.add("adsb", 3.0, line(true, None, Some("20"), "surface position"));
+    // an ident while taxiing keeps the ground state and the taxi speed
+    s.add("adsb", 4.0, line(true, None, Some("20"), "identification"));
+    let a = s.iter().next().unwrap();
+    assert!(a.on_ground && a.speed_kt == Some(20.0));
+    // take-off: the taxi speed goes, the new altitude comes in
+    s.add("adsb", 5.0, line(false, Some(500), None, "airborne position"));
+    let a = s.iter().next().unwrap();
+    assert!(!a.on_ground && a.speed_kt.is_none() && a.track_deg.is_none() && a.alt_ft == Some(500.0));
+}
+
+#[test]
 fn reads_other_aviation_modes() {
     // VDL2: the source address when the source is an aircraft, never the ground station's
     let v = Decode::new(ModeId("vdl2"), "x").field("src", "4CA1B2").field("src_type", "aircraft").field("dst", "123456").field("dst_type", "ground (DEL)").field("reg", ".G-ABCD");
