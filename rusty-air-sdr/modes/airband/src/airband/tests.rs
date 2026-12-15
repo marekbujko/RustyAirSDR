@@ -260,3 +260,23 @@ fn start_time_counts_silence_before_the_first_channel() {
     let start: f64 = field(&d[0], "start_s").parse().unwrap();
     assert!((start - 4.0).abs() < 0.1, "start {start}");
 }
+
+#[test]
+fn start_time_survives_a_retune() {
+    // a manual retune resets the receiver but not the input's clock
+    let mut g = AirbandGen::new(vec![once(0.0, 4.0, 1.0)], 25.0, 0.0, 11);
+    let mut rx = AirbandRx::new();
+    rx.set_param("auto", "false").unwrap();
+    rx.set_param("channels", "118.700").unwrap();
+    run(&mut rx, &mut g, 3.0, 8192);
+    rx.reset();
+    let (d, _) = run(&mut rx, &mut g, 3.0, 8192);
+    assert_eq!(
+        d.len(),
+        1,
+        "{:?}",
+        d.iter().map(|x| &x.summary).collect::<Vec<_>>()
+    );
+    let start: f64 = field(&d[0], "start_s").parse().unwrap();
+    assert!((start - 4.0).abs() < 0.1, "start {start}");
+}

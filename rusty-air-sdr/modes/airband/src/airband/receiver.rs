@@ -99,6 +99,11 @@ impl Receiver for AirbandRx {
         n.hang = self.hang;
         n.auto = self.auto;
         n.decodes = self.decodes;
+        // a retune is the same input: the clock keeps counting, so start times stay times into the input
+        n.n_in = self.n_in;
+        n.n_out8 = self.n_out8.max(n.clock8() - (DELAY_SEC * AUD) as i64);
+        n.watch_next = n.n_in + (0.05 * RATE) as i64;
+        n.next_table = n.n_in;
         *self = n;
         self.rebuild();
     }
