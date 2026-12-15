@@ -17,13 +17,24 @@ impl RustyAirSdrApp {
     /// The Identify switch and the Spectrum button, in the header of the
     /// spectrum.
     pub(super) fn plot_tool_buttons(&mut self, ui: &mut Ui) {
+        self.identify_toggle(ui);
+        self.spectrum_settings_button(ui, "Spectrum");
+    }
+
+    /// The Identify switch.
+    pub(super) fn identify_toggle(&mut self, ui: &mut Ui) {
         let text = if self.identify_tool { "Identify: on" } else { "Identify" };
         ui.toggle_value(&mut self.identify_tool, text)
             .on_hover_text("What is this? Turn it on, then click a signal: RustyAirSDR says what it is and how sure it is. Esc leaves the tool. The right-click menu does it without the tool.");
         if self.identify_tool && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.identify_tool = false;
         }
-        let button = ui.button("Spectrum").on_hover_text("The settings of the spectrum and the waterfall");
+    }
+
+    /// The button of the settings of the picture, with its pop-up. The
+    /// phone layout names it otherwise: its Spectrum tab is "Spectrum".
+    pub(super) fn spectrum_settings_button(&mut self, ui: &mut Ui, label: &str) {
+        let button = ui.button(label).on_hover_text("The settings of the spectrum and the waterfall");
         egui::Popup::from_toggle_button_response(&button).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
             ui.set_min_width(190.0);
             ui.checkbox(&mut self.s.peak_hold, "Peak hold").on_hover_text("Keep the highest level of each frequency as a second line");

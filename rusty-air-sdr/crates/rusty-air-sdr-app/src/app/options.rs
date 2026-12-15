@@ -46,7 +46,12 @@ impl RustyAirSdrApp {
             self.s.open_panels.insert(id.to_owned());
         }
         self.apply_show(opts.show.as_deref().unwrap_or(""));
+        let phone_tab = self.mobile.tab;
         self.show_tab(opts.show.as_deref());
+        // --tab phone/spectrum wins over the Decodes tab of --show receiver:<mode> (a mode on another phone tab)
+        if opts.tab.as_deref().is_some_and(|t| t.to_ascii_lowercase().starts_with("phone/")) {
+            self.mobile.tab = phone_tab;
+        }
         if let Some(bands) = &opts.sweep
             && let Some(p) = self.panels.iter_mut().find(|p| p.id() == "scan_fastscan")
         {

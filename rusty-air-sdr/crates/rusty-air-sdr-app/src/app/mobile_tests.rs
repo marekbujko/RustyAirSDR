@@ -323,3 +323,30 @@ fn notch_filters_are_on_the_radio_tab() {
     let r = &h.state().0.s.radio;
     assert!(r.fm_notch && r.dab_notch);
 }
+
+#[test]
+fn the_spectrum_header_has_the_desktop_switches() {
+    let mut app = new_app();
+    app.s.mode = ModeId("dmr");
+    let mut h = harness(app, PHONE);
+    h.run();
+    assert_eq!(h.state().0.mobile.tab, PhoneTab::Spectrum);
+    for label in ["Labels", "Identify", "Display", "Whole span", "Follow calls"] {
+        let r = h.get_by_label(label).rect();
+        assert!(r.right() <= PHONE.x + 0.5 && r.height() >= 34.0, "{label}: inside the screen, finger sized: {r:?}");
+    }
+    // Follow calls brings Whole span with it, as on the desktop
+    h.get_by_label("Follow calls").click();
+    h.run();
+    assert!(h.state().0.s.follow_calls && h.state().0.s.whole_span);
+    h.get_by_label("Whole span: on").click();
+    h.run();
+    assert!(!h.state().0.s.follow_calls && !h.state().0.s.whole_span);
+    h.get_by_label("Identify").click();
+    h.run();
+    assert!(h.state().0.identify_tool);
+    // the settings of the picture open from a tap
+    h.get_by_label("Display").click();
+    h.run();
+    assert!(h.query_by_label("Peak hold").is_some());
+}
