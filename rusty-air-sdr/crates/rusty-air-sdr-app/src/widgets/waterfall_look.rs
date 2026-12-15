@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
+//! How the waterfall shows a weak signal: where the noise floor sits in
+//! the colours and how many dB they span (with automatic levels), and the
+//! smoothing of its rows in time (OnAir's "Auto: under the floor",
+//! "Auto: range" and "Waterfall time smoothing"). The controls are in the
+//! pop-up of the spectrum settings, on the desktop and on the phone.
+
+use egui::Ui;
+use serde::{Deserialize, Serialize};
+
+/// Least and most dB the colours span with automatic levels.
+pub const SPAN_DB: (f32, f32) = (10.0, 80.0);
+/// Least and most dB under the noise floor where the colours start.
+pub const BELOW_DB: (f32, f32) = (0.0, 15.0);
+/// Longest smoothing of the rows, in seconds.
+pub const MAX_SMOOTH_S: f32 = 2.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WfLook {
+    /// dB the colours span from their start (automatic levels): fewer dB
+    /// give a weak signal brighter colours over the noise.
+    pub span_db: f32,
+    /// dB under the noise floor where the colours start (automatic
+    /// levels): more lifts the noise, and what is just over it, out of the
+    /// dark end of the map.
+    pub below_db: f32,
+    /// Each row averaged with the rows before it, in seconds (0: off).
+    /// Smooths the noise; a short burst is smeared over a few rows.
+    pub smooth_s: f32,
+}
+
+impl Default for WfLook {
+    fn default() -> Self {
+        WfLook { span_db: 40.0, below_db: 3.0, smooth_s: 0.0 }
+    }
+}
+
+impl WfLook {
+    /// The values in their ranges (a hand-edited settings file).
+    pub fn sane(self) -> WfLook {
+        let d = WfLook::default();
+        let fix = |v: f32, (lo, hi): (f32, f32), def: f32| if v.is_finite() { v.clamp(lo, hi) } else { def };
+        WfLook {
+            span_db: fix(self.span_db, SPAN_DB, d.span_db),
+            below_db: fix(self.below_db, BELOW_DB, d.below_db),
+            smooth_s: fix(self.smooth_s, (0.0, MAX_SMOOTH_S), d.smooth_s),
+        }
+    }
+
+    /// The waterfall range for a noise floor of `floor` dB.
+    pub fn range(&self, floor: f32) -> (f32, f32) {
+        let lo = floor - self.below_db;
+        (lo, lo + self.span_db.max(SPAN_DB.0))
+    }
+
+    /// The sliders. `auto`: the levels follow the noise floor (the
+    /// contrast and the brightness only work then).
+    pub fn controls(&mut self, ui: &mut Ui, auto: bool) {
+        ui.add_enabled_ui(auto, |ui| {
+            ui.label("Waterfall contrast");
+            ui.add(egui::Slider::new(&mut self.span_db, SPAN_DB.1..=SPAN_DB.0).suffix(" dB").step_by(1.0))
+                .on_hover_text("How many dB the colours span over the noise. Fewer dB: a weak signal stands out more brightly; strong ones reach the top colour sooner.")
+                .on_disabled_hover_text("Turn on Automatic levels, or set Min and Max by hand");
+            ui.label("Waterfall brightness");
+            ui.add(egui::Slider::new(&mut self.below_db, BELOW_DB.0..=BELOW_DB.1).suffix(" dB").step_by(0.5))
+                .on_hover_text("How far under the noise floor the colours start: more lifts the noise, and what is just over it, out of the black.")
+                .on_disabled_hover_text("Turn on Automatic levels, or set Min and Max by hand");
+        });
+        ui.label("Waterfall smoothing");
+        ui.add(
+            egui::Slider::new(&mut self.smooth_s, 0.0..=MAX_SMOOTH_S)
+                .custom_formatter(|v, _| if v < 0.005 { "off".to_owned() } else { format!("{v:.2} s") })
+                .step_by(0.05),
+        )
+        .on_hover_text("Averages each row with the rows before it: the noise gets smoother and a weak steady signal shows as a line. Short bursts are smeared over a few rows.");
+    }
+}
+
+/// Averages rows in power over time (`WfLook::smooth_s`). Starts again when
+/// the rows change their size or their part of the band.
+#[derive(Debug, Default)]
+pub struct RowSmoother {
+    pow: Vec<f32>,
+    out: Vec<f32>,
+    key: (usize, u64, u64),
+}
+
+impl RowSmoother {
+    /// The row smoothed with a time constant of `tau` s at `fps` rows a
+    /// second, or the row itself when `tau` is 0. `span`: the part of the
+    /// band of the row (a new one starts again).
+    pub fn smooth<'a>(&'a mut self, row: &'a [f32], span: (f64, f64), tau: f32, fps: f32) -> &'a [f32] {
+        let key = (row.len(), span.0.to_bits(), span.1.to_bits());
+        if tau < 0.005 || fps.is_nan() || fps <= 0.0 {
+            self.pow.clear();
+            return row;
+        }
+        let alpha = 1.0 - (-1.0 / (fps * tau)).exp();
+        if self.key != key || self.pow.len() != row.len() {
+            self.key = key;
+            self.pow = row.iter().map(|&v| db_to_pow(v)).collect();
+        } else {
+            for (p, &v) in self.pow.iter_mut().zip(row) {
+                *p += alpha * (db_to_pow(v) - *p);
+            }
+        }
+        self.out.clear();
+        // a bin with no data (-inf: no signal there) stays without data
+        self.out.extend(self.pow.iter().zip(row).map(|(&p, &v)| if v.is_finite() { 10.0 * p.max(1e-30).log10() } else { v }));
+        &self.out
+    }
+}
+
+fn db_to_pow(v: f32) -> f32 {
+    if v.is_finite() { 10f32.powf(v / 10.0) } else { 0.0 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn range_and_sane_values() {
+        let l = WfLook::default();
+        assert_eq!(l.range(-100.0), (-103.0, -63.0));
+        let bad = WfLook { span_db: f32::NAN, below_db: 99.0, smooth_s: -1.0 }.sane();
+        assert_eq!(bad, WfLook { span_db: 40.0, below_db: BELOW_DB.1, smooth_s: 0.0 });
+    }
+
+    #[test]
+    fn smoothing_flattens_the_noise_and_keeps_no_data() {
+        let mut s = RowSmoother::default();
+        // off: the row as it is
+        assert_eq!(s.smooth(&[-90.0, -80.0], (0.0, 1.0), 0.0, 30.0), &[-90.0, -80.0]);
+        let mut last = Vec::new();
+        for i in 0..300 {
+            let a = if i % 2 == 0 { -90.0 } else { -80.0 };
+            last = s.smooth(&[a, f32::NEG_INFINITY], (0.0, 1.0), 1.0, 30.0).to_vec();
+        }
+        // the mean power of -90 and -80 dB is -82.6 dB: the row no longer jumps 10 dB
+        assert!((last[0] + 82.6).abs() < 0.5, "{}", last[0]);
+        assert_eq!(last[1], f32::NEG_INFINITY);
+        // another part of the band starts again
+        let r = s.smooth(&[-70.0, -70.0], (0.2, 0.4), 1.0, 30.0).to_vec();
+        assert_eq!(r, vec![-70.0, -70.0]);
+    }
+}

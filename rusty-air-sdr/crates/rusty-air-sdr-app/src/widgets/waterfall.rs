@@ -8,6 +8,7 @@
 
 pub use super::waterfall_detail::DetailRow;
 use super::waterfall_detail::Fine;
+use super::waterfall_look::RowSmoother;
 use crate::colormap::{ColorMap, level};
 use egui::{Color32, ColorImage, Rect, TextureHandle, TextureOptions, Ui, pos2};
 use std::ops::Range;
@@ -166,6 +167,8 @@ pub struct Waterfall {
     /// detail for, and whether the texture shows it.
     fine: Option<Fine>,
     fine_on: bool,
+    /// The smoothing in time of the band's rows and of the detail's.
+    smooth: [RowSmoother; 2],
 }
 
 impl Default for Waterfall {
@@ -181,6 +184,7 @@ impl Default for Waterfall {
             shown: (0..1, 1),
             fine: None,
             fine_on: false,
+            smooth: Default::default(),
         }
     }
 }
@@ -247,6 +251,21 @@ impl Waterfall {
         let part = row.get(cols).unwrap_or(row);
         color_row(&reduce_max(part, tex_w), &self.lut, lo, hi, &mut self.scratch);
         self.scratch.resize(tex_w, Color32::BLACK);
+    }
+
+    /// As [`Waterfall::feed`], with the rows averaged over time first
+    /// (`tau` seconds at `fps` rows a second; 0: as they are).
+    pub fn feed_smoothed(&mut self, spectrum: &[f32], seq: u64, detail: Option<DetailRow<'_>>, tau: f32, fps: f32) -> bool {
+        if spectrum.is_empty() || self.last_seq == Some(seq) {
+            return false;
+        }
+        let mut sm = std::mem::take(&mut self.smooth);
+        let [band, fine] = &mut sm;
+        let row = band.smooth(spectrum, (0.0, 1.0), tau, fps);
+        let detail = detail.map(|d| if d.fresh { DetailRow { db: fine.smooth(d.db, d.span, tau, fps), ..d } } else { d });
+        let added = self.feed(row, seq, detail);
+        self.smooth = sm;
+        added
     }
 
     /// Add the spectrum of the whole band as a row if `seq` is new. Returns

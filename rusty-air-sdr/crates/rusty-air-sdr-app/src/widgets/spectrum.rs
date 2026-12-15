@@ -9,6 +9,7 @@
 use super::view::{bin_range, bins_band};
 use super::waterfall::reduce_max;
 use super::waterfall_detail::{covers, noise_gain_db, remap};
+use super::waterfall_look::WfLook;
 use crate::format::format_freq;
 use egui::{Color32, Rect, Stroke, Ui, pos2};
 use egui_plot::{HLine, HoverPosition, Line, Plot, PlotPoint, PlotPoints, Span, Text, VLine};
@@ -50,12 +51,13 @@ pub fn floor_and_peak(spec: &[f32]) -> Option<(f32, f32)> {
 }
 
 /// Display ranges that follow the floor: the spectrum from 10 dB under the
-/// floor to 10 dB over the peak (at least 40 dB), the waterfall from the
-/// floor (plus 2 dB, so the noise stays dark) to 50 dB over it.
-pub fn auto_ranges(floor: f32, peak: f32) -> ((f32, f32), (f32, f32)) {
+/// floor to 10 dB over the peak (at least 40 dB), the waterfall as `look`
+/// says (by default from 3 dB under the floor to 37 dB over it: the noise
+/// is a dark grain, not black, so a signal a dB or two over it shows).
+pub fn auto_ranges(floor: f32, peak: f32, look: &WfLook) -> ((f32, f32), (f32, f32)) {
     let lo = floor - 10.0;
     let hi = (peak + 10.0).max(lo + 40.0);
-    ((lo, hi), (floor + 2.0, floor + 50.0))
+    ((lo, hi), look.range(floor))
 }
 
 /// Peak hold: keep the larger value of each bin. Resets when the size changes.
@@ -191,6 +193,8 @@ pub struct SpectrumParams<'a> {
     pub auto_range: bool,
     pub spec_range: (f32, f32),
     pub wf_range: (f32, f32),
+    /// Contrast and brightness of the waterfall with automatic levels.
+    pub wf_look: WfLook,
     pub height: f32,
     /// Draw the channel label (mode and frequency).
     pub labels: bool,
@@ -260,7 +264,7 @@ impl SpectrumView {
         let (spec_range, wf_range) = if p.auto_range {
             match floor_and_peak(src) {
                 Some((f, pk)) if new => {
-                    let (s, w) = auto_ranges(f, pk);
+                    let (s, w) = auto_ranges(f, pk, &p.wf_look);
                     (smooth(&mut self.spec_range, s, 0.2), smooth(&mut self.wf_range, w, 0.2))
                 }
                 _ => (self.spec_range.unwrap_or(p.spec_range), self.wf_range.unwrap_or(p.wf_range)),
@@ -375,9 +379,11 @@ mod tests {
         assert_eq!(floor_and_peak(&s), Some((-90.0, -20.0)));
         assert_eq!(floor_and_peak(&[]), None);
         assert_eq!(floor_and_peak(&[f32::NAN]), None);
-        let ((a, b), (c, d)) = auto_ranges(-90.0, -85.0);
+        let ((a, b), (c, d)) = auto_ranges(-90.0, -85.0, &WfLook::default());
         assert_eq!((a, b), (-100.0, -60.0));
-        assert_eq!((c, d), (-88.0, -40.0));
+        assert_eq!((c, d), (-93.0, -53.0));
+        let look = WfLook { span_db: 15.0, below_db: 1.0, smooth_s: 0.0 };
+        assert_eq!(auto_ranges(-90.0, -85.0, &look).1, (-91.0, -76.0));
     }
 
     #[test]
