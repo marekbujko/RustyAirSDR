@@ -52,6 +52,12 @@ pub struct Spectrum {
     buf: Vec<Complex32>,
     scratch: Vec<Complex32>,
     avg: Vec<f32>,
+    /// The newest frame before the averaging over frames, and its blocks.
+    raw: Vec<f32>,
+    raw_blocks: usize,
+    /// Counts the resets and rate changes (the long averages built on the
+    /// frames start again when it moves).
+    epoch: u64,
     alpha: f32,
     have_avg: bool,
     ready: bool,
@@ -118,6 +124,9 @@ impl Spectrum {
             buf: vec![Complex32::default(); size],
             scratch,
             avg: vec![0.0; size],
+            raw: vec![0.0; size],
+            raw_blocks: 0,
+            epoch: 0,
             alpha: 0.3,
             have_avg: false,
             ready: false,
@@ -139,6 +148,7 @@ impl Spectrum {
             25.0
         };
         self.hop = ((self.sample_rate / self.fps as f64).round() as usize).max(1);
+        self.epoch += 1;
         // a lower rate gives a shorter hop: the count of the old one must not pass it
         self.since = self.since.min(self.hop - 1);
         let budget = (SAMPLES_PER_SECOND / f64::from(self.fps)).min(self.hop as f64);
@@ -163,6 +173,10 @@ impl Spectrum {
     /// FFT size (bins per frame).
     pub fn size(&self) -> usize {
         self.size
+    }
+    /// Frames per second.
+    pub fn fps(&self) -> f32 {
+        self.fps
     }
     /// Input sample rate.
     pub fn sample_rate(&self) -> f64 {
@@ -249,16 +263,18 @@ impl Spectrum {
     /// The mean of the blocks becomes a frame (averaged with the frames before).
     fn frame(&mut self) {
         let k = self.norm / self.blocks.max(1) as f32;
-        for (avg, a) in self.avg.iter_mut().zip(self.acc.iter_mut()) {
+        for ((avg, a), raw) in self.avg.iter_mut().zip(self.acc.iter_mut()).zip(&mut self.raw) {
             let p = *a * k;
             let p = if p.is_finite() { p } else { 0.0 };
             *a = 0.0;
+            *raw = p;
             if self.have_avg {
                 *avg += self.alpha * (p - *avg);
             } else {
                 *avg = p;
             }
         }
+        self.raw_blocks = self.blocks.max(1);
         self.blocks = 0;
         self.have_avg = true;
         self.ready = true;
@@ -274,8 +290,22 @@ impl Spectrum {
         Some(self.avg.iter().map(|&p| power_to_db(p)).collect())
     }
 
+    /// The newest frame in linear power before the averaging over frames
+    /// (the mean of its blocks, DC at `size / 2`) and the count of blocks
+    /// in it: the input of [`crate::faint::FaintDetector::add`].
+    pub fn frame_power(&self) -> (&[f32], usize) {
+        (&self.raw, self.raw_blocks)
+    }
+
+    /// Moves at each [`Spectrum::reset`] and [`Spectrum::set_rate`]: an
+    /// average of earlier frames holds another frequency or rate then.
+    pub fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
     /// Forget the input and the average.
     pub fn reset(&mut self) {
+        self.epoch += 1;
         self.ring.iter_mut().for_each(|v| *v = Complex32::default());
         self.wpos = 0;
         self.filled = 0;

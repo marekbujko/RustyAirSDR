@@ -366,3 +366,20 @@ fn the_waterfall_contrast_controls_are_in_the_display_pop_up() {
     let s = &h.state().0.s;
     assert!(s.auto_range && s.waterfall == crate::widgets::waterfall_look::WfLook::default());
 }
+
+#[test]
+fn the_faint_signal_switch_is_in_the_display_pop_up() {
+    let mut h = harness(new_app(), PHONE);
+    h.run();
+    assert!(h.state().0.s.faint_marks, "on by default");
+    h.get_by_label("Display").click();
+    h.run();
+    let n = h.get_by_label("Mark faint signals");
+    n.scroll_to_me();
+    let r = n.rect();
+    assert!(r.left() >= 0.0 && r.right() <= PHONE.x + 0.5, "inside the screen: {r:?}");
+    assert!(r.height() >= 14.0, "big enough to tap: {r:?}");
+    n.click();
+    h.run();
+    assert!(!h.state().0.s.faint_marks);
+}
