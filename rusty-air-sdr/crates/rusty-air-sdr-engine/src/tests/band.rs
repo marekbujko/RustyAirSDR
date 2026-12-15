@@ -112,8 +112,13 @@ fn an_offset_outside_the_band_gives_silence_and_an_error() {
     let (peak, _) = peak_at(&e, 40_000.0, 5);
     assert!(peak > 0.9, "{peak}");
     wait_for(&e, 5.0, |s| s.error.is_none());
-    // the edge of the band is still in it
+    // the band is half-open: -rate/2 is in it, +rate/2 (the same samples) is not
     assert!(e.send(Command::SetOffset(-RATE / 2.0)));
     let (_, s) = peak_at(&e, -RATE / 2.0, 3);
     assert!(s.error.is_none(), "{:?}", s.error);
+    assert!(e.send(Command::SetOffset(RATE / 2.0)));
+    let (peak, s) = peak_at(&e, RATE / 2.0, 3);
+    assert_eq!(peak, 0.0);
+    let err = s.error.as_deref().unwrap_or_default();
+    assert!(err.starts_with(OUT_OF_BAND), "{err}");
 }

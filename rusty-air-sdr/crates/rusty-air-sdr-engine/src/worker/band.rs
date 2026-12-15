@@ -20,8 +20,10 @@ pub const OUT_OF_BAND: &str = "channel outside the captured band";
 
 /// True when a channel `offset` Hz from the centre is inside the band of a
 /// source of `rate` samples a second (an unknown rate fits: nothing to check yet).
+/// The band is half-open, `-rate/2 ..< +rate/2`: the two Nyquist edges are the
+/// same samples, so only one of them (the lower, as in an FFT) is in it.
 pub(super) fn in_band(offset: Hz, rate: f64) -> bool {
-    rate.is_nan() || rate <= 0.0 || offset.abs() <= rate / 2.0
+    rate.is_nan() || rate <= 0.0 || (-rate / 2.0..rate / 2.0).contains(&offset)
 }
 
 /// True when a move of the channel from `old` to `new` is a jump to another
@@ -70,8 +72,11 @@ mod tests {
 
     #[test]
     fn the_band_is_half_the_rate_each_side() {
-        assert!(in_band(1.2e6, 2.4e6) && in_band(-1.2e6, 2.4e6));
+        assert!(in_band(1.19e6, 2.4e6) && in_band(-1.2e6, 2.4e6));
         assert!(!in_band(2.5e6, 2.4e6) && !in_band(-1.3e6, 2.4e6));
+        // +rate/2 is the same channel as -rate/2: only the lower edge is in the band
+        assert!(!in_band(1.2e6, 2.4e6));
+        assert!(!in_band(f64::NAN, 2.4e6));
         // no rate yet: nothing to check
         assert!(in_band(5e6, 0.0));
     }
