@@ -22,12 +22,16 @@ impl Worker {
         self.retry_at = Some(Instant::now() + self.backoff);
         self.backoff = (self.backoff * 2).min(BACKOFF_MAX);
     }
-    /// Another input at the same rate (`Command::SetSource`): forget all that
+    /// Another input (`Command::SetSource`): forget all that
     /// was made of the samples of the old one (half messages, filter history,
     /// station names, the spectrum average, the DC and IQ estimates) and keep
     /// what the user set (mode, settings of the mode, offset, second mode).
-    pub(super) fn forget_input(&mut self) {
-        self.build_pipeline();
+    /// `rebuild`: build the receiver again too (false when it was just built
+    /// for a new rate).
+    pub(super) fn forget_input(&mut self, rebuild: bool) {
+        if rebuild {
+            self.build_pipeline();
+        }
         self.status = RxStatus::default();
         self.status_stale = true;
         self.images.clear();

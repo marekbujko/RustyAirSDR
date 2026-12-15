@@ -103,18 +103,30 @@ fn sanitize() {
 
 #[test]
 fn antenna_power_is_kept_only_for_its_own_radio() {
+    let hackrf = |args: &str| SourceKind::Device { driver: "hackrf".into(), args: args.into() };
     let mut s = Settings::default();
-    (s.source.kind, s.source.rtl_usb_index) = (SourceType::RtlUsb, 0);
+    (s.source.kind, s.source.device_driver, s.source.device_args) = (SourceType::Device, "hackrf".into(), "serial=925f".into());
     s.bias_tee = true;
-    s.bias_tee_radio = Some(SourceKind::RtlUsb { index: 0 });
+    s.bias_tee_radio = Some(hackrf("serial=925f"));
     let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
     assert!(back.sanitized().bias_tee);
     // saved for another radio, or by an older build that did not say which: off
     let mut other = s.clone();
-    other.source.rtl_usb_index = 1;
+    other.source.device_args = "serial=0001".into();
     assert!(!other.sanitized().bias_tee);
     let old: Settings = serde_json::from_str(r#"{"bias_tee":true}"#).unwrap();
     assert!(!old.sanitized().bias_tee);
+    // a radio without a serial (an index, the first found) can be another one next time: off
+    let mut index = Settings { bias_tee: true, ..Settings::default() };
+    (index.source.kind, index.source.rtl_usb_index) = (SourceType::RtlUsb, 0);
+    index.bias_tee_radio = Some(SourceKind::RtlUsb { index: 0 });
+    assert!(!index.sanitized().bias_tee);
+    let mut first = s.clone();
+    (first.source.device_args, first.bias_tee_radio) = (String::new(), Some(hackrf("")));
+    assert!(!first.sanitized().bias_tee);
+    assert!(names_one_radio(&hackrf("rate=10e6, serial = 925f")));
+    assert!(!names_one_radio(&hackrf("index=0")) && !names_one_radio(&hackrf("serial=")));
+    assert!(!names_one_radio(&SourceKind::RtlTcp { host: "pi".into(), port: 1234 }));
 }
 
 #[test]

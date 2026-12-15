@@ -70,3 +70,36 @@ fn a_retune_keeps_the_receiver() {
     std::thread::sleep(Duration::from_millis(50));
     assert_eq!(builds.load(Ordering::SeqCst), built);
 }
+
+#[test]
+fn another_input_at_another_rate_gets_one_new_receiver() {
+    let builds = Arc::new(AtomicUsize::new(0));
+    let (mut f, counts) = counted(&builds);
+    let c2 = counts.clone();
+    f.open_source = Box::new(move |k: &SourceKind, _r: &crate::deps::OpenRequest| {
+        c2.opens.fetch_add(1, Ordering::SeqCst);
+        let mut c = tone_src(0.0);
+        if matches!(k, SourceKind::File { path, .. } if path == "b.cu8") {
+            c.rate = 2.0 * RATE;
+        }
+        Ok(Box::new(FakeSource {
+            c,
+            n: 0,
+            center: 100e6,
+        }) as Box<dyn Source>)
+    });
+    let mut c = cfg(ModeId("ais"), 0.0, false);
+    c.source = file("a.cu8");
+    let e = Engine::spawn_with(c, true, f);
+    wait_for(&e, 5.0, |s| s.status.decodes > 3);
+    let built = builds.load(Ordering::SeqCst);
+    assert!(e.send(Command::SetSource(file("b.cu8"))));
+    wait_for(&e, 5.0, |s| {
+        s.sample_rate == 2.0 * RATE && s.status.decodes > 0
+    });
+    assert_eq!(
+        builds.load(Ordering::SeqCst),
+        built + 1,
+        "built once for the new rate"
+    );
+}

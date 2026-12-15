@@ -366,6 +366,20 @@ impl Default for Settings {
     }
 }
 
+/// True when `k` names one radio by its serial number, so that the same
+/// arguments open the same radio after a restart or a replug. An RTL-SDR by
+/// USB index, an rtl_tcp server or a radio without `serial=` can be another
+/// radio next time.
+pub fn names_one_radio(k: &SourceKind) -> bool {
+    match k {
+        SourceKind::Device { args, .. } => args.split(',').any(|a| {
+            let (key, value) = a.split_once('=').unwrap_or((a, ""));
+            key.trim().eq_ignore_ascii_case("serial") && !value.trim().is_empty()
+        }),
+        _ => false,
+    }
+}
+
 impl Settings {
     /// Repair values that a hand-edited or old settings file may hold.
     pub fn sanitized(mut self) -> Self {
@@ -413,8 +427,11 @@ impl Settings {
             self.ppm = 0.0;
         }
         self.ppm = self.ppm.clamp(-1000.0, 1000.0);
-        // antenna power puts DC on the antenna socket: only for the radio it was turned on for
-        if self.bias_tee_radio.is_none() || self.bias_tee_radio != self.source.to_kind().ok() {
+        // antenna power puts DC on the antenna socket: only for the radio it was
+        // turned on for, and only when that radio is named by its serial (an
+        // index or the first radio found can be another dongle next time)
+        let same = self.bias_tee_radio.is_some() && self.bias_tee_radio == self.source.to_kind().ok();
+        if !same || !self.bias_tee_radio.as_ref().is_some_and(names_one_radio) {
             self.bias_tee = false;
             self.bias_tee_radio = None;
         }
