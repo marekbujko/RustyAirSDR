@@ -430,6 +430,7 @@ fn a_panel_docked_on_the_desktop_opens_from_the_more_tab() {
     h.run();
     assert!(h.state().0.mobile.sheets.contains(id));
     assert!(h.query_all_by_label(&title).count() > before, "the Memory sheet is on the screen");
+    assert!(h.query_by_label("Drag this line to dock the window").is_none(), "no dock handle on a phone sheet");
     // a phone tab closes the sheet, not the desktop's docked panel
     h.get_by_label("Spectrum").click();
     h.run();

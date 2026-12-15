@@ -61,7 +61,8 @@ impl RustyAirSdrApp {
                 continue;
             }
             // with docking on, the window has a handle that docks it
-            let handle = self.s.dock.on && self.s.workspace == crate::settings::Workspace::Rx;
+            // (not a sheet of the phone layout: the phone has no dock space)
+            let handle = !self.mobile.on && self.s.dock.on && self.s.workspace == crate::settings::Workspace::Rx;
             let window = egui::Window::new(p.title().to_owned())
                 .id(egui::Id::unique(("platform-panel", p.id())))
                 .open(&mut open)
