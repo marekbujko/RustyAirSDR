@@ -149,7 +149,7 @@ impl TrunkingPanel {
     }
 }
 
-/// "Follow calls" above the spectrum is on and the mode has a control channel (DMR Tier III): the follower runs
+/// "Follow calls" above the spectrum is on and the mode has a control channel (P25, NXDN, DMR Tier III, ...): the follower runs
 /// without its own switch.
 pub(crate) fn by_top(cx: &PanelCtx<'_>) -> bool {
     cx.follow_calls && is_trunk_mode(cx.mode.0)
@@ -166,13 +166,13 @@ fn send(cx: &mut PanelCtx<'_>, c: Command) {
     }
 }
 
-/// The DMR channels learnt while listening (the plan above wins over them).
+/// The DMR / NXDN channels learnt while listening (the plan above wins over them).
 fn learnt_channels(ui: &mut Ui, f: &Follower) {
     let known = f.learner.known();
     if known.is_empty() {
         ui.weak(
-            "DMR channels learnt: none yet. A Tier III grant names a channel number only; its frequency is learnt \
-             when the network announces it or when a call on it is heard (Whole span hears the whole capture). \
+            "Channels learnt: none yet. A DMR Tier III or NXDN grant names a channel number only; its frequency is \
+             learnt when the network announces it or when a call on it is heard (Whole span hears the whole capture). \
              Two channels known give the others.",
         );
         return;
@@ -180,7 +180,7 @@ fn learnt_channels(ui: &mut Ui, f: &Follower) {
     let line = f.learner.line().map_or(String::new(), |(base, spacing)| {
         format!(", the others estimated as {:.5} MHz + number x {:.2} kHz", base / 1e6, spacing / 1e3)
     });
-    ui.label(format!("DMR channels learnt: {}{line}", known.len()));
+    ui.label(format!("Channels learnt: {}{line}", known.len()));
     for (ch, hz, how) in known {
         ui.weak(format!("channel {ch}: {:.5} MHz ({})", hz / 1e6, how.name()));
     }

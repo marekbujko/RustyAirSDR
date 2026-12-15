@@ -6,9 +6,13 @@
 
 /// VCALL: voice call set-up.
 pub const VCALL: i32 = 0x01;
-/// VCALL_ASSGN: voice call assignment on a trunked system's control channel (Type-D): the call's ids and the 10-bit logical channel number
-/// of the traffic channel that carries it. Same ids as VCALL, then the channel; the bit layout is not confirmed on a real system.
+/// VCALL_ASSGN: voice call assignment on a trunked (Type-C) system's control channel (NXDN TS 1-A 6.4.1.23): CC option, call type,
+/// voice call option, source, destination, call timer (6 bits), then the 10-bit channel number of the traffic channel, or with direct
+/// frequency assignment (DFA, see [`Msg::dfa`]) a 2-bit bandwidth, the outbound and the inbound frequency number (16 bits each).
+/// Layout as DSD-FME `NXDN_decode_VCALL_ASSGN` and SDRTrunk `VoiceCallAssignment` read it.
 pub const VCALL_ASSGN: i32 = 0x04;
+/// VCALL_ASSGN_DUP: the assignment of a running call, repeated (same layout as VCALL_ASSGN).
+pub const VCALL_ASSGN_DUP: i32 = 0x05;
 /// TX_REL: transmission release.
 pub const TX_REL: i32 = 0x08;
 /// IDLE.
@@ -55,8 +59,22 @@ pub struct Msg {
     pub location: u32,
     /// Service information bits.
     pub service: i32,
-    /// Channel (SITE_INFO).
+    /// VCALL_ASSGN: the traffic channel number (10 bits). SITE_INFO: control channel 1 (10 bits).
     pub channel: i32,
+    /// VCALL_ASSGN with DFA: outbound and inbound frequency numbers (OFN, IFN), the channel's bandwidth bits.
+    pub ofn: i32,
+    pub ifn: i32,
+    /// VCALL_ASSGN: call timer (6 bits).
+    pub timer: i32,
+    /// SITE_INFO: control channel 2 (10 bits, 0 when none).
+    pub channel2: i32,
+    /// SITE_INFO: channel structure information (16 bits).
+    pub cs_info: i32,
+    /// SITE_INFO: restriction information (24 bits).
+    pub rst_info: u32,
+    /// SITE_INFO: channel access information (24 bits, NXDN TS 1-A 6.5.36): bit 23 radio channel notation (1 = DFA), bits 22-21
+    /// step, bits 20-18 base frequency.
+    pub ca_info: u32,
 }
 
 impl Default for Msg {
@@ -77,6 +95,13 @@ impl Default for Msg {
             location: 0,
             service: 0,
             channel: 0,
+            ofn: 0,
+            ifn: 0,
+            timer: 0,
+            channel2: 0,
+            cs_info: 0,
+            rst_info: 0,
+            ca_info: 0,
         }
     }
 }
@@ -130,12 +155,20 @@ pub fn build(m: &Msg, bits: &mut [u8]) -> usize {
             w.put(m.cipher as u32, 2);
             w.put(m.key_id as u32, 6);
         }
-        VCALL_ASSGN => {
+        VCALL_ASSGN | VCALL_ASSGN_DUP => {
+            w.put(m.option as u32, 8);
             w.put(m.call_type as u32, 3);
-            w.put(m.option as u32, 5);
+            w.put(0, 5);
             w.put(m.src as u32, 16);
             w.put(m.dst as u32, 16);
-            w.put(m.channel as u32 & 0x3FF, 10);
+            w.put(m.timer as u32, 6);
+            if m.ofn > 0 {
+                w.put(0, 2);
+                w.put(m.ofn as u32, 16);
+                w.put(m.ifn as u32, 16);
+            } else {
+                w.put(m.channel as u32 & 0x3FF, 10);
+            }
         }
         STAT_REQ => {
             w.put(m.call_type as u32, 3);
@@ -159,8 +192,14 @@ pub fn build(m: &Msg, bits: &mut [u8]) -> usize {
         }
         SITE_INFO => {
             w.put(m.location, 24);
-            w.put(m.channel as u32, 16);
+            w.put(m.cs_info as u32, 16);
             w.put(m.service as u32, 16);
+            w.put(m.rst_info, 24);
+            w.put(m.ca_info, 24);
+            w.put(0, 8);
+            w.put(0, 4);
+            w.put(m.channel as u32 & 0x3FF, 10);
+            w.put(m.channel2 as u32 & 0x3FF, 10);
         }
         SRV_INFO => {
             w.put(m.location, 24);
@@ -190,15 +229,24 @@ pub fn parse(bits: &[u8], m: &mut Msg) -> bool {
             m.cipher = r.get(2) as i32;
             m.key_id = r.get(6) as i32;
         }
-        VCALL_ASSGN => {
-            if n < 58 {
+        VCALL_ASSGN | VCALL_ASSGN_DUP => {
+            if n < 72 {
                 return false;
             }
+            m.option = r.get(8) as i32;
             m.call_type = r.get(3) as i32;
-            m.option = r.get(5) as i32;
+            r.get(5);
             m.src = r.get(16) as i32;
             m.dst = r.get(16) as i32;
+            m.timer = r.get(6) as i32;
+            // the same bits read both ways: which one holds is said by the site's channel access information
+            let at = r.p;
             m.channel = r.get(10) as i32;
+            if n >= 96 {
+                r.p = at + 2;
+                m.ofn = r.get(16) as i32;
+                m.ifn = r.get(16) as i32;
+            }
         }
         STAT_REQ => {
             if n < 56 {
@@ -234,12 +282,17 @@ pub fn parse(bits: &[u8], m: &mut Msg) -> bool {
             }
         }
         SITE_INFO => {
-            if n < 64 {
+            if n < 144 {
                 return false;
             }
             m.location = r.get(24);
-            m.channel = r.get(16) as i32;
+            m.cs_info = r.get(16) as i32;
             m.service = r.get(16) as i32;
+            m.rst_info = r.get(24);
+            m.ca_info = r.get(24);
+            r.get(12);
+            m.channel = r.get(10) as i32;
+            m.channel2 = r.get(10) as i32;
         }
         SRV_INFO => {
             if n < 48 {
@@ -253,11 +306,37 @@ pub fn parse(bits: &[u8], m: &mut Msg) -> bool {
     true
 }
 
+/// The site's channel access information says direct frequency assignment (DFA): assignments carry frequency numbers, not
+/// channel numbers.
+pub fn dfa(ca_info: u32) -> bool {
+    ca_info >> 23 & 1 == 1
+}
+
+/// The outbound frequency of a DFA frequency number with the site's channel access information (NXDN TS 1-A 6.5.36 / 6.5.45): base +
+/// number x step, Hz. None when the base or the step is "system definable" (not on the air) or the number is 0. Base 1 100 MHz, 2 330 MHz,
+/// 3 400 MHz, 4 750 MHz; step 2 1.25 kHz, 3 3.125 kHz (as DSD-FME `nxdn_channel_to_frequency`).
+pub fn dfa_freq_hz(ca_info: u32, number: i32) -> Option<f64> {
+    let base = match ca_info >> 18 & 7 {
+        1 => 100e6,
+        2 => 330e6,
+        3 => 400e6,
+        4 => 750e6,
+        _ => return None,
+    };
+    let step = match ca_info >> 21 & 3 {
+        2 => 1250.0,
+        3 => 3125.0,
+        _ => return None,
+    };
+    (dfa(ca_info) && number > 0).then(|| base + step * f64::from(number))
+}
+
 /// Message type name ("other" when not one of the known types), NUL-terminated.
 pub fn msg_name(t: i32) -> &'static str {
     match t {
         VCALL => "VCALL\0",
         VCALL_ASSGN => "VCALL_ASSGN\0",
+        VCALL_ASSGN_DUP => "VCALL_ASSGN_DUP\0",
         TX_REL => "TX_REL\0",
         IDLE => "IDLE\0",
         SITE_INFO => "SITE_INFO\0",

@@ -229,6 +229,10 @@ pub fn grants_from_decode(d: &Decode, plan: &ChannelPlan) -> Vec<GrantEvent> {
                     g.keys.push((key.to_string(), v.to_string()));
                 }
             }
+            // the phase 2 receiver plays the granted slot (0 or 1), not the first one with clear voice
+            if (0..=1).contains(&g.slot) {
+                g.keys.push(("timeslot".into(), (g.slot + 1).to_string()));
+            }
         }
         out.push(g);
     }

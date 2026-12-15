@@ -24,13 +24,15 @@ mod tests;
 #[cfg(test)]
 mod tests_learn;
 #[cfg(test)]
+mod tests_p25_nxdn;
+#[cfg(test)]
 mod tests_retune;
 
 pub use grant::{grant_from_decode, grants_from_decode, is_trunk_mode, proto_of_mode, voice_mode};
 pub use learn::{ChannelLearner, Learnt};
 pub use radio::{Away, SliceRadio, SliceView};
 
-use crate::trunkpool::{PoolConfig, Proto, TrunkPool};
+use crate::trunkpool::{PoolConfig, TrunkPool};
 use rusty_air_sdr_core::Decode;
 use rusty_air_sdr_engine::{Command, Snapshot};
 use std::sync::{Arc, Mutex};
@@ -44,7 +46,7 @@ pub struct Follower {
     view: Arc<Mutex<SliceView>>,
     /// Grants read from the decodes since the start.
     pub grants_seen: u64,
-    /// The channels of a DMR Tier III network learnt while listening (learn.rs).
+    /// The channels of a DMR Tier III or NXDN network learnt while listening (learn.rs).
     pub learner: ChannelLearner,
     /// The last channel learnt, for the panel.
     pub last_learnt: Option<(i64, f64)>,
@@ -128,6 +130,7 @@ impl Follower {
     /// the time step. Returns the engine commands of the radio.
     pub fn step(&mut self, snap: &Snapshot, decodes: &[Decode], now: f64) -> Vec<Command> {
         radio::update_view(&self.view, snap);
+        let second_active = snap.second.active;
         if self.pool.control_device().is_none() {
             // The radio just started: it takes the control channel before the
             // first grant (else the pool would take it for a voice radio).
@@ -162,10 +165,15 @@ impl Follower {
                     self.control_seen = Some((wide, now));
                 }
             }
+            // a phase 2 voice channel's own MAC grant (the second receiver on the followed call) is not the control
+            // channel's: it has no slot and would end the call as "moved"
+            if d.mode.0 == "p25_phase_2" && second_active {
+                continue;
+            }
             for mut g in grants_from_decode(d, &self.pool.plan) {
                 self.grants_seen += 1;
                 // a channel the plan does not have: learnt from the network, or waiting for its voice to be heard
-                if g.freq_hz <= 0.0 && g.proto == Proto::DmrTier3 && g.channel >= 0 {
+                if g.freq_hz <= 0.0 && learn::learns(g.proto) && g.channel >= 0 {
                     match self.learner.freq(g.channel) {
                         Some((hz, _)) => g.freq_hz = hz,
                         None => {

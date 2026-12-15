@@ -351,6 +351,27 @@ fn the_spectrum_header_has_the_desktop_switches() {
     assert!(h.query_by_label("Peak hold").is_some());
 }
 
+/// P25 and NXDN control channels: Follow calls is in the phone's spectrum header too (finger sized, on the screen), and
+/// it stays on when Whole span goes off (the grants of the control channel do not need it).
+#[test]
+fn follow_calls_on_the_phone_for_p25_and_nxdn() {
+    for mode in ["p25", "nxdn"] {
+        let mut app = new_app();
+        app.s.mode = ModeId(mode);
+        let mut h = harness(app, PHONE);
+        h.run();
+        let r = h.get_by_label("Follow calls").rect();
+        assert!(r.right() <= PHONE.x + 0.5 && r.height() >= 34.0, "{mode}: inside the screen, finger sized: {r:?}");
+        h.get_by_label("Follow calls").click();
+        h.run();
+        assert!(h.state().0.s.follow_calls && h.state().0.s.whole_span, "{mode}");
+        h.get_by_label("Whole span: on").click();
+        h.run();
+        assert!(h.state().0.s.follow_calls && !h.state().0.s.whole_span, "{mode}");
+        assert!(h.query_by_label("Follow calls: on").is_some(), "{mode}");
+    }
+}
+
 #[test]
 fn the_waterfall_contrast_controls_are_in_the_display_pop_up() {
     let mut h = harness(new_app(), PHONE);

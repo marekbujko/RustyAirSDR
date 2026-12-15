@@ -121,7 +121,7 @@ impl P25Receiver {
         let args = if t.opcode == 0x30 && t.mfid <= 1 { 0 } else { t.args };
         let key = (u64::from(t.opcode as u8) << 56) ^ args ^ (u64::from(t.mfid as u8) << 48);
         let standard = t.mfid == 0 || t.mfid == 1;
-        let grants = if standard { grant::grants(t.opcode, t.args) } else { grant::vendor_grants(t.mfid, t.opcode, t.args) };
+        let mut grants = if standard { grant::grants(t.opcode, t.args) } else { grant::vendor_grants(t.mfid, t.opcode, t.args) };
         // a grant comes again sooner: the follower retries a call it could not take on its repeat
         let window = if grants.is_empty() { 10 * 48_000 } else { grant::GRANT_REPEAT };
         self.recent_tsbk.retain(|&(_, at)| now - at < 10 * 48_000);
@@ -135,6 +135,7 @@ impl P25Receiver {
         }
         if !grants.is_empty() {
             self.stats.grants += 1;
+            self.recall_opts(&mut grants);
         }
         let a = t.args;
         let name = match cstr(opcode_name(t.opcode)) {
@@ -275,7 +276,7 @@ impl P25Receiver {
                     if g.group { "TG " } else { "" },
                     g.tg,
                     self.chan(g.ch),
-                    if g.opts & 0x40 != 0 { ", encrypted" } else { "" }
+                    if g.opts.is_some_and(|o| o & 0x40 != 0) { ", encrypted" } else { "" }
                 ))
             }
             0x39 => {

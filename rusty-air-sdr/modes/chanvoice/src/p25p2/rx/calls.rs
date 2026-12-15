@@ -80,7 +80,7 @@ impl P25p2Rx {
         self.ess[ci].nb = 0;
         self.voice[ci].end_call();
         if self.audio_slot == Some(ci) {
-            self.audio_slot = None;
+            self.audio_slot = self.want_slot;
         }
         let dur = (self.now() - c.start_s).max(0.0);
         if c.group {

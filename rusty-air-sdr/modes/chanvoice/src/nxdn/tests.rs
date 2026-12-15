@@ -125,3 +125,70 @@ fn voice_to_codec() {
     assert!(counted > 0 && got > 0, "counted {counted}, decoded {got}");
     assert_eq!(r.voice_frames_decoded(), got);
 }
+
+/// A Type-C control channel: SITE_INFO names the control channel by number, then VCALL_ASSGN (and its duplicate) grant a group call
+/// on channel 0x2A5. The grant is one decode (its repeats within 3 s are not shown) with the fields the trunking follower reads.
+#[test]
+fn control_channel_grants() {
+    use signal::{Kind, Tx};
+    let mut site = Tx::new(Kind::Site, 4800);
+    (site.ran, site.location, site.channel, site.dur_s) = (5, 0x0A4C2B, 0x101, 0.3);
+    let mut g = Tx::new(Kind::Grant, 4800);
+    (g.src, g.dst, g.call_type, g.ran, g.channel, g.dur_s) = (1001, 200, 1, 5, 0x2A5, 1.0);
+    let mut u = Tx::new(Kind::Grant, 4800);
+    (u.src, u.dst, u.call_type, u.ran, u.channel, u.dur_s) = (1001, 1002, 4, 5, 0x2A6, 0.2);
+    let mut sig = NxdnGen::new(ID, vec![site, g, u], 25.0, 0.0, 0.0);
+    let mut r = rx::NxdnRx::new();
+    let d = run(&mut sig, &mut r, 2.5, 4096);
+    let s: Vec<&str> = d.iter().map(|d| d.summary.as_str()).collect();
+    assert!(
+        d.iter()
+            .any(|d| f(d, "type") == "site" && f(d, "control_channel") == "257"),
+        "{s:#?}"
+    );
+    let grants: Vec<&Decode> = d
+        .iter()
+        .filter(|d| f(d, "type") == "grant" && f(d, "dst") == "200")
+        .collect();
+    assert_eq!(grants.len(), 1, "{s:#?}");
+    let g = grants[0];
+    assert_eq!(
+        (f(g, "src"), f(g, "channel"), f(g, "group"), f(g, "freq_hz")),
+        ("1001", "677", "true", ""),
+        "{s:#?}"
+    );
+    assert!(
+        d.iter().any(|d| f(d, "type") == "grant"
+            && f(d, "dst") == "1002"
+            && f(d, "group") == "false"
+            && f(d, "channel") == "678"),
+        "{s:#?}"
+    );
+}
+
+/// Direct frequency assignment: the site's channel access information gives base 400 MHz and step 3.125 kHz, so the grant's frequency
+/// number is a frequency (`freq_hz`).
+#[test]
+fn dfa_grant_has_its_frequency() {
+    use signal::{Kind, Tx};
+    let ca = (1 << 23) | (3 << 21) | (3 << 18);
+    let mut site = Tx::new(Kind::Site, 4800);
+    (site.ran, site.location, site.ca_info, site.dur_s) = (5, 0x0A4C2B, ca, 0.3);
+    let mut g = Tx::new(Kind::Grant, 4800);
+    (g.src, g.dst, g.ran, g.channel, g.ca_info, g.dur_s) = (7, 300, 5, 16_000, ca, 0.5);
+    let mut sig = NxdnGen::new(ID, vec![site, g], 25.0, 0.0, 0.0);
+    let mut r = rx::NxdnRx::new();
+    let d = run(&mut sig, &mut r, 1.5, 4096);
+    let s: Vec<&str> = d.iter().map(|d| d.summary.as_str()).collect();
+    assert!(
+        d.iter()
+            .any(|d| f(d, "type") == "site" && f(d, "dfa") == "yes"),
+        "{s:#?}"
+    );
+    assert!(
+        d.iter().any(|d| f(d, "type") == "grant"
+            && f(d, "channel") == "16000"
+            && f(d, "freq_hz") == "450000000"),
+        "{s:#?}"
+    );
+}

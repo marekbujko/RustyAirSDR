@@ -209,7 +209,8 @@ fn p25_tdma_grant_opens_phase_2_with_the_site_keys() {
         vec![
             ("wacn".into(), "BEE00".into()),
             ("system".into(), "3D1".into()),
-            ("nac".into(), "3D0".into())
+            ("nac".into(), "3D0".into()),
+            ("timeslot".into(), "2".into())
         ]
     );
     let mut f = Follower::new(PoolConfig::default());
@@ -218,7 +219,7 @@ fn p25_tdma_grant_opens_phase_2_with_the_site_keys() {
     let cmds = f.step(&s, &[d], 0.0);
     assert!(
         matches!(cmds.as_slice(), [Command::SetSecondMode(Some(m)), Command::SetSecondParams(k)]
-            if m.mode.0 == "p25_phase_2" && k.len() == 3),
+            if m.mode.0 == "p25_phase_2" && k.len() == 4),
         "{cmds:?}"
     );
 }

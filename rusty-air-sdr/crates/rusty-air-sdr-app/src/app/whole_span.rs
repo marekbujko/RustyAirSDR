@@ -7,8 +7,9 @@
 //! work.
 
 use super::RustyAirSdrApp;
-use crate::panels::wide::mode_supports_whole_span;
+use crate::panels::wide::{follows_grants_only, mode_supports_whole_span};
 use egui::Ui;
+use rusty_air_sdr_scan::trunkfollow::is_trunk_mode;
 
 impl RustyAirSdrApp {
     /// The two switches, in the header of the spectrum.
@@ -28,24 +29,30 @@ impl RustyAirSdrApp {
         let text = if self.s.whole_span { "Whole span: on" } else { "Whole span" };
         if toggle(ui, &mut self.s.whole_span, text, "Decode every signal in the span, not only the tuned one (the Wide search window shows the list)")
             && !self.s.whole_span
+            && !follows_grants_only(self.s.mode)
         {
-            // Follow calls needs the receivers of Whole span
+            // Follow calls needs the receivers of Whole span (a control channel's grants do not)
             self.s.follow_calls = false;
         }
         if self.mode_reports_calls() {
             let text = if self.s.follow_calls { "Follow calls: on" } else { "Follow calls" };
-            if toggle(
-                ui,
-                &mut self.s.follow_calls,
-                text,
-                "Go to the carrier that has a voice call, and stay until the call stops. \
-                 For trunked systems (DMR Capacity Plus) that put each call on another carrier. \
-                 On a control channel that grants the calls (DMR Tier III) the receiver stays on it and \
-                 each call is followed from its grant, with a retune for a call outside the capture \
-                 (a radio, not a recording). Channel frequencies are learnt while listening.",
-            ) && self.s.follow_calls
-            {
-                self.s.whole_span = true;
+            // a trunked mode follows its control channel's grants: it does not need Whole span
+            let r = ui
+                .add_enabled(ok || follows_grants_only(self.s.mode), egui::Button::selectable(self.s.follow_calls, text))
+                .on_hover_text(
+                    "Go to each voice call and stay until it ends. On a control channel that grants the calls \
+                     (P25, NXDN, DMR Tier III, TETRA, MPT 1327, EDACS, LTR) the receiver stays on it and each \
+                     call is followed from its grant, with a retune for a call outside the capture (a radio, not a \
+                     recording). Channel numbers without a frequency are learnt while listening (DMR, NXDN). \
+                     On DMR Capacity Plus it goes to the carrier that has the call.",
+                )
+                .on_disabled_hover_text(off_text);
+            if r.clicked() {
+                self.s.follow_calls = !self.s.follow_calls;
+                // the receivers of Whole span hear the voice channels (Capacity Plus, and learning channels)
+                if self.s.follow_calls && ok {
+                    self.s.whole_span = true;
+                }
             }
         }
         // the search of the Wide search window runs in the background, whatever the mode is
@@ -65,8 +72,10 @@ impl RustyAirSdrApp {
         }
     }
 
-    /// The receivers of the mode say when they decode a voice call (`Receiver::voice_active`): DMR at this time.
+    /// The receivers of the mode say when they decode a voice call (`Receiver::voice_active`: DMR), or the mode has a
+    /// control channel whose grants the Trunking follower follows (P25, NXDN, TETRA, ...).
     fn mode_reports_calls(&self) -> bool {
-        self.s.mode.0 == "dmr"
+        self.s.mode.0 == "dmr" || is_trunk_mode(self.s.mode.0)
     }
 }
+

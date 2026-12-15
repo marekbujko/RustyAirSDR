@@ -142,6 +142,9 @@ pub struct P25p2Rx {
     /// The voice decoder of each slot (codec plug-in `ambe2`) and the slot that is played.
     voice: [CallVoice; 2],
     audio_slot: Option<usize>,
+    /// The slot to play (setting `timeslot` 1 or 2, given by the trunking follower from the grant); `None` plays the first slot
+    /// with clear voice.
+    want_slot: Option<usize>,
 }
 
 /// The audio rate of the P25 Phase 2 voice (the codec's own rate).
@@ -228,10 +231,16 @@ impl P25p2Rx {
                 CallVoice::new("ambe2", AUDIO_RATE),
             ],
             audio_slot: None,
+            want_slot: None,
         }
     }
 
     /// AMBE+2 frames given to the codec plug-in.
+    /// The slot whose voice is played (0 or 1), if one is.
+    pub fn played_slot(&self) -> Option<usize> {
+        self.audio_slot
+    }
+
     pub fn voice_frames_decoded(&self) -> u64 {
         self.voice.iter().map(CallVoice::frames).sum()
     }
@@ -411,11 +420,13 @@ impl Receiver for P25p2Rx {
         }
     }
     fn reset(&mut self) {
-        let (w, s, n) = (self.wacn, self.sys, self.nac);
+        let (w, s, n, slot) = (self.wacn, self.sys, self.nac, self.want_slot);
         *self = P25p2Rx::new();
         self.wacn = w;
         self.sys = s;
         self.nac = n;
+        self.want_slot = slot;
+        self.audio_slot = slot;
         self.seq = scramble_seq(w, s, n);
     }
     fn params(&self) -> Vec<Param> {
@@ -431,9 +442,25 @@ impl Receiver for P25p2Rx {
                 "NAC / colour code (hex)",
                 &format!("{:03X}", self.nac),
             ),
+            Param::text(
+                "timeslot",
+                "Slot to play (1 or 2; 0 the first with clear voice)",
+                &self.want_slot.map_or(0, |s| s + 1).to_string(),
+            ),
         ]
     }
     fn set_param(&mut self, key: &str, value: &str) -> Result<()> {
+        if key == "timeslot" {
+            let v: usize = value
+                .trim()
+                .parse()
+                .ok()
+                .filter(|&v| v <= 2)
+                .ok_or_else(|| Error::Format(format!("\"{value}\": 0, 1 or 2")))?;
+            self.want_slot = v.checked_sub(1);
+            self.audio_slot = self.want_slot;
+            return Ok(());
+        }
         let (max, slot) = match key {
             "wacn" => (0xFFFFF, 0),
             "system" => (0xFFF, 1),

@@ -73,7 +73,7 @@ impl NxdnRx {
         let mut sacch_ok = false;
         let mut voice = 0u32;
         let mut frames: Vec<[u8; 72]> = Vec::new();
-        let mut msgs: Vec<(Msg, i32, bool)> = Vec::new();
+        let mut msgs: Vec<(Msg, i32, bool, bool)> = Vec::new();
         if l.rfct == 0 {
             let mut info = [0u8; 155];
             if chan::decode(Ch::Cac, &sb, &mut info).is_some_and(|d| d.ok) {
@@ -82,7 +82,7 @@ impl NxdnRx {
                 self.ran = ran;
                 let mut m = Msg::default();
                 if msg::parse(&info[8..155], &mut m) {
-                    msgs.push((m, ran, false));
+                    msgs.push((m, ran, false, true));
                 }
             }
         } else {
@@ -107,7 +107,7 @@ impl NxdnRx {
                         }
                         let mut m = Msg::default();
                         if msg::parse(&mb, &mut m) {
-                            msgs.push((m, ran, true));
+                            msgs.push((m, ran, true, false));
                         }
                         self.sf_ok = [false; 4];
                     }
@@ -124,7 +124,7 @@ impl NxdnRx {
                         any = true;
                         let mut m = Msg::default();
                         if msg::parse(&fi, &mut m) {
-                            msgs.push((m, self.ran, false));
+                            msgs.push((m, self.ran, false, false));
                         }
                     }
                 } else {
@@ -140,8 +140,8 @@ impl NxdnRx {
                 }
             }
         }
-        for (m, ran, sf) in msgs {
-            self.on_msg(m, baud, ran, sf);
+        for (m, ran, sf, cac) in msgs {
+            self.on_msg(m, baud, ran, sf, cac);
         }
         // voice only from frames that are surely ours
         let sure = sacch_ok && lich_ok && !f.fly;

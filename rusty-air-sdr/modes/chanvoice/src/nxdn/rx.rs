@@ -69,6 +69,10 @@ pub struct NxdnRx {
     sd: Option<(Msg, String, f64, u32)>,
     stat_last: (i32, f64),
     site: Option<u32>,
+    /// The channel access information of the site (SITE_INFO): DFA or channel numbers.
+    ca_info: Option<u32>,
+    /// The last grant shown (source, destination, channel) and when, s.
+    grant_last: ((i32, i32, i32), f64),
     ran: i32,
     level_db: f32,
     snr_db: f32,
@@ -107,6 +111,8 @@ impl NxdnRx {
             sd: None,
             stat_last: (-1, -10.0),
             site: None,
+            ca_info: None,
+            grant_last: ((0, 0, -1), -10.0),
             ran: -1,
             level_db: -200.0,
             snr_db: 0.0,
@@ -190,7 +196,9 @@ impl NxdnRx {
         self.sf_ok = [false; 4];
     }
 
-    fn on_msg(&mut self, m: Msg, baud: u32, ran: i32, from_sacch: bool) {
+    /// One message; `cac` when it came on the control channel's CAC (a grant counts only there: the duplicate of an assignment on a
+    /// traffic channel names the channel the receiver is already on).
+    fn on_msg(&mut self, m: Msg, baud: u32, ran: i32, from_sacch: bool, cac: bool) {
         match m.typ {
             msg::VCALL => {
                 if let Some(c) = &mut self.call
@@ -215,23 +223,29 @@ impl NxdnRx {
                     voice: 0,
                     late: from_sacch,
                 });
-            }
-            msg::VCALL_ASSGN => {
+                // the start of the call, at once (the trunking follower learns the channel of a grant from it); the
+                // call's decode with its length comes when it ends
                 let d = Decode::new(
                     ID,
                     format!(
-                        "NXDN VCALL_ASSGN {} -> {} on channel {}",
+                        "NXDN{} call {} -> {} ({}){} starts",
+                        if baud == 2400 { "48" } else { "96" },
                         id_text(m.src),
                         id_text(m.dst),
-                        m.channel
+                        call_type_name(m.call_type),
+                        if m.cipher != 0 { ", encrypted" } else { "" },
                     ),
                 )
-                .field("type", "grant")
+                .field("type", "call")
                 .field("src", m.src)
                 .field("dst", m.dst)
-                .field("channel", m.channel);
+                .field("call_type", call_type_name(m.call_type))
+                .field("encrypted", m.cipher != 0)
+                .field("ran", ran)
+                .field("baud", baud);
                 self.emit(d);
             }
+            msg::VCALL_ASSGN | msg::VCALL_ASSGN_DUP if cac => self.grant(&m, ran),
             msg::TX_REL => {
                 if self.sd.is_some() {
                     self.end_data();
@@ -281,9 +295,17 @@ impl NxdnRx {
                     self.end_data();
                 }
             }
-            msg::SITE_INFO | msg::SRV_INFO if self.site != Some(m.location) => {
+            msg::SITE_INFO | msg::SRV_INFO => {
+                let mut new = self.site != Some(m.location);
+                if m.typ == msg::SITE_INFO {
+                    new |= self.ca_info != Some(m.ca_info);
+                    self.ca_info = Some(m.ca_info);
+                }
+                if !new {
+                    return;
+                }
                 self.site = Some(m.location);
-                let d = Decode::new(
+                let mut d = Decode::new(
                     ID,
                     format!(
                         "NXDN site: location 0x{:06X} (system {}, site {}), RAN {ran}",
@@ -298,10 +320,68 @@ impl NxdnRx {
                 .field("site", m.location & 0x3FF)
                 .field("ran", ran)
                 .field("service", format!("{:04X}", m.service));
+                if m.typ == msg::SITE_INFO {
+                    if msg::dfa(m.ca_info) {
+                        d.summary += ", direct frequency assignment";
+                        d = d.field("dfa", "yes");
+                    } else if m.channel > 0 {
+                        // the control channel(s) of the site by number: the follower learns where its numbers are
+                        d.summary += &format!(", control channel {}", m.channel);
+                        d = d.field("control_channel", m.channel);
+                        if m.channel2 > 0 {
+                            d.summary += &format!(" or {}", m.channel2);
+                            d = d.field("control_channel2", m.channel2);
+                        }
+                    }
+                }
                 self.emit(d);
             }
             _ => {}
         }
+    }
+}
+
+impl NxdnRx {
+    /// A voice call assignment of the control channel, as the trunking follower reads it
+    /// (`rusty_air_sdr_scan::trunkfollow::grants_from_decode`): `type` "grant", `src`, `dst`, `group`, `emergency`, and the `channel`
+    /// number, or with direct frequency assignment the outbound frequency number as `channel` and its `freq_hz`. The site repeats the
+    /// assignment of a running call; the same one is shown again after 3 s (the follower retries a call it could not take on it).
+    fn grant(&mut self, m: &Msg, ran: i32) {
+        let dfa = self.ca_info.is_some_and(msg::dfa);
+        let ch = if dfa { m.ofn } else { m.channel };
+        let key = (m.src, m.dst, ch);
+        if key == self.grant_last.0 && self.now() - self.grant_last.1 < 3.0 {
+            return;
+        }
+        self.grant_last = (key, self.now());
+        let freq = self.ca_info.and_then(|c| msg::dfa_freq_hz(c, ch));
+        let group = m.call_type != 4;
+        let emergency = m.option & 0x80 != 0;
+        let mut d = Decode::new(
+            ID,
+            format!(
+                "NXDN {} {} -> {}{} on {} {ch}{}{}",
+                if m.typ == msg::VCALL_ASSGN_DUP { "VCALL_ASSGN_DUP" } else { "VCALL_ASSGN" },
+                id_text(m.src),
+                if group { "TG " } else { "" },
+                id_text(m.dst),
+                if dfa { "frequency number" } else { "channel" },
+                freq.map_or(String::new(), |f| format!(" ({:.5} MHz)", f / 1e6)),
+                if emergency { ", EMERGENCY" } else { "" },
+            ),
+        )
+        .field("type", "grant")
+        .field("src", m.src)
+        .field("dst", m.dst)
+        .field("call_type", call_type_name(m.call_type))
+        .field("group", group)
+        .field("emergency", if emergency { "yes" } else { "no" })
+        .field("channel", ch)
+        .field("ran", ran);
+        if let Some(f) = freq {
+            d = d.field("freq_hz", format!("{f:.0}"));
+        }
+        self.emit(d);
     }
 }
 
