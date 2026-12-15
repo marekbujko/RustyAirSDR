@@ -87,6 +87,7 @@ impl Worker {
                 self.retuned_by_hand();
             }
             Command::SetParam { key, value } => self.set_param(key, value),
+            Command::ResetParam { key } => self.reset_param(key),
             Command::SetGain(g) => {
                 self.gain = g;
                 if let Some(s) = self.source.as_mut()
@@ -423,45 +424,6 @@ impl Worker {
             let _ = catch_unwind(AssertUnwindSafe(|| rx.set_tuning(center, offset)));
         }
     }
-    /// `Command::SetParam`: change it in the receiver and remember it.
-    fn set_param(&mut self, key: String, value: String) {
-        let Some(p) = self.pipeline.as_mut() else {
-            // no receiver now: keep it for the next one
-            self.param_values.retain(|(k, _)| *k != key);
-            self.param_values.push((key, value));
-            return;
-        };
-        let rx = &mut p.rx;
-        let r = catch_unwind(AssertUnwindSafe(|| {
-            let r = rx.set_param(&key, &value);
-            (r, rx.params())
-        }));
-        match r {
-            Ok((Ok(()), params)) => {
-                self.params = params;
-                self.param_values.retain(|(k, _)| *k != key);
-                self.param_values.push((key, value));
-                if self
-                    .error
-                    .as_deref()
-                    .is_some_and(|e| e.starts_with("setting"))
-                {
-                    self.error = None;
-                }
-            }
-            Ok((Err(e), params)) => {
-                self.params = params;
-                self.error = Some(format!("setting {key}: {e}"));
-            }
-            Err(e) => {
-                self.error = Some(format!(
-                    "{}: setting {key} failed ({})",
-                    registry::name(self.mode),
-                    panic_text(e.as_ref())
-                ));
-            }
-        }
-    }
     /// Everything a receiver gave in one block (or in `flush`): decodes and
     /// text to the taps and the queues, audio to the taps and the device,
     /// the latest image and table of each key to the snapshot, and the
@@ -478,7 +440,8 @@ impl Worker {
             let mut taps = std::mem::take(&mut self.taps);
             let mut err = None;
             for a in &out.streams {
-                err = dispatch(&mut taps, &TapEvent::StreamAudio(a), &mut self.tap_commands).or(err);
+                err =
+                    dispatch(&mut taps, &TapEvent::StreamAudio(a), &mut self.tap_commands).or(err);
             }
             self.taps = taps;
             self.after_dispatch(err);

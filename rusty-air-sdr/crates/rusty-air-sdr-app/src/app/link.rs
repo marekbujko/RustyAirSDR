@@ -57,10 +57,14 @@ impl RustyAirSdrApp {
     }
 
     /// The Settings window changed a saved setting of the mode: send it.
-    /// A setting that went back to the default applies at the next mode start.
+    /// A setting that went back to the default (its key removed) puts the
+    /// receiver back to the mode's default at once (review finding 13).
     fn sync_params(&mut self) {
         let now = self.s.params.get(self.s.mode.0).cloned().unwrap_or_default();
         let Some(old) = self.sent.params.replace(now.clone()) else { return };
+        for key in old.keys().filter(|k| !now.contains_key(*k)) {
+            self.send(Command::ResetParam { key: key.clone() });
+        }
         for (key, value) in now {
             if old.get(&key) != Some(&value) {
                 self.send(Command::SetParam { key, value });
@@ -183,6 +187,7 @@ impl RustyAirSdrApp {
         if self.sent.mode != Some(s.mode) && self.send(Command::SetMode(s.mode)) {
             self.sent.mode = Some(s.mode);
             self.send_saved_params();
+            self.sent.params = None; // the new mode's settings are the base
         }
         // a drag sends many centres: the radio gets at most one per CENTER_PERIOD
         if self.sent.center != Some(s.center) {

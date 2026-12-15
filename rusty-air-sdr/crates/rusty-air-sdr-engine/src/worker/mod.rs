@@ -28,6 +28,7 @@ use std::time::{Duration, Instant};
 
 mod cleanup;
 mod commands;
+mod params;
 mod counts;
 mod dc;
 mod faults;
