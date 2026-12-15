@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
+//! The input of the worker: closing it, retrying it, and starting the
+//! receivers again for another one.
+
+use super::*;
+
+impl Worker {
+    pub(super) fn close_source(&mut self) {
+        self.source = None;
+        self.retry_at = None;
+        self.pace = None;
+    }
+    pub(super) fn retryable(&self) -> bool {
+        matches!(
+            self.kind,
+            SourceKind::RtlTcp { .. } | SourceKind::RtlUsb { .. } | SourceKind::Device { .. }
+        )
+    }
+    pub(super) fn schedule_retry(&mut self) {
+        self.retry_at = Some(Instant::now() + self.backoff);
+        self.backoff = (self.backoff * 2).min(BACKOFF_MAX);
+    }
+    /// Another input at the same rate (`Command::SetSource`): forget all that
+    /// was made of the samples of the old one (half messages, filter history,
+    /// station names, the spectrum average, the DC and IQ estimates) and keep
+    /// what the user set (mode, settings of the mode, offset, second mode).
+    pub(super) fn forget_input(&mut self) {
+        self.build_pipeline();
+        self.status = RxStatus::default();
+        self.status_stale = true;
+        self.images.clear();
+        self.tables.clear();
+        self.images_out = Arc::default();
+        self.tables_out = Arc::default();
+        self.spectrum.reset();
+        self.detail.reset();
+        self.meter.reset();
+        self.dc = Complex32::default();
+        self.iq.reset();
+        // built again for the new input at the next block
+        self.second = None;
+        for l in &mut self.listen {
+            l.forget();
+        }
+    }
+}

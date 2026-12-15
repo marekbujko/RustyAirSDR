@@ -21,6 +21,7 @@ mod dc;
 mod detail;
 mod failures;
 mod gain_stages;
+mod new_input;
 mod radio;
 mod search;
 mod taps;

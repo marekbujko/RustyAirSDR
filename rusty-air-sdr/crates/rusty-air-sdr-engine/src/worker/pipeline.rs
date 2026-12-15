@@ -208,6 +208,7 @@ impl Worker {
                 cfg.fft_size
             },
             beside: dc::Beside::default(),
+            new_input: false,
             cfg,
             f,
             cmd_rx,

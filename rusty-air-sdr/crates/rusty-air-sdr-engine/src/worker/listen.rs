@@ -215,6 +215,11 @@ impl Worker {
 }
 
 impl ListenChan {
+    /// Another input: the receiver is built again at the next block.
+    pub(super) fn forget(&mut self) {
+        self.p = None;
+    }
+
     /// Build, move or stop the receiver to agree with the capture. True
     /// when it runs.
     fn sync(&mut self, rate: f64, center: Hz, station: &Station, make: &RxFn) -> bool {

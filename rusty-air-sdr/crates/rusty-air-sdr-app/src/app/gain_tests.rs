@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-//! The gain stages of a radio (LNA, VGA ...) in the Gain part of the left panel.
+//! The gain stages of a radio (LNA, VGA ...) in the Gain part of the left panel,
+//! and the radio switches (amp, antenna power) on a change of source.
 
 use super::*;
 use eframe::App as _;
@@ -123,4 +124,48 @@ fn the_amp_switch_shows_what_the_radio_has() {
     let snap = amp_snap(false);
     app.follow_amp(&snap);
     assert!(!app.s.rf_amp);
+}
+
+// What a change of source carries over: not the antenna power of another
+// radio, not the rate and centre typed for another IQ file.
+
+fn rtl(index: u32) -> rusty_air_sdr_core::SourceKind {
+    rusty_air_sdr_core::SourceKind::RtlUsb { index }
+}
+
+#[test]
+fn antenna_power_goes_off_for_another_radio() {
+    let mut app = app_with_stages();
+    (app.s.source.kind, app.s.source.rtl_usb_index) = (crate::settings::SourceType::RtlUsb, 0);
+    app.sent.source = Some(rtl(0));
+    // the user turned antenna power on for this dongle
+    (app.s.bias_tee, app.s.bias_tee_radio, app.sent.bias_tee) = (true, Some(rtl(0)), Some(true));
+    // Start again on the same dongle: it stays on
+    app.apply_source();
+    assert!(app.s.bias_tee);
+    assert_eq!(app.s.bias_tee_radio, Some(rtl(0)));
+    // another radio: off, and nothing is sent to it
+    app.s.source.rtl_usb_index = 1;
+    app.apply_source();
+    assert!(!app.s.bias_tee);
+    assert_eq!((app.s.bias_tee_radio.clone(), app.sent.bias_tee), (None, None));
+}
+
+#[test]
+fn another_iq_file_forgets_the_rate_and_centre_typed_for_the_old_one() {
+    let mut app = app_with_stages();
+    app.use_file(std::path::Path::new("/rec/a.cu8"));
+    // the user typed the rate and centre of a raw file
+    (app.s.source.file_rate, app.s.source.file_center) = ("2.4M".into(), "100.1".into());
+    app.apply_source();
+    // File > Open IQ file on the same file: the values stay
+    app.use_file(std::path::Path::new("/rec/a.cu8"));
+    assert_eq!((app.s.source.file_rate.as_str(), app.s.source.file_center.as_str()), ("2.4M", "100.1"));
+    // another file (a SigMF recording): its own rate and centre are used
+    app.use_file(std::path::Path::new("/rec/b.sigmf-data"));
+    assert_eq!((app.s.source.file_rate.as_str(), app.s.source.file_center.as_str()), ("", ""));
+    assert_eq!(
+        app.s.source.to_kind(),
+        Ok(rusty_air_sdr_core::SourceKind::File { path: "/rec/b.sigmf-data".into(), rate: None, center: None, looped: true })
+    );
 }

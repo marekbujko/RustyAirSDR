@@ -136,6 +136,18 @@ impl Default for SourceForm {
 }
 
 impl SourceForm {
+    /// Make the recording at `path` the source. Another file than before
+    /// forgets the rate and centre typed for the old one: they come from the
+    /// new file (SigMF, WAV header or name). The same file keeps them.
+    pub fn choose_file(&mut self, path: String) {
+        if self.file_path.trim() != path.trim() {
+            self.file_rate.clear();
+            self.file_center.clear();
+        }
+        self.kind = SourceType::File;
+        self.file_path = path;
+    }
+
     /// The engine's source, or a message that says what is wrong with the form.
     pub fn to_kind(&self) -> Result<SourceKind, String> {
         match self.kind {
@@ -234,6 +246,9 @@ pub struct Settings {
     pub iq_correction: bool,
     /// Antenna power (bias-tee) of the radio.
     pub bias_tee: bool,
+    /// The radio the antenna power was turned on for. Another radio (a
+    /// source change, or a settings file of another radio) starts with it off.
+    pub bias_tee_radio: Option<SourceKind>,
     /// The RF amplifier of the radio. Never saved: it is off at every start
     /// and only the user's own switch turns it on.
     #[serde(skip)]
@@ -323,6 +338,7 @@ impl Default for Settings {
             dc_removal: true,
             iq_correction: false,
             bias_tee: false,
+            bias_tee_radio: None,
             rf_amp: false,
             ppm: 0.0,
             zoom: 1.0,
@@ -397,6 +413,11 @@ impl Settings {
             self.ppm = 0.0;
         }
         self.ppm = self.ppm.clamp(-1000.0, 1000.0);
+        // antenna power puts DC on the antenna socket: only for the radio it was turned on for
+        if self.bias_tee_radio.is_none() || self.bias_tee_radio != self.source.to_kind().ok() {
+            self.bias_tee = false;
+            self.bias_tee_radio = None;
+        }
         if !self.zoom.is_finite() {
             self.zoom = 1.0;
         }

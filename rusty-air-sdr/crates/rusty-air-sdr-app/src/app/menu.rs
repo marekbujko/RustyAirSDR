@@ -6,7 +6,7 @@
 use crate::tour;
 use super::RustyAirSdrApp;
 use crate::panels::PanelGroup;
-use crate::settings::{SourceType, Theme};
+use crate::settings::Theme;
 use egui::{RichText, Ui, ViewportCommand};
 use rusty_air_sdr_core::Station;
 
@@ -29,8 +29,7 @@ impl RustyAirSdrApp {
 
     /// Makes the recording `p` the source.
     pub(super) fn use_file(&mut self, p: &std::path::Path) {
-        self.s.source.kind = SourceType::File;
-        self.s.source.file_path = p.display().to_string();
+        self.s.source.choose_file(p.display().to_string());
         self.apply_source();
     }
 

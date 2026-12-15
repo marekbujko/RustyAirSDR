@@ -100,3 +100,28 @@ fn sanitize() {
     assert_eq!(Settings { gain_auto: false, gain_db: 12.0, ..Settings::default() }.gain(), Some(12.0));
     assert_eq!(Settings::default().gain(), None);
 }
+
+#[test]
+fn antenna_power_is_kept_only_for_its_own_radio() {
+    let mut s = Settings::default();
+    (s.source.kind, s.source.rtl_usb_index) = (SourceType::RtlUsb, 0);
+    s.bias_tee = true;
+    s.bias_tee_radio = Some(SourceKind::RtlUsb { index: 0 });
+    let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+    assert!(back.sanitized().bias_tee);
+    // saved for another radio, or by an older build that did not say which: off
+    let mut other = s.clone();
+    other.source.rtl_usb_index = 1;
+    assert!(!other.sanitized().bias_tee);
+    let old: Settings = serde_json::from_str(r#"{"bias_tee":true}"#).unwrap();
+    assert!(!old.sanitized().bias_tee);
+}
+
+#[test]
+fn choosing_another_file_clears_its_rate_and_centre() {
+    let mut f = SourceForm { file_path: "a.cu8".into(), file_rate: "2.4M".into(), file_center: "100.1".into(), ..SourceForm::default() };
+    f.choose_file("a.cu8".into());
+    assert_eq!((f.kind, f.file_rate.as_str()), (SourceType::File, "2.4M"));
+    f.choose_file("b.sigmf-meta".into());
+    assert_eq!((f.file_path.as_str(), f.file_rate.as_str(), f.file_center.as_str()), ("b.sigmf-meta", "", ""));
+}
