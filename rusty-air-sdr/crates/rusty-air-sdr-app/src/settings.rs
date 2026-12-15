@@ -209,6 +209,8 @@ pub struct Settings {
     pub spec_max_db: f32,
     pub wf_min_db: f32,
     pub wf_max_db: f32,
+    /// Contrast, brightness and smoothing of the waterfall.
+    pub waterfall: crate::widgets::waterfall_look::WfLook,
     /// Show the decode panel.
     pub show_decodes: bool,
     /// Receiver settings the user changed: mode id -> key -> value.
@@ -305,6 +307,7 @@ impl Default for Settings {
             spec_max_db: -20.0,
             wf_min_db: -100.0,
             wf_max_db: -40.0,
+            waterfall: Default::default(),
             show_decodes: true,
             params: BTreeMap::new(),
             station: Station::default(),
@@ -407,6 +410,7 @@ impl Settings {
         self.radio.dbm_offset_db = self.radio.dbm_offset();
         self.second = self.second.sanitized();
         self.dock = self.dock.sanitized();
+        self.waterfall = self.waterfall.sane();
         for (lo, hi, dlo, dhi) in [
             (&mut self.spec_min_db, &mut self.spec_max_db, d.spec_min_db, d.spec_max_db),
             (&mut self.wf_min_db, &mut self.wf_max_db, d.wf_min_db, d.wf_max_db),

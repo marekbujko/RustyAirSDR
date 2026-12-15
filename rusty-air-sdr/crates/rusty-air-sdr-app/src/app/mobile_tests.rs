@@ -371,3 +371,19 @@ fn follow_calls_on_the_phone_for_p25_and_nxdn() {
         assert!(h.query_by_label("Follow calls: on").is_some(), "{mode}");
     }
 }
+
+#[test]
+fn the_waterfall_contrast_controls_are_in_the_display_pop_up() {
+    let mut h = harness(new_app(), PHONE);
+    h.run();
+    h.get_by_label("Display").click();
+    h.run();
+    for label in ["Waterfall contrast", "Waterfall brightness", "Waterfall smoothing"] {
+        let n = h.get_by_label(label);
+        n.scroll_to_me();
+        let r = n.rect();
+        assert!(r.left() >= 0.0 && r.right() <= PHONE.x + 0.5, "{label}: inside the screen: {r:?}");
+    }
+    let s = &h.state().0.s;
+    assert!(s.auto_range && s.waterfall == crate::widgets::waterfall_look::WfLook::default());
+}
