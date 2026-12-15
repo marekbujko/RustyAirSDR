@@ -220,9 +220,13 @@ if [ "$PFFFT_SHA" = "$PFFFT_PIN" ] && [ ! -f "$WORK/src/third_party/pffft-$PFFFT
 fi
 
 echo "Building mbelib-neo ..."
+# MBELIB_ENABLE_NATIVE=OFF: mbelib-neo's Release build otherwise compiles with -march=native, so a plug-in built on a
+# CPU with AVX-512 crashes (illegal instruction) on any CPU without it, and plug-in files get copied between computers.
+# SIMD stays on: SSE2, which every x86-64 CPU has, and AVX2 kernels that mbelib-neo picks at run time when the CPU has them.
 CMK="cmake"; [ -n "$ARG_WEB" ] && CMK="emcmake cmake -DBUILD_SHARED_LIBS=OFF"   # the browser: static only
 # shellcheck disable=SC2086
 $CMK $CMAKE_ANDROID $PFFFT_ARG -S "$WORK/src" -B "$WORK/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+  -DMBELIB_ENABLE_NATIVE=OFF \
   -DMBELIB_BUILD_TESTS=OFF -DMBELIB_BUILD_EXAMPLES=OFF -DMBELIB_WARNINGS_AS_ERRORS=OFF >"$WORK/cmake.log" 2>&1 \
   || { tail -n 30 "$WORK/cmake.log"; die "cmake configure failed (log: $WORK/cmake.log)"; }
 cmake --build "$WORK/build" >"$WORK/build.log" 2>&1 || { tail -n 30 "$WORK/build.log"; die "build failed (log: $WORK/build.log)"; }
