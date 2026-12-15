@@ -140,8 +140,9 @@ impl RustyAirSdrApp {
     }
 
     /// True when the dock space draws this platform panel (it gets no window).
+    /// The phone layout has no dock space: there every panel is a sheet.
     pub(super) fn is_docked(&self, id: &str) -> bool {
-        self.s.dock.on && self.s.workspace == Workspace::Rx && self.dock.tree.contains(id)
+        !self.mobile.on && self.s.dock.on && self.s.workspace == Workspace::Rx && self.dock.tree.contains(id)
     }
 
     /// The tree changed: keep it in the settings.

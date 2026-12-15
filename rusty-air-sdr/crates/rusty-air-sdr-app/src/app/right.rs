@@ -212,7 +212,7 @@ impl RustyAirSdrApp {
             Tab::Decodes => {
                 self.decodes.ui(ui);
                 if std::mem::take(&mut self.decodes.open_history) {
-                    self.s.open_panels.insert("store_history".to_owned());
+                    self.open_panel("store_history");
                 }
             }
             Tab::Params => {
