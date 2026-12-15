@@ -122,7 +122,7 @@ impl Chan {
             last_end: -1.0,
             cfg,
         };
-        // the channel's own clock starts where the audio of the others is (a channel added while running)
+        // the channel's own clock starts at the input's time (a channel added while running)
         c.n_ch = (aud_base as f64 * FC / AUD).round() as i64;
         c
     }

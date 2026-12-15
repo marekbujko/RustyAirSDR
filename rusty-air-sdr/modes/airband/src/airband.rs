@@ -40,6 +40,8 @@ const HOP: i64 = 128;
 const DELAY_SEC: f64 = 0.06;
 const MAX_CH: usize = 32;
 const MAX_AUTO: usize = 12;
+/// A band-watch channel quiet this long (after its hang time) can make room for a new find.
+const IDLE_SEC: f64 = 2.0;
 
 #[derive(Clone, Copy, Debug)]
 struct Spacing {
@@ -171,14 +173,10 @@ impl AirbandRx {
         }
     }
 
-    fn head(&self) -> i64 {
-        let mut h = self.n_out8;
-        for c in &self.ch {
-            if c.in_band {
-                h = h.max(c.aud_base + c.aud.len() as i64);
-            }
-        }
-        h
+    /// The input's clock in 8 kHz audio samples: every channel's clock starts from it, so a transmission's start
+    /// counts from the first input sample, however long nothing was heard before the channel was opened.
+    fn clock8(&self) -> i64 {
+        (self.n_in as f64 * AUD / RATE) as i64
     }
 
     fn rebuild(&mut self) {
@@ -194,8 +192,7 @@ impl AirbandRx {
         if self.ch.len() >= MAX_CH {
             return;
         }
-        let head = self.head();
-        let c = Chan::new(cfg, auto, self.dial, self.tune_err, head);
+        let c = Chan::new(cfg, auto, self.dial, self.tune_err, self.clock8());
         self.born.push(c.n_ch);
         self.ch.push(c);
     }
@@ -306,6 +303,8 @@ impl AirbandRx {
             }
         }
         if avail == i64::MAX {
+            // no channel plays: the audio clock follows the input, so the next channel starts at the input's time
+            self.n_out8 = self.n_out8.max(self.clock8() - (DELAY_SEC * AUD) as i64);
             return;
         }
         let upto = avail - (DELAY_SEC * AUD) as i64;

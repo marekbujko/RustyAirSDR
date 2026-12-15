@@ -158,3 +158,105 @@ fn noise_and_bad_input() {
     assert!(out.decodes.is_empty());
     assert!(rx.channels().iter().all(|c| !c.1), "noise opened a channel");
 }
+
+fn field<'a>(d: &'a Decode, key: &str) -> &'a str {
+    d.fields
+        .iter()
+        .find(|f| f.0 == key)
+        .map(|f| f.1.as_str())
+        .unwrap_or("")
+}
+
+fn once(offset_hz: f64, start: f64, on: f64) -> GenChannel {
+    GenChannel {
+        offset_hz,
+        period: 1e9,
+        on,
+        phase: start,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn band_watch_keeps_finding_after_twelve() {
+    // twelve channels heard one after another fill the band watch's slots; a thirteenth must still open, in the
+    // place of the channel quiet the longest
+    let offsets: Vec<f64> = (1..=6)
+        .flat_map(|k| [-50e3 * k as f64, 50e3 * k as f64])
+        .chain([350e3])
+        .collect();
+    let layout: Vec<GenChannel> = offsets
+        .iter()
+        .enumerate()
+        .map(|(i, &o)| once(o, 0.5 + 1.7 * i as f64, 1.5))
+        .collect();
+    let mut g = AirbandGen::new(layout, 25.0, 0.0, 7);
+    let mut rx = AirbandRx::new();
+    let (d, _) = run(&mut rx, &mut g, 23.0, 8192);
+    let names: Vec<String> = rx.channels().into_iter().map(|c| c.0).collect();
+    let thirteenth = channel_name(DEFAULT_DIAL + 350e3, false);
+    assert!(
+        names.contains(&thirteenth),
+        "{thirteenth} not opened: {names:?}"
+    );
+    assert!(names.len() <= MAX_AUTO, "{names:?}");
+    assert_eq!(
+        count(&d, &thirteenth),
+        1,
+        "{:?}",
+        d.iter().map(|x| &x.summary).collect::<Vec<_>>()
+    );
+    let first = channel_name(DEFAULT_DIAL - 50e3, false);
+    assert!(
+        !names.contains(&first),
+        "the oldest quiet channel stays: {names:?}"
+    );
+}
+
+#[test]
+fn band_watch_keeps_list_channels() {
+    // listed channels are never given up for the band watch's finds
+    let mut rx = AirbandRx::new();
+    rx.set_param("channels", "119.100, 119.125").unwrap();
+    let layout: Vec<GenChannel> = (1..=7)
+        .flat_map(|k| [-50e3 * k as f64 - 25e3, 50e3 * k as f64 + 25e3])
+        .enumerate()
+        .map(|(i, o)| once(o, 0.5 + 1.7 * i as f64, 1.5))
+        .collect();
+    let mut g = AirbandGen::new(layout, 25.0, 0.0, 8);
+    run(&mut rx, &mut g, 24.0, 8192);
+    let names: Vec<String> = rx.channels().into_iter().map(|c| c.0).collect();
+    assert_eq!(&names[..2], &["119.100", "119.125"], "{names:?}");
+}
+
+#[test]
+fn start_time_counts_silence_before_the_first_channel() {
+    // nothing on the air for 5 s, then one transmission found by the band watch: its start is 5 s in
+    let mut g = AirbandGen::new(vec![once(100e3, 5.0, 2.0)], 25.0, 0.0, 9);
+    let mut rx = AirbandRx::new();
+    let (d, _) = run(&mut rx, &mut g, 8.5, 8192);
+    assert_eq!(
+        d.len(),
+        1,
+        "{:?}",
+        d.iter().map(|x| &x.summary).collect::<Vec<_>>()
+    );
+    let start: f64 = field(&d[0], "start_s").parse().unwrap();
+    // the band watch needs about a second to see the carrier, so the channel opens late in the transmission
+    assert!((5.0..7.0).contains(&start), "start {start}");
+    // a listed channel added after a retune also keeps the input's clock
+    let mut g = AirbandGen::new(vec![once(0.0, 4.0, 1.0)], 25.0, 0.0, 10);
+    let mut rx = AirbandRx::new();
+    rx.set_param("auto", "false").unwrap();
+    run(&mut rx, &mut g, 3.0, 8192);
+    rx.set_param("channels", "118.700").unwrap();
+    let (d, _) = run(&mut rx, &mut g, 3.0, 8192);
+    assert_eq!(
+        d.len(),
+        1,
+        "{:?}",
+        d.iter().map(|x| &x.summary).collect::<Vec<_>>()
+    );
+    let start: f64 = field(&d[0], "start_s").parse().unwrap();
+    assert!((start - 4.0).abs() < 0.1, "start {start}");
+}

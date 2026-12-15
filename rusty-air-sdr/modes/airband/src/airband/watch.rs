@@ -111,7 +111,9 @@ impl AirbandRx {
             if self.ch.iter().any(|c| (c.cfg.freq - freq).abs() < 600.0) {
                 continue;
             }
-            if self.ch.iter().filter(|c| c.auto).count() >= MAX_AUTO {
+            if (self.ch.iter().filter(|c| c.auto).count() >= MAX_AUTO || self.ch.len() >= MAX_CH)
+                && !self.drop_stalest_auto()
+            {
                 break;
             }
             self.add(
@@ -123,6 +125,22 @@ impl AirbandRx {
                 true,
             );
         }
+    }
+
+    /// Gives up the band watch's channel that has been quiet the longest, to make room for a new find. Listed
+    /// channels, open channels and channels heard (or found) in the last few seconds stay; false when none can go.
+    fn drop_stalest_auto(&mut self) -> bool {
+        let quiet_since = |i: usize| self.ch[i].last_det.max(self.born[i] as f64);
+        let victim = (0..self.ch.len())
+            .filter(|&i| {
+                let c = &self.ch[i];
+                c.auto && !c.active && c.n_ch as f64 - quiet_since(i) >= (self.hang + IDLE_SEC) * FC
+            })
+            .min_by(|&a, &b| quiet_since(a).total_cmp(&quiet_since(b)));
+        let Some(i) = victim else { return false };
+        self.ch.remove(i);
+        self.born.remove(i);
+        true
     }
 
     pub(super) fn table(&self) -> TableOut {
