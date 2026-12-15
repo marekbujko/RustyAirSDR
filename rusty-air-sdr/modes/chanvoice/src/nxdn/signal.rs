@@ -19,6 +19,8 @@ pub enum Kind {
     Site,
     Status,
     Data(String),
+    /// A control channel sending VCALL_ASSGN for the call `src` -> `dst` on `channel` (with DFA in `ca_info`: the frequency number).
+    Grant,
 }
 
 #[derive(Clone, Debug)]
@@ -32,10 +34,14 @@ pub struct Tx {
     pub dur_s: f64,
     pub status: i32,
     pub location: u32,
+    /// Site: control channel 1. Grant: the assigned channel (or DFA frequency number).
+    pub channel: i32,
+    /// Site: the channel access information (0: channel numbers).
+    pub ca_info: u32,
 }
 
 impl Tx {
-    fn new(kind: Kind, baud: u32) -> Tx {
+    pub fn new(kind: Kind, baud: u32) -> Tx {
         Tx {
             kind,
             baud,
@@ -46,6 +52,8 @@ impl Tx {
             dur_s: 1.0,
             status: 0,
             location: 0,
+            channel: 0x0101,
+            ca_info: 0,
         }
     }
 }
@@ -137,6 +145,23 @@ impl Fb<'_> {
         let _ = chan::encode(Ch::Facch1, &info, &mut air);
         p.extend_from_slice(&air);
     }
+    /// A control channel (CAC) frame with this message.
+    fn cac_frame(&mut self, m: &Msg) {
+        let mut info = [0u8; 155];
+        for i in 0..6 {
+            info[2 + i] = ((self.ran >> (5 - i)) & 1) as u8;
+        }
+        msg::build(m, &mut info[8..155]);
+        let mut air = [0u8; 300];
+        let _ = chan::encode(Ch::Cac, &info, &mut air);
+        let l = Lich {
+            rfct: 0,
+            fct: 0,
+            opt: 0,
+            dir: 1,
+        };
+        self.frame(l, &air);
+    }
     fn facch_frame(&mut self, a: &Msg, b: &Msg) {
         let mut p = Vec::new();
         self.sacch(0, None, &mut p);
@@ -181,26 +206,31 @@ pub fn tx_symbols(tx: &Tx) -> Vec<f32> {
                         msg::SITE_INFO
                     },
                     location: tx.location,
-                    channel: 0x0101,
+                    channel: tx.channel,
+                    ca_info: tx.ca_info,
                     service: 0x3C00,
                     ..Msg::default()
                 };
-                let mut info = [0u8; 155];
-                for i in 0..6 {
-                    info[2 + i] = ((tx.ran >> (5 - i)) & 1) as u8;
-                }
-                msg::build(&s, &mut info[8..155]);
-                let mut air = [0u8; 300];
-                let _ = chan::encode(Ch::Cac, &info, &mut air);
-                fb.frame(
-                    Lich {
-                        rfct: 0,
-                        fct: 0,
-                        opt: 0,
-                        dir: 1,
+                fb.cac_frame(&s);
+            }
+        }
+        Kind::Grant => {
+            let n = ((tx.dur_s / frame_s).round() as usize).max(1);
+            for f in 0..n {
+                let s = Msg {
+                    typ: if f % 2 == 1 {
+                        msg::VCALL_ASSGN_DUP
+                    } else {
+                        msg::VCALL_ASSGN
                     },
-                    &air,
-                );
+                    src: tx.src,
+                    dst: tx.dst,
+                    call_type: tx.call_type,
+                    channel: if tx.ca_info == 0 { tx.channel } else { 0 },
+                    ofn: if tx.ca_info == 0 { 0 } else { tx.channel },
+                    ..Msg::default()
+                };
+                fb.cac_frame(&s);
             }
         }
         Kind::Status => {

@@ -1,17 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-//! The channel plan of a DMR Tier III network, learnt while listening.
+//! The channel plan of a DMR Tier III or NXDN (Type-C, channel numbers) network, learnt while listening.
 //!
-//! A Tier III grant names the voice channel by its logical number only (LPCN); which frequency that is, is in the
-//! network's own configuration. Without a hand-made plan the follower cannot go to the call. The learner finds the
+//! A Tier III grant names the voice channel by its logical number only (LPCN), an NXDN assignment by its 10-bit channel
+//! number; which frequency that is, is in the network's own configuration. Without a hand-made plan the follower cannot go to the call. The learner finds the
 //! numbers by itself, three ways:
 //!
 //! * the network says it: a grant with absolute parameters or a channel announcement (the DMR receiver decodes them
 //!   into a `type=channel_freq` decode, or puts `freq_hz` on the grant);
 //! * a grant for channel N (talkgroup T, slot S) is followed within [`MATCH_S`] by the voice of that call (T, the same
 //!   talker, slot S) on a carrier the program hears: the whole-span receivers (`wide_freq_hz`) or the main receiver
-//!   itself (a control channel that carries voice on its other slot). Channel N is that carrier;
+//!   itself (a control channel that carries voice on its other slot). Channel N is that carrier. An NXDN call is heard
+//!   by the start of its call (`type` "call" without `duration_s`);
+//! * an NXDN site names its control channel's number (SITE_INFO `control_channel`): with one control channel, that
+//!   number is the carrier the site information was heard on;
 //! * two channels known: a network numbers its channels on a raster, so the other numbers follow from the line
 //!   through them (an estimate, also for channels outside the capture). The spacing must be a multiple of 6.25 kHz.
 
@@ -32,6 +35,11 @@ const LINE_TOLERANCE_HZ: f64 = 2500.0;
 const MAX_REACH_HZ: f64 = 30e6;
 /// Most grants waiting for their voice.
 const MAX_PENDING: usize = 64;
+
+/// The protocols whose channel numbers are learnt.
+pub fn learns(p: Proto) -> bool {
+    matches!(p, Proto::DmrTier3 | Proto::Nxdn)
+}
 
 /// How the frequency of a channel is known.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,7 +101,7 @@ impl ChannelLearner {
 
     /// A grant whose channel has no frequency yet: its voice may come.
     pub fn note_grant(&mut self, now: f64, g: &GrantEvent) {
-        if g.proto != Proto::DmrTier3 || g.channel < 0 || g.tg < 0 {
+        if !learns(g.proto) || g.channel < 0 || g.tg < 0 {
             return;
         }
         // a newer grant of the talkgroup is where its voice goes now
@@ -111,7 +119,7 @@ impl ChannelLearner {
         }
     }
 
-    /// Read a decode of a DMR receiver. `here_hz`: the carrier of the main receiver, when its decodes may be read
+    /// Read a decode of a DMR or NXDN receiver. `here_hz`: the carrier of the main receiver, when its decodes may be read
     /// (not while a second receiver of the same mode decodes another carrier: its decodes look the same). Returns
     /// the channel learnt, if one is.
     pub fn note_decode(
@@ -120,23 +128,43 @@ impl ChannelLearner {
         d: &Decode,
         here_hz: Option<f64>,
     ) -> Option<(i64, f64)> {
-        if proto_of_mode(d.mode.0) != Some(Proto::DmrTier3) {
-            return None;
-        }
+        let proto = proto_of_mode(d.mode.0).filter(|p| learns(*p))?;
         if field(d, "type") == Some("channel_freq") {
             let (ch, hz) = (num(d, "channel")?, num(d, "freq_hz")?);
             return self.announce(ch as i64, hz).then_some((ch as i64, hz));
         }
-        // the voice of a call: not a control block (`opcode`), not a grant, not data
-        if field(d, "opcode").is_some()
-            || !matches!(field(d, "kind"), Some("group" | "unit to unit"))
-        {
-            return None;
-        }
-        let tg = num(d, "destination")? as i64;
-        let src = num(d, "source").map_or(-1, |s| s as i64);
-        let slot = num(d, "slot").map_or(-1, |s| s as i32);
-        let hz = num(d, "wide_freq_hz").or(here_hz).filter(|h| *h > 0.0)?;
+        let heard_at = num(d, "wide_freq_hz").or(here_hz).filter(|h| *h > 0.0);
+        let (tg, src, slot) = if proto == Proto::Nxdn {
+            match field(d, "type") {
+                // a site with one control channel: its number is the carrier heard
+                Some("site") if field(d, "control_channel2").is_none() => {
+                    let ch = num(d, "control_channel")? as i64;
+                    let hz = heard_at?;
+                    return self.announce(ch, hz).then_some((ch, hz));
+                }
+                // the start of a call (the decode at its end comes too late to match its grant)
+                Some("call") if field(d, "duration_s").is_none() => {}
+                _ => return None,
+            }
+            (
+                num(d, "dst")? as i64,
+                num(d, "src").map_or(-1, |s| s as i64),
+                -1,
+            )
+        } else {
+            // the voice of a call: not a control block (`opcode`), not a grant, not data
+            if field(d, "opcode").is_some()
+                || !matches!(field(d, "kind"), Some("group" | "unit to unit"))
+            {
+                return None;
+            }
+            (
+                num(d, "destination")? as i64,
+                num(d, "source").map_or(-1, |s| s as i64),
+                num(d, "slot").map_or(-1, |s| s as i32),
+            )
+        };
+        let hz = heard_at?;
         self.pending.retain(|p| now - p.t <= MATCH_S);
         let fits = |p: &&Pending| {
             p.tg == tg

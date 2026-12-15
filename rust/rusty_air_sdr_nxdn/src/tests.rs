@@ -91,12 +91,66 @@ fn vcall_octets_match_nxdn_layout() {
 
 #[test]
 fn voice_call_assignment_round_trips() {
-    let m = msg::Msg { typ: msg::VCALL_ASSGN, call_type: 1, option: 0, src: 1001, dst: 2002, channel: 517, ..Default::default() };
-    let mut bits = [0u8; 80];
-    assert_eq!(msg::build(&m, &mut bits), 58);
+    let m = msg::Msg { typ: msg::VCALL_ASSGN, call_type: 1, option: 0x80, src: 1001, dst: 2002, timer: 5, channel: 517, ..Default::default() };
+    let mut bits = [0u8; 144];
+    assert_eq!(msg::build(&m, &mut bits), 72);
     let mut p = msg::Msg::default();
-    assert!(msg::parse(&bits[..58], &mut p));
+    assert!(msg::parse(&bits[..72], &mut p));
     assert_eq!(p, m);
-    assert!(!msg::parse(&bits[..40], &mut p));
+    assert!(!msg::parse(&bits[..58], &mut p));
     assert_eq!(msg::msg_name(msg::VCALL_ASSGN), "VCALL_ASSGN\0");
+    // DFA: bandwidth, outbound and inbound frequency numbers after the timer
+    let m = msg::Msg { typ: msg::VCALL_ASSGN_DUP, src: 7, dst: 9, ofn: 0x1234, ifn: 0x2345, ..Default::default() };
+    assert_eq!(msg::build(&m, &mut bits), 96);
+    assert!(msg::parse(&bits[..96], &mut p));
+    assert_eq!((p.typ, p.src, p.dst, p.ofn, p.ifn), (msg::VCALL_ASSGN_DUP, 7, 9, 0x1234, 0x2345));
+}
+
+/// Bit positions of VCALL_ASSGN as DSD-FME (nxdn_element.c) reads them from the message: CC option at 8, call type at 16, source at 24,
+/// destination at 40, call timer at 56, channel at 62 (10 bits).
+#[test]
+fn voice_call_assignment_bit_positions() {
+    let mut bits = [0u8; 144];
+    let mut put = |at: usize, w: usize, v: u32| {
+        for i in 0..w {
+            bits[at + i] = ((v >> (w - 1 - i)) & 1) as u8;
+        }
+    };
+    put(0, 8, 0x04);
+    put(8, 8, 0x80);
+    put(16, 3, 4);
+    put(24, 16, 0xBEEF);
+    put(40, 16, 0x0123);
+    put(56, 6, 0x15);
+    put(62, 10, 0x2A5);
+    let mut p = msg::Msg::default();
+    assert!(msg::parse(&bits, &mut p));
+    assert_eq!((p.typ, p.option, p.call_type, p.src, p.dst, p.timer, p.channel), (4, 0x80, 4, 0xBEEF, 0x0123, 0x15, 0x2A5));
+}
+
+/// SITE_INFO as DSD-FME reads it: location 8, channel structure 32, service 48, restriction 64, channel access 88, version 112,
+/// adjacent sites 120, control channels 1 and 2 at 124 and 134.
+#[test]
+fn site_info_fields_and_dfa() {
+    let m = msg::Msg {
+        typ: msg::SITE_INFO,
+        location: 0x0A4C2B,
+        cs_info: 0x1234,
+        service: 0xB000,
+        rst_info: 0x00ABCD,
+        ca_info: (1 << 23) | (3 << 21) | (3 << 18),
+        channel: 0x101,
+        channel2: 0x0FF,
+        ..Default::default()
+    };
+    let mut bits = [0u8; 147];
+    assert_eq!(msg::build(&m, &mut bits), 144);
+    assert_eq!(&bits[124..134], &[0, 1, 0, 0, 0, 0, 0, 0, 0, 1]);
+    let mut p = msg::Msg::default();
+    assert!(msg::parse(&bits, &mut p));
+    assert_eq!(p, m);
+    assert!(msg::dfa(p.ca_info));
+    assert_eq!(msg::dfa_freq_hz(p.ca_info, 100), Some(400e6 + 312_500.0));
+    assert_eq!(msg::dfa_freq_hz(0, 100), None);
+    assert_eq!(msg::dfa_freq_hz((1 << 23) | (7 << 18) | (2 << 21), 100), None);
 }

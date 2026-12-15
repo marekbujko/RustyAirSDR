@@ -34,7 +34,7 @@ use identifier::*;
 use receivers::*;
 use search::*;
 
-pub use search::mode_supports_whole_span;
+pub use search::{follows_grants_only, mode_supports_whole_span};
 
 /// The panels of this package, in menu order.
 pub fn panels() -> Vec<Box<dyn Panel>> {

@@ -183,3 +183,27 @@ fn voice_to_codec_clear_calls_only() {
     );
     assert_eq!(r.voice_frames_decoded(), got);
 }
+
+/// The trunking follower names the granted slot (`timeslot` 1 or 2): that slot is played, also before its voice comes and after a
+/// call on it ends; 0 goes back to the first slot with clear voice.
+#[test]
+fn timeslot_setting_fixes_the_played_slot() {
+    let sc = demo_scene();
+    let mut g = P25p2Gen::new(ID, &sc, 30.0, 0.0, 0.0);
+    let mut r = rx::P25p2Rx::new();
+    r.set_param("timeslot", "2").unwrap();
+    assert_eq!(r.played_slot(), Some(1));
+    assert!(
+        r.params()
+            .iter()
+            .any(|p| p.key == "timeslot" && p.value == "2")
+    );
+    let secs = g.len() as f64 / RATE;
+    run(&mut g, &mut r, secs, 4096);
+    assert_eq!(r.played_slot(), Some(1));
+    r.reset();
+    assert_eq!(r.played_slot(), Some(1));
+    r.set_param("timeslot", "0").unwrap();
+    assert_eq!(r.played_slot(), None);
+    assert!(r.set_param("timeslot", "3").is_err());
+}
