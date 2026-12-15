@@ -46,6 +46,7 @@ pub use tap::{
     DecodeInjector, DecodeTap, SpanStatus, Tap, TapCtx, TapEvent, TapId, TapMask, Tuning,
     valid_span,
 };
+pub use worker::band::OUT_OF_BAND;
 pub use worker::listen::{ListenSpec, ListenState, MAX_LISTEN};
 pub use worker::second::{SecondSpec, SecondState};
 use worker::{Factories, Shared, TapMsg};

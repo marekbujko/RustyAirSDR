@@ -102,6 +102,7 @@ impl Worker {
             if s.center != center {
                 s.center = center;
                 s.p.channel.set_shift(-shift);
+                s.p.channel.reset();
                 let rx = &mut s.p.rx;
                 let _ = catch_unwind(AssertUnwindSafe(|| rx.set_tuning(center, shift)));
             }

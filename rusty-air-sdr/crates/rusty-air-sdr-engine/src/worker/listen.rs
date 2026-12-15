@@ -235,6 +235,7 @@ impl ListenChan {
                 self.center = center;
                 self.shift = shift;
                 p.channel.set_shift(-shift);
+                p.channel.reset();
                 let rx = &mut p.rx;
                 let _ = catch_unwind(AssertUnwindSafe(|| rx.set_tuning(center, shift)));
             }

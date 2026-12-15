@@ -179,6 +179,7 @@ impl Worker {
             second_state: Default::default(),
             faults: Default::default(),
             second_faults: Default::default(),
+            outside: false,
             listen: Vec::new(),
             decodes: 0,
             injected: 0,
@@ -466,9 +467,13 @@ impl Worker {
         if !o.is_finite() {
             return;
         }
-        self.offset = o;
+        let old = std::mem::replace(&mut self.offset, o);
         if let Some(p) = self.pipeline.as_mut() {
             p.channel.set_shift(-o);
+            // a move to another channel starts clean; a tracking step keeps the phase
+            if band::is_jump(old, o, &p.channel) {
+                p.channel.reset();
+            }
         }
         self.tune_receiver();
     }
@@ -480,7 +485,13 @@ impl Worker {
         let conv = &self.radio.converter;
         if let Some(s) = self.source.as_mut() {
             match dc::tune(s.as_mut(), conv, self.beside.shift, c) {
-                Ok(used) => self.center = Some(used),
+                Ok(used) => {
+                    self.center = Some(used);
+                    // the radio moved: the filters hold the band of before
+                    if let Some(p) = self.pipeline.as_mut() {
+                        p.channel.reset();
+                    }
+                }
                 Err(e) => self.error = Some(format!("retune: {e}")),
             }
         }
