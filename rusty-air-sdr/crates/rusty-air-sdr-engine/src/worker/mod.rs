@@ -33,6 +33,7 @@ mod counts;
 mod dc;
 mod faults;
 mod finder;
+mod flush;
 mod pipeline;
 mod playback;
 mod radio;

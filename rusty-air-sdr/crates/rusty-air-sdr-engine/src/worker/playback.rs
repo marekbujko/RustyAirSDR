@@ -16,34 +16,84 @@ const WAIT_SLICE: Duration = Duration::from_millis(2);
 impl Worker {
     /// Send a block of sound to the taps and the speakers.
     pub(super) fn play_audio(&mut self, a: &AudioBlock) {
+        self.audio_taps(a);
+        let _ = self.audio_out(a, false);
+    }
+
+    /// The last sound of a file (a receiver's flush): all of it to the taps,
+    /// and all of it to the speakers, however long it is.
+    pub(super) fn play_tail(&mut self, a: &AudioBlock) -> Flow {
+        self.audio_taps(a);
+        self.audio_out(a, true)
+    }
+
+    fn audio_taps(&mut self, a: &AudioBlock) {
         if self.tap_mask.contains(TapMask::AUDIO) {
             let mut taps = std::mem::take(&mut self.taps);
             let err = dispatch(&mut taps, &TapEvent::Audio(a), &mut self.tap_commands);
             self.taps = taps;
             self.after_dispatch(err);
         }
-        let live = self.source.as_ref().is_none_or(|s| s.is_realtime());
+    }
+
+    /// Resample a block for the sound card and queue it (`push_frames`).
+    fn audio_out(&mut self, a: &AudioBlock, whole: bool) -> Flow {
         let Some((dev, rs)) = self.audio.as_mut() else {
-            return;
+            return Flow::Go;
         };
         // the clock correction of a radio: a small change of the ratio
         rs.set_trim(dev.feed.trim());
-        self.audio_frames.clear();
-        rs.process(a, &mut self.audio_frames);
+        let mut frames = std::mem::take(&mut self.audio_frames);
+        frames.clear();
+        rs.process(a, &mut frames);
         if let Some(c) = self.cleanup.as_mut() {
-            c.process(self.audio_frames.as_flattened_mut());
+            c.process(frames.as_flattened_mut());
         }
-        let ok = if live {
-            dev.feed.push_live(&self.audio_frames)
-        } else if self.cfg.unpaced {
-            dev.feed.push_plain(&self.audio_frames)
-        } else {
-            // the frames with no room wait for `drain_audio`
-            dev.feed.push_file(&self.audio_frames)
+        let flow = self.push_frames(&frames, whole);
+        self.audio_frames = frames;
+        flow
+    }
+
+    /// Queue frames for the sound card: a radio never waits, a file's
+    /// frames with no room wait for `drain_audio`. With `whole` (the end of
+    /// a file) a file waits for the card between pieces, so a block longer
+    /// than the ring and its backlog loses nothing.
+    pub(super) fn push_frames(&mut self, frames: &[[f32; 2]], whole: bool) -> Flow {
+        let live = self.source.as_ref().is_none_or(|s| s.is_realtime());
+        let unpaced = self.cfg.unpaced;
+        let Some((dev, _)) = self.audio.as_mut() else {
+            return Flow::Go;
         };
-        if !ok {
-            self.shared.dropped.fetch_add(1, Ordering::Relaxed);
+        let piece = if whole && !live && !unpaced {
+            dev.feed.capacity().max(1)
+        } else {
+            frames.len().max(1)
+        };
+        for part in frames.chunks(piece) {
+            let Some((dev, _)) = self.audio.as_mut() else {
+                return Flow::Go;
+            };
+            let ok = if live {
+                dev.feed.push_live(part)
+            } else if unpaced {
+                dev.feed.push_plain(part)
+            } else {
+                // the frames with no room wait for `drain_audio`
+                dev.feed.push_file(part)
+            };
+            if !ok {
+                self.shared.dropped.fetch_add(1, Ordering::Relaxed);
+            }
+            if whole && self.audio_waits() {
+                if let Flow::Quit = self.drain_audio() {
+                    return Flow::Quit;
+                }
+                if !self.running || self.source.is_none() {
+                    return Flow::Go;
+                }
+            }
         }
+        Flow::Go
     }
 
     /// True when sound of a file waits for room in the ring.
