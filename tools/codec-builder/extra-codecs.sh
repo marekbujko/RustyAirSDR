@@ -86,6 +86,14 @@ build_iridium() {
   c="$WORK/ir77/codec"
   [ -f "$c/ambe.h" ] || { echo "  iridium: the codec folder was not found in the download"; return; }
   for f in ambe ecc frame math synth tables tone; do srcs="$srcs $c/$f.c"; done
+  # synth.c reads voicing flags past the current number of harmonics that nothing set (stack memory left by earlier
+  # calls), so without this the sound of the same call changes with what ran before it. Zero-filled locals make it
+  # repeatable and give the same PCM as the Rust plug-in (gcc 12+, clang 16+; older compilers build without it).
+  if "$CCBIN" -ftrivial-auto-var-init=zero -x c -c -o /dev/null - </dev/null >/dev/null 2>&1; then
+    srcs="-ftrivial-auto-var-init=zero $srcs"
+  else
+    echo "  iridium: this compiler has no -ftrivial-auto-var-init=zero; the plug-in is built without it"
+  fi
   # shellcheck disable=SC2086
   extra_cc iridium -I"$c" $srcs "$IR77_WRAPPER"
 }

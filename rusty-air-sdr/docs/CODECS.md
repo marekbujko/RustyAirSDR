@@ -107,7 +107,7 @@ A move to a newer mbelib-neo, which no longer needs the mirror, is discussed in 
 
 Some plug-ins also exist as a Rust port of the same mbelib-neo code
 ([rusty-air-sdr-codecs](https://github.com/ruslanjan/rusty-air-sdr-codecs), GPL-2.0-or-later). For now those are
-`ambe2`, `tetra`, `ysf`, `imbe`, `ambe` (D-STAR) and `aeroambe` (Inmarsat Aero, below). A Rust plug-in has the same file name and the same C interface as the C one, so the app needs no
+`ambe2`, `tetra`, `ysf`, `imbe`, `ambe` (D-STAR), `aeroambe` (Inmarsat Aero, below) and `iridium` (below). A Rust plug-in has the same file name and the same C interface as the C one, so the app needs no
 setting. It gives the same sound, sample for sample, as mbelib-neo built without SIMD, host tuning and fused
 multiply-add. For `ambe2`, `ysf`, `imbe` and `ambe` the C plug-ins of the helpers use those, so on real speech they differ from the
 Rust plug-in by a few steps (of 32768) in some samples (up to 7 for `imbe` on real P25 calls; `ambe` more, up to 257 in
@@ -122,6 +122,15 @@ old mbelib makes its unvoiced sound with the C library's `rand()`; the Rust plug
 library of each system (glibc on Linux, msvcrt on Windows, Apple's libc on macOS; only Linux was compared with a C
 build). `build-codecs.ps1` builds `aeroambe` only in Rust (`-Ids aeroambe -Rust`); its C plug-in comes from
 `build-codecs.sh`. No receiver of the app passes Aero voice frames to it yet.
+
+`iridium` is not from mbelib-neo either: its Rust plug-in is a port of osmo-ir77's Iridium vocoder with this
+repository's wrapper (`tools/codec-builder/rusty_air_sdr_codec_iridium.c`), and so it is AGPL-3.0-or-later, as the C
+plug-in is. It gives the same sound as the C plug-in, sample for sample (compared on Linux x86-64), when the C plug-in
+is built with `-ftrivial-auto-var-init=zero`, which `build-codecs.sh` now passes: osmo-ir77 reads a few voicing flags
+from stack memory that it never set, so a C plug-in built without that flag can sound slightly different from one call
+to the next. On very loud frames both wrap round past 16 bits as the C code does on x86-64. `build-codecs.ps1` builds
+`iridium` only in Rust (`-Ids iridium -Rust`); its C plug-in comes from `build-codecs.sh`. No receiver of the app
+passes Iridium voice frames to it yet.
 
 The helpers still build the C plug-ins as before. Add the Rust option to also build the Rust plug-ins and put them
 in use:
