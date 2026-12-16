@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
+//! Tests of the phone's sheets (panels docked on the desktop) and of its
+//! status line (source errors, end of file).
+
+use super::*;
+
+#[test]
+fn a_panel_docked_on_the_desktop_opens_from_the_more_tab() {
+    let mut h = harness(new_app(), vec2(1400.0, 840.0));
+    h.run();
+    let id = "store_memories";
+    {
+        let app = &mut h.state_mut().0;
+        app.s.dock.on = true;
+        app.open_panel(id);
+        app.dock_act(id, crate::app::docking::TabAct::Edge(crate::dock::Zone::Bottom));
+        assert!(app.is_docked(id));
+    }
+    h.run();
+    let title = h.state().0.dock_title(id);
+    h.state_mut().0.s.prefs.phone = PhoneLayout::On;
+    h.run();
+    // the phone has no dock space: its sheets are its own and start closed
+    assert!(!h.state().0.is_docked(id));
+    let before = h.query_all_by_label(&title).count();
+    h.get_by_label("More").click();
+    h.run();
+    h.get_by_label("Memory").click();
+    h.run();
+    assert!(h.state().0.mobile.sheets.contains(id));
+    assert!(h.query_all_by_label(&title).count() > before, "the Memory sheet is on the screen");
+    assert!(h.query_by_label("Drag this line to dock the window").is_none(), "no dock handle on a phone sheet");
+    // a phone tab closes the sheet, not the desktop's docked panel
+    h.get_by_label("Spectrum").click();
+    h.run();
+    assert!(!h.state().0.mobile.sheets.contains(id));
+    assert!(h.state().0.s.open_panels.contains(id));
+    h.state_mut().0.s.prefs.phone = PhoneLayout::Off;
+    h.run();
+    assert!(h.state().0.is_docked(id), "back on the desktop the panel is docked where it was");
+}
+
+#[test]
+fn the_phone_shows_a_source_error_with_retry() {
+    let mut app = new_app();
+    app.snap = Arc::new(rusty_air_sdr_engine::Snapshot { error: Some("source: no such file: gone.cf32".into()), ..Default::default() });
+    let mut h = harness(app, PHONE);
+    h.run();
+    assert!(h.query_by_label("source: no such file: gone.cf32").is_some());
+    let retry = h.get_by_label("Retry").rect();
+    assert!(retry.height() >= 34.0, "a finger-sized button: {retry:?}");
+    h.get_by_label("Source").click();
+    h.run();
+    assert_eq!(h.state().0.mobile.tab, PhoneTab::Radio);
+}
+
+#[test]
+fn the_phone_says_when_a_file_ended() {
+    let mut h = harness(new_app(), PHONE);
+    h.run();
+    assert!(h.query_by_label("End of file").is_none());
+    assert!(h.state().0.phone_status_line().is_empty());
+    h.state_mut().0.snap = Arc::new(rusty_air_sdr_engine::Snapshot { finished: true, ..Default::default() });
+    h.run();
+    assert_eq!(h.state().0.phone_status_line(), vec![crate::app::mobile::PhoneStatus::EndOfFile]);
+    assert!(h.query_by_label("End of file").is_some());
+    assert!(h.query_by_label("Play again").is_some());
+    assert!(h.query_by_label("Retry").is_none(), "a normal end is no error");
+}

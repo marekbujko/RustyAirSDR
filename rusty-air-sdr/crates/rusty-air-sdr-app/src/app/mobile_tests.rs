@@ -12,6 +12,9 @@ use egui::{Event, PointerButton, Pos2, TouchDeviceId, TouchId, TouchPhase, pos2,
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 
+#[path = "mobile_sheet_tests.rs"]
+mod sheets;
+
 const PHONE: egui::Vec2 = vec2(390.0, 800.0);
 
 fn new_app() -> RustyAirSdrApp {
@@ -422,7 +425,6 @@ fn the_faint_signal_switch_is_in_the_display_pop_up() {
     assert!(!h.state().0.s.faint_marks);
 }
 
-/// DAB on a phone: the Band scan tab is on the Decodes page (beside Settings, which links to it), its buttons are
 /// finger sized and inside the screen, a scan tunes the radio to the first channel, and a found service plays from a tap.
 #[test]
 fn band_scan_on_the_phone() {
@@ -489,68 +491,4 @@ fn the_more_tab_picks_the_sound_output() {
     h.get_by_label("Line 2 (Virtual Audio Cable)").click();
     h.run();
     assert_eq!(h.state().0.s.audio_device, "wasapi:vac2");
-}
-
-#[test]
-fn a_panel_docked_on_the_desktop_opens_from_the_more_tab() {
-    let mut h = harness(new_app(), vec2(1400.0, 840.0));
-    h.run();
-    let id = "store_memories";
-    {
-        let app = &mut h.state_mut().0;
-        app.s.dock.on = true;
-        app.open_panel(id);
-        app.dock_act(id, super::docking::TabAct::Edge(crate::dock::Zone::Bottom));
-        assert!(app.is_docked(id));
-    }
-    h.run();
-    let title = h.state().0.dock_title(id);
-    h.state_mut().0.s.prefs.phone = PhoneLayout::On;
-    h.run();
-    // the phone has no dock space: its sheets are its own and start closed
-    assert!(!h.state().0.is_docked(id));
-    let before = h.query_all_by_label(&title).count();
-    h.get_by_label("More").click();
-    h.run();
-    h.get_by_label("Memory").click();
-    h.run();
-    assert!(h.state().0.mobile.sheets.contains(id));
-    assert!(h.query_all_by_label(&title).count() > before, "the Memory sheet is on the screen");
-    assert!(h.query_by_label("Drag this line to dock the window").is_none(), "no dock handle on a phone sheet");
-    // a phone tab closes the sheet, not the desktop's docked panel
-    h.get_by_label("Spectrum").click();
-    h.run();
-    assert!(!h.state().0.mobile.sheets.contains(id));
-    assert!(h.state().0.s.open_panels.contains(id));
-    h.state_mut().0.s.prefs.phone = PhoneLayout::Off;
-    h.run();
-    assert!(h.state().0.is_docked(id), "back on the desktop the panel is docked where it was");
-}
-
-#[test]
-fn the_phone_shows_a_source_error_with_retry() {
-    let mut app = new_app();
-    app.snap = Arc::new(rusty_air_sdr_engine::Snapshot { error: Some("source: no such file: gone.cf32".into()), ..Default::default() });
-    let mut h = harness(app, PHONE);
-    h.run();
-    assert!(h.query_by_label("source: no such file: gone.cf32").is_some());
-    let retry = h.get_by_label("Retry").rect();
-    assert!(retry.height() >= 34.0, "a finger-sized button: {retry:?}");
-    h.get_by_label("Source").click();
-    h.run();
-    assert_eq!(h.state().0.mobile.tab, PhoneTab::Radio);
-}
-
-#[test]
-fn the_phone_says_when_a_file_ended() {
-    let mut h = harness(new_app(), PHONE);
-    h.run();
-    assert!(h.query_by_label("End of file").is_none());
-    assert!(h.state().0.phone_status_line().is_empty());
-    h.state_mut().0.snap = Arc::new(rusty_air_sdr_engine::Snapshot { finished: true, ..Default::default() });
-    h.run();
-    assert_eq!(h.state().0.phone_status_line(), vec![super::mobile::PhoneStatus::EndOfFile]);
-    assert!(h.query_by_label("End of file").is_some());
-    assert!(h.query_by_label("Play again").is_some());
-    assert!(h.query_by_label("Retry").is_none(), "a normal end is no error");
 }
