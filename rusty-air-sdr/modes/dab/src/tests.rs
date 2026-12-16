@@ -90,7 +90,8 @@ fn check_dab_plus(r: &Result_, rx: &DabReceiver) {
     assert!(s.iter().any(|x| x == "Service RustyAirSDR MP2"), "{s:?}");
     assert!(s.iter().any(|x| x.ends_with(txgen::DLS_TEXT)), "{s:?}");
     assert!(
-        s.iter().any(|x| x.starts_with("Slide RustyAirSDR test slide")),
+        s.iter()
+            .any(|x| x.starts_with("Slide RustyAirSDR test slide")),
         "{s:?}"
     );
     let st = rx.audio_stats().unwrap();
@@ -280,7 +281,7 @@ fn he_aac_configurations_open() {
 #[test]
 #[ignore]
 fn scan() {
-    for snr in [12.0, 10.0, 8.0, 7.0, 6.0, 5.0, 4.0] {
+    for snr in [12.0, 10.0, 8.0, 7.0, 6.0, 5.0, 4.0, 3.0, 2.0] {
         let x = signal(3.0, Some(snr), 3300.0, 0.0);
         let mut rx = DabReceiver::new();
         let r = run(&mut rx, &x, 65536);
@@ -293,4 +294,59 @@ fn scan() {
             rx.status()
         );
     }
+}
+
+#[test]
+fn clean_signal_plays_and_says_so() {
+    let x = signal(4.0, None, 0.0, 0.0);
+    let mut rx = DabReceiver::new();
+    let r = run(&mut rx, &x, 65536);
+    assert_eq!(rx.sound(), Sound::Playing);
+    assert!(
+        rx.ofdm.coherent,
+        "the clean signal gets the coherent soft bits"
+    );
+    let st = rx.status().text;
+    assert!(
+        st.contains("playing RustyAirSDR DAB+") && !st.contains("no sound"),
+        "{st}"
+    );
+    assert_eq!(r.tables.last().unwrap().rows[0][6], "playing");
+}
+
+#[test]
+fn audio_decodes_at_4db() {
+    // the coherent soft bits (channel estimate) hold the audio about 1 dB below plain differential detection, which lost it here
+    let x = signal(3.0, Some(4.0), 3300.0, 0.0);
+    let mut rx = DabReceiver::new();
+    let r = run(&mut rx, &x, 65536);
+    let st = rx.audio_stats().unwrap();
+    assert!(st.au_ok >= 4 * st.au_bad && st.au_ok >= 18, "{st:?}");
+    assert!(r.audio.len() > 48_000, "{}", r.audio.len());
+}
+
+#[test]
+fn too_weak_for_the_audio_says_no_sound() {
+    // 2.5 dB: the FIC (rate about 1/3) still gives the ensemble and the services, the audio sub-channel (EEP 3-A, rate 1/2) does not decode
+    let x = signal(4.0, Some(2.5), 0.0, 0.0);
+    let mut rx = DabReceiver::new();
+    let r = run(&mut rx, &x, 65536);
+    assert!(
+        r.summaries.iter().any(|x| x == "Service RustyAirSDR DAB+"),
+        "{:?}",
+        r.summaries
+    );
+    assert!(r.audio.is_empty(), "{}", r.audio.len());
+    assert_eq!(rx.sound(), Sound::None);
+    let st = rx.status().text;
+    assert!(
+        st.contains("no sound from RustyAirSDR DAB+") && st.contains("too weak"),
+        "{st}"
+    );
+    let t = r.tables.last().unwrap();
+    assert!(
+        t.rows.iter().any(|row| row[6] == "no sound (too weak)"),
+        "{:?}",
+        t.rows
+    );
 }

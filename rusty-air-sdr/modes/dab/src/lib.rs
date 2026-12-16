@@ -60,6 +60,30 @@ pub struct DabReceiver {
     table_sig: String,
     decodes: u64,
     dls: String,
+    /// Audio frames of the selected service, good and lost, per transmission frame of the last `HEALTH_FRAMES` (the newest last).
+    health: std::collections::VecDeque<(u32, u32)>,
+    /// Transmission frames since the service was selected.
+    since_select: u32,
+    /// The audio counters at the end of the last frame (good, lost).
+    last_counts: (u64, u64),
+    /// Transmission frames in a row without any audio frame.
+    idle: u32,
+}
+
+/// The audio health window: 25 transmission frames of 96 ms, 2.4 s.
+const HEALTH_FRAMES: usize = 25;
+
+/// How the sound of the selected service goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sound {
+    /// Nothing selected, or too soon to tell.
+    Unknown,
+    /// Most audio frames decode.
+    Playing,
+    /// Some audio frames are lost: the sound breaks up (the percentage lost).
+    BreaksUp(u32),
+    /// No audio frame decodes: the multiplex is heard but the audio of the service is too weak (or damaged).
+    None,
 }
 
 impl Default for DabReceiver {
@@ -83,6 +107,10 @@ impl DabReceiver {
             table_sig: String::new(),
             decodes: 0,
             dls: String::new(),
+            health: Default::default(),
+            since_select: 0,
+            last_counts: (0, 0),
+            idle: 0,
         }
     }
 
@@ -143,6 +171,55 @@ impl DabReceiver {
             }
         }
         self.dls.clear();
+        self.health.clear();
+        self.since_select = 0;
+        self.last_counts = (0, 0);
+        self.idle = 0;
+    }
+
+    /// The audio counters of the selected service: (good frames, lost frames).
+    fn audio_counts(&self) -> (u64, u64) {
+        self.audio.as_ref().map_or((0, 0), |a| {
+            let s = &a.stats;
+            (s.au_ok + s.mp2_frames, s.au_bad + s.decode_errors)
+        })
+    }
+
+    /// How the sound of the selected service goes over the last seconds.
+    pub fn sound(&self) -> Sound {
+        if self.sel.is_none() || self.audio.is_none() {
+            return Sound::Unknown;
+        }
+        let (ok, bad) = self
+            .health
+            .iter()
+            .fold((0u32, 0u32), |(a, b), (o, l)| (a + o, b + l));
+        // the de-interleaver (16 CIFs) and the superframe sync take about a second: no verdict before 2.4 s
+        if (self.since_select as usize) < HEALTH_FRAMES {
+            return if ok > 0 {
+                Sound::Playing
+            } else {
+                Sound::Unknown
+            };
+        }
+        if ok == 0 {
+            return Sound::None;
+        }
+        let lost = 100 * bad / (ok + bad);
+        if lost >= 10 {
+            Sound::BreaksUp(lost)
+        } else {
+            Sound::Playing
+        }
+    }
+
+    /// The words for the status line and the services table when the sound is missing or breaks up.
+    fn sound_note(&self) -> Option<String> {
+        match self.sound() {
+            Sound::None => Some("its audio does not decode, the signal is too weak for it".into()),
+            Sound::BreaksUp(p) => Some(format!("sound breaks up, {p} % of the audio lost")),
+            _ => None,
+        }
     }
 
     fn frame(&mut self, f: ofdm::FrameSoft, out: &mut RxOutput) {
@@ -201,6 +278,27 @@ impl DabReceiver {
                     audio.push(&bytes, erased);
                 }
             }
+            // the health of the sound: a frame finishes at most one superframe (or MP2 frames), so two frames in a row with no audio
+            // frame at all (no superframe sync) count as lost too
+            let (ok, bad) = self.audio_counts();
+            let (d_ok, mut d_bad) = (
+                (ok - self.last_counts.0) as u32,
+                (bad - self.last_counts.1) as u32,
+            );
+            self.last_counts = (ok, bad);
+            self.idle = if d_ok == 0 && d_bad == 0 {
+                self.idle + 1
+            } else {
+                0
+            };
+            if self.idle >= 2 {
+                d_bad = 1;
+            }
+            self.since_select = self.since_select.saturating_add(1 + f.lost_frames);
+            self.health.push_back((d_ok, d_bad));
+            while self.health.len() > HEALTH_FRAMES {
+                self.health.pop_front();
+            }
         }
     }
 
@@ -226,6 +324,11 @@ impl DabReceiver {
                     ),
                 };
                 let playing = self.sel.as_ref().is_some_and(|x| x.0 == s.sid);
+                let state = match self.sound() {
+                    Sound::None => "no sound (too weak)".to_string(),
+                    Sound::BreaksUp(p) => format!("playing, {p} % lost"),
+                    _ => "playing".to_string(),
+                };
                 vec![
                     format!("{:04X}", s.sid),
                     s.label.clone(),
@@ -233,11 +336,7 @@ impl DabReceiver {
                     sub,
                     br,
                     prot,
-                    if playing {
-                        "playing".into()
-                    } else {
-                        String::new()
-                    },
+                    if playing { state } else { String::new() },
                 ]
             })
             .collect();
@@ -343,9 +442,17 @@ impl Receiver for DabReceiver {
         if let Some((sid, _, _)) = &self.sel
             && let Some(s) = self.ens.services.get(sid)
         {
-            text += &format!(", playing {}", s.label);
+            let verb = if self.sound() == Sound::None {
+                "no sound from"
+            } else {
+                "playing"
+            };
+            text += &format!(", {verb} {}", s.label);
             if let Some(a) = &self.audio {
                 text += &format!(" ({})", a.stats.codec);
+            }
+            if let Some(n) = self.sound_note() {
+                text += &format!(", {n}");
             }
         }
         if !self.dls.is_empty() {

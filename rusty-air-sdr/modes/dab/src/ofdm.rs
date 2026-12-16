@@ -6,8 +6,8 @@
 //! cyclic prefixes, the timing tracked from the impulse response of every phase reference symbol, the sample clock error tracked from the drift, the
 //! common phase error of each symbol removed, and the differential (DQPSK) soft bits of the FIC and the MSC.
 use crate::fec::*;
-use rusty_air_sdr_core::Complex32;
 use rustfft::{Fft, FftPlanner};
+use rusty_air_sdr_core::Complex32;
 use std::f64::consts::PI;
 use std::sync::Arc;
 
@@ -43,6 +43,10 @@ pub struct Ofdm {
     missed: u32,
     sro: f64,
     mag_ref: f64,
+    /// Slow average of |LLR| over good frames (the scale of the coherent soft bits, as `mag_ref`).
+    llr_ref: f64,
+    /// The last frame's soft bits came from the channel estimate.
+    pub coherent: bool,
     search_next: u64,
     search_fails: u32,
     last_u: Option<u64>,
@@ -150,6 +154,11 @@ impl Ofdm {
         let mut prev = Vec::new();
         let mut cur = Vec::new();
         self.window_fft(u - BACKOFF as u64, cfo, &mut prev);
+        // the spectra kept for the channel estimate (`coherent`): symbol 0 the phase reference
+        let mut ys = vec![Complex32::new(0.0, 0.0); SYMBOLS * CARRIERS];
+        for n in 0..CARRIERS {
+            ys[n] = prev[self.bins[n]];
+        }
         let mut q = vec![Complex32::new(0.0, 0.0); (SYMBOLS - 1) * CARRIERS];
         let mut rot = vec![Complex32::new(0.0, 0.0); CARRIERS + 1];
         let mut mag_sum = 0f64;
@@ -157,6 +166,21 @@ impl Ofdm {
         for l in 1..SYMBOLS {
             let (s, rest) = self.sym_start(u, l);
             self.window_fft(s - BACKOFF as u64, cfo, &mut cur);
+            {
+                // the fraction of a sample turned out (the same slope as below, absolute)
+                let y = &mut ys[l * CARRIERS..(l + 1) * CARRIERS];
+                if rest.abs() > 1e-4 {
+                    let step = 2.0 * PI * rest / TU as f64;
+                    for n in 0..CARRIERS {
+                        let a = step * self.carrier[n] as f64;
+                        y[n] = cur[self.bins[n]] * Complex32::new(a.cos() as f32, a.sin() as f32);
+                    }
+                } else {
+                    for n in 0..CARRIERS {
+                        y[n] = cur[self.bins[n]];
+                    }
+                }
+            }
             let dr = rest - rest_prev;
             rest_prev = rest;
             let turn = dr.abs() > 1e-4;
@@ -211,7 +235,8 @@ impl Ofdm {
         let q8 = |v: f32| (v * sc).round().clamp(-127.0, 127.0) as i8;
         let mut fic = vec![0i8; FIC_BITS];
         let mut msc = vec![0i8; 4 * CIF_BITS];
-        for l in 1..SYMBOLS {
+        self.coherent = self.channel_soft(&ys, self.missed == 0, &mut fic, &mut msc);
+        for l in (1..SYMBOLS).filter(|_| !self.coherent) {
             let o = &q[(l - 1) * CARRIERS..l * CARRIERS];
             let dst = if l <= FIC_SYMBOLS {
                 &mut fic[(l - 1) * 2 * CARRIERS..l * 2 * CARRIERS]
@@ -260,4 +285,5 @@ enum Step {
     Frame(FrameSoft),
 }
 
+mod coherent;
 mod search;
