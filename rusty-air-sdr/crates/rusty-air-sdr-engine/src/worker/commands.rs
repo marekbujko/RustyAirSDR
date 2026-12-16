@@ -66,6 +66,7 @@ impl Worker {
                             self.spectrum.reset();
                             self.detail.reset();
                             if let Some(p) = self.pipeline.as_mut() {
+                                p.channel.reset();
                                 p.rx.reset();
                             }
                             self.retuned_by_hand();
@@ -82,6 +83,8 @@ impl Worker {
                 self.search.hand_tune();
                 if let Some(p) = self.pipeline.as_mut() {
                     p.channel.set_shift(-o);
+                    // no samples of the channel of before (band.rs)
+                    p.channel.reset();
                     p.rx.reset();
                 }
                 self.retuned_by_hand();

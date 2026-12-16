@@ -26,6 +26,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+pub(crate) mod band;
 mod cleanup;
 mod commands;
 mod counts;
@@ -214,6 +215,8 @@ pub(crate) struct Worker {
     /// The failures of the first and of the second receiver (`faults`).
     faults: faults::Faults,
     second_faults: faults::Faults,
+    /// The channel was outside the captured band at the last block (band.rs).
+    outside: bool,
     /// Listening channels (`Command::SetListen`).
     listen: Vec<listen::ListenChan>,
     /// Decodes delivered since the start (all paths) and of them the injected ones.

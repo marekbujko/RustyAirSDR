@@ -7,7 +7,7 @@
 
 use clap::Parser;
 use rusty_air_sdr_core::{Decode, ImageOut, ModeInfo, SourceKind, TableOut, TextOut};
-use rusty_air_sdr_engine::{Command, Engine, EngineConfig};
+use rusty_air_sdr_engine::{Command, Engine, EngineConfig, OUT_OF_BAND};
 use rusty_air_sdr_modes::registry;
 use std::collections::HashMap;
 use std::io::Write;
@@ -67,7 +67,7 @@ struct Args {
     /// Default for a radio: the mode's usual frequency.
     #[arg(long)]
     center: Option<f64>,
-    /// Offset of the wanted channel from the centre, in Hz.
+    /// Offset of the wanted channel from the centre, in Hz (within half the sample rate).
     #[arg(long, default_value_t = 0.0, allow_negative_numbers = true)]
     offset: f64,
     /// Play the file again and again (use with --duration).
@@ -284,10 +284,11 @@ fn main() -> ExitCode {
             && started.elapsed() > NO_RADIO_TIMEOUT
             && engine.stream_seconds() == 0.0
             && engine.snapshot().error.is_some();
+        let off_band = engine.snapshot().error.as_deref().is_some_and(|e| e.starts_with(OUT_OF_BAND));
         write_ok &= emit(engine.take_decodes(10_000), args.json, &mut count, &mut out);
         write_ok &= emit_text(engine.take_text(10_000), args.json, &mut out);
         images.save(&engine.snapshot().images);
-        if idle || done || gave_up || !write_ok {
+        if idle || done || gave_up || off_band || !write_ok {
             break;
         }
         std::thread::sleep(Duration::from_millis(5));
@@ -327,8 +328,8 @@ fn main() -> ExitCode {
         status += &format!(" | error: {e}");
     }
     eprintln!("{status}");
-    // A source that never delivered (a missing file, a bad format) is a failure.
-    if s.error.is_some() && seconds == 0.0 {
+    // A source that never delivered (a missing file, a bad format) or a channel outside it is a failure.
+    if s.error.as_ref().is_some_and(|e| seconds == 0.0 || e.starts_with(OUT_OF_BAND)) {
         ExitCode::FAILURE
     } else {
         ExitCode::SUCCESS

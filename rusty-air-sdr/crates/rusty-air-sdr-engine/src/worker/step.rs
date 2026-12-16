@@ -154,11 +154,16 @@ impl Worker {
             self.taps = taps;
             self.after_dispatch(err);
         }
+        let silent = self.guard_band();
         let block = &self.buf[..n];
 
         let mut failed = None;
         if let Some(p) = self.pipeline.as_mut() {
             p.channel.process(block, &mut p.resampled);
+            if silent {
+                // outside the band the channel holds another frequency (band.rs)
+                p.resampled.fill(Complex32::default());
+            }
             p.out.clear();
             // after a failure the receiver gets no signal for a while (faults.rs)
             if !self.faults.held(self.seconds) {
