@@ -40,10 +40,7 @@ mod tests;
 mod worker;
 
 pub use detail::{DETAIL_MAX_SIZE, DETAIL_SECONDS, DETAIL_VIEW_BINS, SpectrumDetail, detail_max_size, detail_size};
-pub use tap::{
-    DecodeInjector, DecodeTap, SpanStatus, Tap, TapCtx, TapEvent, TapId, TapMask, Tuning,
-    valid_span,
-};
+pub use tap::{DecodeInjector, DecodeTap, SpanStatus, Tap, TapCtx, TapEvent, TapId, TapMask, Tuning, valid_span};
 pub use worker::band::OUT_OF_BAND;
 pub use worker::listen::{ListenSpec, ListenState, MAX_LISTEN};
 pub use worker::second::{SecondSpec, SecondState};
