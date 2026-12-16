@@ -238,6 +238,7 @@ impl RustyAirSdrApp {
             }
         }
         push!(volume, s.volume, Command::SetVolume(s.volume));
+        push!(audio_device, s.audio_device.clone(), Command::SetAudioDevice(s.audio_device.clone()));
         // only one receiver plays its sound
         let mute = s.muted || self.silenced;
         push!(muted, mute, Command::SetMute(mute));

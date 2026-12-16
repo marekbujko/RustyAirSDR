@@ -173,6 +173,7 @@ impl Worker {
             audio: None,
             audio_error: None,
             audio_tried: false,
+            audio_device: String::new(),
             audio_frames: Vec::new(),
             cleanup_bank: CleanupBank::default(),
             second: None,

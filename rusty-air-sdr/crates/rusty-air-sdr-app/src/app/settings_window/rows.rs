@@ -266,6 +266,18 @@ pub fn rows() -> Vec<Row> {
         },
         Row {
             cat: Category::Audio,
+            label: "Sound output",
+            keys: "sound card output device speaker headphones vac virtual audio cable vb-cable line",
+            differs: |s, d| s.audio_device != d.audio_device,
+            ui: |ui, s| {
+                ui.horizontal_wrapped(|ui| {
+                    crate::widgets::sound_output::picker(ui, &mut s.audio_device, Some(260.0), "settings");
+                    crate::widgets::sound_output::find_button(ui, None);
+                });
+            },
+        },
+        Row {
+            cat: Category::Audio,
             label: "Mute",
             keys: "sound off silent",
             differs: |s, d| s.muted != d.muted,

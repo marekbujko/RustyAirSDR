@@ -16,7 +16,7 @@ fn engine(realtime: bool) -> (Engine, crate::audio::RingReader) {
     let (mut f, _) = factories(src, 0, None);
     let reader = Arc::new(Mutex::new(None));
     let r2 = reader.clone();
-    f.open_audio = Box::new(move |_ctl| {
+    f.open_audio = Box::new(move |_dev, _ctl| {
         let (out, r) = AudioOut::for_test(48_000, 24_000);
         *r2.lock().unwrap() = Some(r);
         Ok(out)
@@ -86,4 +86,37 @@ fn a_radio_gets_a_reserve_and_never_waits() {
     // the ring holds the reserve of silence and then sound
     let got = reader.take(24_000).count();
     assert!(got >= 4800, "{got} frames");
+}
+
+#[test]
+fn another_sound_output_reopens_the_device_on_it() {
+    let mut src = tone_src(10e3);
+    src.realtime = true;
+    let (mut f, _) = factories(src, 0, None);
+    let opened = Arc::new(Mutex::new(Vec::<String>::new()));
+    let o2 = opened.clone();
+    f.open_audio = Box::new(move |dev, _ctl| {
+        o2.lock().unwrap().push(dev.to_owned());
+        let (out, r) = AudioOut::for_test(48_000, 24_000);
+        std::mem::forget(r);
+        Ok(out)
+    });
+    let mut c = cfg(ModeId("fm"), 0.0, false);
+    c.audio = true;
+    let e = Engine::spawn_with(c, true, f);
+    let t0 = Instant::now();
+    while opened.lock().unwrap().is_empty() {
+        assert!(t0.elapsed() < Duration::from_secs(5));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(opened.lock().unwrap()[0], "", "the default output first");
+    assert!(e.send(Command::SetAudioDevice("wasapi:vac-line-2".into())));
+    while opened.lock().unwrap().len() < 2 {
+        assert!(t0.elapsed() < Duration::from_secs(5));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // the same output again: no reopen
+    assert!(e.send(Command::SetAudioDevice("wasapi:vac-line-2".into())));
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(*opened.lock().unwrap(), vec![String::new(), "wasapi:vac-line-2".to_owned()]);
 }

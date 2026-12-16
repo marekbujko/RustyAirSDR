@@ -244,6 +244,7 @@ pub fn reset_page(s: &mut Settings, cat: Category) {
         Category::Audio => {
             s.volume = d.volume;
             s.muted = d.muted;
+            s.audio_device = d.audio_device.clone();
         }
         Category::Recording => {}
         Category::Decoding => rows_decoding::reset(s),

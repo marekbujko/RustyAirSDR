@@ -18,9 +18,7 @@
 //! * Source errors do not end the thread: the engine reports them in
 //!   `Snapshot::error` and retries a radio after a delay.
 
-pub use rusty_air_sdr_dsp::cleanup::{
-    AudioProfile, CleanupBank, CleanupChoice, CleanupSettings, CleanupStats,
-};
+pub use rusty_air_sdr_dsp::cleanup::{AudioProfile, CleanupBank, CleanupChoice, CleanupSettings, CleanupStats};
 
 use rusty_air_sdr_core::{
     Decode, Hz, ImageOut, ModeId, Param, RadioSettings, RxStatus, SourceControls, SourceKind,
@@ -48,6 +46,7 @@ pub use tap::{
 };
 pub use worker::listen::{ListenSpec, ListenState, MAX_LISTEN};
 pub use worker::second::{SecondSpec, SecondState};
+pub use audio::{OutputDevice, output_devices};
 use worker::{Factories, Shared, TapMsg};
 
 /// Most decodes waiting for `take_decodes`; older ones are dropped and counted.
@@ -98,6 +97,8 @@ pub enum Command {
     /// Audio volume 0..=1.
     SetVolume(f32),
     SetMute(bool),
+    /// The sound output: an id of [`output_devices`], "" (or a gone one) is the default.
+    SetAudioDevice(String),
     /// FFT size of the spectrum (power of two, 256..=65536), or 0 for Auto
     /// (the C++ default: bins of about 125 Hz or finer, 32768 bins at
     /// 2.4 Msps; it follows the rate).

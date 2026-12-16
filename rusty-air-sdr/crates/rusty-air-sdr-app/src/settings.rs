@@ -199,6 +199,9 @@ pub struct Settings {
     pub stage_gains: std::collections::BTreeMap<String, f32>,
     pub volume: f32,
     pub muted: bool,
+    /// The sound output of the receiver: an id of
+    /// `rusty_air_sdr_engine::output_devices` ("" is the system default).
+    pub audio_device: String,
     pub theme: Theme,
     pub fft_size: usize,
     pub peak_hold: bool,
@@ -300,6 +303,7 @@ impl Default for Settings {
             gain_db: 30.0,
             stage_gains: Default::default(),
             volume: 0.5,
+            audio_device: String::new(),
             muted: false,
             theme: Theme::Dark,
             fft_size: 2048,
