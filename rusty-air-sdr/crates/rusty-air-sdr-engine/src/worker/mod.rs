@@ -35,6 +35,7 @@ mod dc;
 mod faults;
 mod finder;
 mod flush;
+mod input;
 mod pipeline;
 mod playback;
 mod radio;
@@ -258,6 +259,9 @@ pub(crate) struct Worker {
     search: finder::Search,
     /// Tune beside the DC spike (`Command::SetDcMode`).
     beside: dc::Beside,
+    /// `Command::SetSource` came: the next open starts the receivers again
+    /// even at the same rate (`Worker::forget_input`).
+    new_input: bool,
 }
 
 #[cfg(test)]

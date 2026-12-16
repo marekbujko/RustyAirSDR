@@ -13,7 +13,13 @@ impl Worker {
                     // the user's amp switch was for the radio of before: another
                     // radio opens with its own default (off unless its arguments say on)
                     self.amp = None;
+                    // antenna power too: DC goes to another radio's antenna only
+                    // when the user turns it on there
+                    self.bias_tee = None;
                 }
+                // the samples of the new input have nothing to do with those of
+                // the old one: open() starts the receivers again
+                self.new_input = true;
                 self.reset_counts();
                 self.source_name = describe_kind(&k);
                 self.kind = k;
@@ -207,21 +213,6 @@ impl Worker {
         }
         Flow::Go
     }
-    pub(super) fn close_source(&mut self) {
-        self.source = None;
-        self.retry_at = None;
-        self.pace = None;
-    }
-    pub(super) fn retryable(&self) -> bool {
-        matches!(
-            self.kind,
-            SourceKind::RtlTcp { .. } | SourceKind::RtlUsb { .. } | SourceKind::Device { .. }
-        )
-    }
-    pub(super) fn schedule_retry(&mut self) {
-        self.retry_at = Some(Instant::now() + self.backoff);
-        self.backoff = (self.backoff * 2).min(BACKOFF_MAX);
-    }
     pub(super) fn open(&mut self) {
         self.dirty = true;
         let (open, mode) = (&self.f.open_source, self.mode);
@@ -284,7 +275,15 @@ impl Worker {
                         self.spectrum.set_rate(rate, self.cfg.spectrum_fps);
                         self.size_spectrum();
                         self.build_pipeline();
+                        if self.new_input {
+                            // a new receiver already: forget the rest of the old input
+                            self.forget_input(false);
+                        }
+                    } else if self.new_input {
+                        // the same rate: the receivers would join the old input to the new
+                        self.forget_input(true);
                     }
+                    self.new_input = false;
                     let block = (rate * 0.01).clamp(256.0, 131_072.0) as usize;
                     self.buf.resize(block, Complex32::default());
                     let center = self.radio.converter.if_to_rf(s.center_frequency());
@@ -378,7 +377,7 @@ impl Worker {
         self.dirty = true;
         Some(rx)
     }
-    fn build_pipeline(&mut self) {
+    pub(super) fn build_pipeline(&mut self) {
         self.faults.reset();
         let Some(info) = self.mode_info() else {
             self.pipeline = None;

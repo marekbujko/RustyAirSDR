@@ -142,6 +142,11 @@ impl RustyAirSdrApp {
                     // arguments say on), and the switch shows it from the snapshot.
                     self.s.rf_amp = false;
                     self.sent.rf_amp = None;
+                    // the same for antenna power: DC on another radio's antenna
+                    // socket only when the user turns it on there
+                    self.s.bias_tee = false;
+                    self.s.bias_tee_radio = None;
+                    self.sent.bias_tee = None;
                 }
                 if self.engine.is_ok() && self.send(Command::SetSource(k.clone())) {
                     self.sent.source = Some(k);
@@ -226,6 +231,8 @@ impl RustyAirSdrApp {
             // the bias-tee is sent once the user turned it on (off is the radio's own default)
             if self.send(Command::SetBiasTee(s.bias_tee)) {
                 self.sent.bias_tee = Some(s.bias_tee);
+                // remembered with the radio it is for (Settings::sanitized)
+                self.s.bias_tee_radio = s.bias_tee.then(|| self.sent.source.clone().or_else(|| s.source.to_kind().ok())).flatten();
             }
         }
         if self.sent.rf_amp != Some(s.rf_amp) && (s.rf_amp || self.sent.rf_amp.is_some()) {

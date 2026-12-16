@@ -31,6 +31,7 @@ impl Source for AmpSource {
         rusty_air_sdr_core::SourceControls {
             amp: true,
             amp_on: self.on,
+            bias_tee: true,
             ..Default::default()
         }
     }
@@ -40,6 +41,13 @@ impl Source for AmpSource {
             .unwrap()
             .push(format!("{} {on}", self.name));
         self.on = on;
+        Ok(())
+    }
+    fn set_bias_tee(&mut self, on: bool) -> Result<()> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(format!("{} bias {on}", self.name));
         Ok(())
     }
     fn read(&mut self, out: &mut [Complex32]) -> Result<usize> {
@@ -64,9 +72,8 @@ fn amp_on(s: &crate::Snapshot) -> Option<bool> {
     s.controls.map(|c| c.amp_on)
 }
 
-#[test]
-fn the_amp_stays_off_on_another_radio() {
-    let calls = Arc::new(Mutex::new(Vec::new()));
+/// Factories whose radios write down every amp and antenna power call.
+fn logged(calls: &Arc<Mutex<Vec<String>>>) -> (crate::worker::Factories, Arc<Counts>) {
     let c2 = calls.clone();
     let (mut f, counts) = factories(tone_src(0.0), 1, None);
     let c3 = counts.clone();
@@ -87,6 +94,13 @@ fn the_amp_stays_off_on_another_radio() {
             calls: c2.clone(),
         }))
     });
+    (f, counts)
+}
+
+#[test]
+fn the_amp_stays_off_on_another_radio() {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let (f, counts) = logged(&calls);
     let mut c = cfg(ModeId("ais"), 0.0, false);
     c.source = device("hackrf");
     let e = Engine::spawn_with(c, true, f);
@@ -116,4 +130,47 @@ fn the_amp_stays_off_on_another_radio() {
     });
     assert_eq!(amp_on(&e.snapshot()), Some(false));
     assert_eq!(*calls.lock().unwrap(), ["hackrf true", "hackrf true"]);
+}
+
+#[test]
+fn antenna_power_stays_off_on_another_radio() {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let (f, counts) = logged(&calls);
+    let mut c = cfg(ModeId("ais"), 0.0, false);
+    c.source = device("rtlsdr");
+    let e = Engine::spawn_with(c, true, f);
+    wait_for(&e, 5.0, |s| s.source == "rtlsdr");
+    // the user turns antenna power on for the first radio
+    assert!(e.send(Command::SetBiasTee(true)));
+    let t0 = Instant::now();
+    while !calls
+        .lock()
+        .unwrap()
+        .contains(&"rtlsdr bias true".to_string())
+    {
+        assert!(t0.elapsed() < Duration::from_secs(5), "bias-tee never set");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // the same radio started again keeps it
+    let opens = counts.opens.load(Ordering::SeqCst);
+    assert!(e.send(Command::SetSource(device("rtlsdr"))));
+    wait_for(&e, 5.0, |_| counts.opens.load(Ordering::SeqCst) > opens);
+    wait_for(&e, 5.0, |s| s.source == "rtlsdr");
+    // another radio with antenna power: never given the old choice
+    let opens = counts.opens.load(Ordering::SeqCst);
+    assert!(e.send(Command::SetSource(device("hackrf"))));
+    wait_for(&e, 5.0, |s| {
+        counts.opens.load(Ordering::SeqCst) > opens && s.source == "hackrf"
+    });
+    // and back on the first: off until the user turns it on there again
+    let opens = counts.opens.load(Ordering::SeqCst);
+    assert!(e.send(Command::SetSource(device("rtlsdr"))));
+    wait_for(&e, 5.0, |s| {
+        counts.opens.load(Ordering::SeqCst) > opens && s.source == "rtlsdr"
+    });
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(
+        *calls.lock().unwrap(),
+        ["rtlsdr bias true", "rtlsdr bias true"]
+    );
 }
