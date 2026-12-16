@@ -27,7 +27,7 @@ PFFFT_TREE="56d27654d291daace894cd9ec2a1205f6f7b5ce9"
 # (set ANDROID_NDK_HOME to its folder) into ./rusty-air-sdr-codecs-android/ and makes rusty-air-sdr-codecs-android.zip; import the zip in the
 # app: More > Help > Voice codecs > Import .so or .zip (rusty-air-sdr/docs/CODECS.md, "Build the plug-ins for Android").
 # TETRAPOL:  --tetrapol-src <onair_codec_tetrapol.c, its folder, or the zip of the OnAir SDR codec set>  (see extra-codecs.sh).
-# Rust plug-ins:  --rust  also builds the Rust plug-ins (ambe2, tetra, ysf, imbe, ambe) and puts them in use; the C ones are built as before
+# Rust plug-ins:  --rust  also builds the Rust plug-ins (ambe2, tetra, ysf, imbe, ambe, aeroambe) and puts them in use; the C ones are built as before
 # and kept in <codecs folder>/c.  --use c|rust --ids "..."  switches between the two without building (see rust-codecs.sh).
 ARG_IDS=""; ARG_YES=""; ARG_SRC=""; ARG_OUT=""; ARG_WEB=""; ARG_ANDROID=""; ARG_TETRAPOL=""; ARG_RUST=""; ARG_USE=""
 while [ $# -gt 0 ]; do
