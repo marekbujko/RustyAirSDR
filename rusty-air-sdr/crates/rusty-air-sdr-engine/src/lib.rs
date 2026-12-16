@@ -84,6 +84,8 @@ pub enum Command {
         key: String,
         value: String,
     },
+    /// Put a setting of the current receiver back to the mode's default.
+    ResetParam { key: String },
     /// Centre frequency of the source (radios retune; files ignore it).
     SetCenter(Hz),
     /// Offset of the wanted channel from the centre, in Hz.

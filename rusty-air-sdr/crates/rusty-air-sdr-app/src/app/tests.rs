@@ -277,3 +277,67 @@ fn voice_tabs_draw_and_the_marker_follows_the_bandwidth() {
     Arc::make_mut(&mut app.snap).params = vec![Param::float("bandwidth_khz", "Bandwidth (kHz)", 25.0, 1.0, 40.0)];
     assert_eq!(app.channel_band(), (-12_500.0, 12_500.0));
 }
+
+// Mode settings from the Settings window reach the receiver, also when
+// one goes back to "Default of the mode" (review finding 13).
+
+fn fm_app() -> RustyAirSdrApp {
+    let ctx = egui::Context::default();
+    let cc = eframe::CreationContext::_new_kittest(ctx);
+    let mut app = RustyAirSdrApp::new(&cc, Options { no_engine: true, ..Options::default() });
+    app.s.mode = ModeId("fm");
+    app.s.params.clear();
+    app.s.source.kind = SourceType::Device;
+    app.s.source.device_driver = "bandsim".into();
+    app.s.source.device_args = "signals=100.1:-30, center=100, noise=-80".into();
+    app.spawn_engine(true);
+    app
+}
+
+/// The value of a receiver setting the engine reports.
+fn fm_param(app: &RustyAirSdrApp, key: &str) -> Option<String> {
+    app.snap.params.iter().find(|p| p.key == key).map(|p| p.value.clone())
+}
+
+/// Send what changed and read the engine until `key` has `want`.
+fn wait_for_param(app: &mut RustyAirSdrApp, key: &str, want: &str) {
+    let t0 = std::time::Instant::now();
+    while t0.elapsed() < std::time::Duration::from_secs(10) {
+        app.sync();
+        app.poll();
+        if fm_param(app, key).as_deref() == Some(want) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    panic!("{key} is {:?}, not {want}; error {:?}", fm_param(app, key), app.snap.error);
+}
+
+/// Saved values of the Settings window, as its rows keep them.
+fn keep_fm(app: &mut RustyAirSdrApp, key: &str, value: Option<&str>) {
+    let p = app.s.params.entry("fm".into()).or_default();
+    match value {
+        Some(v) => p.insert(key.into(), v.into()),
+        None => p.remove(key),
+    };
+}
+
+#[test]
+fn afc_and_deemphasis_go_back_to_the_mode_default() {
+    let mut app = fm_app();
+    wait_for_param(&mut app, "afc", "true");
+    let deemph = fm_param(&app, "deemphasis").unwrap();
+
+    keep_fm(&mut app, "afc", Some("false"));
+    wait_for_param(&mut app, "afc", "false");
+    // AFC on again removes the saved key: the receiver must follow
+    keep_fm(&mut app, "afc", None);
+    wait_for_param(&mut app, "afc", "true");
+
+    let other = if deemph == "75 us" { "50 us" } else { "75 us" };
+    keep_fm(&mut app, "deemphasis", Some(other));
+    wait_for_param(&mut app, "deemphasis", other);
+    keep_fm(&mut app, "deemphasis", None);
+    wait_for_param(&mut app, "deemphasis", &deemph);
+    app.engine.shutdown();
+}

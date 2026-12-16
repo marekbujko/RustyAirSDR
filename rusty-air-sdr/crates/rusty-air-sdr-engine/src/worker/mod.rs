@@ -29,6 +29,7 @@ use std::time::{Duration, Instant};
 pub(crate) mod band;
 mod cleanup;
 mod commands;
+mod params;
 mod counts;
 mod dc;
 mod faults;

@@ -98,8 +98,11 @@ pub struct RdsDecoder {
     pub blocks_good: u64,
     pub blocks_corrected: u64,
     pub blocks_bad: u64,
-    /// Programme identification of the last block A (or C').
+    /// Programme identification of the station (from block A or C'). A
+    /// different PI takes over only when two groups in a row carry it.
     pub pi: Option<u16>,
+    /// A different PI seen once: the station may have changed.
+    pi_new: Option<u16>,
     pub pty: u8,
     pub ps: String,
     pub rt: String,
@@ -133,6 +136,7 @@ impl Default for RdsDecoder {
             blocks_corrected: 0,
             blocks_bad: 0,
             pi: None,
+            pi_new: None,
             pty: 0,
             ps: String::new(),
             rt: String::new(),
@@ -258,13 +262,14 @@ impl RdsDecoder {
         let corrected = err[1] == 1 || (c_ok && err[2] == 1) || (d_ok && err[3] == 1);
         // The PI: from a clean block A, or from C' in a version B group. A
         // corrected one only when the group came the same before.
+        let mut same_station = true;
         if err[0] == 0 {
-            self.pi = Some(b[0]);
+            same_station &= self.note_pi(b[0]);
         }
         if ver_b && err[2] == 0 {
-            self.pi = Some(b[2]);
+            same_station &= self.note_pi(b[2]);
         }
-        if !d_ok {
+        if !d_ok || !same_station {
             return;
         }
         // Every group is remembered. One with a corrected block is used only
@@ -277,8 +282,8 @@ impl RdsDecoder {
             }
             c_ok = false; // only C corrected: the group is used without it
         }
-        if err[0] == 1 && repeat {
-            self.pi = Some(b[0]);
+        if err[0] == 1 && repeat && !self.note_pi(b[0]) {
+            return;
         }
         self.groups += 1;
         self.pty = ((b[1] >> 5) & 31) as u8;
@@ -288,6 +293,47 @@ impl RdsDecoder {
             2 => self.rt_segment(low, ver_b, b[2], c_ok, b[3]),
             _ => {}
         }
+    }
+
+    /// A PI from a group. False when it is not the station's PI (yet): the
+    /// group must not add to the name or text of the station. The second
+    /// group in a row with the other PI is another station: what was
+    /// collected of the old one is dropped, so names never mix.
+    fn note_pi(&mut self, pi: u16) -> bool {
+        match self.pi {
+            None => {
+                self.pi = Some(pi);
+                true
+            }
+            Some(p) if p == pi => {
+                self.pi_new = None;
+                true
+            }
+            Some(_) if self.pi_new == Some(pi) => {
+                self.new_station(pi);
+                true
+            }
+            Some(_) => {
+                self.pi_new = Some(pi);
+                false
+            }
+        }
+    }
+
+    /// Another station: forget the name, the text, their partial
+    /// collections and the groups seen (the repeat check).
+    fn new_station(&mut self, pi: u16) {
+        self.pi = Some(pi);
+        self.pi_new = None;
+        self.pty = 0;
+        self.ps.clear();
+        self.rt.clear();
+        self.ps_buf = [b' '; 8];
+        self.ps_seen = 0;
+        self.rt_buf = [b' '; 64];
+        self.rt_seen = 0;
+        self.rt_ab = None;
+        self.seen = Seen::default();
     }
 
     fn ps_segment(&mut self, seg: usize, d: u16) {

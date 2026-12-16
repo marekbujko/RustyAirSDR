@@ -139,6 +139,14 @@ fn params_images_tables_and_text() {
         s.params.first().is_some_and(|p| p.value == "7") && s.tables[0].rows[0][1] == "7"
     });
     assert!(s.error.is_none());
+    // back to the default of the mode (review finding 13)
+    assert!(e.send(Command::ResetParam { key: "level".into() }));
+    wait_for(&e, 5.0, |s| s.params.first().is_some_and(|p| p.value == "1"));
+    assert!(e.send(Command::SetParam {
+        key: "level".into(),
+        value: "7".into()
+    }));
+    wait_for(&e, 5.0, |s| s.params.first().is_some_and(|p| p.value == "7"));
     assert!(e.send(Command::SetParam {
         key: "level".into(),
         value: "70".into()
