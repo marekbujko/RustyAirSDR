@@ -5,6 +5,7 @@
 
 pub mod about;
 pub mod aircraft;
+pub mod band_scan;
 pub mod calls;
 pub mod receiver;
 pub mod cleanup_popup;
