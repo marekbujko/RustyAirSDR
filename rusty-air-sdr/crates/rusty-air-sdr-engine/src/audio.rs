@@ -25,6 +25,29 @@ pub(crate) use ring::RingReader;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
+/// One sound output of [`output_devices`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutputDevice {
+    /// What `Command::SetAudioDevice` takes: the host and the host's id of
+    /// the device (`wasapi:...`, `alsa:...`).
+    pub id: String,
+    /// The name the system shows ("Line 1 (Virtual Audio Cable)").
+    pub name: String,
+    /// The host API ("WASAPI", "ALSA", "CoreAudio", "AAudio").
+    pub host: String,
+    /// The default output of the system.
+    pub default: bool,
+}
+
+#[cfg(feature = "audio")]
+pub use device::output_devices;
+
+/// Without the `audio` feature: no devices.
+#[cfg(not(feature = "audio"))]
+pub fn output_devices() -> Vec<OutputDevice> {
+    Vec::new()
+}
+
 /// Volume and mute, shared with the device callback.
 pub struct AudioCtl {
     volume: AtomicU32,
@@ -71,8 +94,10 @@ pub struct AudioOut {
 
 impl AudioOut {
     #[cfg(feature = "audio")]
-    pub fn open(ctl: Arc<AudioCtl>) -> Result<AudioOut, String> {
-        let (dev, rate, ring) = device::Device::open(ctl)?;
+    /// Opens the output `device` (an id of [`output_devices`]; "" or a
+    /// device that is gone: the default output).
+    pub fn open(device: &str, ctl: Arc<AudioCtl>) -> Result<AudioOut, String> {
+        let (dev, rate, ring) = device::Device::open(device, ctl)?;
         Ok(AudioOut {
             feed: Feed::new(ring, rate),
             rate,
@@ -96,7 +121,7 @@ impl AudioOut {
 
     /// Stand-in when the crate is built without the `audio` feature.
     #[cfg(not(feature = "audio"))]
-    pub fn open(_ctl: Arc<AudioCtl>) -> Result<AudioOut, String> {
+    pub fn open(_device: &str, _ctl: Arc<AudioCtl>) -> Result<AudioOut, String> {
         Err("this build has no audio output".into())
     }
 

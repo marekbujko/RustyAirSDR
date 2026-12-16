@@ -8,6 +8,7 @@
 
 use super::RustyAirSdrApp;
 use crate::widgets::aircraft;
+use crate::widgets::band_scan::{self, Action, Input, UiAction};
 use crate::widgets::outputs::tables_csv;
 use crate::widgets::receiver::{self, ReceiverCtx};
 use rusty_air_sdr_core::TableOut;
@@ -29,6 +30,8 @@ pub(super) enum Tab {
     Tables,
     /// The aircraft of the aviation modes: table and map.
     Aircraft,
+    /// DAB and DVB-T: step through the channels of a band and list the multiplexes.
+    BandScan,
 }
 
 /// Settings shown in the Simple view.
@@ -44,7 +47,7 @@ impl RustyAirSdrApp {
         self.text.clear();
     }
 
-    /// `--show settings:<mode>`, `calls:<mode>`, `receiver:<mode>`, `aircraft:<mode>` or `aircraft-window:<mode>` (for
+    /// `--show settings:<mode>`, `calls:<mode>`, `receiver:<mode>`, `bandscan:<mode>`, `aircraft:<mode>` or `aircraft-window:<mode>` (for
     /// screenshots): open that tab of the right panel in that mode.
     pub(super) fn show_tab(&mut self, show: Option<&str>) {
         let Some((tab, mode)) = show.and_then(|s| s.split_once(':')) else {
@@ -55,6 +58,7 @@ impl RustyAirSdrApp {
             "calls" => Tab::Calls,
             "receiver" => Tab::Receiver,
             "aircraft" => Tab::Aircraft,
+            "bandscan" => Tab::BandScan,
             "aircraft-window" => {
                 self.aircraft.popped = true;
                 Tab::Aircraft
@@ -170,9 +174,19 @@ impl RustyAirSdrApp {
         if !aviation && self.tab == Tab::Aircraft {
             self.tab = Tab::Decodes;
         }
+        let scan = band_scan::supports(mode.0);
+        if !scan && self.tab == Tab::BandScan {
+            self.tab = Tab::Decodes;
+        }
         ui.horizontal_wrapped(|ui| {
             if aviation {
                 ui.selectable_value(&mut self.tab, Tab::Aircraft, format!("Aircraft{}", count(self.aircraft.store.len())));
+            }
+            if scan {
+                let n = self.extras.band_scan.found.len();
+                let running = if self.extras.band_scan.running() { " *" } else { "" };
+                ui.selectable_value(&mut self.tab, Tab::BandScan, format!("Band scan{}{running}", count(n)))
+                    .on_hover_text("Scan the channels of the band for multiplexes");
             }
             let tabs = [
                 (Tab::Params, format!("Settings{}", count(snap.params.len()))),
@@ -216,6 +230,14 @@ impl RustyAirSdrApp {
                 }
             }
             Tab::Params => {
+                if scan
+                    && ui
+                        .add(egui::Button::new("Scan the band for multiplexes…").min_size(egui::vec2(0.0, if self.mobile.on { 44.0 } else { 0.0 })))
+                        .on_hover_text("Open the Band scan tab")
+                        .clicked()
+                {
+                    self.tab = Tab::BandScan;
+                }
                 // Simple / Advanced: only where the choice changes what is shown
                 if snap.params.len() > SIMPLE_PARAMS {
                     ui.horizontal(|ui| {
@@ -241,6 +263,13 @@ impl RustyAirSdrApp {
                 self.aircraft.ui(ui, &mut self.s.aircraft, station, false);
                 if std::mem::take(&mut self.aircraft.want_station) {
                     self.station_open = true;
+                }
+            }
+            Tab::BandScan => {
+                self.extras.band_scan.phone = self.mobile.on;
+                let can = (!self.can_retune()).then_some("A file or the test signal cannot be retuned: open a radio");
+                if let Some(a) = self.extras.band_scan.ui(ui, mode.0, can) {
+                    self.band_scan_action(a);
                 }
             }
             Tab::Calls => {
@@ -277,5 +306,70 @@ impl RustyAirSdrApp {
                 self.send(rusty_air_sdr_engine::Command::SetParam { key: p.key, value: p.value });
             }
         }
+    }
+}
+
+impl RustyAirSdrApp {
+    /// A tap in the Band scan tab.
+    fn band_scan_action(&mut self, a: UiAction) {
+        match a {
+            UiAction::Start => {
+                let mode = self.s.mode.0;
+                let scan = &mut self.extras.band_scan;
+                let pick = scan.band;
+                let width = scan.bands(mode).get(pick).map_or(0.0, |b| b.width_hz);
+                if mode == "dvb" && [6e6, 7e6, 8e6].contains(&width) {
+                    // the DVB receiver takes the channel width from its setting
+                    self.set_param("bandwidth".into(), format!("{} MHz", (width / 1e6).round()));
+                }
+                let center = self.s.center;
+                let a = self.extras.band_scan.start(mode, center, band_scan::clock());
+                if !self.snap.running {
+                    self.start();
+                }
+                self.band_scan_tune(a);
+            }
+            UiAction::Stop => {
+                let a = self.extras.band_scan.stop("Stopped.");
+                self.band_scan_tune(a);
+            }
+            UiAction::Tune(hz) => self.band_scan_tune(Some(Action::Tune(hz))),
+            UiAction::Play(hz, id) => {
+                self.band_scan_tune(Some(Action::Tune(hz)));
+                self.set_param("service".into(), id);
+            }
+        }
+    }
+
+    /// The radio goes to the channel (centre on it, no offset).
+    fn band_scan_tune(&mut self, a: Option<Action>) {
+        if let Some(Action::Tune(hz) | Action::Done(hz)) = a
+            && hz.is_finite()
+            && hz > 0.0
+            && self.can_retune()
+        {
+            self.s.center = hz;
+            self.s.offset = 0.0;
+        }
+    }
+
+    /// One frame of a running band scan (from `poll`, on any tab).
+    pub(super) fn band_scan_tick(&mut self, decodes: &[rusty_air_sdr_core::Decode]) {
+        if !self.extras.band_scan.running() {
+            return;
+        }
+        let snap = Arc::clone(&self.snap);
+        let inp = Input {
+            mode: snap.mode.map_or("", |m| m.0),
+            running: snap.running,
+            center: snap.center,
+            status: &snap.receiver_status,
+            decodes,
+            now: band_scan::clock(),
+        };
+        let a = self.extras.band_scan.step(&inp);
+        self.band_scan_tune(a);
+        // the next frame comes without a mouse move
+        self.poke();
     }
 }

@@ -304,6 +304,16 @@ impl RustyAirSdrApp {
                 self.s.prefs.phone = crate::prefs::PhoneLayout::Off;
             }
             ui.add_space(8.0);
+            // below Layout: the Layout button stays on a short screen
+            ui.label(RichText::new("Sound output").strong());
+            ui.scope(|ui| {
+                // finger-sized: the list and its rows as high as the buttons
+                ui.spacing_mut().interact_size.y = TOUCH_H;
+                ui.spacing_mut().button_padding.y = 12.0;
+                crate::widgets::sound_output::picker(ui, &mut self.s.audio_device, Some(w - 16.0), "phone");
+                crate::widgets::sound_output::find_button(ui, Some(vec2(w, TOUCH_H)));
+            });
+            ui.add_space(8.0);
             ui.weak(rusty_air_sdr_core::ATTRIBUTION);
         });
     }

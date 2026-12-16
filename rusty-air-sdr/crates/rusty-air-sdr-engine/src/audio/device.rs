@@ -6,7 +6,7 @@
 //! takes slices of frames from the ring, plays silence for what the ring
 //! does not have, and applies volume and mute.
 
-use super::AudioCtl;
+use super::{AudioCtl, OutputDevice};
 use super::ring::{RingReader, RingWriter, ring};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample};
@@ -25,13 +25,16 @@ pub(crate) struct Device {
 }
 
 impl Device {
-    /// Open the default output; gives the device, its rate and the ring.
-    pub(crate) fn open(ctl: Arc<AudioCtl>) -> Result<(Device, u32, RingWriter), String> {
+    /// Open the output `want` (an id of [`output_devices`], or a device
+    /// name; "" or a device that is gone: the default output); gives the
+    /// device, its rate and the ring.
+    pub(crate) fn open(want: &str, ctl: Arc<AudioCtl>) -> Result<(Device, u32, RingWriter), String> {
+        let want = want.to_owned();
         let (ready_tx, ready_rx) = bounded::<Result<(u32, RingWriter), String>>(1);
         let (stop_tx, stop_rx) = bounded::<()>(1);
         let thread = std::thread::Builder::new()
             .name("rusty-air-sdr-audio".into())
-            .spawn(move || match build(ctl) {
+            .spawn(move || match build(&want, ctl) {
                 Ok((stream, rate, ring)) => {
                     let _ = ready_tx.send(Ok((rate, ring)));
                     let _ = stop_rx.recv(); // until the engine drops the Device
@@ -71,11 +74,93 @@ impl Drop for Device {
     }
 }
 
-fn build(ctl: Arc<AudioCtl>) -> Result<(cpal::Stream, u32, RingWriter), String> {
-    let host = cpal::default_host();
-    let dev = host
-        .default_output_device()
-        .ok_or("no audio output device")?;
+fn device_name(d: &cpal::Device) -> String {
+    d.description()
+        .map(|d| d.name().to_owned())
+        .unwrap_or_default()
+}
+
+/// The id kept in the settings: the host and the host's own id of the
+/// device (`wasapi:{...}`), or the name when the host gives no id.
+fn device_id(d: &cpal::Device) -> String {
+    d.id().map(|i| i.to_string()).unwrap_or_else(|_| device_name(d))
+}
+
+/// The hosts of this build, the default one first.
+fn hosts(default: cpal::HostId) -> Vec<cpal::HostId> {
+    let mut v = vec![default];
+    v.extend(cpal::available_hosts().into_iter().filter(|h| *h != default));
+    v
+}
+
+/// The sound outputs of every host API that this build has (Windows:
+/// WASAPI; Linux: ALSA; macOS: CoreAudio; Android: AAudio), the default
+/// output of the default host first. Never fails: a host that cannot list
+/// its devices adds none.
+pub fn output_devices() -> Vec<OutputDevice> {
+    let default_host = cpal::default_host();
+    let default_id = default_host.default_output_device().map(|d| device_id(&d));
+    let mut v: Vec<OutputDevice> = Vec::new();
+    for hid in hosts(default_host.id()) {
+        let Ok(host) = cpal::host_from_id(hid) else {
+            continue;
+        };
+        let Ok(devs) = host.output_devices() else {
+            continue;
+        };
+        for d in devs {
+            let name = device_name(&d);
+            if name.is_empty() {
+                continue;
+            }
+            let id = device_id(&d);
+            if v.iter().any(|o| o.id == id) {
+                continue;
+            }
+            v.push(OutputDevice {
+                default: default_id.as_deref() == Some(id.as_str()),
+                id,
+                name,
+                host: hid.name().to_owned(),
+            });
+        }
+    }
+    // the default first, the order of the hosts kept
+    v.sort_by_key(|d| !d.default);
+    v
+}
+
+/// The device `want`: by its id, then by its name on any host (an id from
+/// another computer, or a name typed by hand); None when it is gone.
+fn find(want: &str) -> Option<cpal::Device> {
+    if want.is_empty() {
+        return None;
+    }
+    if let Ok(id) = want.parse::<cpal::DeviceId>()
+        && let Ok(host) = cpal::host_from_id(id.host())
+        && let Some(d) = host.device_by_id(&id)
+    {
+        return Some(d);
+    }
+    hosts(cpal::default_host().id()).into_iter().find_map(|hid| {
+        let host = cpal::host_from_id(hid).ok()?;
+        let mut devs = host.output_devices().ok()?;
+        devs.find(|d| device_id(d) == want || device_name(d) == want)
+    })
+}
+
+fn build(want: &str, ctl: Arc<AudioCtl>) -> Result<(cpal::Stream, u32, RingWriter), String> {
+    let dev = match find(want) {
+        Some(d) => d,
+        None => {
+            if !want.is_empty() {
+                log::warn!("audio: the output {want} is not there, playing on the default output");
+            }
+            cpal::default_host()
+                .default_output_device()
+                .ok_or("no audio output device")?
+        }
+    };
     let sup = dev
         .default_output_config()
         .map_err(|e| format!("audio device: {e}"))?;

@@ -12,6 +12,9 @@ use egui::{Event, PointerButton, Pos2, TouchDeviceId, TouchId, TouchPhase, pos2,
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 
+#[path = "mobile_sheet_tests.rs"]
+mod sheets;
+
 const PHONE: egui::Vec2 = vec2(390.0, 800.0);
 
 fn new_app() -> RustyAirSdrApp {
@@ -405,66 +408,70 @@ fn the_faint_signal_switch_is_in_the_display_pop_up() {
     assert!(!h.state().0.s.faint_marks);
 }
 
+/// finger sized and inside the screen, a scan tunes the radio to the first channel, and a found service plays from a tap.
 #[test]
-fn a_panel_docked_on_the_desktop_opens_from_the_more_tab() {
-    let mut h = harness(new_app(), vec2(1400.0, 840.0));
-    h.run();
-    let id = "store_memories";
-    {
-        let app = &mut h.state_mut().0;
-        app.s.dock.on = true;
-        app.open_panel(id);
-        app.dock_act(id, super::docking::TabAct::Edge(crate::dock::Zone::Bottom));
-        assert!(app.is_docked(id));
-    }
-    h.run();
-    let title = h.state().0.dock_title(id);
-    h.state_mut().0.s.prefs.phone = PhoneLayout::On;
-    h.run();
-    // the phone has no dock space: its sheets are its own and start closed
-    assert!(!h.state().0.is_docked(id));
-    let before = h.query_all_by_label(&title).count();
-    h.get_by_label("More").click();
-    h.run();
-    h.get_by_label("Memory").click();
-    h.run();
-    assert!(h.state().0.mobile.sheets.contains(id));
-    assert!(h.query_all_by_label(&title).count() > before, "the Memory sheet is on the screen");
-    assert!(h.query_by_label("Drag this line to dock the window").is_none(), "no dock handle on a phone sheet");
-    // a phone tab closes the sheet, not the desktop's docked panel
-    h.get_by_label("Spectrum").click();
-    h.run();
-    assert!(!h.state().0.mobile.sheets.contains(id));
-    assert!(h.state().0.s.open_panels.contains(id));
-    h.state_mut().0.s.prefs.phone = PhoneLayout::Off;
-    h.run();
-    assert!(h.state().0.is_docked(id), "back on the desktop the panel is docked where it was");
-}
-
-#[test]
-fn the_phone_shows_a_source_error_with_retry() {
+fn band_scan_on_the_phone() {
     let mut app = new_app();
-    app.snap = Arc::new(rusty_air_sdr_engine::Snapshot { error: Some("source: no such file: gone.cf32".into()), ..Default::default() });
+    app.s.mode = ModeId("dab");
+    app.s.center = 100e6;
+    app.s.source.kind = crate::settings::SourceType::RtlUsb;
+    app.snap = Arc::new(Snapshot { running: true, mode: Some(ModeId("dab")), ..Snapshot::default() });
     let mut h = harness(app, PHONE);
     h.run();
-    assert!(h.query_by_label("source: no such file: gone.cf32").is_some());
-    let retry = h.get_by_label("Retry").rect();
-    assert!(retry.height() >= 34.0, "a finger-sized button: {retry:?}");
-    h.get_by_label("Source").click();
+    h.get_by_label("Decodes").click();
     h.run();
-    assert_eq!(h.state().0.mobile.tab, PhoneTab::Radio);
+    h.get_by_label("Settings").click();
+    h.run();
+    h.get_by_label("Scan the band for multiplexes…").click();
+    h.run();
+    let r = h.get_by_label("Scan band").rect();
+    assert!(r.height() >= 44.0 && r.right() <= PHONE.x + 0.5, "finger sized, inside the screen: {r:?}");
+    h.get_by_label("Scan band").click();
+    h.run();
+    assert!(h.state().0.extras.band_scan.running());
+    assert_eq!(h.state().0.s.center, 174.928e6, "5A first");
+    h.get_by_label("Stop scan").click();
+    h.run();
+    assert!(!h.state().0.extras.band_scan.running());
+    assert_eq!(h.state().0.s.center, 100e6, "nothing found: back where it was");
+
+    let svc = crate::widgets::band_scan::Service { name: "Radio 4".into(), id: "C224".into(), info: "DAB+".into() };
+    let found = crate::widgets::band_scan::Found { label: "12C".into(), hz: 227.36e6, name: "BBC".into(), services: vec![svc], ..Default::default() };
+    h.state_mut().0.extras.band_scan.found.push(found);
+    h.run();
+    let p = h.get_by_label("Play Radio 4").rect();
+    assert!(p.height() >= 44.0 && p.right() <= PHONE.x + 0.5, "{p:?}");
+    h.get_by_label("Play Radio 4").click();
+    h.run();
+    let s = &h.state().0.s;
+    assert_eq!(s.center, 227.36e6);
+    assert_eq!(s.params.get("dab").and_then(|p| p.get("service")).map(String::as_str), Some("C224"));
 }
 
 #[test]
-fn the_phone_says_when_a_file_ended() {
+fn the_more_tab_picks_the_sound_output() {
     let mut h = harness(new_app(), PHONE);
+    let dev = |id: &str, name: &str, default| rusty_air_sdr_engine::OutputDevice { id: id.into(), name: name.into(), host: "WASAPI".into(), default };
+    crate::widgets::sound_output::set_devices(
+        &h.ctx,
+        vec![dev("wasapi:spk", "Speakers", true), dev("wasapi:vac1", "Line 1 (Virtual Audio Cable)", false), dev("wasapi:vac2", "Line 2 (Virtual Audio Cable)", false)],
+    );
     h.run();
-    assert!(h.query_by_label("End of file").is_none());
-    assert!(h.state().0.phone_status_line().is_empty());
-    h.state_mut().0.snap = Arc::new(rusty_air_sdr_engine::Snapshot { finished: true, ..Default::default() });
+    h.get_by_label("More").click();
     h.run();
-    assert_eq!(h.state().0.phone_status_line(), vec![super::mobile::PhoneStatus::EndOfFile]);
-    assert!(h.query_by_label("End of file").is_some());
-    assert!(h.query_by_label("Play again").is_some());
-    assert!(h.query_by_label("Retry").is_none(), "a normal end is no error");
+    fn combo<'a>(h: &'a Harness<'static, State>) -> egui_kittest::Node<'a> {
+        h.get_by(|n| n.role() == egui::accesskit::Role::ComboBox && n.value().is_some_and(|v| v == crate::widgets::sound_output::DEFAULT_TEXT))
+    }
+    // below the Layout button: scrolled to on a short screen
+    combo(&h).scroll_to_me();
+    h.run();
+    let rect = combo(&h).rect();
+    assert!(rect.height() >= 44.0, "a finger needs 44 points: {rect:?}");
+    assert!(rect.width() > PHONE.x * 0.7, "the list spans the screen: {rect:?}");
+    assert!(h.get_by_label("Find devices").rect().height() >= 44.0);
+    combo(&h).click();
+    h.run();
+    h.get_by_label("Line 2 (Virtual Audio Cable)").click();
+    h.run();
+    assert_eq!(h.state().0.s.audio_device, "wasapi:vac2");
 }

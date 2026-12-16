@@ -67,7 +67,7 @@ pub(crate) type RxFn = Box<dyn Fn(ModeId) -> Option<Box<dyn Receiver>> + Send>;
 
 /// Opens the sound card; the error is text for the user.
 pub(crate) type AudioFn =
-    Box<dyn Fn(Arc<AudioCtl>) -> std::result::Result<AudioOut, String> + Send>;
+    Box<dyn Fn(&str, Arc<AudioCtl>) -> std::result::Result<AudioOut, String> + Send>;
 
 /// How the engine makes sources and receivers (the tests give fakes).
 pub(crate) struct Factories {
@@ -202,6 +202,8 @@ pub(crate) struct Worker {
     audio: Option<(AudioOut, AudioResampler)>,
     audio_error: Option<String>,
     audio_tried: bool,
+    /// The output asked for (`Command::SetAudioDevice`); "" is the default.
+    audio_device: String,
     audio_frames: Vec<crate::audio::Frame>,
     /// Audio clean-up: the settings, and the chain at the device rate.
     cleanup_bank: CleanupBank,

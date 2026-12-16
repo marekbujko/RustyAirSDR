@@ -5,6 +5,7 @@
 
 pub mod about;
 pub mod aircraft;
+pub mod band_scan;
 pub mod calls;
 pub mod receiver;
 pub mod cleanup_popup;
@@ -18,6 +19,7 @@ pub mod icons;
 pub mod margin;
 pub mod mode_picker;
 pub mod outputs;
+pub mod sound_output;
 pub mod radio_settings;
 pub mod region;
 pub mod sheet;
