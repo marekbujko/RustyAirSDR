@@ -107,13 +107,21 @@ A move to a newer mbelib-neo, which no longer needs the mirror, is discussed in 
 
 Some plug-ins also exist as a Rust port of the same mbelib-neo code
 ([rusty-air-sdr-codecs](https://github.com/ruslanjan/rusty-air-sdr-codecs), GPL-2.0-or-later). For now those are
-`ambe2`, `tetra`, `ysf`, `imbe` and `ambe` (D-STAR). A Rust plug-in has the same file name and the same C interface as the C one, so the app needs no
+`ambe2`, `tetra`, `ysf`, `imbe`, `ambe` (D-STAR) and `aeroambe` (Inmarsat Aero, below). A Rust plug-in has the same file name and the same C interface as the C one, so the app needs no
 setting. It gives the same sound, sample for sample, as mbelib-neo built without SIMD, host tuning and fused
 multiply-add. For `ambe2`, `ysf`, `imbe` and `ambe` the C plug-ins of the helpers use those, so on real speech they differ from the
 Rust plug-in by a few steps (of 32768) in some samples (up to 7 for `imbe` on real P25 calls; `ambe` more, up to 257 in
 some samples of DVSI-encoded D-STAR speech). The TETRA codec is integer arithmetic only: the C and the Rust `tetra`
 plug-ins give the same sound on every computer. (Its codebooks are ETSI numeric data that mbelib-neo carries under its
 own terms, `LicenseRef-ETSI-EN-300-395-2-data`, in the C and in the Rust plug-in alike.)
+
+`aeroambe` is not from mbelib-neo: its Rust plug-in is a port of this repository's C plug-in
+(`legacy/tools/addons/aeroambe`) with the old mbelib inside libaeroambe, and so it is GPL-3.0-or-later. It gives the
+same sound as that C plug-in, sample for sample, with the same `ONAIR_AEROAMBE_UVQ`, `_MUTE` and `_POST` settings. The
+old mbelib makes its unvoiced sound with the C library's `rand()`; the Rust plug-in uses the same generator as the C
+library of each system (glibc on Linux, msvcrt on Windows, Apple's libc on macOS; only Linux was compared with a C
+build). `build-codecs.ps1` builds `aeroambe` only in Rust (`-Ids aeroambe -Rust`); its C plug-in comes from
+`build-codecs.sh`. No receiver of the app passes Aero voice frames to it yet.
 
 The helpers still build the C plug-ins as before. Add the Rust option to also build the Rust plug-ins and put them
 in use:

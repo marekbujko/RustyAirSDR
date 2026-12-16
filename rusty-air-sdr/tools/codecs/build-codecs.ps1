@@ -8,11 +8,13 @@
 # Interactive:      powershell -ExecutionPolicy Bypass -File rusty-air-sdr\tools\codecs\build-codecs.ps1
 # Not interactive:  powershell -ExecutionPolicy Bypass -File rusty-air-sdr\tools\codecs\build-codecs.ps1 -Ids all -Yes -Out C:\path\codecs\windows
 #
-#   -Ids   "all" or a list in one string: "tetra ambe2 ambe imbe ysf"
+#   -Ids   "all" or a list in one string: "tetra ambe2 ambe imbe ysf" ("all" is these five); with -Rust or -Use also
+#          "aeroambe" (Inmarsat Aero voice), which this script builds only in Rust (its C plug-in comes from
+#          tools/codec-builder/build-codecs.sh, for example in an MSYS2 shell)
 #   -Yes   you have read the notice below and you accept it (no question is asked)
 #   -Out   the folder for the DLL files (default: %LOCALAPPDATA%\RustyAirSDR\codecs, the first folder that RustyAirSDR searches)
 #   -Src   an mbelib-neo source folder or .tar.gz that you already have (nothing is downloaded then)
-#   -Rust  also build the Rust plug-ins (rusty-air-sdr-codecs, a Rust port of mbelib-neo; for now ambe2) and put them
+#   -Rust  also build the Rust plug-ins (rusty-air-sdr-codecs: ambe2, tetra, ysf, imbe, ambe, aeroambe) and put them
 #          in use. The C plug-ins are built as before; both are kept in <Out>\c and <Out>\rust (the app does not
 #          look there). Needs Rust (https://rustup.rs) and MSYS2's MINGW64 gcc (mingw-w64-x86_64-gcc).
 #   -Use c|rust   build nothing: copy the C or the Rust plug-ins of -Ids from <Out>\c or <Out>\rust into <Out>, so the
@@ -43,10 +45,13 @@ $PffftPin = '77a7ecda1f58f041168636c99be3e6e968d984d7'
 $PffftUrl = 'https://github.com/ruslanjan/pffft'
 $PffftCommit = 'b59626585a4e1e5f40cbfdfdead545eb3d7d8023'
 $PffftTree = '56d27654d291daace894cd9ec2a1205f6f7b5ce9'
-# The Rust plug-ins (same file names and C interface as the C ones). GPL-2.0-or-later. No other commit is built.
+# The Rust plug-ins (same file names and C interface as the C ones). GPL-2.0-or-later (aeroambe GPL-3.0-or-later).
+# No other commit is built.
 $RustUrl = 'https://github.com/ruslanjan/rusty-air-sdr-codecs'
-$RustPin = '6064291f8aa127633d481c22c8f8d4a83fcf1884'
-$RustIds = @('ambe2', 'tetra', 'ysf', 'imbe', 'ambe')
+$RustPin = '20aed1a93abcfe9fed3be5e21a26cd2e15e47ede'
+$RustIds = @('ambe2', 'tetra', 'ysf', 'imbe', 'ambe', 'aeroambe')
+# Ids that this script builds only in Rust (their C plug-in is not from mbelib-neo; build-codecs.sh makes it)
+$RustOnlyIds = @('aeroambe')
 
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RepoRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $Here))
@@ -77,7 +82,9 @@ if ($Ids -eq '') { $Ids = Read-Host 'Which ones? Type ids separated by spaces, o
 if ($Ids.Trim() -eq 'all') { $Ids = $AllIds -join ' ' }
 $list = @($Ids -split '[\s,]+' | Where-Object { $_ -ne '' })
 foreach ($id in $list) {
-    if ($AllIds -notcontains $id) { Stop-Here "unknown plug-in id: $id" }
+    if ($RustOnlyIds -contains $id) {
+        if (-not $Rust -and $Use -eq '') { Stop-Here "$id is built only in Rust by this script: add -Rust (its C plug-in comes from tools/codec-builder/build-codecs.sh)" }
+    } elseif ($AllIds -notcontains $id) { Stop-Here "unknown plug-in id: $id" }
 }
 if ($list.Count -eq 0) { Stop-Here 'nothing chosen' }
 
@@ -93,6 +100,8 @@ if ($Use -ne '') {
             catch { Write-Host "  ${id}: the file in $Out is in use by a program; close RustyAirSDR and try again" -ForegroundColor Yellow }
         } elseif (($Use -eq 'rust') -and ($RustIds -notcontains $id)) {
             Write-Host "  ${id}: has no Rust version yet, stays as it is"
+        } elseif (($Use -eq 'c') -and ($RustOnlyIds -contains $id)) {
+            Write-Host "  ${id}: no C plug-in in $Out\c (this script builds $id only in Rust; put a C one built by build-codecs.sh there)"
         } else {
             Write-Host "  ${id}: no $Use plug-in in $Out\$Use (build it first, with -Rust for the Rust one)"
         }
@@ -106,14 +115,18 @@ if ($Rust) {
     $rustList = @($list | Where-Object { $RustIds -contains $_ })
     if ($rustList.Count -eq 0) { Write-Host '(-Rust: none of the chosen plug-ins has a Rust version yet; they are built in C)' }
 }
+# The plug-ins built in C here (from mbelib-neo)
+$cList = @($list | Where-Object { $AllIds -contains $_ })
 
 Write-Host ''
 Write-Host 'IMPORTANT, please read.'
-Write-Host ' - These speech codecs (TETRA ACELP, IMBE, AMBE, AMBE+2) may be covered by patents in some countries.'
+Write-Host ' - These speech codecs (TETRA ACELP, IMBE, AMBE, AMBE+2, Aero AMBE) may be covered by patents in some countries.'
 Write-Host ' - Building and using them is your own choice and your own responsibility. Check the rules where you live,'
 Write-Host '   including the rules on listening to radio traffic. RustyAirSDR never decodes encrypted calls.'
 Write-Host ' - RustyAirSDR does not include, download or link these codecs, and the RustyAirSDR project hosts no codec files.'
-if ($Src -eq '') {
+if ($cList.Count -eq 0) {
+    Write-Host ' - Nothing is built in C (no chosen plug-in comes from mbelib-neo here).'
+} elseif ($Src -eq '') {
     Write-Host ' - If you continue, THIS script (on your computer, at your request) downloads the source of mbelib-neo from'
     Write-Host "   $RepoUrl"
     Write-Host "   at commit $PinCommit. That source is GPL-2.0-or-later: you get it from its authors under their licence."
@@ -126,8 +139,8 @@ Write-Host ' - It then compiles the source on your computer and copies the plug-
 Write-Host "   $Out"
 if ($rustList.Count -gt 0) {
     Write-Host (' - Rust: ' + ($rustList -join ' ') + ": the script also downloads rusty-air-sdr-codecs from $RustUrl")
-    Write-Host "   at commit $RustPin (GPL-2.0-or-later; the tetra codebooks are ETSI data under their own terms) and builds"
-    Write-Host "   it with cargo. The Rust plug-ins become the ones the"
+    Write-Host "   at commit $RustPin (GPL-2.0-or-later, aeroambe GPL-3.0-or-later; the tetra codebooks are ETSI data under"
+    Write-Host "   their own terms) and builds it with cargo. The Rust plug-ins become the ones the"
     Write-Host ("   app loads; the C ones stay in $Out\c (go back with: -Use c -Ids `"" + ($rustList -join ' ') + '").')
 }
 Write-Host ' - Do not commit the plug-in files to a repository.'
@@ -153,8 +166,8 @@ foreach ($r in $roots) {
 }
 function Have($t) { return [bool](Get-Command $t -ErrorAction SilentlyContinue) }
 $missing = @()
-foreach ($t in @('cmake', 'gcc')) { if (-not (Have $t)) { $missing += $t } }
-if ((($Src -eq '') -or ($rustList.Count -gt 0)) -and -not (Have 'git')) { $missing += 'git' }
+if ($cList.Count -gt 0) { foreach ($t in @('cmake', 'gcc')) { if (-not (Have $t)) { $missing += $t } } }
+if (((($Src -eq '') -and ($cList.Count -gt 0)) -or ($rustList.Count -gt 0)) -and -not (Have 'git')) { $missing += 'git' }
 $mingw64Gcc = ''
 if ($rustList.Count -gt 0) {
     if (-not (Have 'cargo')) { $missing += 'cargo (Rust, https://rustup.rs)' }
@@ -167,7 +180,7 @@ $generator = ''
 if (Have 'ninja') { $generator = 'Ninja' }
 elseif (Have 'mingw32-make') { $generator = 'MinGW Makefiles' }
 elseif (Have 'make') { $generator = 'MSYS Makefiles' }
-else { $missing += 'ninja (or mingw32-make)' }
+elseif ($cList.Count -gt 0) { $missing += 'ninja (or mingw32-make)' }
 if ($missing.Count -gt 0) {
     Write-Host ('Missing tools: ' + ($missing -join ', ')) -ForegroundColor Yellow
     Write-Host 'Install MSYS2 from https://www.msys2.org, open the "MSYS2 UCRT64" shell and run:'
@@ -175,7 +188,7 @@ if ($missing.Count -gt 0) {
     Write-Host 'Nothing was installed or downloaded. Run this script again afterwards.'
     exit 1
 }
-if (-not (Test-Path $Wrapper)) { Stop-Here "rusty_air_sdr_codec_wrapper.c not found ($Wrapper). Run this script from a complete RustyAirSDR source tree." }
+if (($cList.Count -gt 0) -and -not (Test-Path $Wrapper)) { Stop-Here "rusty_air_sdr_codec_wrapper.c not found ($Wrapper). Run this script from a complete RustyAirSDR source tree." }
 
 $Work = Join-Path $env:TEMP ('rusty-air-sdr-codecs-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory -Path $Work | Out-Null
@@ -184,77 +197,79 @@ $SrcDir = Join-Path $Work 'src'
 $Build = Join-Path $Work 'build'
 $sourceNote = ''
 
-if ($Src -eq '') {
-    Write-Host 'Fetching mbelib-neo source ...'
-    Run-Checked 'git' @('clone', '--quiet', $RepoUrl, $SrcDir) 'download'
-    Run-Checked 'git' @('-C', $SrcDir, 'checkout', '--quiet', $PinCommit) 'checkout of the pinned commit'
-    $head = (& git -C $SrcDir rev-parse HEAD).Trim()
-    if ($head -ne $PinCommit) { Stop-Here 'commit check failed' }
-    $sourceNote = "$RepoUrl commit $PinCommit"
-} elseif (Test-Path $Src -PathType Container) {
-    if (-not (Test-Path (Join-Path $Src 'CMakeLists.txt'))) { Stop-Here "-Src $Src is not an mbelib-neo source folder" }
-    Copy-Item $Src $SrcDir -Recurse
-    $sourceNote = "folder $Src"
-} elseif (Test-Path $Src -PathType Leaf) {
-    $unpack = Join-Path $Work 'unpack'
-    New-Item -ItemType Directory -Path $unpack | Out-Null
-    # tar.exe of Windows 10 and later reads .tar.gz
-    $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
-    if (-not (Test-Path $tar)) { $tar = 'tar' }
-    Run-Checked $tar @('-xzf', $Src, '-C', $unpack) 'unpacking the source archive'
-    $cm = Get-ChildItem -Path $unpack -Recurse -Depth 2 -Filter 'CMakeLists.txt' | Sort-Object { $_.FullName.Length } | Select-Object -First 1
-    if (-not $cm) { Stop-Here "no CMakeLists.txt in $Src" }
-    Move-Item $cm.Directory.FullName $SrcDir
-    $sourceNote = ('archive ' + (Split-Path -Leaf $Src) + ' SHA256 ' + (Get-FileHash $Src -Algorithm SHA256).Hash.ToLower())
-} else {
-    Stop-Here "-Src $Src not found"
-}
-
-# PFFFT from the mirror when the source pins 77a7ecda and does not bundle it (third_party\pffft-<sha>.tar.gz)
-$pffftArgs = @()
-$pins = Join-Path $SrcDir 'tools\ci-dependency-pins.env'
-$pffftSha = ''
-if (Test-Path $pins) {
-    $line = Select-String -Path $pins -Pattern '^PFFFT_SHA=' | Select-Object -First 1
-    if ($line) { $pffftSha = $line.Line.Substring(10).Trim() }
-}
-if ($pffftSha -eq $PffftPin -and -not (Test-Path (Join-Path $SrcDir "third_party\pffft-$pffftSha.tar.gz"))) {
-    Write-Host 'Fetching PFFFT source ...'
-    $PffftDir = Join-Path $Work 'pffft'
-    Run-Checked 'git' @('init', '-q', $PffftDir) 'git init'
-    $env:GIT_TERMINAL_PROMPT = '0'
-    & git -C $PffftDir fetch -q --depth 1 $PffftUrl $PffftCommit
-    if ($LASTEXITCODE -ne 0) { Run-Checked 'git' @('-C', $PffftDir, 'fetch', '-q', '--depth', '1', $PffftUrl, $PffftCommit) "PFFFT download ($PffftUrl)" }
-    Run-Checked 'git' @('-C', $PffftDir, 'checkout', '-q', 'FETCH_HEAD') 'PFFFT checkout'
-    $tree = (& git -C $PffftDir rev-parse 'HEAD^{tree}').Trim()
-    if ($tree -ne $PffftTree) { Stop-Here "PFFFT check failed: not the files of $PffftPin" }
-    $pffftArgs = @("-DFETCHCONTENT_SOURCE_DIR_MBELIB_PFFFT=$PffftDir")
-}
-
-Write-Host "Building mbelib-neo ($generator) ..."
-# MBELIB_ENABLE_NATIVE=OFF: without it mbelib-neo's Release build uses -march=native, so a plug-in built on a CPU with
-# AVX-512 crashes on load (exit code -1073741795, illegal instruction) on any CPU without it, for example when the files
-# are copied to another computer. SIMD stays on: SSE2, which every x86-64 CPU has, and AVX2 kernels picked at run time.
-Run-Checked 'cmake' (@('-S', $SrcDir, '-B', $Build, '-G', $generator, '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_C_COMPILER=gcc',
-    '-DMBELIB_ENABLE_NATIVE=OFF',
-    '-DBUILD_SHARED_LIBS=OFF', '-DMBELIB_BUILD_TESTS=OFF', '-DMBELIB_BUILD_EXAMPLES=OFF', '-DMBELIB_WARNINGS_AS_ERRORS=OFF') + $pffftArgs) 'cmake configure'
-Run-Checked 'cmake' @('--build', $Build) 'build'
-
-$lib = Get-ChildItem -Path $Build -Recurse -Filter 'libmbe*static*.a' | Select-Object -First 1
-if (-not $lib) { $lib = Get-ChildItem -Path $Build -Recurse -Filter 'libmbe*.a' | Where-Object { $_.Name -notlike '*.dll.a' } | Select-Object -First 1 }
-if (-not $lib) { Stop-Here "static library not found in $Build" }
-$ver = Get-ChildItem -Path $Build -Recurse -Filter 'version.h' | Where-Object { $_.FullName -like '*mbelib-neo*' } | Select-Object -First 1
-if (-not $ver) { Stop-Here "generated version.h not found in $Build" }
-$GenInc = Split-Path -Parent (Split-Path -Parent $ver.FullName)
-
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
 $done = @()
 $inUse = @()
-$info = @("RustyAirSDR voice codec plug-ins, built by rusty-air-sdr\tools\codecs\build-codecs.ps1",
-    "Source: mbelib-neo, $sourceNote",
-    ('Compiler: ' + ((& gcc --version) | Select-Object -First 1)),
-    'SHA256 of the files:')
-foreach ($id in $list) {
+if ($cList.Count -gt 0) {   # the C plug-ins, from mbelib-neo
+    if ($Src -eq '') {
+        Write-Host 'Fetching mbelib-neo source ...'
+        Run-Checked 'git' @('clone', '--quiet', $RepoUrl, $SrcDir) 'download'
+        Run-Checked 'git' @('-C', $SrcDir, 'checkout', '--quiet', $PinCommit) 'checkout of the pinned commit'
+        $head = (& git -C $SrcDir rev-parse HEAD).Trim()
+        if ($head -ne $PinCommit) { Stop-Here 'commit check failed' }
+        $sourceNote = "$RepoUrl commit $PinCommit"
+    } elseif (Test-Path $Src -PathType Container) {
+        if (-not (Test-Path (Join-Path $Src 'CMakeLists.txt'))) { Stop-Here "-Src $Src is not an mbelib-neo source folder" }
+        Copy-Item $Src $SrcDir -Recurse
+        $sourceNote = "folder $Src"
+    } elseif (Test-Path $Src -PathType Leaf) {
+        $unpack = Join-Path $Work 'unpack'
+        New-Item -ItemType Directory -Path $unpack | Out-Null
+        # tar.exe of Windows 10 and later reads .tar.gz
+        $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
+        if (-not (Test-Path $tar)) { $tar = 'tar' }
+        Run-Checked $tar @('-xzf', $Src, '-C', $unpack) 'unpacking the source archive'
+        $cm = Get-ChildItem -Path $unpack -Recurse -Depth 2 -Filter 'CMakeLists.txt' | Sort-Object { $_.FullName.Length } | Select-Object -First 1
+        if (-not $cm) { Stop-Here "no CMakeLists.txt in $Src" }
+        Move-Item $cm.Directory.FullName $SrcDir
+        $sourceNote = ('archive ' + (Split-Path -Leaf $Src) + ' SHA256 ' + (Get-FileHash $Src -Algorithm SHA256).Hash.ToLower())
+    } else {
+        Stop-Here "-Src $Src not found"
+    }
+
+    # PFFFT from the mirror when the source pins 77a7ecda and does not bundle it (third_party\pffft-<sha>.tar.gz)
+    $pffftArgs = @()
+    $pins = Join-Path $SrcDir 'tools\ci-dependency-pins.env'
+    $pffftSha = ''
+    if (Test-Path $pins) {
+        $line = Select-String -Path $pins -Pattern '^PFFFT_SHA=' | Select-Object -First 1
+        if ($line) { $pffftSha = $line.Line.Substring(10).Trim() }
+    }
+    if ($pffftSha -eq $PffftPin -and -not (Test-Path (Join-Path $SrcDir "third_party\pffft-$pffftSha.tar.gz"))) {
+        Write-Host 'Fetching PFFFT source ...'
+        $PffftDir = Join-Path $Work 'pffft'
+        Run-Checked 'git' @('init', '-q', $PffftDir) 'git init'
+        $env:GIT_TERMINAL_PROMPT = '0'
+        & git -C $PffftDir fetch -q --depth 1 $PffftUrl $PffftCommit
+        if ($LASTEXITCODE -ne 0) { Run-Checked 'git' @('-C', $PffftDir, 'fetch', '-q', '--depth', '1', $PffftUrl, $PffftCommit) "PFFFT download ($PffftUrl)" }
+        Run-Checked 'git' @('-C', $PffftDir, 'checkout', '-q', 'FETCH_HEAD') 'PFFFT checkout'
+        $tree = (& git -C $PffftDir rev-parse 'HEAD^{tree}').Trim()
+        if ($tree -ne $PffftTree) { Stop-Here "PFFFT check failed: not the files of $PffftPin" }
+        $pffftArgs = @("-DFETCHCONTENT_SOURCE_DIR_MBELIB_PFFFT=$PffftDir")
+    }
+
+    Write-Host "Building mbelib-neo ($generator) ..."
+    # MBELIB_ENABLE_NATIVE=OFF: without it mbelib-neo's Release build uses -march=native, so a plug-in built on a CPU with
+    # AVX-512 crashes on load (exit code -1073741795, illegal instruction) on any CPU without it, for example when the files
+    # are copied to another computer. SIMD stays on: SSE2, which every x86-64 CPU has, and AVX2 kernels picked at run time.
+    Run-Checked 'cmake' (@('-S', $SrcDir, '-B', $Build, '-G', $generator, '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_C_COMPILER=gcc',
+        '-DMBELIB_ENABLE_NATIVE=OFF',
+        '-DBUILD_SHARED_LIBS=OFF', '-DMBELIB_BUILD_TESTS=OFF', '-DMBELIB_BUILD_EXAMPLES=OFF', '-DMBELIB_WARNINGS_AS_ERRORS=OFF') + $pffftArgs) 'cmake configure'
+    Run-Checked 'cmake' @('--build', $Build) 'build'
+
+    $lib = Get-ChildItem -Path $Build -Recurse -Filter 'libmbe*static*.a' | Select-Object -First 1
+    if (-not $lib) { $lib = Get-ChildItem -Path $Build -Recurse -Filter 'libmbe*.a' | Where-Object { $_.Name -notlike '*.dll.a' } | Select-Object -First 1 }
+    if (-not $lib) { Stop-Here "static library not found in $Build" }
+    $ver = Get-ChildItem -Path $Build -Recurse -Filter 'version.h' | Where-Object { $_.FullName -like '*mbelib-neo*' } | Select-Object -First 1
+    if (-not $ver) { Stop-Here "generated version.h not found in $Build" }
+    $GenInc = Split-Path -Parent (Split-Path -Parent $ver.FullName)
+}
+$info = @("RustyAirSDR voice codec plug-ins, built by rusty-air-sdr\tools\codecs\build-codecs.ps1")
+if ($cList.Count -gt 0) {
+    $info += @("Source: mbelib-neo, $sourceNote", ('Compiler: ' + ((& gcc --version) | Select-Object -First 1)))
+}
+$info += 'SHA256 of the files:'
+foreach ($id in $cList) {
     $dll = Join-Path $Work "rusty-air-sdr-codec-$id.dll"
     Write-Host "Building plug-in $id ..."
     # MBE_STATIC: the plug-in links the static mbelib-neo, so its header must not mark the functions dllimport.
@@ -310,11 +325,13 @@ if ($rustList.Count -gt 0) {
                 Copy-Item $dll (Join-Path $Out "rusty-air-sdr-codec-$id.dll") -Force
                 Write-Host "  ${id}: the app now loads the Rust plug-in"
                 $info += ('  ' + (Get-FileHash $dll -Algorithm SHA256).Hash.ToLower() + "  rusty-air-sdr-codec-$id.dll (Rust, in use)")
+                if ($RustOnlyIds -contains $id) { $done += $id }
             } catch {
                 Write-Host "  ${id}: the file in $Out is in use; the Rust plug-in is in $Out\rust" -ForegroundColor Yellow
             }
         } else {
-            Write-Host "  Rust plug-in $id failed (see above); the C plug-in stays in use" -ForegroundColor Yellow
+            if ($RustOnlyIds -contains $id) { Write-Host "  Rust plug-in $id failed (see above)" -ForegroundColor Yellow }
+            else { Write-Host "  Rust plug-in $id failed (see above); the C plug-in stays in use" -ForegroundColor Yellow }
         }
     }
 }
