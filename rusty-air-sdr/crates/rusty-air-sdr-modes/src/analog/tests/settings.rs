@@ -109,6 +109,9 @@ fn am_ssb_and_fm_settings() {
     am.reset();
     assert_eq!(value(&am, "bandwidth_khz"), "6");
     assert!(am.set_param("bandwidth_khz", "100").is_err());
+    am.set_param("bandwidth_khz", "0.04").unwrap();
+    assert_eq!(value(&am, "bandwidth_khz"), "0.04");
+    assert!(am.set_param("bandwidth_khz", "0.01").is_err());
 
     let mut ssb = SsbReceiver::new(LSB);
     ssb.set_param("high_cut_hz", "2400").unwrap();
@@ -128,4 +131,39 @@ fn am_ssb_and_fm_settings() {
     fm.set_param("deemphasis", "off").unwrap();
     assert_eq!(value(&fm, "deemphasis"), "off");
     assert!(fm.set_param("deemphasis", "1 s").is_err());
+}
+
+/// AM 40 Hz wide: a carrier with a 5 Hz envelope (the sweeps of a radar)
+/// comes through, a carrier 300 Hz beside it does not (no 300 Hz beat).
+#[test]
+fn am_down_to_40_hz() {
+    let mut am = AmReceiver::new();
+    am.set_param("bandwidth_khz", "0.04").unwrap();
+    let fs = 48_000.0f64;
+    let x: Vec<Complex32> = (0..4 * 48_000)
+        .map(|i| {
+            let t = i as f64 / fs;
+            let env = 0.1 * (1.0 + 0.5 * (std::f64::consts::TAU * 5.0 * t).sin());
+            let other =
+                0.1 * Complex32::from_polar(1.0, (std::f64::consts::TAU * 300.0 * t) as f32);
+            Complex32::new(env as f32, 0.0) + other
+        })
+        .collect();
+    let r = run(&mut am, &x, 4800);
+    let a = &r.audio[r.audio.len() - 2 * 48_000..];
+    assert!(a.iter().all(|v| v.is_finite()));
+    // level of the audio at `f` Hz (correlation with a sine and a cosine)
+    let tone = |f: f64| {
+        let (mut c, mut s) = (0.0f64, 0.0f64);
+        for (i, &v) in a.iter().enumerate() {
+            let ph = std::f64::consts::TAU * f * i as f64 / fs;
+            c += f64::from(v) * ph.cos();
+            s += f64::from(v) * ph.sin();
+        }
+        2.0 * (c * c + s * s).sqrt() / a.len() as f64
+    };
+    let (five, beat) = (tone(5.0), tone(300.0));
+    assert!(five > 0.05, "5 Hz envelope {five}");
+    assert!(beat < 0.01 * five, "300 Hz beat {beat} against {five}");
+    assert!(am.status().locked, "{}", am.status().text);
 }

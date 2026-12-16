@@ -304,8 +304,9 @@ pub struct Settings {
     pub prefs: crate::prefs::Prefs,
 }
 
-/// Highest spectrum zoom.
-pub const MAX_ZOOM: f32 = 64.0;
+/// Highest spectrum zoom: 16384 shows 146 Hz of a 2.4 MS/s band, with
+/// bins of half a hertz (the engine's zoom FFT, `Snapshot::detail`).
+pub const MAX_ZOOM: f32 = 16384.0;
 
 impl Default for Settings {
     fn default() -> Self {

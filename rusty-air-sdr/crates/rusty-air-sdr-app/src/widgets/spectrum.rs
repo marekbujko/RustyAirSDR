@@ -103,6 +103,15 @@ impl<'a> Trace<'a> {
     }
 }
 
+/// Decimals of the MHz labels of the frequency axis for marks `step` MHz
+/// apart: 3 (kHz) down to 7 (0.1 Hz), so a deep zoom has labels that differ.
+pub fn axis_decimals(step: f64) -> usize {
+    if !(step.is_finite() && step > 0.0) {
+        return 3;
+    }
+    (-step.log10() - 1e-9).ceil().clamp(3.0, 7.0) as usize
+}
+
 /// Peak hold when the trace changes its part of the band or its FFT size
 /// (`old` to `new`): the peaks that the old part has stay at their
 /// frequencies, the rest starts from the trace.
@@ -319,7 +328,7 @@ impl SpectrumView {
             .show_y(false)
             .show_grid(p.grid)
             .y_axis_min_width(34.0)
-            .x_axis_formatter(|m, _| format!("{:.3}", m.value))
+            .x_axis_formatter(|m, _| format!("{:.*}", axis_decimals(m.step_size), m.value))
             .y_axis_formatter(|m, _| format!("{:.0}", m.value))
             .label_formatter(|hp| {
                 let (HoverPosition::NearDataPoint { position, .. } | HoverPosition::Elsewhere { position }) = hp;
@@ -363,6 +372,16 @@ impl SpectrumView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn axis_labels_get_decimals_as_the_zoom_deepens() {
+        assert_eq!(axis_decimals(0.5), 3);
+        assert_eq!(axis_decimals(0.001), 3);
+        assert_eq!(axis_decimals(0.0001), 4);
+        assert_eq!(axis_decimals(0.00005), 5);
+        assert_eq!(axis_decimals(1e-9), 7);
+        assert_eq!(axis_decimals(0.0), 3);
+    }
 
     #[test]
     fn band_bins() {

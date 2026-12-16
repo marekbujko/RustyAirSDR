@@ -93,7 +93,7 @@ fn sanitize() {
     let s = Settings { fft_size: 3000, volume: 7.0, spec_min_db: 0.0, spec_max_db: -10.0, ..Settings::default() }.sanitized();
     assert_eq!(s.fft_size, 2048);
     assert_eq!(s.volume, 1.0);
-    let t = Settings { ppm: f64::NAN, zoom: 500.0, tune_step: 7.0, ui_scale: 0.0, ..Settings::default() }.sanitized();
+    let t = Settings { ppm: f64::NAN, zoom: 1e6, tune_step: 7.0, ui_scale: 0.0, ..Settings::default() }.sanitized();
     assert_eq!((t.ppm, t.zoom, t.tune_step, t.ui_scale), (0.0, MAX_ZOOM, 0.0, 0.5));
     assert!(t.dc_removal && t.show_left);
     assert_eq!(s.spec_min_db, -110.0);

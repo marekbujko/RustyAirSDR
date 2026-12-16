@@ -85,6 +85,15 @@ pub fn max_zoom_for(bins: usize, limit: f32) -> f32 {
     ((bins as f64 / MIN_VIEW_BINS) as f32).clamp(1.0, limit.max(1.0))
 }
 
+/// The highest zoom of a spectrum of `bins` bins over a band of `rate` Hz
+/// (1 without a spectrum). A zoomed view gets finer bins from the engine
+/// (`Snapshot::detail`, up to `detail_max_size`), so the zoom goes as far
+/// as those, up to [`crate::settings::MAX_ZOOM`].
+pub fn zoom_limit(bins: usize, rate: f64) -> f32 {
+    let finest = if bins == 0 { 0 } else { bins.max(rusty_air_sdr_engine::detail_max_size(rate)) };
+    max_zoom_for(finest, crate::settings::MAX_ZOOM)
+}
+
 /// The bins of a spectrum of `n` bins over `band` that touch `view` (one
 /// spare bin on each side, so the trace reaches the edges of the plot).
 pub fn bin_range(band: Band, n: usize, view: Band) -> Range<usize> {
@@ -196,6 +205,10 @@ mod tests {
         assert_eq!(max_zoom_for(1024, 64.0), 64.0);
         assert_eq!(max_zoom_for(256, 64.0), 16.0);
         assert_eq!(max_zoom_for(0, 64.0), 1.0);
+        // the engine's detail goes deeper than the spectrum's own bins
+        assert_eq!(zoom_limit(4096, 2.4e6), crate::settings::MAX_ZOOM);
+        assert_eq!(zoom_limit(4096, 48_000.0), 4096.0);
+        assert_eq!(zoom_limit(0, 2.4e6), 1.0);
     }
 
     #[test]
