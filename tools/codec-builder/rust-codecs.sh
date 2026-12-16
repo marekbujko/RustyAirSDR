@@ -3,7 +3,8 @@
 # shellcheck shell=bash
 
 # Part of build-codecs.sh (it reads this file): the Rust codec plug-ins, an option beside the C ones.
-#   --rust        also build the Rust plug-ins (rusty-air-sdr-codecs, a Rust port of mbelib-neo, GPL-2.0-or-later) for the
+#   --rust        also build the Rust plug-ins (rusty-air-sdr-codecs: ports of mbelib-neo, GPL-2.0-or-later, and of the
+#                 aeroambe plug-in with libaeroambe's mbelib, GPL-3.0-or-later) for the
 #                 chosen ids that have one, and make them the ones the app loads. The C plug-ins are built as before.
 #                 Both are kept: <codecs folder>/c/ and <codecs folder>/rust/ (the app does not look in these folders).
 #   --use c|rust  build nothing: copy the C or the Rust plug-ins of the chosen ids from c/ or rust/ into the codecs
@@ -12,8 +13,8 @@
 # The main script sets: WORK OUTDIR EXT DONE ARG_RUST, and the function die.
 
 RUST_URL="https://github.com/ruslanjan/rusty-air-sdr-codecs"
-RUST_PIN="6064291f8aa127633d481c22c8f8d4a83fcf1884"   # GPL-2.0-or-later
-RUST_IDS="ambe2 tetra ysf imbe ambe"   # ids that have a Rust plug-in at RUST_PIN; the others stay C
+RUST_PIN="c01427bad43c331ecba2e53050e1e27ffa1ebfb7"   # GPL-2.0-or-later (aeroambe GPL-3.0-or-later)
+RUST_IDS="ambe2 tetra ysf imbe ambe aeroambe"   # ids that have a Rust plug-in at RUST_PIN; the others stay C
 
 # Ids of the list in $1 that have a Rust plug-in.
 rust_ids_of() {
@@ -24,7 +25,8 @@ rust_ids_of() {
 
 rust_notice() {   # $1 = the chosen ids that have a Rust plug-in
   echo " - Rust:$1: the script will also download rusty-air-sdr-codecs from $RUST_URL"
-  echo "   at commit $RUST_PIN (GPL-2.0-or-later; the tetra codebooks are ETSI data under their own terms)"
+  echo "   at commit $RUST_PIN (GPL-2.0-or-later, aeroambe GPL-3.0-or-later; the tetra codebooks are ETSI data under"
+  echo "   their own terms)"
   echo "   and build it with cargo. The Rust plug-ins become the ones"
   echo "   the app loads; the C ones stay in $OUTDIR/c (go back with: --use c --ids \"$1\")."
 }
