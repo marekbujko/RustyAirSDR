@@ -112,7 +112,7 @@ fn end_of_file_during_speech_plays_the_whole_tail() {
     let (mut f, mut c) = talking(0.1, false);
     let reader = Arc::new(Mutex::new(None));
     let r2 = reader.clone();
-    f.open_audio = Box::new(move |_ctl| {
+    f.open_audio = Box::new(move |_dev, _ctl| {
         let (out, r) = AudioOut::for_test(48_000, 2_400);
         *r2.lock().unwrap() = Some(r);
         Ok(out)
