@@ -238,6 +238,7 @@ impl RustyAirSdrApp {
             }
         }
         push!(volume, s.volume, Command::SetVolume(s.volume));
+        push!(audio_device, s.audio_device.clone(), Command::SetAudioDevice(s.audio_device.clone()));
         // only one receiver plays its sound
         let mute = s.muted || self.silenced;
         push!(muted, mute, Command::SetMute(mute));
@@ -289,6 +290,7 @@ impl RustyAirSdrApp {
             self.calls.tick(std::time::SystemTime::now());
             self.calls.publish(std::time::SystemTime::now());
             self.aircraft.feed(&d);
+            self.band_scan_tick(&d);
             self.decode_count += d.len() as u64;
             self.decodes.log.set_cap(self.s.prefs.decode_rows());
             self.decodes.log.extend(d);

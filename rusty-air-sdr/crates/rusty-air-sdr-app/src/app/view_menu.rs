@@ -33,6 +33,8 @@ pub(super) struct Extras {
     pub seen_rate: f64,
     /// The Real | SimTX switch (`simtx`).
     pub simtx: super::simtx::SimTxState,
+    /// The Band scan tab of DAB and DVB-T (`right.rs`).
+    pub band_scan: crate::widgets::band_scan::BandScan,
 }
 
 /// A command that a menu, a key or the command palette can run.

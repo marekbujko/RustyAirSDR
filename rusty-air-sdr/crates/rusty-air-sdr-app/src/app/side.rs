@@ -153,6 +153,11 @@ impl RustyAirSdrApp {
                 self.open_panel("audio_voice");
             }
         });
+        ui.horizontal(|ui| {
+            ui.weak("Sound output");
+            crate::widgets::sound_output::picker(ui, &mut self.s.audio_device, Some(170.0), "side");
+            crate::widgets::sound_output::find_button(ui, None);
+        });
     }
 
     fn gain_part(&mut self, ui: &mut Ui) {
