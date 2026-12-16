@@ -19,8 +19,12 @@
 #   ABIS            the ABIs, separated by spaces (default "arm64-v8a"; also armeabi-v7a, x86_64)
 #   PROFILE         the Cargo profile (default "release"; CI uses "ci", which has no LTO)
 #   LITE=1          the small build: only the "lite" mode groups (docs/BUILD_FEATURES.md)
-#   VERSION_NAME    the version (default: the version of the workspace); a leading "v" is removed
-#   VERSION_CODE    the version number of Android (default: made from VERSION_NAME)
+#   FDROID=1        the F-Droid build (feature "fdroid", docs/FDROID.md): no radio driver that needs
+#                   a closed library of the radio's maker, no "Check for updates"
+#   UNSIGNED=1      make build/rustyairsdr-<version>-unsigned.apk and do not sign it (F-Droid signs)
+#   VERSION_NAME    the version (default: versionName of android/version.properties); a leading "v" is removed
+#   VERSION_CODE    the version number of Android (default: made from VERSION_NAME; it must be the
+#                   versionCode of version.properties when the name is the one there)
 #   ANDROID_KEYSTORE, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
 #                   the signing key. Without ANDROID_KEYSTORE the script makes a debug key in
 #                   android/build/ and signs with it: such an APK installs, but an APK with
@@ -35,6 +39,7 @@ TARGET_SDK=34     # Android 14; 35 draws under the system bars, which the app do
 ABIS="${ABIS:-arm64-v8a}"
 PROFILE="${PROFILE:-release}"
 FEATURES=(); [ "${LITE:-0}" = 1 ] && FEATURES=(--no-default-features --features lite)
+[ "${FDROID:-0}" = 1 ] && FEATURES+=(--features fdroid)
 
 die() { echo "build-apk: $*" >&2; exit 1; }
 
@@ -56,20 +61,28 @@ esac
 TC="$NDK/toolchains/llvm/prebuilt/$HOST/bin"
 [ -d "$TC" ] || die "no NDK toolchain in $TC"
 
-# the version: the workspace's, or the tag of a release
-if [ -z "${VERSION_NAME:-}" ]; then
-    VERSION_NAME="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version *= *"\(.*\)"/\1/p' "$RS/Cargo.toml" | head -1)"
-fi
+# the version: the tag of a release, or the one of version.properties. F-Droid reads the
+# version code of a tag from that file, so it holds the code too (docs/FDROID.md).
+PROPS="$HERE/version.properties"
+prop() { sed -n "s/^$1=\(.*\)$/\1/p" "$PROPS" | tr -d '\r' | head -1; }
+VERSION_NAME="${VERSION_NAME:-$(prop versionName)}"
 VERSION_NAME="${VERSION_NAME#v}"
-if [ -z "${VERSION_CODE:-}" ]; then
-    # 1.2.3 -> 1020300; Android only installs an update with a larger number
-    IFS=. read -r MA MI PA _ <<<"${VERSION_NAME%%[-+]*}.0.0"
-    VERSION_CODE=$(( 10#${MA:-0} * 1000000 + 10#${MI:-0} * 10000 + 10#${PA:-0} * 100 ))
-    [ "$VERSION_CODE" -gt 0 ] || VERSION_CODE=1
+# 1.2.3 -> 1020300; Android only installs an update with a larger number
+IFS=. read -r MA MI PA _ <<<"${VERSION_NAME%%[-+]*}.0.0"
+MADE_CODE=$(( 10#${MA:-0} * 1000000 + 10#${MI:-0} * 10000 + 10#${PA:-0} * 100 ))
+[ "$MADE_CODE" -gt 0 ] || MADE_CODE=1
+VERSION_CODE="${VERSION_CODE:-$MADE_CODE}"
+if [ "$VERSION_NAME" = "$(prop versionName)" ] && [ "$VERSION_CODE" != "$(prop versionCode)" ]; then
+    die "version code $VERSION_CODE is not the versionCode of $PROPS ($(prop versionCode)) for $VERSION_NAME"
 fi
+# the version that About shows (update_check.rs): F-Droid builds a release tag, but it does not
+# set RUSTYAIRSDR_RELEASE_TAG as release.yml does
+if [ "${FDROID:-0}" = 1 ]; then export RUSTYAIRSDR_RELEASE_TAG="${RUSTYAIRSDR_RELEASE_TAG:-v$VERSION_NAME}"; fi
 echo "RustyAirSDR $VERSION_NAME (version code $VERSION_CODE), ABIs: $ABIS, profile: $PROFILE"
 echo "SDK $SDK, build-tools $(basename "$BT"), NDK $(basename "$NDK")"
 
+REPO="$(cd "$RS/.." && pwd)"
+CARGO_DIR="${CARGO_HOME:-$HOME/.cargo}"
 rm -rf "$OUT/apk" "$OUT/res.zip" "$OUT/classes"
 mkdir -p "$OUT/apk"
 
@@ -87,9 +100,12 @@ for ABI in $ABIS; do
     UP="$(echo "$LOW" | tr '[:lower:]' '[:upper:]')"
     export "CC_$LOW=$CC" "CXX_$LOW=$TC/${CLANG}${MIN_SDK}-clang++$EXT" "AR_$LOW=$TC/llvm-ar"
     export "CARGO_TARGET_${UP}_LINKER=$CC"
-    # 16 KB pages: Android 15 phones need libraries that are aligned for them
-    export "CARGO_TARGET_${UP}_RUSTFLAGS=-C link-arg=-Wl,-z,max-page-size=16384"
-    (cd "$RS" && cargo build --locked --profile "$PROFILE" -p rusty-air-sdr-android --target "$TRIPLE" "${FEATURES[@]}")
+    # 16 KB pages: Android 15 phones need libraries that are aligned for them. The paths of
+    # this checkout and of Cargo's registry are cut from the library, so that a build in
+    # another folder (F-Droid's build server) makes the same file (docs/FDROID.md).
+    export "CARGO_TARGET_${UP}_RUSTFLAGS=-C link-arg=-Wl,-z,max-page-size=16384 --remap-path-prefix=$REPO=/src --remap-path-prefix=$CARGO_DIR=/cargo"
+    # ${FEATURES[@]+...}: the bash 3.2 of macOS calls an empty array unbound under "set -u"
+    (cd "$RS" && cargo build --locked --profile "$PROFILE" -p rusty-air-sdr-android --target "$TRIPLE" ${FEATURES[@]+"${FEATURES[@]}"})
     DIR="$PROFILE"; [ "$PROFILE" = dev ] && DIR=debug
     SO="$RS/target/$TRIPLE/$DIR/librustyairsdr_android.so"
     [ -f "$SO" ] || die "the build made no $SO"
@@ -116,11 +132,24 @@ javac -source 11 -target 11 -Xlint:-options -classpath "$JAR" -d "$OUT/classes" 
 find "$OUT/classes" -name '*.class' >"$OUT/java-classes.txt"
 "$BT/d8" --release --min-api "$MIN_SDK" --lib "$JAR" --output "$OUT/apk" @"$OUT/java-classes.txt"
 [ -f "$OUT/apk/classes.dex" ] || die "d8 made no classes.dex"
-(cd "$OUT/apk" && zip -q -r -9 "$OUT/unaligned.apk" lib classes.dex)
+# the same file times and order in every build (SOURCE_DATE_EPOCH, or 1 January 1980). "touch -t" in UTC,
+# because the touch of macOS (BSD) has no "-d @<seconds>"; zip writes the local time, so it runs in UTC too.
+EPOCH="${SOURCE_DATE_EPOCH:-315532800}"
+STAMP="$(date -u -d "@$EPOCH" +%Y%m%d%H%M.%S 2>/dev/null || date -u -r "$EPOCH" +%Y%m%d%H%M.%S)" \
+    || die "SOURCE_DATE_EPOCH is not a number of seconds: $EPOCH"
+find "$OUT/apk" -exec env TZ=UTC touch -h -t "$STAMP" {} +
+(cd "$OUT/apk" && find lib classes.dex -type f | LC_ALL=C sort | TZ=UTC zip -q -X -9 "$OUT/unaligned.apk" -@)
 
 # ---- align and sign
 APK="$OUT/rustyairsdr-$VERSION_NAME.apk"
 "$BT/zipalign" -f 4 "$OUT/unaligned.apk" "$OUT/aligned.apk"
+if [ "${UNSIGNED:-0}" = 1 ]; then
+    APK="$OUT/rustyairsdr-$VERSION_NAME-unsigned.apk"
+    mv -f "$OUT/aligned.apk" "$APK"
+    rm -f "$OUT/unaligned.apk"
+    ls -l "$APK"
+    exit 0
+fi
 if [ -n "${ANDROID_KEYSTORE:-}" ]; then
     [ -f "$ANDROID_KEYSTORE" ] || die "no keystore $ANDROID_KEYSTORE"
     KS="$ANDROID_KEYSTORE"

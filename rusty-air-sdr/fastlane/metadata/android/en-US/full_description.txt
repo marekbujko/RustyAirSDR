@@ -1,0 +1,27 @@
+RustyAirSDR turns a low-cost software-defined radio into a receiver for many signals: broadcast radio and TV, aircraft, ships, satellites, two-way radio, pagers, sensors and more. It shows the spectrum, the waterfall and the decoded data, and it plays the audio.
+
+<b>Radios</b>
+<ul>
+<li>USB radios through a USB OTG adapter: RTL-SDR, HackRF, Airspy, Airspy HF+, RX888 and more. The drivers are written in Rust and need no driver app.</li>
+<li>Network radios: rtl_tcp, SpyServer, KiwiSDR, OpenWebRX, HPSDR and TCI.</li>
+<li>IQ recordings that you copy to the phone.</li>
+</ul>
+
+<b>What it decodes</b>
+<ul>
+<li>AM, FM, SSB and CW, FM stereo and RDS, DAB.</li>
+<li>Aircraft (ADS-B, ACARS, VDL2) and ships (AIS) on a map.</li>
+<li>Digital voice and trunked radio: DMR, TETRA, P25, NXDN, dPMR, D-STAR and more. Calls, talkgroups and IDs are shown.</li>
+<li>Pagers, weather satellites, sensors, amateur radio data modes, and many others.</li>
+</ul>
+
+<b>Phone layout</b>
+The app has its own phone layout: tabs at the bottom, a tap tunes, a pinch zooms, and a drag moves the view.
+
+<b>Voice codecs are not included</b>
+Some digital voice modes need speech codecs (AMBE, IMBE) that are covered by patents. This app does not contain them. The data of these modes (IDs, talkgroups, messages) is decoded without them. If you are allowed to use the codecs where you live, you can build them yourself on a computer and import them in Help &gt; Voice codecs.
+
+<b>F-Droid build</b>
+This build has no driver for radios that need a closed library of their maker (for example the SDRplay API), and it has no update check: F-Droid brings the updates.
+
+RustyAirSDR is free software under the GPL 3.0 or later. Based on OnAir by Kristijonas Adomaitis - https://on-air.dev

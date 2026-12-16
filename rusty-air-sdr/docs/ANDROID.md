@@ -17,6 +17,8 @@ yet.** The parts that need a phone for a test are in "Not tested yet" below.
 
 The APK needs Android 8.0 or later and a 64-bit ARM phone.
 
+An F-Droid build (no drivers that need closed vendor libraries, no update check) is described in [`FDROID.md`](FDROID.md).
+
 ## Radios
 
 | Radio | How |

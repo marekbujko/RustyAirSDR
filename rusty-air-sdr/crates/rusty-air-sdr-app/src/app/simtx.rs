@@ -91,7 +91,9 @@ impl RustyAirSdrApp {
     pub(super) fn top_tabs(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             workspace_tabs(ui, &mut self.s);
-            self.simtx_switch(ui);
+            if !rusty_air_sdr_sdr::left_out("simtx") {
+                self.simtx_switch(ui);
+            }
         });
     }
 
@@ -133,6 +135,9 @@ impl RustyAirSdrApp {
 
     /// Every frame, in either layout: the transmitter list runs while the source is SimTX.
     pub(super) fn simtx_tick(&mut self) {
+        if rusty_air_sdr_sdr::left_out("simtx") {
+            return; // the Android app has no SimTX
+        }
         let on = self.simtx_on();
         if !on && self.extras.simtx.poller.running() {
             // another radio was picked by hand: back to Real

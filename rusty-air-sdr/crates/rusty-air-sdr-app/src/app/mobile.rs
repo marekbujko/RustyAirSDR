@@ -207,9 +207,12 @@ impl RustyAirSdrApp {
                     self.s.workspace = ws;
                 }
             }
-            ui.add_space(8.0);
-            ui.label(RichText::new("SimTX game world").strong());
-            self.simtx_phone(ui);
+            // the Android app has no SimTX (rusty_air_sdr_sdr::ANDROID_LEFT_OUT); the phone layout on a desktop has
+            if !rusty_air_sdr_sdr::left_out("simtx") {
+                ui.add_space(8.0);
+                ui.label(RichText::new("SimTX game world").strong());
+                self.simtx_phone(ui);
+            }
             ui.add_space(8.0);
             ui.label(RichText::new("Windows").strong());
             // two to a row, so the Layout button stays on a short screen
