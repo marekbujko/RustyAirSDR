@@ -184,6 +184,7 @@ impl Worker {
             Command::SetListen(v) => self.set_listen(v),
             Command::SetVolume(v) => self.audio_ctl.set_volume(v),
             Command::SetMute(m) => self.audio_ctl.set_muted(m),
+            Command::SetAudioDevice(d) => self.set_audio_device(d),
             Command::SetStation(st) => {
                 self.station = st;
                 if let Some(p) = self.pipeline.as_mut() {

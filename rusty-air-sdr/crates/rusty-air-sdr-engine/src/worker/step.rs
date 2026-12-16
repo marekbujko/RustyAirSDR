@@ -43,7 +43,7 @@ impl Worker {
             return;
         }
         self.audio_tried = true;
-        match (self.f.open_audio)(self.audio_ctl.clone()) {
+        match (self.f.open_audio)(&self.audio_device, self.audio_ctl.clone()) {
             Ok(a) => {
                 let rs = AudioResampler::new(a.rate());
                 self.make_cleanup(a.rate());
@@ -56,6 +56,17 @@ impl Worker {
             }
         }
         self.dirty = true;
+    }
+    /// Another sound output: it opens when the receiver next plays.
+    pub(super) fn set_audio_device(&mut self, d: String) {
+        if d != self.audio_device {
+            self.audio_device = d;
+            // close the old output first: some drivers open one stream at a time
+            self.audio = None;
+            self.audio_tried = false;
+            self.audio_error = None;
+            self.dirty = true;
+        }
     }
     /// One block: read, spectrum, mix, resample, receiver, outputs.
     pub(super) fn step(&mut self) -> Flow {

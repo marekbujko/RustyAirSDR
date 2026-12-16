@@ -80,8 +80,7 @@ pub struct Options {
     pub zoom: Option<f32>,
 }
 
-/// What the engine was last told, so a setting is sent once per change.
-/// `None` = not sent yet.
+/// What the engine was last told, so a setting is sent once per change (`None` = not sent yet).
 #[derive(Debug, Default, Clone)]
 struct Sent {
     source: Option<SourceKind>,
@@ -93,6 +92,7 @@ struct Sent {
     stages: std::collections::BTreeMap<String, f32>,
     volume: Option<f32>,
     muted: Option<bool>,
+    audio_device: Option<String>,
     fft: Option<usize>,
     /// The part of the band on the screen (`Command::SetSpectrumView`).
     view: Option<Option<(f64, f64)>>,
