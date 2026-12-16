@@ -456,7 +456,7 @@ impl RustyAirSdrApp {
         self.waterfall.feed_smoothed(&spectrum, snap.spectrum_seq, detail, self.s.waterfall.smooth_s, super::SPECTRUM_FPS);
         let part = |f: Hz| if data.rate > 0.0 { (f - data.lo()) / data.rate } else { 0.0 };
         let view = (part(axis.view.lo()), part(axis.view.hi()));
-        self.waterfall.paint(ui, rect, view, self.s.colormap, out.wf_range.0, out.wf_range.1);
+        self.waterfall.paint(ui, rect, view, self.s.colormap, out.wf_levels);
 
         let resp = ui.interact(rect, ui.make_persistent_id("waterfall"), Sense::click_and_drag());
         #[cfg(test)]
@@ -475,7 +475,7 @@ impl RustyAirSdrApp {
             painter.line_segment([pos2(x, rect.top()), pos2(x, rect.bottom())], Stroke::new(1.0, marker));
         }
         paint_center_arrow(&painter, rect, axis.x(band.center));
-        paint_scales(&painter, rect, self.s.colormap, out.wf_range, super::SPECTRUM_FPS, ui.ctx().pixels_per_point());
+        paint_scales(&painter, rect, self.s.colormap, out.wf_levels, super::SPECTRUM_FPS, ui.ctx().pixels_per_point());
         if !snap.running {
             let msg = match (self.engine.is_ok(), self.engine.error()) {
                 (false, Some(_)) => "No engine. Press Start to try again.",
