@@ -404,3 +404,44 @@ fn the_faint_signal_switch_is_in_the_display_pop_up() {
     h.run();
     assert!(!h.state().0.s.faint_marks);
 }
+
+/// DAB on a phone: the Band scan tab is on the Decodes page (beside Settings, which links to it), its buttons are
+/// finger sized and inside the screen, a scan tunes the radio to the first channel, and a found service plays from a tap.
+#[test]
+fn band_scan_on_the_phone() {
+    let mut app = new_app();
+    app.s.mode = ModeId("dab");
+    app.s.center = 100e6;
+    app.s.source.kind = crate::settings::SourceType::RtlUsb;
+    app.snap = Arc::new(Snapshot { running: true, mode: Some(ModeId("dab")), ..Snapshot::default() });
+    let mut h = harness(app, PHONE);
+    h.run();
+    h.get_by_label("Decodes").click();
+    h.run();
+    h.get_by_label("Settings").click();
+    h.run();
+    h.get_by_label("Scan the band for multiplexes…").click();
+    h.run();
+    let r = h.get_by_label("Scan band").rect();
+    assert!(r.height() >= 44.0 && r.right() <= PHONE.x + 0.5, "finger sized, inside the screen: {r:?}");
+    h.get_by_label("Scan band").click();
+    h.run();
+    assert!(h.state().0.extras.band_scan.running());
+    assert_eq!(h.state().0.s.center, 174.928e6, "5A first");
+    h.get_by_label("Stop scan").click();
+    h.run();
+    assert!(!h.state().0.extras.band_scan.running());
+    assert_eq!(h.state().0.s.center, 100e6, "nothing found: back where it was");
+
+    let svc = crate::widgets::band_scan::Service { name: "Radio 4".into(), id: "C224".into(), info: "DAB+".into() };
+    let found = crate::widgets::band_scan::Found { label: "12C".into(), hz: 227.36e6, name: "BBC".into(), services: vec![svc], ..Default::default() };
+    h.state_mut().0.extras.band_scan.found.push(found);
+    h.run();
+    let p = h.get_by_label("Play Radio 4").rect();
+    assert!(p.height() >= 44.0 && p.right() <= PHONE.x + 0.5, "{p:?}");
+    h.get_by_label("Play Radio 4").click();
+    h.run();
+    let s = &h.state().0.s;
+    assert_eq!(s.center, 227.36e6);
+    assert_eq!(s.params.get("dab").and_then(|p| p.get("service")).map(String::as_str), Some("C224"));
+}
