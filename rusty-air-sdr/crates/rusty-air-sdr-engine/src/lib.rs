@@ -44,6 +44,7 @@ pub use tap::{
     DecodeInjector, DecodeTap, SpanStatus, Tap, TapCtx, TapEvent, TapId, TapMask, Tuning,
     valid_span,
 };
+pub use worker::band::OUT_OF_BAND;
 pub use worker::listen::{ListenSpec, ListenState, MAX_LISTEN};
 pub use worker::second::{SecondSpec, SecondState};
 pub use audio::{OutputDevice, output_devices};
@@ -83,6 +84,8 @@ pub enum Command {
         key: String,
         value: String,
     },
+    /// Put a setting of the current receiver back to the mode's default.
+    ResetParam { key: String },
     /// Centre frequency of the source (radios retune; files ignore it).
     SetCenter(Hz),
     /// Offset of the wanted channel from the centre, in Hz.

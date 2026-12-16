@@ -85,11 +85,41 @@ fn row_of_the_view() {
     s[300] = -10.0;
     w.feed(&s, 1, None);
     w.shown = (250..350, 50);
-    w.render_row(w.ring.head(), -100.0, 0.0);
+    w.render_row(w.ring.head(), WfLevels::Fixed(-100.0, 0.0));
     assert_eq!(w.scratch.len(), 50);
     // bin 300 is column 25 of the 50
     let bright = w.scratch.iter().position(|&c| c == w.lut[230]);
     assert_eq!(bright, Some(25));
+}
+
+#[test]
+fn levels_per_row_follow_each_rows_floor() {
+    // the floor of the row on the screen (10th percentile), not the bins'
+    let mut row = vec![-100.0f32; 100];
+    row[..10].fill(-110.0);
+    row[50] = -60.0;
+    assert_eq!(row_floor(&row), Some(-100.0));
+    assert_eq!(row_floor(&[f32::NEG_INFINITY, f32::NAN]), None);
+    let per = WfLevels::PerRow { below: 3.0, span: 40.0 };
+    assert_eq!(per.for_row(&row), (-103.0, -63.0));
+    assert_eq!(WfLevels::Fixed(-1.0, 2.0).for_row(&row), (-1.0, 2.0));
+    // two rows 20 dB apart (a gain change) get the same colours
+    let mut w = Waterfall::default();
+    w.feed(&row, 1, None);
+    w.shown = (0..100, 100);
+    w.render_row(w.ring.head(), per);
+    let before = w.scratch.clone();
+    let up: Vec<f32> = row.iter().map(|v| v + 20.0).collect();
+    w.feed(&up, 2, None);
+    w.render_row(w.ring.head(), per);
+    assert_eq!(w.scratch, before);
+    // the noise is a dark grain, the signal bright
+    assert_eq!(before[20], w.lut[(3.0f32 / 40.0 * 255.0 + 0.5) as usize]);
+    assert_eq!(before[50], w.lut[255]);
+    // a row without data: any range (it is all black)
+    assert_eq!(per.for_row(&[f32::NEG_INFINITY; 4]), (0.0, 1.0));
+    assert!(!per.differs(&WfLevels::PerRow { below: 3.1, span: 40.0 }));
+    assert!(per.differs(&WfLevels::Fixed(-103.0, -63.0)));
 }
 
 #[test]
@@ -148,4 +178,15 @@ fn smoothed_rows_average_the_frames_before() {
     // off: the rows as they come
     w.feed_smoothed(&[-70.0; 64], 200, None, 0.0, 30.0);
     assert_eq!(w.ring.row_by_age(0)[0], -70.0);
+}
+
+#[test]
+fn levels_per_row_keep_a_wide_weak_band() {
+    // a band 1.5 dB over the noise over 80 % of the row (a wide weak
+    // signal, the case that a high percentile blacks out)
+    let row: Vec<f32> = (0..1000).map(|i| -100.0 + 0.3 * ((i * 7919 % 13) as f32 / 12.0 - 0.5) + if (100..900).contains(&i) { 1.5 } else { 0.0 }).collect();
+    let (lo, hi) = WfLevels::PerRow { below: 3.0, span: 40.0 }.for_row(&row);
+    let idx = |v: f32| crate::colormap::level(v, lo, hi) * 255.0;
+    assert!(idx(row[500]) - idx(row[50]) >= 8.0, "{} vs {}", idx(row[500]), idx(row[50]));
+    assert!(idx(row[50]) > 0.0, "the noise is a dark grain, not black");
 }

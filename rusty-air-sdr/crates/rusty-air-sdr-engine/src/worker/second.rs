@@ -102,6 +102,7 @@ impl Worker {
             if s.center != center {
                 s.center = center;
                 s.p.channel.set_shift(-shift);
+                s.p.channel.reset();
                 let rx = &mut s.p.rx;
                 let _ = catch_unwind(AssertUnwindSafe(|| rx.set_tuning(center, shift)));
             }
@@ -179,6 +180,53 @@ impl Worker {
                 return;
             }
         }
+        self.second_output(&mut out);
+        if let Some(s) = self.second.as_mut() {
+            out.clear();
+            s.p.out = out;
+        }
+    }
+}
+
+impl Worker {
+    /// The input ended: the decodes and the sound that the second receiver still holds.
+    pub(super) fn second_flush(&mut self) -> Flow {
+        let Some(s) = self.second.as_mut() else {
+            return Flow::Go;
+        };
+        let rx = &mut s.p.rx;
+        match catch_unwind(AssertUnwindSafe(|| (rx.flush(), rx.status()))) {
+            Ok((mut out, status)) => {
+                self.second_state.status = status;
+                out.retune = None;
+                // its calls' own sound (`streams`) stays here, as during the file: a stream is named only by its
+                // slot, so the call recorder would file it under a call of the first mode with that slot
+                out.streams.clear();
+                for d in out.decodes.drain(..) {
+                    self.deliver_decode(d);
+                }
+                self.dirty = true;
+                if self.second_plays()
+                    && let Some(a) = out.audio.take()
+                {
+                    return self.play_tail(&a);
+                }
+            }
+            Err(e) => {
+                let mode = self.second_state.spec.map_or(ModeId(""), |s| s.mode);
+                self.second_state.note = Some(format!(
+                    "receiver {} failed in flush ({})",
+                    registry::name(mode),
+                    panic_text(e.as_ref())
+                ));
+            }
+        }
+        self.dirty = true;
+        Flow::Go
+    }
+
+    /// One output of the second receiver: its decodes, and its sound when it plays.
+    fn second_output(&mut self, out: &mut RxOutput) {
         out.retune = None; // the second mode never moves the radio
         for d in out.decodes.drain(..) {
             self.deliver_decode(d);
@@ -187,10 +235,6 @@ impl Worker {
             && let Some(a) = out.audio.take()
         {
             self.play_audio(&a);
-        }
-        if let Some(s) = self.second.as_mut() {
-            out.clear();
-            s.p.out = out;
         }
     }
 }

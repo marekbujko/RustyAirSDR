@@ -156,3 +156,161 @@ fn a_single_corrected_group_is_not_used() {
     assert_eq!(dec.groups, groups);
     assert_eq!(dec.ps, "STATION1");
 }
+
+/// The data bits of one group of blocks A, B, C (or C' in version B) and D.
+fn group_bits(blocks: [u16; 4], out: &mut Vec<bool>) {
+    let c_off = if (blocks[1] >> 11) & 1 == 1 {
+        OFFSET_C2
+    } else {
+        OFFSET_C
+    };
+    for (info, off) in blocks
+        .into_iter()
+        .zip([OFFSET_A, OFFSET_B, c_off, OFFSET_D])
+    {
+        let w = encode_block(info, off);
+        out.extend((0..26).rev().map(|i| (w >> i) & 1 == 1));
+    }
+}
+
+/// Group 0A: segment `seg` of the name `ps`.
+fn ps_group(pi: u16, ps: &[u8; 8], seg: usize, out: &mut Vec<bool>) {
+    let d = u16::from_be_bytes([ps[seg * 2], ps[seg * 2 + 1]]);
+    group_bits([pi, seg as u16, 0xE0CD, d], out);
+}
+
+/// Group 2A: segment `seg` of the radiotext `rt` (padded with spaces) with flag `ab`.
+fn rt_group(pi: u16, rt: &[u8], ab: bool, seg: usize, out: &mut Vec<bool>) {
+    let mut t = [b' '; 64];
+    t[..rt.len()].copy_from_slice(rt);
+    t[rt.len()] = 0x0D;
+    let s = &t[seg * 4..seg * 4 + 4];
+    let b = (2 << 12) | ((ab as u16) << 4) | seg as u16;
+    group_bits(
+        [
+            pi,
+            b,
+            u16::from_be_bytes([s[0], s[1]]),
+            u16::from_be_bytes([s[2], s[3]]),
+        ],
+        out,
+    );
+}
+
+fn run(dec: &mut RdsDecoder, bits: &[bool]) -> Vec<RdsEvent> {
+    let mut ev = Vec::new();
+    for &b in bits {
+        dec.push_bit(b);
+        ev.extend(dec.drain_events());
+    }
+    ev
+}
+
+/// Review finding: segments of another station's name (another PI) must
+/// not complete the name collected for the old one.
+#[test]
+fn a_new_station_never_mixes_names() {
+    let mut dec = RdsDecoder::default();
+    let mut bits = Vec::new();
+    // two rounds of AAAABBBB under 1111 (the first group may go to the sync)
+    for seg in [0, 1, 2, 3, 0, 1, 2, 3, 0, 1] {
+        ps_group(0x1111, b"AAAABBBB", seg, &mut bits);
+    }
+    let ev = run(&mut dec, &bits);
+    assert!(
+        ev.contains(&RdsEvent::Ps {
+            pi: Some(0x1111),
+            ps: "AAAABBBB".into()
+        }),
+        "{ev:?}"
+    );
+    // segments 0 and 1 of 1111 are pending; now 2 and 3 of another station
+    bits.clear();
+    ps_group(0x2222, b"CCCCDDDD", 2, &mut bits);
+    ps_group(0x2222, b"CCCCDDDD", 3, &mut bits);
+    let ev = run(&mut dec, &bits);
+    assert!(ev.is_empty(), "a name from two stations: {ev:?}");
+    assert_eq!(dec.pi, Some(0x2222));
+    assert!(dec.ps.is_empty(), "the old name stays shown: {:?}", dec.ps);
+    // the whole new name comes out once all of it is received
+    bits.clear();
+    for seg in [0, 1, 2, 3] {
+        ps_group(0x2222, b"CCCCDDDD", seg, &mut bits);
+    }
+    let ev = run(&mut dec, &bits);
+    assert_eq!(
+        ev,
+        vec![RdsEvent::Ps {
+            pi: Some(0x2222),
+            ps: "CCCCDDDD".into()
+        }]
+    );
+}
+
+/// The same A/B flag on both stations: the radiotext is started over too.
+#[test]
+fn a_new_station_never_mixes_radiotext() {
+    let old = b"OLD STATION TEXT 12345678";
+    let new = b"new station words abcdefgh";
+    let mut dec = RdsDecoder::default();
+    let mut bits = Vec::new();
+    for seg in 0..7 {
+        rt_group(0x1111, old, false, seg, &mut bits);
+    }
+    for seg in 0..3 {
+        rt_group(0x1111, old, false, seg, &mut bits);
+    }
+    let ev = run(&mut dec, &bits);
+    assert!(
+        ev.contains(&RdsEvent::Rt {
+            pi: Some(0x1111),
+            rt: String::from_utf8(old.to_vec()).unwrap()
+        }),
+        "{ev:?}"
+    );
+    // segments 0..2 of the old text are pending; the rest from the new station
+    bits.clear();
+    for seg in 3..7 {
+        rt_group(0x2222, new, false, seg, &mut bits);
+    }
+    let ev = run(&mut dec, &bits);
+    assert!(ev.is_empty(), "a text from two stations: {ev:?}");
+    assert!(dec.rt.is_empty());
+    bits.clear();
+    for seg in 0..7 {
+        rt_group(0x2222, new, false, seg, &mut bits);
+    }
+    let ev = run(&mut dec, &bits);
+    assert_eq!(
+        ev,
+        vec![RdsEvent::Rt {
+            pi: Some(0x2222),
+            rt: String::from_utf8(new.to_vec()).unwrap()
+        }]
+    );
+}
+
+/// One group with a wrong PI (noise that passed the checkword) changes
+/// nothing: the name being collected survives it.
+#[test]
+fn one_stray_pi_keeps_the_station() {
+    let mut dec = RdsDecoder::default();
+    let mut bits = Vec::new();
+    for seg in [0, 1, 2, 3, 0, 1] {
+        ps_group(0x1111, b"AAAABBBB", seg, &mut bits);
+    }
+    ps_group(0x7777, b"XXXXXXXX", 2, &mut bits);
+    for seg in [2, 3] {
+        ps_group(0x1111, b"AAAAEEEE", seg, &mut bits);
+    }
+    let ev = run(&mut dec, &bits);
+    assert_eq!(dec.pi, Some(0x1111));
+    assert_eq!(
+        ev.last(),
+        Some(&RdsEvent::Ps {
+            pi: Some(0x1111),
+            ps: "AAAAEEEE".into()
+        }),
+        "{ev:?}"
+    );
+}

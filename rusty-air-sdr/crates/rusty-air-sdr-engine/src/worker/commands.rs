@@ -13,7 +13,13 @@ impl Worker {
                     // the user's amp switch was for the radio of before: another
                     // radio opens with its own default (off unless its arguments say on)
                     self.amp = None;
+                    // antenna power too: DC goes to another radio's antenna only
+                    // when the user turns it on there
+                    self.bias_tee = None;
                 }
+                // the samples of the new input have nothing to do with those of
+                // the old one: open() starts the receivers again
+                self.new_input = true;
                 self.reset_counts();
                 self.source_name = describe_kind(&k);
                 self.kind = k;
@@ -66,6 +72,7 @@ impl Worker {
                             self.spectrum.reset();
                             self.detail.reset();
                             if let Some(p) = self.pipeline.as_mut() {
+                                p.channel.reset();
                                 p.rx.reset();
                             }
                             self.retuned_by_hand();
@@ -82,11 +89,14 @@ impl Worker {
                 self.search.hand_tune();
                 if let Some(p) = self.pipeline.as_mut() {
                     p.channel.set_shift(-o);
+                    // no samples of the channel of before (band.rs)
+                    p.channel.reset();
                     p.rx.reset();
                 }
                 self.retuned_by_hand();
             }
             Command::SetParam { key, value } => self.set_param(key, value),
+            Command::ResetParam { key } => self.reset_param(key),
             Command::SetGain(g) => {
                 self.gain = g;
                 if let Some(s) = self.source.as_mut()
@@ -203,21 +213,6 @@ impl Worker {
         }
         Flow::Go
     }
-    pub(super) fn close_source(&mut self) {
-        self.source = None;
-        self.retry_at = None;
-        self.pace = None;
-    }
-    pub(super) fn retryable(&self) -> bool {
-        matches!(
-            self.kind,
-            SourceKind::RtlTcp { .. } | SourceKind::RtlUsb { .. } | SourceKind::Device { .. }
-        )
-    }
-    pub(super) fn schedule_retry(&mut self) {
-        self.retry_at = Some(Instant::now() + self.backoff);
-        self.backoff = (self.backoff * 2).min(BACKOFF_MAX);
-    }
     pub(super) fn open(&mut self) {
         self.dirty = true;
         let (open, mode) = (&self.f.open_source, self.mode);
@@ -280,7 +275,15 @@ impl Worker {
                         self.spectrum.set_rate(rate, self.cfg.spectrum_fps);
                         self.size_spectrum();
                         self.build_pipeline();
+                        if self.new_input {
+                            // a new receiver already: forget the rest of the old input
+                            self.forget_input(false);
+                        }
+                    } else if self.new_input {
+                        // the same rate: the receivers would join the old input to the new
+                        self.forget_input(true);
                     }
+                    self.new_input = false;
                     let block = (rate * 0.01).clamp(256.0, 131_072.0) as usize;
                     self.buf.resize(block, Complex32::default());
                     let center = self.radio.converter.if_to_rf(s.center_frequency());
@@ -374,7 +377,7 @@ impl Worker {
         self.dirty = true;
         Some(rx)
     }
-    fn build_pipeline(&mut self) {
+    pub(super) fn build_pipeline(&mut self) {
         self.faults.reset();
         let Some(info) = self.mode_info() else {
             self.pipeline = None;
@@ -424,45 +427,6 @@ impl Worker {
             let _ = catch_unwind(AssertUnwindSafe(|| rx.set_tuning(center, offset)));
         }
     }
-    /// `Command::SetParam`: change it in the receiver and remember it.
-    fn set_param(&mut self, key: String, value: String) {
-        let Some(p) = self.pipeline.as_mut() else {
-            // no receiver now: keep it for the next one
-            self.param_values.retain(|(k, _)| *k != key);
-            self.param_values.push((key, value));
-            return;
-        };
-        let rx = &mut p.rx;
-        let r = catch_unwind(AssertUnwindSafe(|| {
-            let r = rx.set_param(&key, &value);
-            (r, rx.params())
-        }));
-        match r {
-            Ok((Ok(()), params)) => {
-                self.params = params;
-                self.param_values.retain(|(k, _)| *k != key);
-                self.param_values.push((key, value));
-                if self
-                    .error
-                    .as_deref()
-                    .is_some_and(|e| e.starts_with("setting"))
-                {
-                    self.error = None;
-                }
-            }
-            Ok((Err(e), params)) => {
-                self.params = params;
-                self.error = Some(format!("setting {key}: {e}"));
-            }
-            Err(e) => {
-                self.error = Some(format!(
-                    "{}: setting {key} failed ({})",
-                    registry::name(self.mode),
-                    panic_text(e.as_ref())
-                ));
-            }
-        }
-    }
     /// Everything a receiver gave in one block (or in `flush`): decodes and
     /// text to the taps and the queues, audio to the taps and the device,
     /// the latest image and table of each key to the snapshot, and the
@@ -479,7 +443,8 @@ impl Worker {
             let mut taps = std::mem::take(&mut self.taps);
             let mut err = None;
             for a in &out.streams {
-                err = dispatch(&mut taps, &TapEvent::StreamAudio(a), &mut self.tap_commands).or(err);
+                err =
+                    dispatch(&mut taps, &TapEvent::StreamAudio(a), &mut self.tap_commands).or(err);
             }
             self.taps = taps;
             self.after_dispatch(err);

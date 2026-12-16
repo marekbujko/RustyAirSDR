@@ -15,12 +15,15 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 mod amp;
 mod audio;
+mod band;
 mod commands;
 mod counts;
 mod dc;
 mod detail;
+mod eof;
 mod failures;
 mod gain_stages;
+mod new_input;
 mod radio;
 mod search;
 mod taps;
@@ -310,7 +313,9 @@ impl Receiver for OutRx {
     }
     fn reset(&mut self) {}
     fn params(&self) -> Vec<rusty_air_sdr_core::Param> {
-        vec![rusty_air_sdr_core::Param::int("level", "Level", self.level, 0, 9)]
+        vec![rusty_air_sdr_core::Param::int(
+            "level", "Level", self.level, 0, 9,
+        )]
     }
     fn set_param(&mut self, key: &str, value: &str) -> Result<()> {
         match key {

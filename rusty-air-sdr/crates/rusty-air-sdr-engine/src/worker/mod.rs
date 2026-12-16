@@ -26,12 +26,16 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+pub(crate) mod band;
 mod cleanup;
 mod commands;
+mod params;
 mod counts;
 mod dc;
 mod faults;
 mod finder;
+mod flush;
+mod input;
 mod pipeline;
 mod playback;
 mod radio;
@@ -214,6 +218,8 @@ pub(crate) struct Worker {
     /// The failures of the first and of the second receiver (`faults`).
     faults: faults::Faults,
     second_faults: faults::Faults,
+    /// The channel was outside the captured band at the last block (band.rs).
+    outside: bool,
     /// Listening channels (`Command::SetListen`).
     listen: Vec<listen::ListenChan>,
     /// Decodes delivered since the start (all paths) and of them the injected ones.
@@ -253,6 +259,9 @@ pub(crate) struct Worker {
     search: finder::Search,
     /// Tune beside the DC spike (`Command::SetDcMode`).
     beside: dc::Beside,
+    /// `Command::SetSource` came: the next open starts the receivers again
+    /// even at the same rate (`Worker::forget_input`).
+    new_input: bool,
 }
 
 #[cfg(test)]

@@ -39,6 +39,9 @@ hidapi = { workspace = true, optional = true }
 default = ["audio", "hid"]
 audio = ["dep:cpal"]
 hid = ["dep:hidapi"]
+# The F-Droid build: no driver that needs a closed library of a radio's maker
+# (CLOSED_LIBRARY_DRIVERS in src/lib.rs, docs/FDROID.md).
+fdroid = []
 
 [lints]
 workspace = true

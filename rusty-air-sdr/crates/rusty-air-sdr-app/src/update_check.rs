@@ -180,8 +180,13 @@ impl UpdateCheck {
     }
 
     /// The button in the menu bar. Pressing it checks; once a newer release
-    /// is found, pressing it opens the release page.
+    /// is found, pressing it opens the release page. The F-Droid build has
+    /// none: F-Droid brings its updates, and an APK from GitHub has another
+    /// signature, so Android would not install it over the F-Droid one.
     pub fn button(&self, ui: &mut egui::Ui) {
+        if cfg!(feature = "fdroid") {
+            return;
+        }
         let st = self.status();
         let (text, tip) = match &st {
             Status::Idle => (

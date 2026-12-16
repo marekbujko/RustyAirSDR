@@ -6,7 +6,7 @@
 use crate::tour;
 use super::RustyAirSdrApp;
 use crate::panels::PanelGroup;
-use crate::settings::{SourceType, Theme};
+use crate::settings::Theme;
 use egui::{RichText, Ui, ViewportCommand};
 use rusty_air_sdr_core::Station;
 
@@ -29,8 +29,7 @@ impl RustyAirSdrApp {
 
     /// Makes the recording `p` the source.
     pub(super) fn use_file(&mut self, p: &std::path::Path) {
-        self.s.source.kind = SourceType::File;
-        self.s.source.file_path = p.display().to_string();
+        self.s.source.choose_file(p.display().to_string());
         self.apply_source();
     }
 
@@ -113,14 +112,16 @@ impl RustyAirSdrApp {
                     continue;
                 }
                 ui.menu_button(g.name(), |ui| {
+                    // the phone's sheets or the desktop's windows (`open_set`)
+                    let set = if self.mobile.on { &mut self.mobile.sheets } else { &mut self.s.open_panels };
                     for p in self.panels.iter().filter(|p| p.group() == g) {
                         let id = p.id().to_owned();
-                        let mut open = self.s.open_panels.contains(&id);
+                        let mut open = set.contains(&id);
                         if ui.checkbox(&mut open, p.title()).changed() {
                             if open {
-                                self.s.open_panels.insert(id);
+                                set.insert(id);
                             } else {
-                                self.s.open_panels.remove(&id);
+                                set.remove(&id);
                             }
                         }
                     }

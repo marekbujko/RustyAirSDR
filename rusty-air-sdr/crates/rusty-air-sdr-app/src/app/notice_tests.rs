@@ -30,7 +30,11 @@ fn a_copy_says_copied() {
     let mut h = harness();
     h.run_steps(3);
     assert!(!has_text(&h, "Copied to the clipboard"));
-    h.get_by_label("Copy diagnostics").click();
+    // by its id, not a pointer at its last place: the radio list above the
+    // button fills from a background look at USB, serial ports and sound
+    // cards, so the button can move down between the frames (the likely
+    // cause of a pointer press beside it on CI's macOS and Windows)
+    h.get_by_label("Copy diagnostics").click_accesskit();
     h.run_steps(3);
     assert!(has_text(&h, "Copied to the clipboard"));
 }

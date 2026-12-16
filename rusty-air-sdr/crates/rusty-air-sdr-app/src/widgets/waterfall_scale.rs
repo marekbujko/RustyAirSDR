@@ -5,6 +5,7 @@
 //! the left ("seconds ago") and the colour bar with its dB range at the
 //! right. They are painted over the picture; they take no input.
 
+use super::waterfall::WfLevels;
 use crate::colormap::ColorMap;
 use egui::{Align2, Color32, FontId, Painter, Rect, Stroke, pos2, vec2};
 
@@ -30,7 +31,9 @@ pub fn age_text(seconds: f32) -> String {
 
 /// Paint both scales into the waterfall's `rect`. `rows_per_sec`: spectrum
 /// rows the engine makes each second; a row is one physical pixel high.
-pub fn paint_scales(painter: &Painter, rect: Rect, map: ColorMap, range: (f32, f32), rows_per_sec: f32, pixels_per_point: f32) {
+/// `levels`: the dB range of the colours, or with levels per row the dB
+/// over the floor of each row (the bar then reads "dB over floor").
+pub fn paint_scales(painter: &Painter, rect: Rect, map: ColorMap, levels: WfLevels, rows_per_sec: f32, pixels_per_point: f32) {
     if rect.height() < 60.0 || rect.width() < 160.0 {
         return;
     }
@@ -62,9 +65,18 @@ pub fn paint_scales(painter: &Painter, rect: Rect, map: ColorMap, range: (f32, f
         let y = bar.top() + i as f32 * h / steps as f32;
         painter.rect_filled(Rect::from_min_size(pos2(bar.left(), y), vec2(bar.width(), h / steps as f32 + 0.5)), 0.0, map.color(v));
     }
-    label(pos2(bar.left() - 3.0, bar.top() - 16.0), Align2::RIGHT_TOP, "dB".to_owned());
-    label(pos2(bar.left() - 3.0, bar.top()), Align2::RIGHT_TOP, format!("{:.0}", range.1));
-    label(pos2(bar.left() - 3.0, bar.bottom()), Align2::RIGHT_BOTTOM, format!("{:.0}", range.0));
+    let (unit, lo, hi) = scale_labels(levels);
+    label(pos2(bar.left() - 3.0, bar.top() - 16.0), Align2::RIGHT_TOP, unit.to_owned());
+    label(pos2(bar.left() - 3.0, bar.top()), Align2::RIGHT_TOP, hi);
+    label(pos2(bar.left() - 3.0, bar.bottom()), Align2::RIGHT_BOTTOM, lo);
+}
+
+/// The unit and the bottom and top labels of the colour bar.
+pub fn scale_labels(levels: WfLevels) -> (&'static str, String, String) {
+    match levels {
+        WfLevels::Fixed(lo, hi) => ("dB", format!("{lo:.0}"), format!("{hi:.0}")),
+        WfLevels::PerRow { below, span } => ("dB over floor", format!("{:+.0}", -below), format!("{:+.0}", span - below)),
+    }
 }
 
 #[cfg(test)]
@@ -83,5 +95,11 @@ mod tests {
         assert!(time_ticks(0.0, 30.0).is_empty() && time_ticks(400.0, 0.0).is_empty() && time_ticks(400.0, f32::NAN).is_empty());
         assert_eq!(age_text(5.0), "5");
         assert_eq!(age_text(180.0), "3 min");
+    }
+
+    #[test]
+    fn colour_bar_labels() {
+        assert_eq!(scale_labels(WfLevels::Fixed(-103.0, -63.0)), ("dB", "-103".to_owned(), "-63".to_owned()));
+        assert_eq!(scale_labels(WfLevels::PerRow { below: 3.0, span: 40.0 }), ("dB over floor", "-3".to_owned(), "+37".to_owned()));
     }
 }

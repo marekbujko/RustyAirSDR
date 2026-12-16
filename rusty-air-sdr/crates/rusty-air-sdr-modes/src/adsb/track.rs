@@ -20,6 +20,8 @@ struct CprFrame {
     lat: i32,
     lon: i32,
     t: f64,
+    /// Surface format (TC 5-8): its zones span 90 degrees, not 360, so it never pairs with an airborne frame.
+    surface: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -29,9 +31,17 @@ pub struct Aircraft {
     pub callsign: Option<String>,
     pub alt_ft: Option<i32>,
     pub squawk: Option<i32>,
+    /// Ground speed (airborne velocity over ground, or surface movement).
     pub speed_kt: Option<f64>,
+    /// Track over ground (airborne velocity over ground, or surface ground track).
     pub track_deg: Option<f64>,
+    /// Airspeed (airborne velocity subtypes 3 / 4) and whether it is true airspeed (else indicated).
+    pub airspeed_kt: Option<(f64, bool)>,
+    /// Magnetic heading (airborne velocity subtypes 3 / 4): where the nose points, not the track.
+    pub heading_deg: Option<f64>,
     pub vrate_fpm: Option<i32>,
+    /// From the last position's format: surface (TC 5-8) or airborne.
+    pub on_ground: Option<bool>,
     /// Latitude, longitude, time.
     pub pos: Option<(f64, f64, f64)>,
     even: Option<CprFrame>,
@@ -129,30 +139,65 @@ impl Tracker {
         if m.has_squawk {
             a.squawk = Some(m.squawk);
         }
-        if m.has_vel {
-            a.speed_kt = Some(m.speed_kt);
-            if m.has_heading {
-                a.track_deg = Some(m.heading_deg);
+        if m.has_cpr && a.on_ground.is_some_and(|g| g != m.surface) {
+            // take-off or landing: what the other format said no longer holds (a taxi speed is not a flight speed)
+            a.speed_kt = None;
+            a.track_deg = None;
+            a.airspeed_kt = None;
+            a.heading_deg = None;
+            a.vrate_fpm = None;
+            if m.surface {
+                a.alt_ft = None;
             }
+        }
+        if m.has_vel {
+            if m.speed_kind == 0 {
+                a.speed_kt = Some(m.speed_kt);
+            } else {
+                a.airspeed_kt = Some((m.speed_kt, m.speed_kind == 2));
+            }
+        }
+        if m.has_heading {
+            if m.heading_is_track {
+                a.track_deg = Some(m.heading_deg);
+            } else {
+                a.heading_deg = Some(m.heading_deg);
+            }
+        }
+        if m.has_move {
+            a.speed_kt = Some(m.move_kt);
+        }
+        if m.has_track {
+            a.track_deg = Some(m.track_deg);
         }
         if m.has_vrate {
             a.vrate_fpm = Some(m.vrate_fpm);
         }
         if m.has_cpr {
+            a.on_ground = Some(m.surface);
             let f = CprFrame {
                 lat: m.cpr_lat,
                 lon: m.cpr_lon,
                 t,
+                surface: m.surface,
             };
+            // a frame of the other format cannot pair with this one: drop it (take-off, landing)
+            for slot in [&mut a.even, &mut a.odd] {
+                if slot.is_some_and(|o| o.surface != m.surface) {
+                    *slot = None;
+                }
+            }
             if m.cpr_odd {
                 a.odd = Some(f);
             } else {
                 a.even = Some(f);
             }
+            let pair =
+                |e: CprFrame, o: CprFrame| e.surface == o.surface && (e.t - o.t).abs() <= PAIR_S;
             let reference = a.pos.filter(|p| t - p.2 <= LOCAL_REF_S);
             let pos = if m.surface {
                 match (reference, a.even, a.odd) {
-                    (Some(r), Some(e), Some(o)) if (e.t - o.t).abs() <= PAIR_S => {
+                    (Some(r), Some(e), Some(o)) if pair(e, o) => {
                         cpr::global_surface(e.lat, e.lon, o.lat, o.lon, m.cpr_odd, r.0, r.1)
                     }
                     (Some(r), _, _) => cpr::local_surface(f.lat, f.lon, m.cpr_odd, r.0, r.1),
@@ -160,7 +205,7 @@ impl Tracker {
                 }
             } else {
                 let global = match (a.even, a.odd) {
-                    (Some(e), Some(o)) if (e.t - o.t).abs() <= PAIR_S => {
+                    (Some(e), Some(o)) if pair(e, o) => {
                         cpr::global_airborne(e.lat, e.lon, o.lat, o.lon, m.cpr_odd)
                     }
                     _ => None,
@@ -232,8 +277,13 @@ fn make_decode(
             if lon < 0.0 { 'W' } else { 'E' }
         ));
     }
+    if a.on_ground == Some(true) {
+        s.push_str(" ground");
+    }
     if let Some(v) = a.speed_kt {
         s.push_str(&format!(" {v:.0} kt"));
+    } else if let Some((v, tas)) = a.airspeed_kt {
+        s.push_str(&format!(" {} {v:.0} kt", if tas { "TAS" } else { "IAS" }));
     }
     if let Some(sq) = a.squawk {
         s.push_str(&format!(" sq {sq:04}"));
@@ -261,6 +311,15 @@ fn make_decode(
     }
     if let Some(h) = a.track_deg {
         d = d.field("track_deg", format!("{h:.0}"));
+    }
+    if let Some((v, tas)) = a.airspeed_kt {
+        d = d.field(if tas { "tas_kt" } else { "ias_kt" }, format!("{v:.0}"));
+    }
+    if let Some(h) = a.heading_deg {
+        d = d.field("heading_deg", format!("{h:.0}"));
+    }
+    if let Some(g) = a.on_ground {
+        d = d.field("on_ground", g);
     }
     if let Some(v) = a.vrate_fpm {
         d = d.field("vrate_fpm", v);

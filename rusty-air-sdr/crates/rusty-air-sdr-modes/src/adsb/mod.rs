@@ -16,6 +16,8 @@ mod tests;
 mod tests_coherent;
 #[cfg(test)]
 mod tests_overlap;
+#[cfg(test)]
+mod tests_track;
 
 use crate::ModeDef;
 use rusty_air_sdr_core::{

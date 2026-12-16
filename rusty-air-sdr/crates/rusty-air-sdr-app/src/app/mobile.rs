@@ -37,12 +37,23 @@ pub(super) struct MobileUi {
     /// The phone layout is on the screen in this frame.
     pub on: bool,
     pub tab: PhoneTab,
+    /// The panels open as sheets (`open_set`): apart from the desktop's windows.
+    pub sheets: std::collections::BTreeSet<String>,
     /// The file list is open (Android has no file dialog): its folder and files.
     pub files: Option<(std::path::PathBuf, Vec<std::path::PathBuf>)>,
     /// A notice for the user (where a file went), and when it came.
     pub notice: Option<(String, f64)>,
     /// When a finger was last on the screen (seconds of egui's clock).
     pub last_touch: f64,
+}
+
+/// The state line of the phone layout (`phone_status_line`).
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum PhoneStatus {
+    /// The source or the engine failed: the error.
+    Error(String),
+    /// The recording was played to its end.
+    EndOfFile,
 }
 
 /// Time that a notice stays on the screen, seconds.
@@ -72,7 +83,7 @@ impl RustyAirSdrApp {
         self.station_open = false;
         self.settings_window.open = false;
         self.codecs_window.open = false;
-        self.s.open_panels.clear();
+        self.mobile.sheets.clear();
         self.mobile.files = None;
     }
 
@@ -127,6 +138,7 @@ impl RustyAirSdrApp {
         if top.open_modes {
             self.show_phone_tab(PhoneTab::Modes);
         }
+        self.phone_status(ui);
         let on_page = self.s.workspace == Workspace::Rx;
         let picked = Panel::bottom("phone-tabs")
             .show(ui, |ui| {
@@ -155,6 +167,58 @@ impl RustyAirSdrApp {
             }
         });
         self.file_list(ui.ctx());
+    }
+
+    /// What the status bar of the desktop says and the top bar of the phone
+    /// does not: an error (of the source, the radio, the audio or the
+    /// engine), and the end of the file. A file can end with an error too.
+    pub(super) fn phone_status_line(&self) -> Vec<PhoneStatus> {
+        let err = self.engine.error().map(str::to_owned).or_else(|| self.snap.error.clone());
+        let mut v: Vec<PhoneStatus> = err.into_iter().map(PhoneStatus::Error).collect();
+        if self.snap.finished {
+            v.push(PhoneStatus::EndOfFile);
+        }
+        v
+    }
+
+    /// The status lines under the phone's top bar, with what to do next.
+    fn phone_status(&mut self, ui: &mut Ui) {
+        let lines = self.phone_status_line();
+        if lines.is_empty() {
+            return;
+        }
+        let (mut again, mut radio) = (false, false);
+        Panel::top("phone-status").show(ui, |ui| {
+            for line in &lines {
+                match line {
+                    PhoneStatus::Error(e) => {
+                        ui.add(egui::Label::new(RichText::new(e).color(ui.visuals().error_fg_color)).wrap());
+                    }
+                    PhoneStatus::EndOfFile => {
+                        ui.label(RichText::new("End of file").strong());
+                    }
+                }
+            }
+            ui.horizontal(|ui| {
+                let b = |ui: &mut Ui, text: &str, tip: &str| ui.add(egui::Button::new(text).min_size(vec2(72.0, PHONE_HEADER_H))).on_hover_text(tip).clicked();
+                again = if lines.contains(&PhoneStatus::EndOfFile) {
+                    b(ui, "Play again", "Play the recording again from its start")
+                } else {
+                    b(ui, "Retry", "Open the source again")
+                };
+                radio = b(ui, "Source", "The Radio tab: choose another source or file");
+            });
+            ui.add_space(2.0);
+        });
+        if again {
+            // a source that waits to be opened again opens now
+            self.stop();
+            self.start();
+        }
+        if radio {
+            self.show_phone_tab(PhoneTab::Radio);
+            self.close_sheets();
+        }
     }
 
     /// The notice of a file dialog of Android ("Saved to ..."), for some seconds.
@@ -207,9 +271,12 @@ impl RustyAirSdrApp {
                     self.s.workspace = ws;
                 }
             }
-            ui.add_space(8.0);
-            ui.label(RichText::new("SimTX game world").strong());
-            self.simtx_phone(ui);
+            // the Android app has no SimTX (rusty_air_sdr_sdr::ANDROID_LEFT_OUT); the phone layout on a desktop has
+            if !rusty_air_sdr_sdr::left_out("simtx") {
+                ui.add_space(8.0);
+                ui.label(RichText::new("SimTX game world").strong());
+                self.simtx_phone(ui);
+            }
             ui.add_space(8.0);
             ui.label(RichText::new("Windows").strong());
             // two to a row, so the Layout button stays on a short screen

@@ -81,7 +81,13 @@ impl Worker {
         let n = match src.read(&mut self.buf) {
             Ok(n) => n.min(self.buf.len()),
             Err(Error::EndOfStream) => {
-                self.flush_receiver();
+                // a file's last sound waits for the sound card, as in `step`
+                if let Flow::Quit = self.flush_receivers() {
+                    return Flow::Quit;
+                }
+                if !self.running || self.source.is_none() {
+                    return Flow::Go; // stopped or another source meanwhile
+                }
                 self.finished = true;
                 self.running = false;
                 self.close_source();
@@ -135,7 +141,8 @@ impl Worker {
             dc::blank_wrapped(&mut self.spec_out, self.rate, self.beside.shift);
             self.spec_seq += 1;
             let (base, shift) = (self.spectrum.size(), self.beside.shift);
-            self.detail.frame(base, self.rate, shift, self.spec_seq, SPECTRUM_AVERAGING);
+            self.detail
+                .frame(base, self.rate, shift, self.spec_seq, SPECTRUM_AVERAGING);
             self.dirty = true;
             new_frame = true;
             self.meter_frame();
@@ -154,11 +161,16 @@ impl Worker {
             self.taps = taps;
             self.after_dispatch(err);
         }
+        let silent = self.guard_band();
         let block = &self.buf[..n];
 
         let mut failed = None;
         if let Some(p) = self.pipeline.as_mut() {
             p.channel.process(block, &mut p.resampled);
+            if silent {
+                // outside the band the channel holds another frequency (band.rs)
+                p.resampled.fill(Complex32::default());
+            }
             p.out.clear();
             // after a failure the receiver gets no signal for a while (faults.rs)
             if !self.faults.held(self.seconds) {
@@ -259,28 +271,6 @@ impl Worker {
         let err = dispatch(&mut taps, &ev, &mut self.tap_commands);
         self.taps = taps;
         self.after_dispatch(err);
-    }
-    /// The input ended: take what the receiver still holds back.
-    fn flush_receiver(&mut self) {
-        let Some(p) = self.pipeline.as_mut() else {
-            return;
-        };
-        let rx = &mut p.rx;
-        match catch_unwind(AssertUnwindSafe(|| (rx.flush(), rx.status()))) {
-            Ok((mut out, status)) => {
-                out.audio = None; // nothing plays after the end
-                self.status = status;
-                self.status_stale = false;
-                self.deliver(&mut out);
-            }
-            Err(e) => {
-                self.error = Some(format!(
-                    "receiver {} failed in flush ({})",
-                    registry::name(self.mode),
-                    panic_text(e.as_ref())
-                ));
-            }
-        }
     }
     /// Wait until `t`, handling commands that arrive meanwhile.
     fn wait_until(&mut self, t: Instant) -> Flow {
