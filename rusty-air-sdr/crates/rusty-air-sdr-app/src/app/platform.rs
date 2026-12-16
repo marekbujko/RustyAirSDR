@@ -55,13 +55,14 @@ impl RustyAirSdrApp {
             };
             p.tick(&mut cx);
             let id = p.id().to_owned();
-            let mut open = self.s.open_panels.contains(&id);
+            let mut open = self.open_set().contains(&id);
             // a panel on the page of the workspace tab has no window too
             if !open || self.background || self.page_panels.contains(&p.id()) || self.is_docked(p.id()) {
                 continue;
             }
             // with docking on, the window has a handle that docks it
-            let handle = self.s.dock.on && self.s.workspace == crate::settings::Workspace::Rx;
+            // (not a sheet of the phone layout: the phone has no dock space)
+            let handle = !self.mobile.on && self.s.dock.on && self.s.workspace == crate::settings::Workspace::Rx;
             let window = egui::Window::new(p.title().to_owned())
                 .id(egui::Id::unique(("platform-panel", p.id())))
                 .open(&mut open)
@@ -81,7 +82,7 @@ impl RustyAirSdrApp {
                     p.ui(ui, &mut cx)
                 });
             if !open {
-                self.s.open_panels.remove(&id);
+                self.open_set_mut().remove(&id);
             }
         }
         self.panels = panels;
@@ -176,8 +177,19 @@ impl RustyAirSdrApp {
     /// Open a platform panel's window (by id).
     pub(super) fn open_panel(&mut self, id: &str) {
         if self.panels.iter().any(|p| p.id() == id) {
-            self.s.open_panels.insert(id.to_owned());
+            self.open_set_mut().insert(id.to_owned());
         }
+    }
+
+    /// The open panel windows of the layout on the screen. The phone has
+    /// its own set (its sheets): a phone tab closes them, and that does not
+    /// close the windows of the desktop layout (`Settings::open_panels`).
+    pub(super) fn open_set(&self) -> &std::collections::BTreeSet<String> {
+        if self.mobile.on { &self.mobile.sheets } else { &self.s.open_panels }
+    }
+
+    pub(super) fn open_set_mut(&mut self) -> &mut std::collections::BTreeSet<String> {
+        if self.mobile.on { &mut self.mobile.sheets } else { &mut self.s.open_panels }
     }
 
     /// The star of the top bar: store the tuned frequency and mode in the

@@ -43,7 +43,9 @@ impl RustyAirSdrApp {
         if let Some(id) = opts.show.as_deref().and_then(|s| s.strip_prefix("panel:"))
             && self.panels.iter().any(|p| p.id() == id)
         {
+            // the desktop window, or the sheet of the phone layout (--size 390x800)
             self.s.open_panels.insert(id.to_owned());
+            self.mobile.sheets.insert(id.to_owned());
         }
         self.apply_show(opts.show.as_deref().unwrap_or(""));
         let phone_tab = self.mobile.tab;
