@@ -8,7 +8,7 @@ NaN / Inf / huge input is zeroed; the decodes do not depend on the block size.
 
 | part | what it does | C++ source |
 |---|---|---|
-| `ofdm` | null symbol from the power, phase reference correlation over +-80 integer carrier offsets (the best three by a cheap measure, then peak / median >= 25) and both spectrum orientations (I / Q swapped), fine carrier offset from the cyclic prefixes (first frame checks the neighbouring integer offsets), timing from the phase reference impulse response every frame (earliest path within 10 dB when the echoes fit the guard), sample clock error tracked and turned out per carrier, common phase error per symbol, differential soft bits scaled by a slow magnitude average (a fade gives weak soft bits) | `dab_rx.cpp` |
+| `ofdm` | null symbol from the power, phase reference correlation over +-80 integer carrier offsets (the best three by a cheap measure, then peak / median >= 25) and both spectrum orientations (I / Q swapped), fine carrier offset from the cyclic prefixes (first frame checks the neighbouring integer offsets), timing from the phase reference impulse response every frame (earliest path within 10 dB when the echoes fit the guard), sample clock error tracked and turned out per carrier, common phase error per symbol; soft bits from a channel estimate (`ofdm/coherent.rs`, port of `channelSoft`: the phase reference, then each decided symbol, cleaned to the taps of the impulse response that stand out, log-MAP over the unknown phase of the symbol before; about 1 dB below plain differential detection at the audio threshold), plain differential soft bits scaled by a slow magnitude average when the estimate cannot be trusted (no sparse impulse response, a fast-changing channel) | `dab_rx.cpp` |
 | `fec` | frequency interleaver, phase reference, energy dispersal, rate 1/4 K=7 code and its soft Viterbi decoder, FIC / EEP (A and B) / UEP (table 6) puncturing, Fire code, RS(120,110) (`rusty_air_sdr_fec`) | `dab_fec.cpp` |
 | `fic` | FIC Viterbi, FIB CRC, ensemble tables: FIG 0/0, 0/1, 0/2, 0/10, 0/17, FIG 1 labels (ensemble, programme and data services), FIG 2 extended labels; parsers from `rusty_air_sdr_dab::fig`, charsets from `rusty_air_sdr_dvbsi::charset` | `dab_rx.cpp` |
 | `msc` | time de-interleaver over 16 CIFs (lost frames go in as erasures), depuncturing, Viterbi, energy dispersal; DAB+ starts after 10 CIFs | `SubDec` in `dab_rx.cpp` |
@@ -19,24 +19,29 @@ NaN / Inf / huge input is zeroed; the decodes do not depend on the block size.
 Outputs: `Decode` per ensemble, per service (SId, type, sub-channel, bit rate, protection), per new dynamic label and per slide; audio 48 kHz
 stereo; `ImageOut` "slide"; `TextOut` "dls"; `TableOut` "services". Setting `service`: a label or a SId in hex (empty = the first audio service).
 
-## Tests (`cargo test --release -p rusty-air-sdr-mode-dab`: 12 tests and an ignored SNR scan, about 8 s)
+Sound health: the audio frames of the selected service over the last 2.4 s. When none decodes (the FIC, rate about 1/3, still gives the
+service list a few dB below where the audio sub-channel, EEP 3-A rate 1/2, decodes) the status says "no sound from ... its audio does not
+decode, the signal is too weak for it" and the services table says "no sound (too weak)"; at 10 % or more lost it says the sound breaks up.
+
+## Tests (`cargo test --release -p rusty-air-sdr-mode-dab`: 15 tests and an ignored SNR scan, about 8 s)
 
 Deterministic xorshift Gaussian noise, SNR = signal power over noise power in the 1.536 MHz band:
 
 * clean signal: ensemble, both services, DLS text, the slide pixel for pixel, at least 3 superframes / 18 AUs, 1 kHz left and 2 kHz right
   in the audio (10x over the other tone), the services table;
-* the same at 7 dB SNR with a 3.3 kHz carrier offset (threshold found by a scan: everything still decodes at 5 dB, audio fails at 4 dB);
+* the same at 7 dB SNR with a 3.3 kHz carrier offset (threshold found by a scan: the audio still decodes at 4 dB (`audio_decodes_at_4db`), fails at 3 dB; before the coherent soft bits it failed at 4 dB);
 * 15 dB, -37.4 kHz offset and I / Q swapped (mirrored spectrum); 15 dB, +1 kHz and a +40 ppm sample clock (tracked to +-10 ppm);
 * MP2 service selected by label: the 500 Hz tone; selection by SId;
 * blocks of 4096, 37 and 1 samples give the same decodes and the same amount of audio;
 * empty, Gaussian noise, NaN, 1e30, pulsed noise that looks like null symbols: no panic, no decode, then a real signal decodes;
   random bytes into both audio decoders and the PAD decoder; every DAB+ header opens a `rusty_aac` decoder at the right output rate;
+* sound health: a clean signal says "playing", 2.5 dB (services listed, audio lost) says "no sound ... too weak" in the status and the table;
 * FEC unit tests (tables, punctured Viterbi with errors, the energy dispersal PRBS).
 
 ## Not ported
 
-* The coherent soft bits from a channel estimate (`channelSoft`, about 3 dB better than differential detection); max-log / log-MAP
-  details; the impulse blanker; the quick re-acquisition near the known offset and the CIF count (FIG 0/0) based gap detection: lost
+* max-log / log-MAP
+  details (the C++ `DECT2_DAB_MAXLOG` switch); the impulse blanker; the quick re-acquisition near the known offset and the CIF count (FIG 0/0) based gap detection: lost
   frames are counted from the sample distance, a loss of sync searches the full range again.
 * The channel centring for ensembles far from the middle of the band; resampling inside the receiver (the engine resamples to 2.048 MS/s).
 * TII (transmitter identification) from the null symbols, SFN analysis, the transmitter list.
