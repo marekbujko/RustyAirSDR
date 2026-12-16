@@ -11,7 +11,7 @@ use egui::{Align2, Color32, FontId, Painter, Rect, Stroke, pos2, vec2};
 
 /// Least distance between two time labels, in points.
 const TICK_GAP: f32 = 44.0;
-const STEPS: [f32; 9] = [1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0];
+const STEPS: [f32; 13] = [1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0, 1200.0, 1800.0, 3600.0];
 
 /// The time labels of a waterfall `height` points high whose rows go down
 /// by `pt_per_sec` points each second: (distance from the top in points,
@@ -20,13 +20,19 @@ pub fn time_ticks(height: f32, pt_per_sec: f32) -> Vec<(f32, f32)> {
     if !(height > 0.0 && pt_per_sec > 0.0 && pt_per_sec.is_finite()) {
         return Vec::new();
     }
-    let step = STEPS.iter().copied().find(|s| s * pt_per_sec >= TICK_GAP).unwrap_or(600.0);
+    let step = STEPS.iter().copied().find(|s| s * pt_per_sec >= TICK_GAP).unwrap_or(7200.0);
     (1..).map(|i| i as f32 * step).map(|s| (s * pt_per_sec, s)).take_while(|t| t.0 < height - 6.0).take(64).collect()
 }
 
-/// "5", "90", "2 min".
+/// "5", "90", "2 min", "2 h" (a slow waterfall holds hours).
 pub fn age_text(seconds: f32) -> String {
-    if seconds >= 120.0 { format!("{:.0} min", seconds / 60.0) } else { format!("{seconds:.0}") }
+    if seconds >= 7200.0 && seconds % 3600.0 == 0.0 {
+        format!("{:.0} h", seconds / 3600.0)
+    } else if seconds >= 120.0 {
+        format!("{:.0} min", seconds / 60.0)
+    } else {
+        format!("{seconds:.0}")
+    }
 }
 
 /// Paint both scales into the waterfall's `rect`. `rows_per_sec`: spectrum
@@ -95,6 +101,9 @@ mod tests {
         assert!(time_ticks(0.0, 30.0).is_empty() && time_ticks(400.0, 0.0).is_empty() && time_ticks(400.0, f32::NAN).is_empty());
         assert_eq!(age_text(5.0), "5");
         assert_eq!(age_text(180.0), "3 min");
+        assert_eq!(age_text(7200.0), "2 h");
+        // one row in 30 s at one pixel per point: half an hour a step
+        assert_eq!(time_ticks(400.0, 1.0 / 30.0).first().map(|x| x.1), Some(1800.0));
     }
 
     #[test]

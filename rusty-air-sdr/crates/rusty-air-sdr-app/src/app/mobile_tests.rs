@@ -381,7 +381,7 @@ fn the_waterfall_contrast_controls_are_in_the_display_pop_up() {
     h.run();
     h.get_by_label("Display").click();
     h.run();
-    for label in ["Waterfall contrast", "Waterfall brightness", "Waterfall smoothing"] {
+    for label in ["Waterfall contrast", "Waterfall brightness", "Waterfall smoothing", "Waterfall speed", "1 / s"] {
         let n = h.get_by_label(label);
         n.scroll_to_me();
         let r = n.rect();
@@ -389,6 +389,13 @@ fn the_waterfall_contrast_controls_are_in_the_display_pop_up() {
     }
     let s = &h.state().0.s;
     assert!(s.auto_range && s.waterfall == crate::widgets::waterfall_look::WfLook::default());
+    // a slower waterfall: one row a second, then what each row holds
+    h.get_by_label("1 / s").click();
+    h.run();
+    h.get_by_label("Average").click();
+    h.run();
+    let w = h.state().0.s.waterfall;
+    assert!(w.row_rate == 1.0 && w.combine == crate::widgets::waterfall_rate::RowCombine::Mean);
 }
 
 #[test]

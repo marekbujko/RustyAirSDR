@@ -33,6 +33,7 @@ pub mod view;
 pub mod waterfall;
 pub mod waterfall_detail;
 pub mod waterfall_look;
+pub mod waterfall_rate;
 #[cfg(test)]
 mod waterfall_probe;
 pub mod waterfall_scale;
