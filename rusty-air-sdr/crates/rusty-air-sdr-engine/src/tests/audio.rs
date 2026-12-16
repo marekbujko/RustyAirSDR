@@ -77,8 +77,11 @@ fn a_file_is_paced_by_the_device_and_loses_no_sound() {
 #[test]
 fn a_radio_gets_a_reserve_and_never_waits() {
     let (e, mut reader) = engine(true);
-    // the device runs before the sound: an underrun
-    assert_eq!(reader.take(480).count(), 0);
+    // the device plays. Whether the engine has written sound yet is a race
+    // (a slow runner, such as CI's macOS, often has): the start with an
+    // underrun is checked exactly in audio::feed's tests
+    let first = reader.take(480).count();
+    assert!(first == 0 || first == 480, "{first} frames");
     let s0 = e.stream_seconds();
     std::thread::sleep(Duration::from_millis(300));
     // the device is stalled, but the engine reads on
