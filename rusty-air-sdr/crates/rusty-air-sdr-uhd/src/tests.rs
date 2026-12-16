@@ -122,3 +122,71 @@ fn open_without_a_radio_fails_cleanly() {
     // and the list is empty, not an error
     assert!(list().iter().all(|r| r.name.starts_with("USRP")));
 }
+
+#[test]
+fn b2xx_fpga_names_follow_uhd() {
+    assert_eq!(images::fpga_name("B210"), Some("usrp_b210_fpga.bin"));
+    assert_eq!(images::fpga_name("B200"), Some("usrp_b200_fpga.bin"));
+    assert_eq!(
+        images::fpga_name("B206mini"),
+        Some("usrp_b205mini_fpga.bin")
+    );
+    assert_eq!(images::fpga_name("B2??"), None);
+}
+
+/// Images in one of the folders go to UHD by full path, the first folder
+/// wins, the user's own fw=/fpga= and UHD_IMAGES_DIR are left alone.
+#[test]
+fn images_in_the_folders_go_to_uhd() {
+    let base = std::env::temp_dir().join(format!("rusty-air-sdr-uhd-img-{}", std::process::id()));
+    let (a, b) = (base.join("a"), base.join("b"));
+    std::fs::create_dir_all(&a).unwrap();
+    std::fs::create_dir_all(&b).unwrap();
+    std::fs::write(b.join(images::FW), "fw").unwrap();
+    std::fs::write(b.join("usrp_b210_fpga.bin"), "fpga").unwrap();
+    std::fs::write(a.join("usrp_b210_fpga.bin"), "fpga").unwrap();
+    let dirs = vec![a.clone(), b.clone()];
+
+    let mut p = pairs(&[("serial", "31")]);
+    images::add_from(&mut p, None, &dirs, false);
+    assert_eq!(
+        p[1],
+        (
+            "fw".into(),
+            b.join(images::FW).to_string_lossy().into_owned()
+        )
+    );
+    images::add_from(&mut p, Some("B210"), &dirs, false);
+    assert_eq!(p.len(), 3, "{p:?}");
+    assert_eq!(p[2].1, a.join("usrp_b210_fpga.bin").to_string_lossy());
+
+    // a B200's file is not there: UHD looks for it itself
+    let mut p = Vec::new();
+    images::add_from(&mut p, Some("B200"), &dirs, false);
+    assert_eq!(p.len(), 1);
+
+    let mut p = pairs(&[("fw", "/x/fw.hex")]);
+    images::add_from(&mut p, Some("B210"), &dirs, false);
+    assert_eq!(p[0].1, "/x/fw.hex");
+    assert_eq!(p.len(), 2);
+
+    let mut p = Vec::new();
+    images::add_from(&mut p, Some("B210"), &dirs, true);
+    assert!(p.is_empty());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn missing_images_name_the_files_and_folders() {
+    let t = source::open_failure(
+        "Could not find the image 'usrp_b210_fpga.bin' in the image directory /usr/share/uhd/images",
+    );
+    assert!(
+        t.contains("usrp_b200_fw.hex")
+            && t.contains("usrp_b210_fpga.bin")
+            && t.contains("RustyAirSDR"),
+        "{t}"
+    );
+    let t = source::open_failure("RuntimeError: Expected FPGA compatibility number 16, but got 14");
+    assert!(t.contains("same UHD"), "{t}");
+}
