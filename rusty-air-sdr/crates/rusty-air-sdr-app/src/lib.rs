@@ -33,6 +33,7 @@ mod prefs;
 mod receivers;
 mod settings;
 mod settings_load;
+mod settings_servers;
 mod shot;
 mod tour;
 mod update_check;
