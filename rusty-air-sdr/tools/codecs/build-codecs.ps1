@@ -48,7 +48,7 @@ $PffftTree = '56d27654d291daace894cd9ec2a1205f6f7b5ce9'
 # The Rust plug-ins (same file names and C interface as the C ones). GPL-2.0-or-later (aeroambe GPL-3.0-or-later).
 # No other commit is built.
 $RustUrl = 'https://github.com/ruslanjan/rusty-air-sdr-codecs'
-$RustPin = '20aed1a93abcfe9fed3be5e21a26cd2e15e47ede'
+$RustPin = 'c01427bad43c331ecba2e53050e1e27ffa1ebfb7'
 $RustIds = @('ambe2', 'tetra', 'ysf', 'imbe', 'ambe', 'aeroambe')
 # Ids that this script builds only in Rust (their C plug-in is not from mbelib-neo; build-codecs.sh makes it)
 $RustOnlyIds = @('aeroambe')
