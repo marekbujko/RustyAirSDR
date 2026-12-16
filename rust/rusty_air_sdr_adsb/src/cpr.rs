@@ -110,8 +110,8 @@ fn wrap_lon(l: f64) -> f64 {
 }
 
 /// Global decoding of an even and an odd airborne frame (17 bit values); `odd_latest` says which came last. `None` when a latitude falls outside
-/// -90 .. 90. When the two latitudes sit in different NL zones the later frame's latitude is used (the spec drops such a pair; that would keep a whole
-/// track over Lithuania / southern Sweden from ever getting a global fix, and the longitude is still unique).
+/// -90 .. 90, or when the two latitudes sit in different NL zones: each frame's longitude was encoded with its own zone count, so such a pair has
+/// no unique longitude (55.44 / 55.45 N at 25 E decode to 47.5 E). The spec drops it; the next frame, a few seconds later, pairs inside one zone.
 pub fn global_airborne(lat_e: i32, lon_e: i32, lat_o: i32, lon_o: i32, odd_latest: bool) -> Option<Pos> {
     let le = lat_e as f64 / SCALE;
     let lo = lat_o as f64 / SCALE;
@@ -128,8 +128,11 @@ pub fn global_airborne(lat_e: i32, lon_e: i32, lat_o: i32, lon_o: i32, odd_lates
     if ve < -90.0 || ve > 90.0 || vo < -90.0 || vo > 90.0 {
         return None;
     }
+    let nl = nl(ve);
+    if nl != self::nl(vo) {
+        return None; // different zone counts: no unique longitude
+    }
     let rlat = if odd_latest { vo } else { ve };
-    let nl = nl(rlat);
     let ni = (nl - odd_latest as i32).max(1);
     let m = floor((lon_e as f64 / SCALE) * (nl - 1) as f64 - (lon_o as f64 / SCALE) * nl as f64 + 0.5);
     let mut rlon = (360.0 / ni as f64) * (modulo(m, ni as f64) + (if odd_latest { lon_o } else { lon_e }) as f64 / SCALE);

@@ -160,6 +160,8 @@ pub struct Report {
     pub track_deg: Option<f64>,
     pub vrate_fpm: Option<f64>,
     pub on_ground: bool,
+    /// The decoder's own air / ground state (ADS-B `on_ground`): a change drops what no longer holds.
+    pub ground_state: Option<bool>,
     pub position: Option<(f64, f64)>,
     pub snr_db: Option<f64>,
     pub message: Option<(String, String)>,
@@ -192,7 +194,12 @@ impl Report {
         r.speed_kt = num(d, "speed_kt").or_else(|| num(d, "speed_ms").map(|v| v / 0.514_444)).or_else(|| num(d, "speed_kmh").map(|v| v / 1.852));
         r.track_deg = num(d, "track_deg").or_else(|| num(d, "heading_deg")).map(|v| v.rem_euclid(360.0));
         r.vrate_fpm = num(d, "vrate_fpm").or_else(|| num(d, "vertical_rate_fpm")).or_else(|| num(d, "climb_ms").map(|v| v * 196.85));
-        r.on_ground = field(d, "message") == Some("surface position") || field(d, "altitude") == Some("ground");
+        r.ground_state = match field(d, "on_ground") {
+            Some("true") => Some(true),
+            Some("false") => Some(false),
+            _ => None,
+        };
+        r.on_ground = r.ground_state == Some(true) || field(d, "message") == Some("surface position") || field(d, "altitude") == Some("ground");
         r.snr_db = num(d, "snr_db");
         r.position = d.position.filter(|(la, lo)| la.is_finite() && lo.is_finite() && la.abs() <= 90.0 && lo.abs() <= 180.0 && (*la, *lo) != (0.0, 0.0));
         let text = field(d, "text").or_else(|| field(d, "detail"));
@@ -317,6 +324,19 @@ impl AircraftStore {
         if r.squawk.is_some() {
             a.squawk = r.squawk;
         }
+        if let Some(g) = r.ground_state {
+            if g != a.on_ground {
+                // take-off or landing: a flight speed is not a taxi speed, nor a flight level a ground altitude
+                a.speed_kt = None;
+                a.track_deg = None;
+                a.vrate_fpm = None;
+                a.velocity_t = None;
+                if g {
+                    a.alt_ft = None;
+                }
+            }
+            a.on_ground = g;
+        }
         if r.alt_ft.is_some() {
             a.alt_ft = r.alt_ft;
         }
@@ -335,7 +355,7 @@ impl AircraftStore {
         if r.snr_db.is_some() {
             a.snr_db = r.snr_db;
         }
-        if r.position.is_some() || r.alt_ft.is_some() {
+        if r.ground_state.is_none() && (r.position.is_some() || r.alt_ft.is_some()) {
             a.on_ground = r.on_ground;
         }
         if let Some((lat, lon)) = r.position {
