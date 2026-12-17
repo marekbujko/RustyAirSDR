@@ -206,7 +206,7 @@ impl AudioDecoder {
                 break;
             }
             if self.codec == AudioCodec::Aac {
-                let Some(len) = aac_frame_len(rest).filter(|l| (7..=8192).contains(l)) else {
+                let Some(len) = aac_frame_len(rest) else {
                     pos += 1;
                     self.locked = false;
                     continue;
@@ -417,6 +417,7 @@ mod tests {
         assert_eq!(len, 0x2E << 3 | 3);
         // LOAS: 13-bit length after the 11-bit sync
         assert_eq!(aac_frame_len(&[0x56, 0xE1, 0x23]), Some(3 + 0x123));
+        assert_eq!(aac_frame_len(&[0x56, 0xFF, 0xFF]), Some(8194), "the longest LOAS frame");
         assert_eq!(aac_frame_len(&[0x56, 0xE0, 0x00]), None);
         // sampling frequency index 15
         assert!(aac_frame_len(&[0xFF, 0xF1, 0x7C, 0x80, 0x2E, 0x7F, 0xFC]).is_none());

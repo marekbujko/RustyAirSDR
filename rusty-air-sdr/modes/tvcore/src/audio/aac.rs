@@ -45,7 +45,7 @@ pub(super) fn chained(d: &[u8], len: usize) -> Option<bool> {
             return Some(false);
         }
         if k == 0 {
-            match aac_frame_len(&d[at..]).filter(|l| (7..=8192).contains(l)) {
+            match aac_frame_len(&d[at..]) {
                 Some(l) => at += l,
                 None => return Some(false),
             }

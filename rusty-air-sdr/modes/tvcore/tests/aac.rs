@@ -152,6 +152,37 @@ fn piece_size_does_not_matter() {
     }
 }
 
+/// ADTS frames that carry two raw data blocks (`number_of_raw_data_blocks_in_frame` = 1, no CRC) play both blocks,
+/// the same sound as the stream with one block per frame.
+#[test]
+fn adts_frames_with_two_raw_blocks_play_both() {
+    for (name, data) in [("he_v1_mono", HE_V1_MONO), ("he_v2", HE_V2)] {
+        let f = frames(data);
+        let n = f.len() / 2 * 2;
+        let single: Vec<u8> = f[..n].concat();
+        let mut double = Vec::new();
+        for p in f[..n].chunks_exact(2) {
+            assert_eq!(p[0][1] & 1, 1, "{name}: test needs frames without CRC");
+            let len = 7 + (p[0].len() - 7) + (p[1].len() - 7);
+            let mut h = p[0][..7].to_vec();
+            h[3] = (h[3] & !3) | (len >> 11) as u8;
+            h[4] = (len >> 3) as u8;
+            h[5] = (h[5] & 0x1F) | ((len & 7) as u8) << 5;
+            h[6] = (h[6] & !3) | 1;
+            double.extend_from_slice(&h);
+            double.extend_from_slice(&p[0][7..]);
+            double.extend_from_slice(&p[1][7..]);
+        }
+        let (a, pa) = decode("AAC", &single, 188);
+        let (b, pb) = decode("AAC", &double, 188);
+        assert_eq!(b.errors, 0, "{name}");
+        assert_eq!(a.frames, b.frames * 2, "{name}: frames");
+        assert_eq!(pa.len(), pb.len(), "{name}: samples");
+        let max = pa.iter().zip(&pb).map(|(x, y)| (x - y).abs()).fold(0.0f32, f32::max);
+        assert!(max < 1.0 / 32768.0, "{name}: max difference {max}");
+    }
+}
+
 #[test]
 fn a_false_sync_in_junk_is_never_decoded() {
     // random junk with ADTS and LOAS sync patterns (and plausible lengths) at random places, before a real stream
