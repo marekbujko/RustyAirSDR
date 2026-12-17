@@ -15,7 +15,10 @@ impl RustyAirSdrApp {
     pub(super) fn spawn_engine(&mut self, start_now: bool) {
         self.engine.shutdown();
         let source = match self.s.source.to_kind() {
-            Ok(k) => k,
+            Ok(k) => {
+                self.s.source.remember_server(crate::widgets::source::is_network);
+                k
+            }
             Err(e) => {
                 self.source_error = Some(e);
                 SourceKind::TestSignal(self.s.mode)
@@ -149,6 +152,8 @@ impl RustyAirSdrApp {
                     self.sent.bias_tee = None;
                 }
                 if self.engine.is_ok() && self.send(Command::SetSource(k.clone())) {
+                    // a KiwiSDR, OpenWebRX ... server goes to the top of the saved servers
+                    self.s.source.remember_server(crate::widgets::source::is_network);
                     self.sent.source = Some(k);
                     self.waterfall.clear();
                     self.spectrum.reset_peak();

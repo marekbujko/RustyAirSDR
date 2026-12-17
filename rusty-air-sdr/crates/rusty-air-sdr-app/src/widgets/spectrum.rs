@@ -6,6 +6,7 @@
 //! frequency. The plot shows a view of the band (`view::FreqView`); the app
 //! does the tuning, the zoom and the pan with the plot's response.
 
+use super::spectrum_avg::TraceAverager;
 use super::view::{bin_range, bins_band};
 use super::waterfall::{WfLevels, reduce_max};
 use super::waterfall_detail::{covers, noise_gain_db, remap};
@@ -103,6 +104,15 @@ impl<'a> Trace<'a> {
     }
 }
 
+/// Decimals of the MHz labels of the frequency axis for marks `step` MHz
+/// apart: 3 (kHz) down to 7 (0.1 Hz), so a deep zoom has labels that differ.
+pub fn axis_decimals(step: f64) -> usize {
+    if !(step.is_finite() && step > 0.0) {
+        return 3;
+    }
+    (-step.log10() - 1e-9).ceil().clamp(3.0, 7.0) as usize
+}
+
 /// Peak hold when the trace changes its part of the band or its FFT size
 /// (`old` to `new`): the peaks that the old part has stay at their
 /// frequencies, the rest starts from the trace.
@@ -166,6 +176,7 @@ pub struct SpectrumView {
     spec_range: Option<(f32, f32)>,
     wf_range: Option<(f32, f32)>,
     shown: Option<(f32, f32)>,
+    avg: TraceAverager,
 }
 
 /// What the spectrum reports back to the app.
@@ -203,6 +214,10 @@ pub struct SpectrumParams<'a> {
     pub wf_range: (f32, f32),
     /// Contrast and brightness of the waterfall with automatic levels.
     pub wf_look: WfLook,
+    /// Averaging of the trace in time, seconds (0: off).
+    pub avg_s: f32,
+    /// Spectrum frames a second that the engine makes.
+    pub fps: f32,
     pub height: f32,
     /// Draw the channel label (mode and frequency).
     pub labels: bool,
@@ -258,13 +273,13 @@ impl SpectrumView {
         self.last_seq = Some(p.seq);
         // the finer spectrum when it covers the view
         let trace = Trace::pick(p.spectrum, p.detail, p.band, p.view);
-        let src = trace.db;
+        let src = self.avg.trace(trace.db, trace.span, p.band.center, new, p.avg_s, p.fps);
         if p.peak_hold && !self.peak.is_empty() && self.peak_of != (trace.fft, trace.span) {
             carry_peak(&mut self.peak, self.peak_of, &trace);
         }
         self.peak_of = (trace.fft, trace.span);
         if new && p.peak_hold {
-            update_peak(&mut self.peak, src);
+            update_peak(&mut self.peak, trace.db);
         }
         if !p.peak_hold && !self.peak.is_empty() {
             self.peak.clear();
@@ -319,7 +334,7 @@ impl SpectrumView {
             .show_y(false)
             .show_grid(p.grid)
             .y_axis_min_width(34.0)
-            .x_axis_formatter(|m, _| format!("{:.3}", m.value))
+            .x_axis_formatter(|m, _| format!("{:.*}", axis_decimals(m.step_size), m.value))
             .y_axis_formatter(|m, _| format!("{:.0}", m.value))
             .label_formatter(|hp| {
                 let (HoverPosition::NearDataPoint { position, .. } | HoverPosition::Elsewhere { position }) = hp;
@@ -363,6 +378,16 @@ impl SpectrumView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn axis_labels_get_decimals_as_the_zoom_deepens() {
+        assert_eq!(axis_decimals(0.5), 3);
+        assert_eq!(axis_decimals(0.001), 3);
+        assert_eq!(axis_decimals(0.0001), 4);
+        assert_eq!(axis_decimals(0.00005), 5);
+        assert_eq!(axis_decimals(1e-9), 7);
+        assert_eq!(axis_decimals(0.0), 3);
+    }
 
     #[test]
     fn band_bins() {

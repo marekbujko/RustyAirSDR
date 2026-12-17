@@ -19,8 +19,7 @@ use crate::settings::{MAX_ZOOM, SourceType};
 use crate::widgets::spectrum::{Band, CENTER_COLOR, SpectrumOut, SpectrumParams, Trace, TunePlan, paint_center_arrow, tune_plan};
 use crate::widgets::waterfall::DetailRow;
 use super::no_signal::{no_signal_blank, shade_no_signal};
-use crate::widgets::waterfall_scale::paint_scales;
-use crate::widgets::view::{FreqView, bin_range, max_zoom_for};
+use crate::widgets::{view::{FreqView, bin_range, zoom_limit}, waterfall_rate::{frames_per_row, rows_per_sec}, waterfall_scale::paint_scales};
 use egui::{Align2, Color32, CursorIcon, Rect, Response, RichText, Sense, Stroke, Ui, pos2, vec2};
 use rusty_air_sdr_core::Hz;
 use rusty_air_sdr_engine::{Snapshot, Tap, TapCtx, TapEvent, TapMask};
@@ -132,7 +131,12 @@ pub(super) struct Geom {
 impl RustyAirSdrApp {
     /// The view of the frequency axis (zoom of the settings, pan of this run).
     fn view(&self, band: Band, bins: usize) -> FreqView {
-        FreqView { zoom: self.s.zoom, pan: self.view_pan }.clamped(band, max_zoom_for(bins, MAX_ZOOM))
+        FreqView { zoom: self.s.zoom, pan: self.view_pan }.clamped(band, zoom_limit(bins, band.rate))
+    }
+
+    /// The highest zoom now (1 without a spectrum).
+    pub(super) fn max_zoom(&self) -> f32 {
+        zoom_limit(self.snap.spectrum.len(), self.band().rate)
     }
 
     pub(super) fn set_view(&mut self, v: FreqView) {
@@ -284,7 +288,7 @@ impl RustyAirSdrApp {
         ui.vertical_centered(|ui| {
             ui.weak("Zoom");
             // no spectrum yet (stopped): nothing to zoom into
-            let max = max_zoom_for(self.snap.spectrum.len(), MAX_ZOOM);
+            let max = self.max_zoom();
             let rz = ui.add_enabled(max > 1.0, egui::Slider::new(&mut self.s.zoom, 1.0..=MAX_ZOOM).vertical().logarithmic(true).show_value(false));
             let rz = rz.on_disabled_hover_text("Start the receiver to zoom");
             let notches = slider_wheel(ui, &rz);
@@ -344,7 +348,7 @@ impl RustyAirSdrApp {
             ui.separator();
         }
         let n = snap.spectrum.len();
-        let max_zoom = max_zoom_for(n, MAX_ZOOM);
+        let max_zoom = self.max_zoom();
         if n > 0 && let Some(z) = self.zoom_option.take() {
             self.s.zoom = z;
         }
@@ -385,6 +389,8 @@ impl RustyAirSdrApp {
                         spec_range: (self.s.spec_min_db, self.s.spec_max_db),
                         wf_range: (self.s.wf_min_db, self.s.wf_max_db),
                         wf_look: self.s.waterfall,
+                        avg_s: self.s.spec_avg_s,
+                        fps: super::SPECTRUM_FPS,
                         height: spec_h,
                         labels: self.s.show_labels,
                         grid: !self.s.prefs.hide_grid,
@@ -453,7 +459,9 @@ impl RustyAirSdrApp {
         let spectrum = no_signal_blank(&snap.spectrum, (0.0, 1.0), data.rate, snap.dc_shift);
         let detail_db = snap.detail.as_deref().map(|d| no_signal_blank(&d.spectrum, d.span, data.rate, snap.dc_shift));
         let detail = snap.detail.as_deref().zip(detail_db.as_deref()).map(|(d, db)| DetailRow { db, span: d.span, fft: d.fft_size, fresh: d.seq == snap.spectrum_seq });
-        self.waterfall.feed_smoothed(&spectrum, snap.spectrum_seq, detail, self.s.waterfall.smooth_s, super::SPECTRUM_FPS);
+        let (look, fps) = (self.s.waterfall, super::SPECTRUM_FPS);
+        self.waterfall.set_row_rate(frames_per_row(look.row_rate, fps), look.combine);
+        self.waterfall.feed_smoothed(&spectrum, snap.spectrum_seq, detail, look.smooth_s, fps);
         let part = |f: Hz| if data.rate > 0.0 { (f - data.lo()) / data.rate } else { 0.0 };
         let view = (part(axis.view.lo()), part(axis.view.hi()));
         self.waterfall.paint(ui, rect, view, self.s.colormap, out.wf_levels);
@@ -475,7 +483,7 @@ impl RustyAirSdrApp {
             painter.line_segment([pos2(x, rect.top()), pos2(x, rect.bottom())], Stroke::new(1.0, marker));
         }
         paint_center_arrow(&painter, rect, axis.x(band.center));
-        paint_scales(&painter, rect, self.s.colormap, out.wf_levels, super::SPECTRUM_FPS, ui.ctx().pixels_per_point());
+        paint_scales(&painter, rect, self.s.colormap, out.wf_levels, rows_per_sec(look.row_rate, fps), ui.ctx().pixels_per_point());
         if !snap.running {
             let msg = match (self.engine.is_ok(), self.engine.error()) {
                 (false, Some(_)) => "No engine. Press Start to try again.",

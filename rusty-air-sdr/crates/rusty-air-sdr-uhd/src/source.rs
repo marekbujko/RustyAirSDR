@@ -78,13 +78,20 @@ pub fn open_failure(uhd_text: &str) -> String {
     if [
         "images_downloader",
         "could not find path for image",
+        "could not find the image",
         "uhd_images_dir",
         "image not found",
     ]
     .iter()
     .any(|k| t.contains(k))
     {
-        return "USRP: UHD's firmware and FPGA images were not found: run uhd_images_downloader once (or set UHD_IMAGES_DIR)".into();
+        return super::images::missing_note();
+    }
+    if t.contains("compatibility number") {
+        return format!(
+            "USRP: the firmware or FPGA image does not match this UHD version: use the images of the same UHD \
+             (uhd_images_downloader), not ones from another program or version ({uhd_text})"
+        );
     }
     let mut s = if uhd_text.is_empty() {
         "USRP: cannot open the radio (unplugged, or in use by another program?)".to_owned()
@@ -104,16 +111,27 @@ impl UsrpSource {
         };
         let mut pairs = o.device.clone();
         let has = |p: &[(String, String)], k: &str| p.iter().any(|(x, _)| x == k);
-        // a B2xx found by serial: say so, so UHD does not search the networks too
-        if !has(&pairs, "type") && !has(&pairs, "addr") && !has(&pairs, "resource") {
-            let serial = pairs
-                .iter()
-                .find(|(k, _)| k == "serial")
-                .map(|(_, v)| v.clone());
-            if let Some(s) = serial
-                && !api.find(&format!("type=b200,serial={s}")).is_empty()
-            {
+        let get = |p: &[(String, String)], k: &str| {
+            p.iter().find(|(x, _)| x == k).map(|(_, v)| v.clone())
+        };
+        let ty = get(&pairs, "type").unwrap_or_default();
+        if !has(&pairs, "addr") && !has(&pairs, "resource") && (ty.is_empty() || ty == "b200") {
+            // a USB B2xx: its firmware and FPGA images from the folders UHD
+            // does not look in by itself (see images.rs)
+            super::images::add(&mut pairs, None);
+            let mut hint = vec!["type=b200".to_owned()];
+            for k in ["serial", "fw"] {
+                if let Some(v) = get(&pairs, k) {
+                    hint.push(format!("{k}={v}"));
+                }
+            }
+            let found = api.find(&hint.join(","));
+            // found by serial: say so, so UHD does not search the networks too
+            if ty.is_empty() && has(&pairs, "serial") && !found.is_empty() {
                 pairs.push(("type".into(), "b200".into()));
+            }
+            if let [one] = found.as_slice() {
+                super::images::add(&mut pairs, Some(super::field(one, "product")));
             }
         }
         let dargs = super::device_args(&pairs);
