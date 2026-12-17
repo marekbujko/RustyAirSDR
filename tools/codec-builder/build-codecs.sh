@@ -26,8 +26,9 @@ PFFFT_TREE="56d27654d291daace894cd9ec2a1205f6f7b5ce9"
 # For RustyAirSDR on an Android phone:  --android  builds the plug-ins for 64-bit ARM Android with the Android NDK
 # (set ANDROID_NDK_HOME to its folder) into ./rusty-air-sdr-codecs-android/ and makes rusty-air-sdr-codecs-android.zip; import the zip in the
 # app: More > Help > Voice codecs > Import .so or .zip (rusty-air-sdr/docs/CODECS.md, "Build the plug-ins for Android").
-# TETRAPOL:  --tetrapol-src <onair_codec_tetrapol.c, its folder, or the zip of the OnAir SDR codec set>  (see extra-codecs.sh).
-# Rust plug-ins:  --rust  also builds the Rust plug-ins (ambe2, tetra, ysf, imbe, ambe, aeroambe, iridium) and puts them in use; the C ones are built as before
+# TETRAPOL:  --tetrapol-src <onair_codec_tetrapol.c, its folder, or the zip of the OnAir SDR codec set>  (see extra-codecs.sh);
+# with --rust and no --tetrapol-src, tetrapol is built in Rust only.
+# Rust plug-ins:  --rust  also builds the Rust plug-ins (ambe2, tetra, ysf, imbe, ambe, aeroambe, iridium, tetrapol) and puts them in use; the C ones are built as before
 # and kept in <codecs folder>/c.  --use c|rust --ids "..."  switches between the two without building (see rust-codecs.sh).
 ARG_IDS=""; ARG_YES=""; ARG_SRC=""; ARG_OUT=""; ARG_WEB=""; ARG_ANDROID=""; ARG_TETRAPOL=""; ARG_RUST=""; ARG_USE=""
 while [ $# -gt 0 ]; do
@@ -110,7 +111,7 @@ echo "  ysf    Yaesu System Fusion (only the 7-byte V/D mode 2 frames)"
 if [ -z "$ARG_WEB" ]; then
 echo "  aeroambe  Inmarsat Aero voice"
 echo "  iridium   Iridium voice"
-echo "  tetrapol  TETRAPOL voice (only with --tetrapol-src: its decoder file is not in this repository)"
+echo "  tetrapol  TETRAPOL voice (C only with --tetrapol-src: its decoder file is not in this repository; with --rust, Rust)"
 fi
 echo
 if [ -n "$ARG_IDS" ]; then CHOICE="$ARG_IDS"; else
@@ -121,28 +122,33 @@ if [ "$CHOICE" = "all" ]; then
   CHOICE="tetra ambe2 ambe imbe ysf"
   if [ -z "$ARG_WEB" ]; then
     CHOICE="$CHOICE aeroambe iridium"
-    if [ -n "$ARG_TETRAPOL" ]; then CHOICE="$CHOICE tetrapol"; else echo "(tetrapol is not in \"all\": no --tetrapol-src was given)"; fi
+    if [ -n "$ARG_TETRAPOL$ARG_RUST" ]; then CHOICE="$CHOICE tetrapol"; else echo "(tetrapol is not in \"all\": no --tetrapol-src or --rust was given)"; fi
   fi
 fi
-LIST=""; EXTRA=""   # LIST: the plug-ins that use mbelib-neo. EXTRA: the others (extra-codecs.sh)
+LIST=""; EXTRA=""; RUSTONLY=""   # LIST: the plug-ins that use mbelib-neo. EXTRA: the others (extra-codecs.sh). RUSTONLY: no C build
 for id in $CHOICE; do
   case "$id" in
     tetra|ambe2|ambe|imbe|ysf) LIST="$LIST $id" ;;
     aeroambe|iridium|tetrapol)
       [ -z "$ARG_WEB" ] || die "$id cannot be built for the browser by this helper"
-      if [ "$id" = "tetrapol" ]; then
-        [ -n "$ARG_TETRAPOL" ] || die "tetrapol needs --tetrapol-src <onair_codec_tetrapol.c, its folder, or the zip of the OnAir SDR codec set>"
-        tetrapol_find || die "onair_codec_tetrapol.c was not found in: $ARG_TETRAPOL"
+      if [ "$id" = "tetrapol" ] && [ -z "$ARG_USE" ]; then   # (--use copies files: it needs no source)
+        if [ -n "$ARG_TETRAPOL" ]; then
+          tetrapol_find || die "onair_codec_tetrapol.c was not found in: $ARG_TETRAPOL"
+        elif [ -n "$ARG_RUST" ]; then
+          RUSTONLY="$RUSTONLY $id"; continue   # the Rust plug-in needs no decoder file; no C one is built
+        else
+          die "tetrapol needs --tetrapol-src <onair_codec_tetrapol.c, its folder, or the zip of the OnAir SDR codec set>, or --rust for the Rust plug-in"
+        fi
       fi
       EXTRA="$EXTRA $id" ;;
     *) die "unknown plug-in id: $id" ;;
   esac
 done
-[ -n "$LIST$EXTRA" ] || die "nothing chosen"
+[ -n "$LIST$EXTRA$RUSTONLY" ] || die "nothing chosen"
 if [ -n "$ARG_USE" ]; then   # switch between the C and the Rust plug-ins: nothing is built or downloaded
   echo "Switching to the $ARG_USE plug-ins in $OUTDIR:"; rust_use "$ARG_USE" "$LIST$EXTRA"; exit 0
 fi
-RUSTLIST=""; [ -n "$ARG_RUST" ] && RUSTLIST="$(rust_ids_of "$LIST$EXTRA")"
+RUSTLIST=""; [ -n "$ARG_RUST" ] && RUSTLIST="$(rust_ids_of "$LIST$EXTRA$RUSTONLY")"
 [ -z "$ARG_RUST" ] || [ -n "$RUSTLIST" ] || echo "(--rust: none of the chosen plug-ins has a Rust version yet; they are built in C)"
 
 cat <<EOF
@@ -155,8 +161,9 @@ IMPORTANT, please read.
  - If you continue, THIS script (running on your computer, at your request) will download source code from its authors,
    under their licence, then compile it on your computer and copy the plug-in files into:
    $OUTDIR
- - Chosen plug-ins:$LIST$EXTRA
+ - Chosen plug-ins:$LIST$EXTRA$RUSTONLY
 EOF
+[ -z "$RUSTONLY" ] || echo " -$RUSTONLY: Rust plug-in only (no --tetrapol-src was given, so no C plug-in is built)."
 if [ -n "$LIST" ]; then
   echo " -$LIST: the script will download mbelib-neo from $REPO_URL"
   echo "   at commit $PIN_COMMIT (GPL-2.0-or-later), and the PFFFT library it needs from $PFFFT_URL"

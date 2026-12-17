@@ -9,12 +9,13 @@
 # Not interactive:  powershell -ExecutionPolicy Bypass -File rusty-air-sdr\tools\codecs\build-codecs.ps1 -Ids all -Yes -Out C:\path\codecs\windows
 #
 #   -Ids   "all" or a list in one string: "tetra ambe2 ambe imbe ysf" ("all" is these five); with -Rust or -Use also
-#          "aeroambe" (Inmarsat Aero voice) and "iridium" (Iridium voice), which this script builds only in Rust
-#          (their C plug-ins come from tools/codec-builder/build-codecs.sh, for example in an MSYS2 shell)
+#          "aeroambe" (Inmarsat Aero voice), "iridium" (Iridium voice) and "tetrapol" (TETRAPOL voice), which this
+#          script builds only in Rust (their C plug-ins come from tools/codec-builder/build-codecs.sh, for example in
+#          an MSYS2 shell; tetrapol's needs its decoder file there, --tetrapol-src)
 #   -Yes   you have read the notice below and you accept it (no question is asked)
 #   -Out   the folder for the DLL files (default: %LOCALAPPDATA%\RustyAirSDR\codecs, the first folder that RustyAirSDR searches)
 #   -Src   an mbelib-neo source folder or .tar.gz that you already have (nothing is downloaded then)
-#   -Rust  also build the Rust plug-ins (rusty-air-sdr-codecs: ambe2, tetra, ysf, imbe, ambe, aeroambe, iridium) and put them
+#   -Rust  also build the Rust plug-ins (rusty-air-sdr-codecs: ambe2, tetra, ysf, imbe, ambe, aeroambe, iridium, tetrapol) and put them
 #          in use. The C plug-ins are built as before; both are kept in <Out>\c and <Out>\rust (the app does not
 #          look there). Needs Rust (https://rustup.rs) and MSYS2's MINGW64 gcc (mingw-w64-x86_64-gcc).
 #   -Use c|rust   build nothing: copy the C or the Rust plug-ins of -Ids from <Out>\c or <Out>\rust into <Out>, so the
@@ -45,14 +46,14 @@ $PffftPin = '77a7ecda1f58f041168636c99be3e6e968d984d7'
 $PffftUrl = 'https://github.com/ruslanjan/pffft'
 $PffftCommit = 'b59626585a4e1e5f40cbfdfdead545eb3d7d8023'
 $PffftTree = '56d27654d291daace894cd9ec2a1205f6f7b5ce9'
-# The Rust plug-ins (same file names and C interface as the C ones). GPL-2.0-or-later (aeroambe GPL-3.0-or-later,
-# iridium AGPL-3.0-or-later).
+# The Rust plug-ins (same file names and C interface as the C ones). GPL-2.0-or-later (aeroambe and tetrapol
+# GPL-3.0-or-later, iridium AGPL-3.0-or-later).
 # No other commit is built.
 $RustUrl = 'https://github.com/ruslanjan/rusty-air-sdr-codecs'
-$RustPin = '6a51386b7d545c72e947b40f0b729949a520385d'
-$RustIds = @('ambe2', 'tetra', 'ysf', 'imbe', 'ambe', 'aeroambe', 'iridium')
+$RustPin = '2f4f454875b7989567e582e33e57181ba4dacbfa'
+$RustIds = @('ambe2', 'tetra', 'ysf', 'imbe', 'ambe', 'aeroambe', 'iridium', 'tetrapol')
 # Ids that this script builds only in Rust (their C plug-in is not from mbelib-neo; build-codecs.sh makes it)
-$RustOnlyIds = @('aeroambe', 'iridium')
+$RustOnlyIds = @('aeroambe', 'iridium', 'tetrapol')
 
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RepoRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $Here))
@@ -121,7 +122,7 @@ $cList = @($list | Where-Object { $AllIds -contains $_ })
 
 Write-Host ''
 Write-Host 'IMPORTANT, please read.'
-Write-Host ' - These speech codecs (TETRA ACELP, IMBE, AMBE, AMBE+2, Aero AMBE, Iridium AMBE) may be covered by patents in some countries.'
+Write-Host ' - These speech codecs (TETRA ACELP, IMBE, AMBE, AMBE+2, Aero AMBE, Iridium AMBE, TETRAPOL RP-CELP) may be covered by patents in some countries.'
 Write-Host ' - Building and using them is your own choice and your own responsibility. Check the rules where you live,'
 Write-Host '   including the rules on listening to radio traffic. RustyAirSDR never decodes encrypted calls.'
 Write-Host ' - RustyAirSDR does not include, download or link these codecs, and the RustyAirSDR project hosts no codec files.'
@@ -140,7 +141,7 @@ Write-Host ' - It then compiles the source on your computer and copies the plug-
 Write-Host "   $Out"
 if ($rustList.Count -gt 0) {
     Write-Host (' - Rust: ' + ($rustList -join ' ') + ": the script also downloads rusty-air-sdr-codecs from $RustUrl")
-    Write-Host "   at commit $RustPin (GPL-2.0-or-later, aeroambe GPL-3.0-or-later, iridium AGPL-3.0-or-later; the tetra codebooks are ETSI data under"
+    Write-Host "   at commit $RustPin (GPL-2.0-or-later, aeroambe and tetrapol GPL-3.0-or-later, iridium AGPL-3.0-or-later; the tetra codebooks are ETSI data under"
     Write-Host "   their own terms) and builds it with cargo. The Rust plug-ins become the ones the"
     Write-Host ("   app loads; the C ones stay in $Out\c (go back with: -Use c -Ids `"" + ($rustList -join ' ') + '").')
 }
