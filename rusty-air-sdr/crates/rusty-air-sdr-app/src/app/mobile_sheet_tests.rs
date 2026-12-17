@@ -138,3 +138,32 @@ fn the_signal_identifier_sheet_on_the_phone() {
     }
     assert!(h.query_all_by_label_contains("Start the radio or a recording first").next().is_some());
 }
+
+#[test]
+fn sweep_exposes_identification_on_a_phone() {
+    let mut app = new_app();
+    app.s.workspace = Workspace::Scan;
+    app.s.scan_tab = "Sweep".into();
+    let mut h = harness(app, PHONE);
+    h.run();
+    let r = h.get_by_label("Identify modes").rect();
+    assert!(r.left() >= 0.0 && r.right() <= PHONE.x && r.bottom() <= PHONE.y, "{r:?}");
+}
+
+#[test]
+fn phone_can_enable_ai_voice_for_digital_speech() {
+    let mut app = new_app();
+    app.s.mode = ModeId("dmr");
+    app.s.cleanup_advanced = false;
+    let mut h = harness(app, PHONE);
+    h.run();
+    h.get_by_label("Audio cleanup").click();
+    h.run();
+    let ai = h.get_by_label("AI voice cleanup");
+    assert!(ai.rect().right() <= PHONE.x && ai.rect().bottom() <= PHONE.y);
+    ai.click();
+    h.run();
+    let s = h.state().0.s.cleanup.settings_for("dmr");
+    assert!(s.master && s.neural);
+    h.get_by_label("AI strength");
+}

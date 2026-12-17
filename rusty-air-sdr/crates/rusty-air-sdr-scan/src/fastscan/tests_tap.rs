@@ -277,3 +277,19 @@ fn source_that_does_not_retune() {
     assert!(seen > 0 && seen < tr.bins());
     assert_eq!(w.centre, 102.0e6);
 }
+
+#[test]
+fn identify_collects_a_full_capture_at_radio_speed() {
+    let (c, t) = clock();
+    let (mut tap, h) = FastScanTap::with_clock(c);
+    let mut w = World::new(&TONES[..1], 98e6, true);
+    let mut s = start("100-101", 2);
+    s.auto_params = true;
+    s.speed = ScanSpeed::Fast;
+    s.park.identify = true;
+    assert!(h.start(s));
+    run(&mut tap, &h, &mut w, &t, 360);
+    assert!(h.take_events(4096).into_iter().any(|ev| matches!(ev,
+        FastScanEvent::Capture(c) if matches!(*c, Capture::Identify { ref samples, .. } if samples.len() >= 4_000_000)
+    )));
+}

@@ -225,7 +225,10 @@ pub(super) fn identify_impl(x: &[Complex32], fs: f64, o: &Options) -> IdResult {
                 .sum();
             tone_frac = if pt > 0.0 { pl / pt } else { 0.0 };
         }
-        if sig_w > 80e3 && w.fsd > 45e3 {
+        // Quiet broadcast audio can occupy much less than 80 kHz even
+        // with both stereo pilot sidebands present.
+        let broadcast = o.rf_hz > 0.0 && (87.5e6..=108e6).contains(&(o.rf_hz + centre));
+        if (sig_w > 80e3 || (broadcast && sig_w > 40e3)) && w.fsd > 45e3 {
             let pl = find_line(&p, w.fsd, 18_900.0, 19_100.0);
             f.fm_pilot = pl.ok && pl.db > 15.0;
         }

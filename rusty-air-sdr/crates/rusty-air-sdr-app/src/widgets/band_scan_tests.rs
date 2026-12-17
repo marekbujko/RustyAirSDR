@@ -63,8 +63,33 @@ struct Sim {
     scan: BandScan,
     now: f64,
     center: f64,
+    offset: f64,
     tunes: Vec<f64>,
     done: Option<f64>,
+}
+
+const RADIO: &str = "RtlUsb|0";
+
+/// The input of one frame: the radio where the scan asked it to be.
+fn input<'a>(
+    mode: &'a str,
+    center: f64,
+    st: &'a RxStatus,
+    decodes: &'a [Decode],
+    now: f64,
+) -> Input<'a> {
+    Input {
+        mode,
+        source: RADIO,
+        running: true,
+        center,
+        offset: 0.0,
+        want_center: center,
+        want_offset: 0.0,
+        status: st,
+        decodes,
+        now,
+    }
 }
 
 impl Sim {
@@ -80,10 +105,11 @@ impl Sim {
             scan,
             now: 0.0,
             center: 100e6,
+            offset: 25e3,
             tunes: Vec::new(),
             done: None,
         };
-        let a = s.scan.start(mode, 100e6, 0.0);
+        let a = s.scan.start(mode, RADIO, (100e6, 25e3), 0.0);
         s.apply(a);
         s
     }
@@ -92,11 +118,15 @@ impl Sim {
         match a {
             Some(Action::Tune(hz)) => {
                 self.tunes.push(hz);
-                self.center = hz;
+                (self.center, self.offset) = (hz, 0.0);
             }
             Some(Action::Done(hz)) => {
                 self.done = Some(hz);
-                self.center = hz;
+                (self.center, self.offset) = (hz, 0.0);
+            }
+            Some(Action::Restore { center, offset }) => {
+                self.done = Some(center);
+                (self.center, self.offset) = (center, offset);
             }
             None => {}
         }
@@ -113,14 +143,7 @@ impl Sim {
             }
             since += 0.05;
             let (status, decodes) = on_air(self.center, since);
-            let inp = Input {
-                mode,
-                running: true,
-                center: self.center,
-                status: &status,
-                decodes: &decodes,
-                now: self.now,
-            };
+            let inp = input(mode, self.center, &status, &decodes, self.now);
             let a = self.scan.step(&inp);
             self.apply(a);
         }
@@ -243,32 +266,150 @@ fn nothing_found_goes_back_and_a_mode_change_stops() {
     let mut sim = Sim::new("dab");
     sim.run("dab", |_, _| (searching(), Vec::new()));
     assert!(sim.scan.found.is_empty() && !sim.scan.running());
-    assert_eq!(sim.done, Some(100e6), "back where the radio was");
+    assert_eq!(
+        (sim.center, sim.offset),
+        (100e6, 25e3),
+        "back where the radio was, offset too"
+    );
     assert!(sim.scan.note.contains("nothing found"));
 
+    // another mode: the scan ends and leaves the tuning to the mode pick
     let mut sim = Sim::new("dab");
     let st = searching();
-    let inp = Input {
-        mode: "dvb",
-        running: true,
-        center: sim.center,
-        status: &st,
-        decodes: &[],
-        now: 1.0,
-    };
-    assert_eq!(sim.scan.step(&inp), Some(Action::Done(100e6)));
+    let inp = input("dvb", sim.center, &st, &[], 1.0);
+    assert_eq!(sim.scan.step(&inp), None);
     assert!(!sim.scan.running() && sim.scan.note.contains("mode changed"));
+    // another radio: the same
+    let mut sim = Sim::new("dab");
+    let inp = Input {
+        source: "RtlTcp|1",
+        ..input("dab", sim.center, &st, &[], 1.0)
+    };
+    assert_eq!(sim.scan.step(&inp), None);
+    assert!(!sim.scan.running() && sim.scan.note.contains("another radio"));
+    // the user's Stop: back to the centre and the offset of before, also after a multiplex was found
+    let mut sim = Sim::new("dab");
+    sim.scan.found.push(Found {
+        hz: 174.928e6,
+        name: "Ens".into(),
+        ..Default::default()
+    });
+    assert_eq!(
+        sim.scan.stop("Stopped."),
+        Some(Action::Restore {
+            center: 100e6,
+            offset: 25e3
+        })
+    );
     // a radio that never gets to the channel: skipped after a while, not stuck
     let mut sim = Sim::new("dab");
     let inp = Input {
-        mode: "dab",
-        running: true,
         center: 1e6,
-        status: &st,
-        decodes: &[],
-        now: 5.0,
+        ..input("dab", 174.928e6, &st, &[], 5.0)
     };
     assert_eq!(sim.scan.step(&inp), Some(Action::Tune(176.64e6)));
+}
+
+#[test]
+fn tuning_away_during_a_visit_stops_the_scan_without_a_retune() {
+    let st = RxStatus {
+        locked: true,
+        snr_db: Some(12.0),
+        ..Default::default()
+    };
+    let ens = [dec("dab", "Ensemble First", &[])];
+    // on 5A for a second, an ensemble heard; then the user tunes to 100.7 MHz (centre) or 300 kHz beside (offset)
+    for (want_c, want_o) in [(100.7e6, 0.0), (174.928e6, 300e3)] {
+        let mut sim = Sim::new("dab");
+        let mut t = 0.0;
+        while t < 1.0 {
+            t += 0.05;
+            let d: &[Decode] = if t > 0.5 { &ens } else { &[] };
+            assert_eq!(sim.scan.step(&input("dab", 174.928e6, &st, d, t)), None);
+        }
+        let next = [dec("dab", "Ensemble Second", &[])];
+        let inp = Input {
+            want_center: want_c,
+            want_offset: want_o,
+            ..input("dab", 174.928e6, &st, &next, 1.05)
+        };
+        assert_eq!(sim.scan.step(&inp), None, "no retune over the user's");
+        assert!(!sim.scan.running(), "{}", sim.scan.note);
+        assert!(sim.scan.note.contains("tuned away"));
+        assert!(
+            sim.scan.found.iter().all(|f| f.name != "Second"),
+            "the next station's name is not put on 5A"
+        );
+    }
+    // the engine on another frequency than the scan's channel after the visit started: the same
+    let mut sim = Sim::new("dab");
+    sim.scan.step(&input("dab", 174.928e6, &st, &[], 0.05));
+    sim.scan.step(&input("dab", 174.928e6, &st, &[], 0.5));
+    let inp = Input {
+        offset: 200e3,
+        ..input("dab", 174.928e6, &st, &[], 0.6)
+    };
+    assert_eq!(sim.scan.step(&inp), None);
+    assert!(!sim.scan.running());
+}
+
+#[test]
+fn a_name_in_the_first_moments_on_a_channel_is_kept() {
+    // DAB announces the ensemble and services once: here all in the second frame on the channel, before the settle
+    // time; the frame that showed the radio on the channel has a name of the channel before, which is not counted
+    let mut sim = Sim::new("dab");
+    sim.run("dab", |c, t| {
+        if (c - 174.928e6).abs() > 1.0 {
+            return (searching(), Vec::new());
+        }
+        let st = RxStatus {
+            locked: true,
+            snr_db: Some(9.0),
+            ..Default::default()
+        };
+        let d = match (t * 20.0).round() as i32 {
+            1 => vec![dec("dab", "Ensemble Of before", &[])],
+            2 => vec![
+                dec("dab", "Ensemble Early", &[]),
+                dec("dab", "Service Early One", &[("SId", "E001")]),
+            ],
+            _ => Vec::new(),
+        };
+        (st, d)
+    });
+    let f = &sim.scan.found;
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert_eq!((f[0].label.as_str(), f[0].name.as_str()), ("5A", "Early"));
+    assert_eq!(f[0].services.len(), 1);
+}
+
+#[test]
+fn results_show_only_for_the_mode_radio_and_band_of_the_scan() {
+    let mut sim = Sim::new("dab");
+    sim.scan.found.push(Found {
+        label: "12C".into(),
+        hz: 227.36e6,
+        name: "Ens".into(),
+        ..Default::default()
+    });
+    let s = &mut sim.scan;
+    assert_eq!(s.results("dab", RADIO).map(<[_]>::len), Ok(1));
+    assert!(s.results("dab", "RtlTcp|1").is_err(), "another radio");
+    assert!(s.results("dvb", RADIO).is_err(), "another mode");
+    // to DVB and back: still shown
+    assert_eq!(s.results("dab", RADIO).map(<[_]>::len), Ok(1));
+
+    // another band of the same mode (DVB has several): hidden; to DAB and back: the band of the scan again
+    let mut sim = Sim::new("dvb");
+    sim.scan.found.push(Found::default());
+    let s = &mut sim.scan;
+    let pick = s.band;
+    s.band = (0..s.bands("dvb").len()).find(|i| *i != pick).unwrap();
+    assert!(s.results("dvb", RADIO).unwrap_err().band.contains("VHF"));
+    s.band = pick;
+    assert!(s.results("dab", RADIO).is_err());
+    assert_eq!(s.results("dvb", RADIO).map(<[_]>::len), Ok(1));
+    assert_eq!(s.band, pick);
 }
 
 #[test]

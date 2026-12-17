@@ -43,9 +43,9 @@ fn basic_tab_turns_the_clean_up_on_for_the_kind_of_the_mode() {
     assert_eq!(chosen(&h), "Automatic (Digital voice)");
     h.get_by_label("leveller");
     assert!(h.query_by_label("Silence gate").is_none());
-    h.get_by_label("On").click();
+    h.get_by_label("AI voice cleanup").click();
     h.run();
-    h.get_by_label("Voice noise remover (neural)").click();
+    h.get_by_label("AI strength");
     h.run();
     let s = h.state().0.get(AudioProfile::DigitalVoice);
     assert!(s.master && s.neural);
@@ -62,7 +62,7 @@ fn basic_tab_turns_the_clean_up_on_for_the_kind_of_the_mode() {
 fn music_and_data_get_no_neural_switch_in_basic() {
     let h = harness("fm", false);
     assert_eq!(chosen(&h), "Automatic (WFM broadcast)");
-    assert!(h.query_by_label("Voice noise remover (neural)").is_none());
+    assert!(h.query_by_label("AI voice cleanup").is_none());
     let h = harness("pocsag", false);
     assert_eq!(chosen(&h), "Automatic (Data (off))");
     h.get_by_label_contains("A data mode");
