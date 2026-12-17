@@ -77,11 +77,24 @@ fn put_ics(
     s: &Ics,
     rate_hz: u32,
     info: bool,
+    left: bool,
 ) -> Result<(), FrameError> {
     o.put(s.gg, 8);
     if info {
         put_ics_info(o, h);
     }
+    // Intensity bands in the left channel of a pair mean nothing (FAAD2 leaves them silent and still applies M/S there); they are written
+    // as zero bands, which decode the same.
+    let is_band = |c: u8| c == 14 || c == 15;
+    let book = |c: u8| -> u32 {
+        if left && is_band(c) {
+            0
+        } else if c >= 16 {
+            11
+        } else {
+            c as u32
+        }
+    };
     let (sbits, esc) = if h.short() { (3, 7) } else { (5, 31) };
     for g in 0..h.groups {
         for sc in &s.sect[g] {
@@ -89,7 +102,7 @@ fn put_ics(
             if len == 0 {
                 continue;
             }
-            o.put(if sc.cb >= 16 { 11 } else { sc.cb as u32 }, 4);
+            o.put(book(sc.cb), 4);
             while len >= esc {
                 o.put(esc, sbits);
                 len -= esc;
@@ -97,11 +110,37 @@ fn put_ics(
             o.put(len, sbits);
         }
     }
-    for &t in &s.sf_sym {
-        o.put(
-            super::super::tables::SCALE_CODE[t as usize],
-            super::super::tables::SCALE_BITS[t as usize] as u32,
-        );
+    // Intensity positions are clamped to -120..=100: FAAD2 (float) clamps them to +-120 where it uses them, rusty_aac refuses a frame with
+    // one outside -155..=100, and positions over 100 scale by 2^-25 or less (silent either way).
+    let mut syms = s.sf_sym.iter();
+    let (mut pos, mut kept) = (0i32, 0i32);
+    for g in 0..h.groups {
+        for sc in &s.sect[g] {
+            if sc.cb == 0 {
+                continue;
+            }
+            for _ in sc.start..sc.end {
+                let Some(&t) = syms.next() else {
+                    return Err(FrameError::SideInfo);
+                };
+                let t = if is_band(sc.cb) {
+                    if left {
+                        continue;
+                    }
+                    pos += t as i32 - 60;
+                    let c = pos.clamp(-120, 100);
+                    let t = (c - kept + 60) as u32;
+                    kept = c;
+                    t
+                } else {
+                    t
+                };
+                o.put(
+                    super::super::tables::SCALE_CODE[t as usize],
+                    super::super::tables::SCALE_BITS[t as usize] as u32,
+                );
+            }
+        }
     }
     o.put(0, 1); // pulse_data_present
     o.put(s.tns as u32, 1);
@@ -153,7 +192,7 @@ pub(crate) fn silence(stereo: bool, shape: u32) -> Vec<u8> {
         o.put(0, 4);
     }
     for _ in 0..if stereo { 2 } else { 1 } {
-        let _ = put_ics(&mut o, &src, &h, &s, 24000, !stereo);
+        let _ = put_ics(&mut o, &src, &h, &s, 24000, !stereo, false);
     }
     o.put(7, 3);
     o.b
@@ -173,16 +212,41 @@ pub(crate) fn write_raw(
         o.put(0, 4);
         o.put(1, 1); // common_window
         put_ics_info(&mut o, &f.h);
-        o.put(f.h.ms_present, 2);
-        for &m in &f.h.ms_used {
-            o.put(m as u32, 1);
+        // ms_mask_present 2 (M/S in every band) does not invert intensity bands (ISO/IEC 14496-3 4.6.8.2.3, as FAAD2), while rusty_aac
+        // (as FFmpeg) inverts them: written as ms_mask_present 1 with M/S on every band but the right channel's intensity bands.
+        let right_is = |g: usize, sfb: usize| {
+            f.ch[1].sect[g].iter().any(|sc| {
+                (sc.cb == 14 || sc.cb == 15) && (sc.start as usize..sc.end as usize).contains(&sfb)
+            })
+        };
+        let any_is = (0..f.h.groups).any(|g| (0..f.h.max_sfb).any(|b| right_is(g, b)));
+        if f.h.ms_present == 2 && any_is {
+            o.put(1, 2);
+            for g in 0..f.h.groups {
+                for b in 0..f.h.max_sfb {
+                    o.put(!right_is(g, b) as u32, 1);
+                }
+            }
+        } else {
+            o.put(f.h.ms_present, 2);
+            for &m in &f.h.ms_used {
+                o.put(m as u32, 1);
+            }
         }
     } else {
         o.put(0, 3); // ID_SCE
         o.put(0, 4);
     }
-    for s in &f.ch {
-        put_ics(&mut o, &src, &f.h, s, rate_hz, f.ch.len() == 1)?;
+    for (c, s) in f.ch.iter().enumerate() {
+        put_ics(
+            &mut o,
+            &src,
+            &f.h,
+            s,
+            rate_hz,
+            f.ch.len() == 1,
+            f.ch.len() == 2 && c == 0,
+        )?;
     }
     if let Some(sb) = sbr {
         // fill element with the SBR extension (extension_type EXT_SBR_DATA = 13)
