@@ -360,29 +360,34 @@ impl FastScanTap {
         if self.st != St::Measuring || !on_centre || x.is_empty() {
             return;
         }
-        let Some(sc) = self.sc.as_mut() else { return };
-        let need = sc.plan().samples_per_hop;
-        let k = (need - self.buf.len()).min(x.len());
-        self.buf.extend_from_slice(&x[..k]);
-        if self.buf.len() < need {
-            return;
+        // While parked, adjacent windows must be contiguous for the decoder.
+        while !x.is_empty() {
+            let Some(sc) = self.sc.as_mut() else { return };
+            let need = sc.plan().samples_per_hop;
+            let k = (need - self.buf.len()).min(x.len());
+            self.buf.extend_from_slice(&x[..k]);
+            if self.buf.len() < need {
+                return;
+            }
+            let hop = sc.plan().order[self.pos];
+            let rate = sc.plan().rate_hz;
+            let ev = sc.process_hop(hop, &self.buf, self.centre, now);
+            let (caps, stay) = self.park.after_step(&ev, &self.buf, self.centre, rate, now);
+            self.send_captures(caps);
+            self.snap.stats.steps += 1;
+            self.send_hits(ev);
+            if stay {
+                self.buf.clear();
+                x = &x[k..];
+                continue;
+            }
+            if self.next_pos(now) && !self.new_pass() {
+                self.stop(out);
+                return;
+            }
+            self.enter_hop(now, out);
+            return; // Remaining samples belong to the previous tuning.
         }
-        let hop = sc.plan().order[self.pos];
-        let rate = sc.plan().rate_hz;
-        let ev = sc.process_hop(hop, &self.buf, self.centre, now);
-        let (caps, stay) = self.park.after_step(&ev, &self.buf, self.centre, rate, now);
-        self.send_captures(caps);
-        self.snap.stats.steps += 1;
-        self.send_hits(ev);
-        if stay {
-            self.buf.clear(); // the scan stays on this step
-            return;
-        }
-        if self.next_pos(now) && !self.new_pass() {
-            self.stop(out);
-            return;
-        }
-        self.enter_hop(now, out);
     }
 
     fn send_captures(&self, caps: Vec<Capture>) {

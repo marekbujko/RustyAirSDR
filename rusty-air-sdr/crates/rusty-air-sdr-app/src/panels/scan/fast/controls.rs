@@ -25,7 +25,7 @@ const HELP: &[&str] = &[
 impl FastPanel {
     pub(super) fn controls_ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
         let run = self.running();
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.menu_button("Scan…", |ui| {
                 if ui.button("Hunt the channels found").on_hover_text("The channels of the list become the hunt list, and the hunt starts").clicked() {
                     self.send_to_hunt(true);
@@ -67,6 +67,8 @@ impl FastPanel {
                 .on_hover_text("Ranges in MHz, comma separated: 118-137, 156-162.025. A lone number is one channel.");
             ui.label("bands MHz");
             self.preset_combo(ui, run);
+            ui.add_enabled(!run, egui::Checkbox::new(&mut self.saved.identify, "Identify modes"))
+                .on_hover_text("Pause on new signals to estimate the mode. This slows the sweep. Without identification the list shows bandwidth hints.");
         });
         egui::CollapsingHeader::new("Advanced").id_salt("fs-advanced").show(ui, |ui| self.advanced_ui(ui, run));
         if !self.msg.is_empty() {
@@ -141,8 +143,6 @@ impl FastPanel {
         ui.horizontal(|ui| {
             ui.checkbox(&mut self.saved.reliable_only, "confirmed channels only")
                 .on_hover_text("Hides signals seen in one sweep only, steady spurs and images of strong signals. Untick to see every raw hit, flagged.");
-            ui.add_enabled(!run, egui::Checkbox::new(&mut self.saved.identify, "name new signals"))
-                .on_hover_text("Stay on a new signal for about half a second and say what it probably is. The scan is slower while it does.");
             ui.add_enabled(!run, egui::Checkbox::new(&mut self.saved.record_hits, "record hits")).on_hover_text(
                 "Stay on the step of a new hit while it lasts (30 s at most) and save its channel as IQ (WAV, I left, Q right) in the scan recordings folder.",
             );
@@ -187,6 +187,9 @@ impl FastPanel {
 
     fn status_ui(&mut self, ui: &mut Ui) {
         let s = &self.snap;
+        if self.extras.dropped > 0 {
+            ui.colored_label(AMBER, format!("Identification skipped {} captures. Try a smaller range.", self.extras.dropped));
+        }
         if !s.running {
             if let Some(c) = s.restored_center {
                 ui.label(RichText::new(format!("Stopped after pass {}; the radio is back on {:.6} MHz.", s.pass, c / 1e6)).weak());
