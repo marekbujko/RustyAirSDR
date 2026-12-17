@@ -69,3 +69,25 @@ fn the_phone_says_when_a_file_ended() {
     assert!(h.query_by_label("Play again").is_some());
     assert!(h.query_by_label("Retry").is_none(), "a normal end is no error");
 }
+
+#[test]
+fn saved_kiwisdr_servers_are_on_the_radio_tab() {
+    use crate::settings::{SavedServer, SourceType};
+    let mut app = new_app();
+    let f = &mut app.s.source;
+    (f.kind, f.device_driver, f.device_args) = (SourceType::Device, "kiwisdr".into(), "host=a.example.org:8073".into());
+    f.servers = ["a", "b"].map(|n| SavedServer { driver: "kiwisdr".into(), args: format!("host={n}.example.org:8073"), favourite: n == "b" }).to_vec();
+    let mut h = harness(app, PHONE);
+    h.run();
+    h.get_by_label("Radio").click();
+    h.run();
+    h.get_by_label("host=b.example.org:8073").scroll_to_me();
+    h.run();
+    for l in ["host=b.example.org:8073", "Add to favourites"] {
+        let r = h.get_by_label(l).rect();
+        assert!(r.right() <= PHONE.x + 0.5 && r.height() >= 32.0, "{l}: inside the screen, finger sized: {r:?}");
+    }
+    h.get_by_label("host=b.example.org:8073").click();
+    h.run();
+    assert_eq!(h.state().0.s.source.device_args, "host=b.example.org:8073");
+}

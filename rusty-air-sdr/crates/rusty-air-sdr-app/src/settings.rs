@@ -113,7 +113,12 @@ pub struct SourceForm {
     pub device_driver: String,
     /// Arguments of that radio ("serial=...", "host=...:port").
     pub device_args: String,
+    /// The network servers used before (KiwiSDR, OpenWebRX ...), the last
+    /// used first, and the user's favourites.
+    pub servers: Vec<SavedServer>,
 }
+
+pub use crate::settings_servers::SavedServer;
 
 impl Default for SourceForm {
     fn default() -> Self {
@@ -131,6 +136,7 @@ impl Default for SourceForm {
             rtl_driver: String::new(),
             device_driver: String::new(),
             device_args: String::new(),
+            servers: Vec::new(),
         }
     }
 }

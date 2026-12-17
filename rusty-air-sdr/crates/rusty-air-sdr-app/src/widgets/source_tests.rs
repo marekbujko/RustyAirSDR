@@ -146,3 +146,43 @@ fn sdrplay_api_radio_not_plugged_in_has_a_readable_name() {
     h.run();
     combo(&h, "SDRplay (not found)");
 }
+
+#[test]
+fn kiwisdr_and_openwebrx_list_their_saved_servers() {
+    use crate::settings::SavedServer;
+    let saved = |d: &str, a: &str, fav| SavedServer { driver: d.into(), args: a.into(), favourite: fav };
+    let mut s = Settings::default();
+    s.source.servers = vec![
+        saved("kiwisdr", "host=last.example.org:8073", false),
+        saved("openwebrx", "host=owrx.example.org:8073", false),
+        saved("kiwisdr", "host=fav.example.org:8073", true),
+    ];
+    let mut h = harness(s);
+    h.run();
+    combo(&h, "Test signal").click();
+    h.run();
+    h.get_by_label("KiwiSDR").click();
+    h.run();
+    // picking KiwiSDR opens the server used last
+    assert_eq!(h.state().0.source.device_args, "host=last.example.org:8073");
+    let fav = h.get_by_label("host=fav.example.org:8073").rect();
+    let last = h.get_by_label("host=last.example.org:8073").rect();
+    assert!(fav.top() < last.top(), "starred first");
+    assert!(h.query_by_label("host=owrx.example.org:8073").is_none(), "only this driver's servers");
+    h.state_mut().2 = SourceOut::default();
+    h.get_by_label("host=fav.example.org:8073").click();
+    h.run();
+    assert_eq!(h.state().0.source.device_args, "host=fav.example.org:8073");
+    assert!(h.state().2.apply_source);
+    // the favourite button of the server in the field, and forgetting one
+    h.get_by_label("Favourite (remove)").click();
+    h.run();
+    assert!(h.state().0.source.servers.iter().all(|v| !v.favourite));
+    h.get_by_label("Add to favourites").click();
+    h.run();
+    assert!(h.state().0.source.servers.iter().any(|v| v.favourite && v.args.contains("fav.")));
+    let n = h.state().0.source.servers.len();
+    h.get_all_by_label("Forget").next().unwrap().click();
+    h.run();
+    assert_eq!(h.state().0.source.servers.len(), n - 1);
+}
