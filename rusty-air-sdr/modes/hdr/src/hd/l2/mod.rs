@@ -6,10 +6,11 @@
 
 //! HD Radio Layer 2 and above, without the audio codec: the transfer frame header (PCI), the audio PDU headers and their packet
 //! locators, the HDLC-framed AAS packets (program service data, the station information guide, large objects), the fixed data
-//! subchannels, and the station information service (SIS) of the PIDS channel. The audio packets are HDC, a patented codec that is not
-//! decoded: they are counted (good and bad CRC) and their bit rate measured.
+//! subchannels, and the station information service (SIS) of the PIDS channel. The audio packets (HDC) are counted (good and bad CRC),
+//! their bit rate measured, and put back in order for the decoder in `hd::hdc` (`audio`).
 
 use super::fec::*;
+pub use audio::AudioPacket;
 use std::collections::BTreeMap;
 
 // ---- PCI code words (nrsc5 frame.c)
@@ -458,6 +459,7 @@ fn crc7(a: &[u8]) -> i32 {
     reg as i32
 }
 
+mod audio;
 mod decoder;
 mod decoder_frame_process;
 mod decoder_id3;

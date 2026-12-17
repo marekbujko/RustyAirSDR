@@ -152,6 +152,7 @@ impl FmRx {
     }
 
     pub(super) fn acquire(&mut self, sink: &mut dyn L1Sink) {
+        sink.block();
         let fftcp = SYM_FM as i32;
         let mut ang: f32;
         let mut se: i32;

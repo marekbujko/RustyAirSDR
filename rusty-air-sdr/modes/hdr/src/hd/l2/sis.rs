@@ -224,6 +224,9 @@ pub struct L2Decoder {
     pub(super) last_psd: f64,
     pub(super) last_data: f64,
     pub events: Vec<L2Event>,
+    pub(super) elastic: BTreeMap<i32, audio::Elastic>,
+    /// Audio packets taken out of the elastic buffers, for the caller to take.
+    pub audio: Vec<AudioPacket>,
 }
 
 impl Default for L2Decoder {

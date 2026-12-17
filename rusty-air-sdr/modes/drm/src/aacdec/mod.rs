@@ -23,6 +23,12 @@ mod tests;
 
 pub use er::FrameError;
 
+/// The AAC Huffman codebooks (scale factors, spectral codebooks 1 to 11) as prefix trees, shared with the HD Radio HDC decoder of
+/// `modes/hdr`.
+pub mod huffman {
+    pub use super::huff::{Cb, Tree, cb, scale_tree, spec_tree};
+}
+
 /// Samples per channel of a core frame.
 pub const FRAME: usize = er::FRAME;
 
