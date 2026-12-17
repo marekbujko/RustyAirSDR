@@ -133,9 +133,10 @@ to the next. On very loud frames both wrap round past 16 bits as the C code does
 passes Iridium voice frames to it yet.
 
 `tetrapol` is a port of OnAir's `onair_codec_tetrapol.c` (the TETRAPOL RP-CELP decoder written for OnAir from PAS
-0001-7), and so it is GPL-3.0-or-later. It gives the same sound as the C plug-in, sample for sample, on every computer:
+0001-7), and so it is GPL-3.0-or-later. It gives the same sound as the C plug-in, sample for sample (compared on Linux x86-64):
 the decoder is plain double arithmetic, and the port keeps C's order of operations and uses the correctly rounded
-values of the one library call (the fade of damaged frames). The Rust plug-in needs no source file: `build-codecs.sh
+values of the one library call (the fade of damaged frames), so the Rust plug-in itself uses no library maths and
+sounds the same on every computer. C builds on Windows, macOS and ARM were not compared. The Rust plug-in needs no source file: `build-codecs.sh
 --ids tetrapol --rust` builds it without `--tetrapol-src` (then there is no C copy to switch back to), and with
 `--rust`, `--ids all` includes it. `build-codecs.ps1` builds `tetrapol` only in Rust (`-Ids tetrapol -Rust`). The
 TETRAPOL receiver of the app counts voice frames but does not pass them to the codec yet, and the decoder's LAR
