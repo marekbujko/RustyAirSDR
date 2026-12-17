@@ -1,21 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-//! Audio of the player: the elementary stream is cut into frames (MPEG audio headers, ADTS) and decoded with
-//! `symphonia` (pure Rust: MPEG-1/2 layer I, II, III and AAC-LC), then resampled to 48 kHz mono or stereo.
-//! AC-3, E-AC-3, AC-4, DTS, DRA, LATM / LOAS AAC and HE-AAC's SBR part have no pure Rust decoder here (see README).
+//! Audio of the player: the elementary stream is cut into frames (MPEG audio headers, ADTS, LOAS) and decoded, then
+//! resampled to 48 kHz mono or stereo. MPEG-1/2 layer I, II and III go to `symphonia`; AAC (ADTS or LATM in LOAS:
+//! AAC-LC, HE-AAC with SBR, HE-AAC v2 with Parametric Stereo, mono to 5.1) goes to `rusty_aac`, the decoder DAB+ uses.
+//! Both are pure Rust. AC-3, E-AC-3, AC-4, DTS and DRA have no pure Rust decoder here (see README).
 
+mod aac;
+
+use aac::{Aac, aac_frame_len, chained, same_aac_sync};
 use rusty_air_sdr_dsp::AudioResampler;
 use symphonia::core::audio::Channels;
-use symphonia::core::codecs::audio::well_known::{
-    CODEC_ID_AAC, CODEC_ID_MP1, CODEC_ID_MP2, CODEC_ID_MP3,
-};
+use symphonia::core::codecs::audio::well_known::{CODEC_ID_MP1, CODEC_ID_MP2, CODEC_ID_MP3};
 use symphonia::core::codecs::audio::{
     AudioCodecParameters, AudioDecoder as SymDecoder, AudioDecoderOptions,
 };
 use symphonia::core::packet::Packet;
 use symphonia::core::units::{Duration, Timestamp};
-use symphonia::default::codecs::{AacDecoder, MpaDecoder};
+use symphonia::default::codecs::MpaDecoder;
 
 /// Output rate of the player.
 pub const OUT_RATE: u32 = 48_000;
@@ -25,9 +27,10 @@ pub const OUT_RATE: u32 = 48_000;
 pub enum AudioCodec {
     /// MPEG-1 / MPEG-2 audio (layer I, II, III): stream types 0x03, 0x04.
     Mpeg,
-    /// AAC in ADTS: stream type 0x0F, descriptor 0x7C.
-    AdtsAac,
-    /// Anything else (AC-3, E-AC-3, LATM AAC, DTS, DRA, AC-4): not decoded.
+    /// AAC: stream types 0x0F (ADTS) and 0x11 (LATM in LOAS), descriptor 0x7C. The transport is found from the
+    /// bytes, so a stream labelled with the other one still plays.
+    Aac,
+    /// Anything else (AC-3, E-AC-3, DTS, DRA, AC-4): not decoded.
     Unsupported,
 }
 
@@ -36,7 +39,7 @@ impl AudioCodec {
     pub fn from_codec_name(name: &str) -> AudioCodec {
         match name {
             "MPEG-1 audio" | "MPEG audio" => AudioCodec::Mpeg,
-            "AAC" => AudioCodec::AdtsAac,
+            "AAC" | "HE-AAC" => AudioCodec::Aac,
             _ => AudioCodec::Unsupported,
         }
     }
@@ -118,32 +121,16 @@ pub fn mpa_header(h: &[u8]) -> Option<MpaHeader> {
     })
 }
 
-/// An ADTS header: (frame length, header length, AudioSpecificConfig, sample rate, channels, raw blocks).
-fn adts_header(h: &[u8]) -> Option<(usize, usize, [u8; 2], u32, u8, u8)> {
-    if h.len() < 7 || h[0] != 0xFF || h[1] & 0xF6 != 0xF0 {
-        return None;
-    }
-    let hdr = if h[1] & 1 != 0 { 7 } else { 9 };
-    let ot = (h[2] >> 6) + 1;
-    let sfi = (h[2] >> 2) & 15;
-    let cc = ((h[2] & 1) << 2) | (h[3] >> 6);
-    let len = (((h[3] & 3) as usize) << 11) | ((h[4] as usize) << 3) | (h[5] >> 5) as usize;
-    const RATES: [u32; 13] = [
-        96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350,
-    ];
-    if sfi as usize >= RATES.len() || len < hdr || cc == 0 {
-        return None;
-    }
-    let asc = [(ot << 3) | (sfi >> 1), ((sfi & 1) << 7) | (cc << 3)];
-    Some((len, hdr, asc, RATES[sfi as usize], cc, (h[6] & 3) + 1))
-}
-
 /// Frames, decodes and resamples one audio elementary stream.
 pub struct AudioDecoder {
     codec: AudioCodec,
     buf: Vec<u8>,
     dec: Option<Box<dyn SymDecoder>>,
     dec_key: (u32, u8, u8),
+    aac: Option<Box<Aac>>,
+    /// The last AAC frame was followed by another header: the next one may be decoded before the one after it
+    /// arrives. Cleared on a loss and on any skipped byte.
+    locked: bool,
     rs: Vec<AudioResampler>,
     rs_rate: u32,
     channels: u16,
@@ -170,6 +157,8 @@ impl AudioDecoder {
             buf: Vec::new(),
             dec: None,
             dec_key: (0, 0, 0),
+            aac: None,
+            locked: false,
             rs: Vec::new(),
             rs_rate: 0,
             channels: 0,
@@ -187,9 +176,14 @@ impl AudioDecoder {
         self.codec
     }
 
-    /// Data was lost: drop the partial frame.
+    /// Data was lost: drop the partial frame. An AAC decoder starts again, so that no frame is decoded with the
+    /// state of the audio before the gap (overlap, SBR envelopes, prediction); the LATM configuration is kept.
     pub fn loss(&mut self) {
         self.buf.clear();
+        self.locked = false;
+        if let Some(a) = &mut self.aac {
+            a.restart();
+        }
     }
 
     /// Elementary stream bytes of one PES packet, with its PTS.
@@ -211,17 +205,44 @@ impl AudioDecoder {
             if rest.len() < 9 {
                 break;
             }
-            let found = match self.codec {
-                AudioCodec::Mpeg => {
-                    mpa_header(rest).map(|h| (h.frame_len, 0, None, (h.rate, h.channels, h.layer)))
+            if self.codec == AudioCodec::Aac {
+                let Some(len) = aac_frame_len(rest).filter(|l| (7..=8192).contains(l)) else {
+                    pos += 1;
+                    self.locked = false;
+                    continue;
+                };
+                // Out of lock a header counts only when the next two follow it, each where the one before says, so
+                // that a false sync in the data is never decoded; in lock the next frame is decoded as soon as it is
+                // complete (and the lock is lost when the header after it is not where it should be).
+                if !self.locked {
+                    match chained(rest, len) {
+                        None => break,
+                        Some(false) => {
+                            pos += 1;
+                            continue;
+                        }
+                        Some(true) => {}
+                    }
                 }
-                _ => adts_header(rest)
-                    .map(|(l, hdr, asc, r, c, blocks)| (l, hdr, Some((asc, blocks)), (r, c, 0))),
-            };
-            let Some((len, hdr, asc, key)) = found else {
+                if rest.len() < len {
+                    break;
+                }
+                if rest.len() >= len + 4 && !same_aac_sync(rest, &rest[len..]) {
+                    pos += 1;
+                    self.locked = false;
+                    continue;
+                }
+                self.locked = true;
+                let frame = rest[..len].to_vec();
+                pos += len;
+                self.decode_aac(&frame);
+                continue;
+            }
+            let Some(h) = mpa_header(rest) else {
                 pos += 1;
                 continue;
             };
+            let len = h.frame_len;
             if !(4..=8192).contains(&len) {
                 pos += 1;
                 continue;
@@ -236,19 +257,26 @@ impl AudioDecoder {
             }
             let frame = rest[..len].to_vec();
             pos += len;
-            match asc {
-                Some((asc, blocks)) => {
-                    if blocks == 1 {
-                        self.decode(&frame[hdr..], key, Some(asc));
-                    }
-                }
-                None => self.decode(&frame, key, None),
-            }
+            self.decode(&frame, (h.rate, h.channels, h.layer));
         }
         self.buf.drain(..pos);
     }
 
-    fn decode(&mut self, data: &[u8], key: (u32, u8, u8), asc: Option<[u8; 2]>) {
+    /// One ADTS or LOAS frame through `rusty_aac`. A frame the decoder refuses leaves it usable for the next one.
+    fn decode_aac(&mut self, frame: &[u8]) {
+        let aac = self.aac.get_or_insert_with(Box::default);
+        match aac.decode(frame) {
+            Ok(a) if a.channels > 0 && a.sample_rate > 0 && !a.samples.is_empty() => {
+                self.scratch.clear();
+                self.scratch.extend_from_slice(&a.samples);
+                self.emit(a.sample_rate, a.channels as usize);
+            }
+            Ok(_) => {}
+            Err(_) => self.errors += 1,
+        }
+    }
+
+    fn decode(&mut self, data: &[u8], key: (u32, u8, u8)) {
         if self.dec.is_none() || self.dec_key != key {
             let mut p = AudioCodecParameters::new();
             p.sample_rate = Some(key.0);
@@ -257,27 +285,15 @@ impl AudioDecoder {
             } else {
                 stereo()
             });
-            let opts = AudioDecoderOptions::default();
-            let d: Option<Box<dyn SymDecoder>> = match asc {
-                Some(a) => {
-                    p.codec = CODEC_ID_AAC;
-                    p.extra_data = Some(Box::new(a));
-                    AacDecoder::try_new(&p, &opts)
-                        .ok()
-                        .map(|d| Box::new(d) as Box<dyn SymDecoder>)
-                }
-                None => {
-                    p.codec = match key.2 {
-                        1 => CODEC_ID_MP1,
-                        3 => CODEC_ID_MP3,
-                        _ => CODEC_ID_MP2,
-                    };
-                    MpaDecoder::try_new(&p, &opts)
-                        .ok()
-                        .map(|d| Box::new(d) as Box<dyn SymDecoder>)
-                }
+            p.codec = match key.2 {
+                1 => CODEC_ID_MP1,
+                3 => CODEC_ID_MP3,
+                _ => CODEC_ID_MP2,
             };
-            self.dec = d;
+            let opts = AudioDecoderOptions::default();
+            self.dec = MpaDecoder::try_new(&p, &opts)
+                .ok()
+                .map(|d| Box::new(d) as Box<dyn SymDecoder>);
             self.dec_key = key;
             if self.dec.is_none() {
                 self.errors += 1;
@@ -301,6 +317,11 @@ impl AudioDecoder {
         if ch == 0 || rate == 0 {
             return;
         }
+        self.emit(rate, ch);
+    }
+
+    /// The decoded frame in `scratch` (interleaved, `ch` channels at `rate`): down-mixed, resampled, queued.
+    fn emit(&mut self, rate: u32, ch: usize) {
         self.frames += 1;
         self.stream_rate = rate;
         self.stream_channels = ch.min(255) as u8;
@@ -392,16 +413,18 @@ mod tests {
         );
         assert!(mpa_header(&[0xFF, 0xFD, 0xF4, 0xC0]).is_none());
         assert!(mpa_header(&[0, 0, 0, 0]).is_none());
-        let (len, hdr, asc, rate, cc, blocks) =
-            adts_header(&[0xFF, 0xF1, 0x4C, 0x80, 0x2E, 0x7F, 0xFC]).unwrap();
-        assert_eq!((hdr, rate, cc, blocks), (7, 48000, 2, 1));
-        assert_eq!(asc, [0x11, 0x90]);
+        let len = aac_frame_len(&[0xFF, 0xF1, 0x4C, 0x80, 0x2E, 0x7F, 0xFC]).unwrap();
         assert_eq!(len, 0x2E << 3 | 3);
+        // LOAS: 13-bit length after the 11-bit sync
+        assert_eq!(aac_frame_len(&[0x56, 0xE1, 0x23]), Some(3 + 0x123));
+        assert_eq!(aac_frame_len(&[0x56, 0xE0, 0x00]), None);
+        // sampling frequency index 15
+        assert!(aac_frame_len(&[0xFF, 0xF1, 0x7C, 0x80, 0x2E, 0x7F, 0xFC]).is_none());
     }
 
     #[test]
     fn junk_does_not_panic() {
-        for c in [AudioCodec::Mpeg, AudioCodec::AdtsAac] {
+        for c in [AudioCodec::Mpeg, AudioCodec::Aac] {
             let mut d = AudioDecoder::new(c);
             let mut x = 12345u32;
             let junk: Vec<u8> = (0..100_000)

@@ -45,10 +45,11 @@ impl PesAssembler {
         let Some(off) = payload_offset(p) else { return };
         let pusi = p[1] & 0x40 != 0;
         let cc = (p[3] & 15) as i32;
-        if self.cc >= 0 && !pusi {
-            if cc == self.cc {
+        if self.cc >= 0 {
+            if cc == self.cc && !pusi {
                 return; // a duplicate packet
             }
+            // a gap: the packet being built lost its middle or its end (a gap just before a new packet start too)
             if cc != (self.cc + 1) & 15 && self.active {
                 self.dropped += 1;
                 self.buf.clear();
@@ -57,7 +58,10 @@ impl PesAssembler {
         }
         self.cc = cc;
         if pusi {
-            if self.active && !self.buf.is_empty() {
+            // a packet whose length was given and that is still short lost its end: drop it, never hand it out
+            if self.active && self.need > 0 && self.buf.len() < self.need {
+                self.dropped += 1;
+            } else if self.active && !self.buf.is_empty() {
                 done(&self.buf);
             }
             self.buf.clear();

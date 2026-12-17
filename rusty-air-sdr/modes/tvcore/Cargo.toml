@@ -18,7 +18,9 @@ rusty-air-sdr-dsp.workspace = true
 log.workspace = true
 rusty_air_sdr_ts = { path = "../../../rust/rusty_air_sdr_ts" }
 rusty_air_sdr_dvbsi = { path = "../../../rust/rusty_air_sdr_dvbsi" }
-symphonia = { version = "0.6.1", default-features = false, features = ["mp1", "mp2", "mp3", "aac"] }
+symphonia = { version = "0.6.1", default-features = false, features = ["mp1", "mp2", "mp3"] }
+# AAC (ADTS and LATM/LOAS, AAC-LC, HE-AAC, HE-AAC v2): the same version and features as modes/dab (scalar build).
+rusty_aac = { version = "2.3.0", default-features = false }
 # HTTP(S) for Internet TV: rustls with the ring crypto provider (no system TLS library, no cmake).
 ureq.workspace = true
 rustls.workspace = true
