@@ -17,8 +17,15 @@ pub enum UiAction {
 }
 
 impl BandScan {
-    /// The tab. `can`: None when a scan can start, else why not.
-    pub fn ui(&mut self, ui: &mut Ui, mode: &str, can: Option<&str>) -> Option<UiAction> {
+    /// The tab of `mode` with the radio `source` (see [`super::Scope`]). `can`: None when a scan can start, else why
+    /// not.
+    pub fn ui(
+        &mut self,
+        ui: &mut Ui,
+        mode: &str,
+        source: &str,
+        can: Option<&str>,
+    ) -> Option<UiAction> {
         let mut act = None;
         let h = if self.phone { 44.0 } else { 0.0 };
         let button = |ui: &mut Ui, text: &str, on: bool, why: &str| {
@@ -82,7 +89,29 @@ impl BandScan {
             ui.label(&self.note);
         }
         ui.separator();
-        if self.found.is_empty() {
+        let found = match self.results(mode, source) {
+            Ok(f) => f.to_vec(),
+            Err(scope) => {
+                // the results of another mode, radio or band: their Play / Tune would be wrong here
+                let why = if scope.mode != mode {
+                    format!(
+                        "The last scan was in {}: its results are not shown here.",
+                        scope.mode.to_uppercase()
+                    )
+                } else if scope.source != source {
+                    "The last scan was with another radio: its results are not shown here."
+                        .to_owned()
+                } else {
+                    format!(
+                        "The last scan was of {}: pick that band to see its results.",
+                        scope.band
+                    )
+                };
+                ui.add(egui::Label::new(RichText::new(why).weak()).wrap());
+                return act;
+            }
+        };
+        if found.is_empty() {
             ui.weak(if running {
                 "Nothing found yet."
             } else {
@@ -95,7 +124,7 @@ impl BandScan {
             .id_salt("band-scan-found")
             .auto_shrink([false, true])
             .show(ui, |ui| {
-                for (k, f) in self.found.iter().enumerate() {
+                for (k, f) in found.iter().enumerate() {
                     ui.push_id(k, |ui| {
                         ui.horizontal_wrapped(|ui| {
                             ui.label(

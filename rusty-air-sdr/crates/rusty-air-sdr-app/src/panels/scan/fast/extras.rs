@@ -57,7 +57,8 @@ pub(in crate::panels::scan) fn name_signal(freq_hz: f64, bw_hz: f64, centre_hz: 
     let best = r.cands.first().filter(|_| r.verdict != Verdict::Unknown);
     Label {
         freq_hz,
-        name: best.map(|c| c.name.clone()).unwrap_or_default(),
+        // an unsure name says so
+        name: best.map(|c| if r.verdict == Verdict::Ambiguous { format!("{}?", c.name) } else { c.name.clone() }).unwrap_or_default(),
         headline: r.headline.clone(),
         mode: best.and_then(|c| c.mode),
         confirmed: best.is_some_and(|c| c.decodes.is_some_and(|n| n > 0)),
@@ -67,6 +68,14 @@ pub(in crate::panels::scan) fn name_signal(freq_hz: f64, bw_hz: f64, centre_hz: 
 }
 
 impl Extras {
+    pub fn reset_identification(&mut self) {
+        self.labels.clear();
+        self.id_tx = None;
+        self.id_rx = None;
+        self.dropped = 0;
+    }
+
+
     fn identifier(&mut self) -> Option<&Sender<Job>> {
         if self.id_tx.is_none() {
             let (tx, rx) = bounded::<Job>(2);
@@ -154,6 +163,25 @@ impl Extras {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn identification_overrides_the_hint_for_this_sweep_only() {
+        let mut e = Extras::default();
+        let mode_at = |e: &Extras, hz: f64| super::super::hitmode::decide(hz, "NFM", e.label_at(hz), &[]).id;
+        e.labels.push(Label {
+            freq_hz: 450e6,
+            name: "DMR".into(),
+            headline: String::new(),
+            mode: Some(ModeId("dmr")),
+            confirmed: false,
+            likely: true,
+            confidence: 0.8,
+        });
+        assert_eq!(mode_at(&e, 450e6), "dmr");
+        assert_eq!(mode_at(&e, 451e6), "nfm");
+        e.reset_identification();
+        assert_eq!(mode_at(&e, 450e6), "nfm");
+    }
 
     #[test]
     fn a_carrier_is_named_and_a_hit_is_written_as_iq() {

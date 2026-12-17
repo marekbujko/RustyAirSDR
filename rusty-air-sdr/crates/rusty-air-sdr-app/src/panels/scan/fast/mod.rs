@@ -178,12 +178,11 @@ impl FastPanel {
         self.msg.clear();
         self.view = plot::View::default();
         self.selected = None;
-        // the names of the last scan belong to it: a new signal on the same frequency is named again
-        self.extras.labels.clear();
         if self.fw.is_some() {
             self.msg = "The firmware sweep runs: stop it first.".into();
             return;
         }
+        self.extras.reset_identification();
         if self.start_fw(cx, &s) {
             return;
         }
@@ -252,6 +251,9 @@ impl FastPanel {
     }
 
     pub(super) fn command(&mut self, c: FastScanCmd) {
+        if matches!(c, FastScanCmd::ClearChannels) {
+            self.extras.reset_identification();
+        }
         self.send(c);
     }
 

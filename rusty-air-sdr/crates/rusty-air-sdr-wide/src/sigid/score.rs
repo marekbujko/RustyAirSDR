@@ -262,7 +262,7 @@ pub(super) fn score(
                 );
             }
         }
-        if f.module == k.module && k.module == Mod::Fm && f.fm_pilot {
+        if k.mode_id == "fm" && f.fm_pilot {
             rule(&mut c, 20.0, 20.0, "stereo pilot at 19 kHz".into());
         }
         if k.dev_outer > 0.0 && f.fsk_levels > 0 {
@@ -339,6 +339,10 @@ pub(super) fn score(
                 .any(|b| b.len() == 2 && rf >= b[0] && rf <= b[1]);
             if inb {
                 rule(&mut c, 12.0, 12.0, format!("{rf:.3} MHz is in its band"));
+            } else if k.mode_id == "codar" && f.module != Mod::Chirp {
+                // Width and a generic FM/QAM match alone also fit broadcast
+                // stations. Outside its bands require the radar sweep.
+                continue;
             } else if k.family == "Satellite" {
                 // a satellite sends only in its allocation, and a pass is
                 // short: a carrier keyed all the time outside the band is a

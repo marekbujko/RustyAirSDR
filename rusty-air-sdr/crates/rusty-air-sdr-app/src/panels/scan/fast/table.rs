@@ -78,6 +78,7 @@ impl FastPanel {
                     let label = self.extras.label_at(h.freq_hz);
                     let ty = match label.filter(|l| !l.name.is_empty()) {
                         Some(l) => format!("{}: {}", c.type_text(), l.name),
+                        None if label.is_some() => format!("Unknown ({})", c.type_text()),
                         None => c.type_text().to_string(),
                     };
                     let r = if c.reliable() { ui.label(ty) } else { ui.label(RichText::new(ty).color(AMBER)) };
