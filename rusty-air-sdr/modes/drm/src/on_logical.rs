@@ -25,12 +25,25 @@ impl DrmReceiver {
             decodes: 0,
             level_db: -120.0,
             status_text: String::new(),
+            sound: crate::sound::DrmSound::new(),
+            dump: None,
         }
     }
 
     /// The audio frames of the last super frames (oldest first), for tests and tools.
     pub fn recent_audio_frames(&self) -> impl Iterator<Item = &AudioFrame> {
         self.recent.iter()
+    }
+
+    /// Keep a text line for every audio frame (`A coding sbr mode rate_hz crc hex`) and every lost super frame (`L frames`), for tools that
+    /// compare the audio decoder with a reference.
+    pub fn dump_frames(&mut self, on: bool) {
+        self.dump = on.then(Vec::new);
+    }
+
+    /// The dump lines since the last call.
+    pub fn take_dump(&mut self) -> Vec<String> {
+        self.dump.as_mut().map(std::mem::take).unwrap_or_default()
     }
 
     /// The text message of the audio service.
@@ -219,6 +232,7 @@ impl DrmReceiver {
         if self.audio_key != Some(key) || f.after_gap {
             self.audio_key = Some(key);
             self.xhe.reset();
+            self.sound.reset();
             self.pend_e = None;
         }
         let e = self.mode_e();
@@ -237,22 +251,42 @@ impl DrmReceiver {
         } else {
             (f.data[..audio_len].to_vec(), f.len_a)
         };
+        let rate = [0, 12000, 0, 24000, 0, 48000, 0, 0][(au.rate_code & 7) as usize];
         let frames = if au.coding == 3 {
             self.xhe.parse(&sf)
         } else if au.coding == 0 {
-            let rate = [0, 12000, 0, 24000, 0, 48000, 0, 0][(au.rate_code & 7) as usize];
             audio::aac_frames(&sf, len_a, e, rate)
         } else {
             return;
         };
+        if let Some(d) = self.dump.as_mut() {
+            match &frames {
+                Some(fr) => {
+                    for a in fr {
+                        let hex: String = a.bytes.iter().map(|b| format!("{b:02x}")).collect();
+                        d.push(format!(
+                            "A {} {} {} {} {:02x} {}",
+                            au.coding, au.sbr, au.mode, rate, a.crc, hex
+                        ));
+                    }
+                }
+                None => d.push(format!("L {}", rusty_air_sdr_drm::aac::num_frames(e, rate))),
+            }
+        }
         match frames {
             Some(fr) => {
                 self.super_ok += 1;
                 for a in fr {
-                    if a.crc_ok == Some(false) {
-                        self.audio_bad += 1;
-                    } else {
+                    if au.coding == 0 {
+                        // the decoder checks the frame's CRC-8 (and that the frame reads); its counts are in the sound status
+                        self.sound
+                            .frame(rate.max(0) as u32, au.sbr != 0, au.mode, &a.bytes, a.crc);
+                    }
+                    let ok = a.crc_ok != Some(false);
+                    if ok {
                         self.audio_ok += 1;
+                    } else {
+                        self.audio_bad += 1;
                     }
                     if self.recent.len() >= KEEP_FRAMES {
                         self.recent.pop_front();
@@ -263,6 +297,10 @@ impl DrmReceiver {
             None => {
                 self.super_bad += 1;
                 self.audio_bad += rusty_air_sdr_drm::aac::num_frames(e, 24000).max(1) as u64;
+                if au.coding == 0 {
+                    self.sound
+                        .lost(rusty_air_sdr_drm::aac::num_frames(e, rate).max(0) as usize);
+                }
             }
         }
     }

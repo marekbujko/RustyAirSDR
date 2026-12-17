@@ -17,6 +17,7 @@ rusty_air_sdr_drm = { path = "../../../rust/rusty_air_sdr_drm" }
 rusty_air_sdr_dab = { path = "../../../rust/rusty_air_sdr_dab" }
 png.workspace = true
 jpeg-decoder.workspace = true
+rusty_aac = { version = "2.3.0", default-features = false }
 
 [lints]
 workspace = true

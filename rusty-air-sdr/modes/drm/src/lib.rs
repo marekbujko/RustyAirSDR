@@ -4,10 +4,12 @@
 //! RustyAirSDR modes: DRM (ETSI ES 201 980): DRM30 (robustness modes A to D, below 30 MHz) and DRM+ (mode E, 100 kHz, VHF), found by themselves.
 //! The receiver synchronises, estimates the channel, decodes the FAC, the SDC (services, labels, language and country, time, audio and
 //! application information) and the MSC (multilevel coding, Viterbi, time deinterleaving), splits the audio super frames into their frames,
-//! reads the text message and the MOT slide show (pictures out as images). The audio codecs (AAC with the DRM 960 transform, HE-AAC SBR,
-//! xHE-AAC) are not decoded: their frames are counted and checked (see README.md).
+//! reads the text message and the MOT slide show (pictures out as images). AAC sound (the DRM 960 transform, with or without SBR) is decoded
+//! by [`aacdec`] and played at 48 kHz ([`sound`]); DRM parametric stereo plays in mono. xHE-AAC frames are counted and checked, not decoded
+//! (see README.md).
 #![allow(clippy::needless_range_loop)] // bit, cell and table code is clearer with explicit indices, as in the specification
 
+pub mod aacdec;
 pub mod audio;
 pub mod backend;
 pub mod data;
@@ -15,6 +17,7 @@ pub mod defs;
 pub mod fec;
 pub mod msg;
 pub mod ofdm;
+pub mod sound;
 mod tables;
 pub mod txgen;
 
@@ -26,7 +29,7 @@ use backend::LogicalFrame;
 use data::{MotDecoder, PacketDemux};
 use defs::{MODE_E, mode_params, occupancy_khz};
 use rusty_air_sdr_core::{
-    Decode, ImageOut, ModeDef, ModeId, ModeInfo, Param, Receiver, Result, RxOutput, RxStatus,
+    AudioBlock, Decode, ImageOut, ModeDef, ModeId, ModeInfo, Param, Receiver, Result, RxOutput, RxStatus,
     TableOut, TextOut,
 };
 use std::collections::VecDeque;
@@ -46,7 +49,7 @@ pub const MODES: &[ModeDef] = &[ModeDef {
         source_rate: 2_000_000.0,
         bandwidth: 20_000.0,
         band_center: 0.0,
-        audio: false,
+        audio: true,
         keys: "drm drm30 drm+ digital radio mondiale shortwave medium wave sw mw vhf fac sdc journaline slideshow xhe-aac",
     },
     receiver: || Box::new(DrmReceiver::new()),
@@ -88,6 +91,10 @@ pub struct DrmReceiver {
     decodes: u64,
     level_db: f32,
     status_text: String,
+    /// The sound of the audio service (AAC).
+    sound: sound::DrmSound,
+    /// Audio frame dump lines (`--dump-codec-frames` style), when switched on.
+    dump: Option<Vec<String>>,
 }
 
 impl Default for DrmReceiver {
@@ -287,6 +294,7 @@ impl DrmReceiver {
                 "Audio frames ok / bad".into(),
                 format!("{} / {}", self.audio_ok, self.audio_bad),
             ],
+            vec!["Sound".into(), self.sound.stats.text(true)],
             vec!["Slides".into(), self.slides.to_string()],
         ];
         for i in 0..(mx.n_streams.clamp(0, 4) as usize) {
@@ -381,6 +389,19 @@ impl Receiver for DrmReceiver {
                 self.pending.clear();
             }
         }
+        let pcm = self.sound.take();
+        if !pcm.is_empty() {
+            match out.audio.as_mut() {
+                Some(b) if b.channels == 2 && b.rate == sound::OUT_RATE => b.samples.extend_from_slice(&pcm),
+                _ => {
+                    out.audio = Some(AudioBlock {
+                        rate: sound::OUT_RATE,
+                        channels: 2,
+                        samples: pcm,
+                    })
+                }
+            }
+        }
         for l in self.ofdm.log.drain(..) {
             log::debug!("DRM: {l}");
         }
@@ -397,8 +418,9 @@ impl Receiver for DrmReceiver {
                         )
                     })
                     .unwrap_or_default();
+                let sound = self.sound.stats.text(false);
                 format!(
-                    "mode {}{}, {}, FAC {}/{}, SDC {}/{}, audio frames {}/{}{}",
+                    "mode {}{}, {}, FAC {}/{}, SDC {}/{}, audio frames {}/{}{}{}",
                     mode_params(m).name,
                     if m == MODE_E { " (DRM+)" } else { "" },
                     if !st.frame_sync {
@@ -414,6 +436,11 @@ impl Receiver for DrmReceiver {
                     be.sdc_bad,
                     self.audio_ok,
                     self.audio_bad,
+                    if sound.is_empty() {
+                        String::new()
+                    } else {
+                        format!(", {sound}")
+                    },
                     if label.is_empty() {
                         String::new()
                     } else {
