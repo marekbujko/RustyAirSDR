@@ -50,7 +50,7 @@ $PffftTree = '56d27654d291daace894cd9ec2a1205f6f7b5ce9'
 # GPL-3.0-or-later, iridium AGPL-3.0-or-later).
 # No other commit is built.
 $RustUrl = 'https://github.com/ruslanjan/rusty-air-sdr-codecs'
-$RustPin = '2f4f454875b7989567e582e33e57181ba4dacbfa'
+$RustPin = '38c73bfffea75b3dcb4b934249493ce5827f4a36'
 $RustIds = @('ambe2', 'tetra', 'ysf', 'imbe', 'ambe', 'aeroambe', 'iridium', 'tetrapol')
 # Ids that this script builds only in Rust (their C plug-in is not from mbelib-neo; build-codecs.sh makes it)
 $RustOnlyIds = @('aeroambe', 'iridium', 'tetrapol')
