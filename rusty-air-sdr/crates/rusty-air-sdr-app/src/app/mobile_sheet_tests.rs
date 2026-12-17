@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 //! Tests of the phone's sheets (panels docked on the desktop) and of its
-//! status line (source errors, end of file).
+//! status line (source errors, end of file), and the More tab's sound output.
 
 use super::*;
 
@@ -90,4 +90,32 @@ fn saved_kiwisdr_servers_are_on_the_radio_tab() {
     h.get_by_label("host=b.example.org:8073").click();
     h.run();
     assert_eq!(h.state().0.s.source.device_args, "host=b.example.org:8073");
+}
+
+#[test]
+fn the_more_tab_picks_the_sound_output() {
+    let mut h = harness(new_app(), PHONE);
+    let dev = |id: &str, name: &str, default| rusty_air_sdr_engine::OutputDevice { id: id.into(), name: name.into(), host: "WASAPI".into(), default };
+    crate::widgets::sound_output::set_devices(
+        &h.ctx,
+        vec![dev("wasapi:spk", "Speakers", true), dev("wasapi:vac1", "Line 1 (Virtual Audio Cable)", false), dev("wasapi:vac2", "Line 2 (Virtual Audio Cable)", false)],
+    );
+    h.run();
+    h.get_by_label("More").click();
+    h.run();
+    fn combo<'a>(h: &'a Harness<'static, State>) -> egui_kittest::Node<'a> {
+        h.get_by(|n| n.role() == egui::accesskit::Role::ComboBox && n.value().is_some_and(|v| v == crate::widgets::sound_output::DEFAULT_TEXT))
+    }
+    // below the Layout button: scrolled to on a short screen
+    combo(&h).scroll_to_me();
+    h.run();
+    let rect = combo(&h).rect();
+    assert!(rect.height() >= 44.0, "a finger needs 44 points: {rect:?}");
+    assert!(rect.width() > PHONE.x * 0.7, "the list spans the screen: {rect:?}");
+    assert!(h.get_by_label("Find devices").rect().height() >= 44.0);
+    combo(&h).click();
+    h.run();
+    h.get_by_label("Line 2 (Virtual Audio Cable)").click();
+    h.run();
+    assert_eq!(h.state().0.s.audio_device, "wasapi:vac2");
 }
