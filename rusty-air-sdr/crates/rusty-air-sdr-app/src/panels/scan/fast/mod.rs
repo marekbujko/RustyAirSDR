@@ -181,6 +181,7 @@ impl FastPanel {
             self.msg = "The firmware sweep runs: stop it first.".into();
             return;
         }
+        self.extras.reset_identification();
         if self.start_fw(cx, &s) {
             return;
         }
@@ -207,7 +208,7 @@ impl FastPanel {
     /// `hint`: the Type column of the channel ("digital", "NFM"...), or
     /// empty when there is none.
     pub(super) fn tune(&mut self, cx: &mut PanelCtx<'_>, hz: f64, hint: &str) {
-        let mode = table::tune_mode(hz, hint).to_owned();
+        let mode = self.extras.mode_at(hz, hint).to_owned();
         if self.snap.running {
             self.stop();
             self.pending_tune = Some((hz, mode, Instant::now()));
@@ -218,7 +219,8 @@ impl FastPanel {
 
     /// Put a channel in the memories (group "Fast scan").
     pub(super) fn save_hit(&mut self, cx: &mut PanelCtx<'_>, h: &Hit) {
-        let mode = guess_mode(h.freq_hz);
+        let hint = self.snap.channels.iter().find(|c| c.hit.id == h.id).map_or("", |c| c.hint.as_str());
+        let mode = self.extras.mode_at(h.freq_hz, hint);
         cx.add_memory(NewMemory {
             toggle: false,
             freq_hz: h.freq_hz,
@@ -231,6 +233,9 @@ impl FastPanel {
     }
 
     pub(super) fn command(&mut self, c: FastScanCmd) {
+        if matches!(c, FastScanCmd::ClearChannels) {
+            self.extras.reset_identification();
+        }
         self.send(c);
     }
 
@@ -240,7 +245,7 @@ impl FastPanel {
         let mut n = 0;
         for c in self.snap.channels.iter().filter(|c| !self.saved.reliable_only || c.reliable()) {
             let f = c.hit.freq_hz;
-            csv.push_str(&format!("{:.5},{},{}\n", f / 1e6, guess_mode(f), c.hint.replace(',', " ")));
+            csv.push_str(&format!("{:.5},{},{}\n", f / 1e6, self.extras.mode_at(f, &c.hint), c.hint.replace(',', " ")));
             n += 1;
         }
         if n == 0 {

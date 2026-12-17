@@ -486,4 +486,11 @@ fn band_scan_on_the_phone() {
     let s = &h.state().0.s;
     assert_eq!(s.center, 227.36e6);
     assert_eq!(s.params.get("dab").and_then(|p| p.get("service")).map(String::as_str), Some("C224"));
+
+    // in DVB the DAB results (and their Play) are not offered, and say why
+    h.state_mut().0.s.mode = ModeId("dvb");
+    h.state_mut().0.snap = Arc::new(Snapshot { running: true, mode: Some(ModeId("dvb")), ..Snapshot::default() });
+    h.run();
+    assert!(h.query_by_label("Play Radio 4").is_none());
+    h.get_by_label("The last scan was in DAB: its results are not shown here.");
 }

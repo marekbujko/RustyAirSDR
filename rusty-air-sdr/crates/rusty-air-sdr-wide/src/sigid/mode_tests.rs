@@ -218,3 +218,18 @@ fn a_weak_gsm_cell_is_one_gsm_signal() {
         r.headline
     );
 }
+
+#[test]
+fn quiet_stereo_broadcast_keeps_its_pilot_below_80_khz() {
+    let fs = 240_000.0;
+    let x: Vec<_> = (0..120_000)
+        .map(|i| {
+            let t = std::f64::consts::TAU * i as f64 / fs;
+            let phase = 9.0 * (1000.0 * t).sin() + 0.36 * (19_000.0 * t).sin();
+            Complex32::from_polar(0.5, phase as f32)
+        })
+        .collect();
+    let r = identify(&x, fs, &Options { rf_hz: 103.5e6, lo_hz: -90e3, hi_hz: 90e3 });
+    assert!(r.f.obw_hz < 80e3 && r.f.fm_pilot, "{:?}", r.f);
+    assert_eq!(r.cands.first().and_then(|c| c.mode), Some(ModeId("fm")));
+}

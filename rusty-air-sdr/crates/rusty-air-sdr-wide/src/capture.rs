@@ -90,6 +90,8 @@ impl Capture {
     /// [`sigid::capture_seconds`]). A running job is dropped.
     pub fn start(&self, job: Job, seconds: f64) {
         if let Ok(mut g) = self.inner.lock() {
+            // Supersede any worker before the new capture receives its first sample.
+            g.seq += 1;
             g.job = Some(job);
             g.want = 0;
             g.buf.clear();
@@ -117,16 +119,24 @@ impl Capture {
     /// Do a job on samples that are already there (a recording, a test),
     /// on this thread; the state is `Done` after it.
     pub fn run_now(&self, job: Job, x: &[Complex32], center: Hz, rate: f64) {
-        let radio = self.inner.lock().map(|g| g.radio).unwrap_or_default();
-        let res = run(job, x, center, rate, (-rate, rate), &radio, 0);
-        if let Ok(mut g) = self.inner.lock() {
+        let (seq, radio) = {
+            let Ok(mut g) = self.inner.lock() else { return };
+            g.seq += 1;
             g.job = None;
+            g.state = CaptureState::Working;
+            (g.seq, g.radio)
+        };
+        let res = run(job, x, center, rate, (-rate, rate), &radio, seq);
+        if let Ok(mut g) = self.inner.lock()
+            && g.seq == seq
+        {
             g.state = CaptureState::Done(Arc::new(res));
         }
     }
 
     pub fn cancel(&self) {
         if let Ok(mut g) = self.inner.lock() {
+            g.seq += 1;
             g.job = None;
             g.buf = Vec::new();
             g.state = CaptureState::Idle;
@@ -171,7 +181,6 @@ impl Capture {
         }
         g.job = None;
         g.state = CaptureState::Working;
-        g.seq += 1;
         let seq = g.seq;
         let buf = std::mem::take(&mut g.buf);
         // the radio is tuned dc_shift below the centre: its spike is there
@@ -284,11 +293,17 @@ impl Tap for IdentifierTap {
         "wide identifier"
     }
     fn wants(&self) -> TapMask {
-        TapMask::IQ
+        TapMask::IQ | TapMask::STATE
     }
     fn event(&mut self, ev: &TapEvent<'_>, _ctx: &mut TapCtx) {
         if let TapEvent::Iq { samples, tuning } = ev {
             Capture::feed(&self.inner, samples, tuning);
+        } else if matches!(ev, TapEvent::Stopped | TapEvent::EndOfInput)
+            && let Ok(mut g) = self.inner.lock()
+            && g.job.take().is_some()
+        {
+            g.buf.clear();
+            g.state = CaptureState::Idle;
         }
     }
 }
@@ -299,6 +314,23 @@ mod tests {
     use rusty_air_sdr_core::ModeId;
     use rusty_air_sdr_engine::Tuning;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn replacement_and_cancel_invalidate_workers_and_eof_ends_collection() {
+        let cap = Capture::new();
+        let job = Job::All { max_n: 1 };
+        let seq = || cap.inner.lock().unwrap().seq;
+        cap.start(job, 1.0);
+        let first = seq();
+        cap.start(job, 1.0);
+        assert_ne!(seq(), first);
+        let second = seq();
+        cap.cancel();
+        assert_ne!(seq(), second);
+        cap.start(job, 1.0);
+        cap.tap().event(&TapEvent::EndOfInput, &mut TapCtx::default());
+        assert!(matches!(cap.state(), CaptureState::Idle));
+    }
 
     #[test]
     fn capture_a_tone_and_identify_it() {
