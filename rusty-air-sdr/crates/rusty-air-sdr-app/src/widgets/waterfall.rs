@@ -9,6 +9,7 @@
 pub use super::waterfall_detail::DetailRow;
 use super::waterfall_detail::Fine;
 use super::waterfall_look::RowSmoother;
+use super::waterfall_rate::{RowCombine, RowGroup};
 use crate::colormap::{ColorMap, level};
 use egui::{Color32, ColorImage, Rect, TextureHandle, TextureOptions, Ui, pos2};
 use std::ops::Range;
@@ -222,6 +223,10 @@ pub struct Waterfall {
     fine_on: bool,
     /// The smoothing in time of the band's rows and of the detail's.
     smooth: [RowSmoother; 2],
+    /// Frames a row (1: a row for every frame), how they are put together,
+    /// and the running row.
+    rate: (u64, RowCombine),
+    group: RowGroup,
 }
 
 impl Default for Waterfall {
@@ -238,6 +243,8 @@ impl Default for Waterfall {
             fine: None,
             fine_on: false,
             smooth: Default::default(),
+            rate: (1, RowCombine::Peak),
+            group: RowGroup::default(),
         }
     }
 }
@@ -270,6 +277,7 @@ impl Waterfall {
     pub fn shift(&mut self, cols: isize) {
         if cols != 0 {
             self.ring.shift(cols);
+            self.group.reset();
             // the detail is of the old centre: it comes again from the band
             (self.fine, self.fine_on) = (None, false);
             self.full_upload = true;
@@ -279,6 +287,7 @@ impl Waterfall {
     /// Forget the history (new source or FFT size).
     pub fn clear(&mut self) {
         self.ring = Ring::new(self.ring.width(), self.ring.height());
+        self.group.reset();
         (self.fine, self.fine_on) = (None, false);
         self.full_upload = true;
     }
@@ -308,8 +317,15 @@ impl Waterfall {
         self.scratch.resize(tex_w, Color32::BLACK);
     }
 
+    /// A row for every `frames` spectrum frames (1: every frame), put
+    /// together as `how` says ([`super::waterfall_rate`]).
+    pub fn set_row_rate(&mut self, frames: u64, how: RowCombine) {
+        self.rate = (frames.max(1), how);
+    }
+
     /// As [`Waterfall::feed`], with the rows averaged over time first
-    /// (`tau` seconds at `fps` rows a second; 0: as they are).
+    /// (`tau` seconds at `fps` frames a second; 0: as they are), then put
+    /// together into slower rows when [`Waterfall::set_row_rate`] says so.
     pub fn feed_smoothed(&mut self, spectrum: &[f32], seq: u64, detail: Option<DetailRow<'_>>, tau: f32, fps: f32) -> bool {
         if spectrum.is_empty() || self.last_seq == Some(seq) {
             return false;
@@ -318,7 +334,17 @@ impl Waterfall {
         let [band, fine] = &mut sm;
         let row = band.smooth(spectrum, (0.0, 1.0), tau, fps);
         let detail = detail.map(|d| if d.fresh { DetailRow { db: fine.smooth(d.db, d.span, tau, fps), ..d } } else { d });
-        let added = self.feed(row, seq, detail);
+        let added = if self.rate.0 > 1 {
+            let mut group = std::mem::take(&mut self.group);
+            let added = match group.add(row, seq, detail, self.rate.0, self.rate.1) {
+                Some((row, detail)) => self.feed(row, seq, detail),
+                None => false,
+            };
+            self.group = group;
+            added
+        } else {
+            self.feed(row, seq, detail)
+        };
         self.smooth = sm;
         added
     }

@@ -8,6 +8,7 @@
 //! pop-up of the spectrum settings, on the desktop and on the phone.
 
 use super::waterfall::WfLevels;
+use super::waterfall_rate::{ROW_RATES, RowCombine, rate_text};
 use egui::Ui;
 use serde::{Deserialize, Serialize};
 
@@ -36,11 +37,16 @@ pub struct WfLook {
     /// slowly). A gain change then shows at once and leaves the colours of
     /// the old rows as they were; the colour scale reads dB over the floor.
     pub per_row: bool,
+    /// Rows a second (0: a row for every spectrum frame). Slower rows
+    /// keep a longer time on the screen, for watching a band.
+    pub row_rate: f32,
+    /// How the frames of a slower row are put together.
+    pub combine: RowCombine,
 }
 
 impl Default for WfLook {
     fn default() -> Self {
-        WfLook { span_db: 40.0, below_db: 3.0, smooth_s: 0.0, per_row: true }
+        WfLook { span_db: 40.0, below_db: 3.0, smooth_s: 0.0, per_row: true, row_rate: 0.0, combine: RowCombine::Peak }
     }
 }
 
@@ -54,6 +60,8 @@ impl WfLook {
             below_db: fix(self.below_db, BELOW_DB, d.below_db),
             smooth_s: fix(self.smooth_s, (0.0, MAX_SMOOTH_S), d.smooth_s),
             per_row: self.per_row,
+            row_rate: if self.row_rate.is_finite() { self.row_rate.clamp(0.0, ROW_RATES[1]) } else { 0.0 },
+            combine: self.combine,
         }
     }
 
@@ -97,6 +105,29 @@ impl WfLook {
                 .step_by(0.05),
         )
         .on_hover_text("Averages each row with the rows before it: the noise gets smoother and a weak steady signal shows as a line. Short bursts are smeared over a few rows.");
+        self.speed_controls(ui);
+    }
+
+    /// The speed of the waterfall: a list, not a combo box (a combo box
+    /// closes the pop-up these controls are in), wrapped for the phone.
+    fn speed_controls(&mut self, ui: &mut Ui) {
+        ui.label("Waterfall speed").on_hover_text("Rows a second. Slower keeps more time on the screen, for watching a band; no frame is dropped, each row holds all the frames of its time.");
+        ui.horizontal_wrapped(|ui| {
+            for r in ROW_RATES {
+                if ui.selectable_label(self.row_rate == r, rate_text(r)).clicked() {
+                    self.row_rate = r;
+                }
+            }
+        });
+        if self.row_rate > 0.0 {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Each row holds");
+                ui.selectable_value(&mut self.combine, RowCombine::Peak, "Peaks")
+                    .on_hover_text("The highest level of each frequency in the row's time: a short burst still shows");
+                ui.selectable_value(&mut self.combine, RowCombine::Mean, "Average")
+                    .on_hover_text("The mean power of the row's time: smoother noise, a weak steady signal stands out; short bursts fade");
+            });
+        }
     }
 }
 
@@ -147,8 +178,8 @@ mod tests {
     fn range_and_sane_values() {
         let l = WfLook::default();
         assert_eq!(l.range(-100.0), (-103.0, -63.0));
-        let bad = WfLook { span_db: f32::NAN, below_db: 99.0, smooth_s: -1.0, per_row: false }.sane();
-        assert_eq!(bad, WfLook { span_db: 40.0, below_db: BELOW_DB.1, smooth_s: 0.0, per_row: false });
+        let bad = WfLook { span_db: f32::NAN, below_db: 99.0, smooth_s: -1.0, per_row: false, row_rate: 99.0, ..WfLook::default() }.sane();
+        assert_eq!(bad, WfLook { span_db: 40.0, below_db: BELOW_DB.1, smooth_s: 0.0, per_row: false, row_rate: 10.0, ..WfLook::default() });
         // per row only with automatic levels
         assert_eq!(l.levels(true, (-100.0, -60.0)), WfLevels::PerRow { below: 3.0, span: 40.0 });
         assert_eq!(l.levels(false, (-100.0, -60.0)), WfLevels::Fixed(-100.0, -60.0));
@@ -156,7 +187,7 @@ mod tests {
         assert_eq!(whole.levels(true, (-100.0, -60.0)), WfLevels::Fixed(-100.0, -60.0));
         // a settings file from before the switch: per row
         let old: WfLook = ron::from_str("(span_db: 30.0, below_db: 2.0, smooth_s: 0.5)").unwrap();
-        assert!(old.per_row);
+        assert!(old.per_row && old.row_rate == 0.0 && old.combine == RowCombine::Peak);
     }
 
     #[test]
