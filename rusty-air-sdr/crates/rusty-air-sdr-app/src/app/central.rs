@@ -21,7 +21,7 @@ use crate::widgets::waterfall::DetailRow;
 use super::no_signal::{no_signal_blank, shade_no_signal};
 use crate::widgets::waterfall_rate::{frames_per_row, rows_per_sec};
 use crate::widgets::waterfall_scale::paint_scales;
-use crate::widgets::view::{FreqView, bin_range, max_zoom_for};
+use crate::widgets::view::{FreqView, bin_range, zoom_limit};
 use egui::{Align2, Color32, CursorIcon, Rect, Response, RichText, Sense, Stroke, Ui, pos2, vec2};
 use rusty_air_sdr_core::Hz;
 use rusty_air_sdr_engine::{Snapshot, Tap, TapCtx, TapEvent, TapMask};
@@ -133,7 +133,12 @@ pub(super) struct Geom {
 impl RustyAirSdrApp {
     /// The view of the frequency axis (zoom of the settings, pan of this run).
     fn view(&self, band: Band, bins: usize) -> FreqView {
-        FreqView { zoom: self.s.zoom, pan: self.view_pan }.clamped(band, max_zoom_for(bins, MAX_ZOOM))
+        FreqView { zoom: self.s.zoom, pan: self.view_pan }.clamped(band, zoom_limit(bins, band.rate))
+    }
+
+    /// The highest zoom now (1 without a spectrum).
+    pub(super) fn max_zoom(&self) -> f32 {
+        zoom_limit(self.snap.spectrum.len(), self.band().rate)
     }
 
     pub(super) fn set_view(&mut self, v: FreqView) {
@@ -285,7 +290,7 @@ impl RustyAirSdrApp {
         ui.vertical_centered(|ui| {
             ui.weak("Zoom");
             // no spectrum yet (stopped): nothing to zoom into
-            let max = max_zoom_for(self.snap.spectrum.len(), MAX_ZOOM);
+            let max = self.max_zoom();
             let rz = ui.add_enabled(max > 1.0, egui::Slider::new(&mut self.s.zoom, 1.0..=MAX_ZOOM).vertical().logarithmic(true).show_value(false));
             let rz = rz.on_disabled_hover_text("Start the receiver to zoom");
             let notches = slider_wheel(ui, &rz);
@@ -345,7 +350,7 @@ impl RustyAirSdrApp {
             ui.separator();
         }
         let n = snap.spectrum.len();
-        let max_zoom = max_zoom_for(n, MAX_ZOOM);
+        let max_zoom = self.max_zoom();
         if n > 0 && let Some(z) = self.zoom_option.take() {
             self.s.zoom = z;
         }

@@ -269,6 +269,22 @@ fn a_pinch_zooms_and_does_not_tune() {
     assert_eq!(r.app.s.offset, 0.0, "a pinch does not tune");
 }
 
+/// The zoom goes far past the bins of the whole-band spectrum (4096 here):
+/// the engine's zoom FFT draws a deep view, about 146 Hz of 2.4 MHz.
+#[test]
+fn the_phone_zooms_down_to_a_few_hundred_hertz() {
+    let mut r = Rig::new();
+    r.app.s.zoom = 16384.0;
+    r.run(vec![]);
+    r.run(vec![]);
+    assert_eq!(r.app.s.zoom, 16384.0);
+    assert!((r.view().rate - 2.4e6 / 16384.0).abs() < 1.0, "{}", r.view().rate);
+    assert_eq!(r.app.max_zoom(), crate::settings::MAX_ZOOM);
+    // without a spectrum (stopped) there is nothing to zoom into
+    Arc::make_mut(&mut r.app.snap).spectrum.clear();
+    assert_eq!(r.app.max_zoom(), 1.0);
+}
+
 #[test]
 fn simtx_switch_is_on_the_more_tab() {
     let mut h = harness(new_app(), PHONE);
