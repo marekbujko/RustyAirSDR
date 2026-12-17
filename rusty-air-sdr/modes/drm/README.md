@@ -22,7 +22,16 @@ signal centred at 0 Hz; the DRM30 lane is decimated by 4 to 48 kHz, the DRM+ lan
   own soft Viterbi for the K=7 rate-1/6 mother code with iterative MLC decoding, bit and cell interleaving, short
   and long time interleaving, energy dispersal.
 * **Audio super frames**: AAC (border header) and xHE-AAC (frame directory, CRC per access unit) are split into
-  audio frames; their metadata (size, CRC state) is reported. Sound is not decoded (see below).
+  audio frames; their metadata (size, CRC state) is reported.
+* **AAC sound** (`aacdec`, `sound.rs`): the DRM frame (ER AAC with the 960 transform, VCB11 and Huffman codeword
+  reordering, CRC-8) is read and written again as an AAC-LC block with its SBR data (read backwards, own CRC-8) in a
+  fill element, which `rusty_aac` (the DAB+ and TV decoder) decodes; out at 48 kHz stereo. 12, 24 and 48 kHz, mono,
+  stereo, with or without SBR. A bad frame is refused and the decoder starts again from silence (as FAAD2); the
+  sound fades out the last good frame and then keeps its time with silence, also over lost super frames. Bad SBR
+  data only costs that frame its SBR (as fdk-aac; FAAD2 waits for the next SBR header). DRM parametric stereo (SBR
+  extension 0) is read but not reconstructed: such services play in mono and the status says so. MPEG parametric
+  stereo (extension 2) goes to `rusty_aac`. xHE-AAC is not decoded. `er.rs`, `sbr.rs` and `sbr_tables.rs` are
+  ported from FAAD2 2.11.2 and stay GPL-2.0-or-later with FAAD2's notice.
 * **Text messages** -> `TextOut` channel `text` and a `Decode`.
 * **Packet mode data** (CRC-16, continuity) -> MOT (header and directory mode, via `rusty_air_sdr_dab::mot`) -> MOT
   slideshow PNG/JPEG -> `ImageOut` (`slide{n}`); Journaline and TPEG are identified and counted.
@@ -33,6 +42,22 @@ or xHE-AAC pattern frames, text messages and a two-slide PNG MOT slideshow, OFDM
 offset and sample-rate offset.
 
 ## Tests (`cargo test --release -p rusty-air-sdr-mode-drm`, about 12 s)
+
+AAC sound (`aacdec/tests.rs`, frames from the Dream sample recordings in `tests/data`): 16 Radio Netherlands frames
+(12 kHz, long and grouped short windows) within 1 LSB (RMS <= 0.29) of FAAD2 2.11.2 with DRM support and the
+short-window fix below; 40 Deutsche Welle frames (24 kHz + SBR) read with their SBR data; a bad CRC refused; 150
+rounds of damaged frames (bit flips, cuts, random bytes) never panic and give finite sound; concealment keeps time.
+
+Checked by hand against FAAD2 2.11.2 (DRM build, float) and fdk-aac 2.0.3 (an outside tool) on 10 Dream and
+sigidwiki recordings (tools and frame dumps: `examples/drm_frames.rs`, `examples/drm_aac_pcm.rs`):
+
+* Core (no SBR): at most 0.017 LSB from FAAD2 on five streams, one of them damaged. FAAD2 2.11.2 leaves out the
+  de-interleave of short-window spectra after Huffman codeword reordering, which fdk-aac does; with it both agree
+  (fdk-aac within 2 LSB, it is fixed point). The FAAD2 reference has that fix as a patch.
+* SBR: the SBR data read equals FAAD2's on every frame both take. fdk-aac decodes the AAC-LC + SBR stream written
+  here to the very same samples as it decodes the DRM frames, so what is left is `rusty_aac`'s SBR against the
+  others': below 4 kHz within 1 LSB of FAAD2; in the SBR band the three decoders differ in noise phase, not level
+  (band energies equal on average, 99.9 % of frame x band cells within 1 dB of fdk-aac on Deutsche Welle).
 
 Generator -> noise (deterministic PRNG) -> receiver; every test checks the label, the text message, the slides
 (exact pixels) and that each audio frame matches the transmitted pattern exactly.
@@ -54,10 +79,9 @@ Generator -> noise (deterministic PRNG) -> receiver; every test checks the label
 
 ## Not ported
 
-* **Audio sound**: AAC, HE-AAC (SBR, PS) and xHE-AAC (USAC) are not decoded. `symphonia` only decodes 1024-sample
-  AAC-LC, DRM uses 960-sample ER-AAC; no pure-Rust USAC/SBR decoder exists. Only frame metadata is delivered, and
-  AAC frame CRCs are not checked (the ER-AAC side-info parse needed for it is not ported), so a damaged AAC super
-  frame can still be counted as parsed. `ModeInfo.audio` is false.
+* **Audio sound**: DRM parametric stereo is played in mono; xHE-AAC (USAC) is not decoded (a later codec). The
+  "Audio frames ok / bad" counts are the super frame split; the decoder's own counts (CRC-8 checked) are in the
+  "Sound" row.
 * Journaline object decoding (only identified by application id), TPEG decoding (only counted), stream-mode data.
 * Receiver refinements of the C++: Wiener time filtering, common phase error correction, fade hold, separate SRO
   corrector, mirrored-spectrum search, background resync, channel impulse response plots, AFS.

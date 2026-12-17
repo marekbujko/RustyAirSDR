@@ -4192,6 +4192,7 @@ dependencies = [
  "rustfft",
  "rusty-air-sdr-core",
  "rusty-air-sdr-dsp",
+ "rusty_aac",
  "rusty_air_sdr_dab",
  "rusty_air_sdr_drm",
 ]
