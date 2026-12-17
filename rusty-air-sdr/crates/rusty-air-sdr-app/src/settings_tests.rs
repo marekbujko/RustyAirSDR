@@ -93,7 +93,7 @@ fn sanitize() {
     let s = Settings { fft_size: 3000, volume: 7.0, spec_min_db: 0.0, spec_max_db: -10.0, ..Settings::default() }.sanitized();
     assert_eq!(s.fft_size, 2048);
     assert_eq!(s.volume, 1.0);
-    let t = Settings { ppm: f64::NAN, zoom: 500.0, tune_step: 7.0, ui_scale: 0.0, ..Settings::default() }.sanitized();
+    let t = Settings { ppm: f64::NAN, zoom: 1e6, tune_step: 7.0, ui_scale: 0.0, ..Settings::default() }.sanitized();
     assert_eq!((t.ppm, t.zoom, t.tune_step, t.ui_scale), (0.0, MAX_ZOOM, 0.0, 0.5));
     assert!(t.dc_removal && t.show_left);
     assert_eq!(s.spec_min_db, -110.0);
@@ -136,4 +136,40 @@ fn choosing_another_file_clears_its_rate_and_centre() {
     assert_eq!((f.kind, f.file_rate.as_str()), (SourceType::File, "2.4M"));
     f.choose_file("b.sigmf-meta".into());
     assert_eq!((f.file_path.as_str(), f.file_rate.as_str(), f.file_center.as_str()), ("b.sigmf-meta", "", ""));
+}
+
+#[test]
+fn network_servers_are_remembered_newest_first_and_favourites_are_kept() {
+    use crate::settings_servers::RECENT_SERVERS;
+    let net = |d: &str| matches!(d, "kiwisdr" | "openwebrx");
+    let mut f = SourceForm { kind: SourceType::Device, device_driver: "kiwisdr".into(), ..SourceForm::default() };
+    f.remember_server(net);
+    assert!(f.servers.is_empty(), "no address, nothing saved");
+    for i in 0..20 {
+        f.device_args = format!("host=kiwi{i}.example.org:8073");
+        f.remember_server(net);
+        if i == 0 {
+            f.set_favourite("kiwisdr", "host=kiwi0.example.org:8073", true);
+        }
+    }
+    let list: Vec<_> = f.servers_of("kiwisdr").map(|v| v.args.as_str()).collect();
+    assert_eq!(list.len(), 1 + RECENT_SERVERS, "the starred one plus the last {RECENT_SERVERS}");
+    assert_eq!((list[0], list[1]), ("host=kiwi0.example.org:8073", "host=kiwi19.example.org:8073"));
+    // used again: to the top, once; another driver keeps its own list
+    f.device_args = " host=kiwi5.example.org:8073".into();
+    f.remember_server(net);
+    assert_eq!(f.servers_of("kiwisdr").nth(1).unwrap().args, "host=kiwi5.example.org:8073");
+    assert_eq!(f.servers_of("kiwisdr").filter(|v| v.args.contains("kiwi5.")).count(), 1);
+    (f.device_driver, f.device_args) = ("openwebrx".into(), "host=sdr.example.org:8073".into());
+    f.remember_server(net);
+    assert_eq!(f.servers_of("openwebrx").count(), 1);
+    // USB radios are not servers
+    (f.device_driver, f.device_args) = ("hackrf".into(), "serial=925f".into());
+    f.remember_server(net);
+    assert_eq!(f.servers_of("hackrf").count(), 0);
+    f.forget_server("kiwisdr", "host=kiwi0.example.org:8073");
+    assert!(f.servers_of("kiwisdr").all(|v| !v.favourite));
+    // they survive a save
+    let back: Settings = ron::from_str(&ron::to_string(&Settings { source: f.clone(), ..Settings::default() }).unwrap()).unwrap();
+    assert_eq!(back.source.servers, f.servers);
 }

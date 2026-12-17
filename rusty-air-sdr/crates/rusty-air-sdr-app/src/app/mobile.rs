@@ -351,7 +351,7 @@ impl RustyAirSdrApp {
             }
             ui.separator();
             // no spectrum yet (stopped): nothing to zoom into
-            let max = crate::widgets::view::max_zoom_for(self.snap.spectrum.len(), crate::settings::MAX_ZOOM);
+            let max = self.max_zoom();
             let z = |ui: &mut Ui, on: bool, text: &str, tip: &str| {
                 ui.add_enabled(on, egui::Button::new(text).min_size(vec2(40.0, 34.0))).on_hover_text(tip).on_disabled_hover_text(ZOOM_OFF).clicked()
             };

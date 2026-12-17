@@ -17,16 +17,55 @@ const OURS: [&str; 10] = [
     "channel", "antenna", "rate", "gain", "freq", "bw", "ppm", "wire", "clock", "time",
 ];
 
-/// The USB USRPs UHD finds (empty when UHD is not installed).
+/// The USB ids of the B2xx (UHD's b200_iface.hpp): Ettus B200/B210 and the
+/// minis, and the NI-branded B200/B210.
+pub const B2XX_USB_IDS: [(u16, u16); 6] = [
+    (0x2500, 0x0020),
+    (0x2500, 0x0021),
+    (0x2500, 0x0022),
+    (0x2500, 0x0023),
+    (0x3923, 0x7813),
+    (0x3923, 0x7814),
+];
+
+/// The USB USRPs UHD finds. A B2xx that is plugged in but that UHD did not
+/// find (UHD not installed, its firmware image not found, or in use by
+/// another program) is listed with that said, so that opening it tells why.
 pub fn list() -> Vec<DeviceInfo> {
-    rusty_air_sdr_uhd::list()
+    let mut v: Vec<DeviceInfo> = rusty_air_sdr_uhd::list()
         .into_iter()
         .map(|r| DeviceInfo {
             driver: "usrp".into(),
             args: r.args,
             name: r.name,
         })
-        .collect()
+        .collect();
+    if v.is_empty() {
+        let uhd = rusty_air_sdr_uhd::api::api().is_some();
+        for f in crate::usb::find(&B2XX_USB_IDS) {
+            let model = match (f.vid, f.pid) {
+                (0x3923, 0x7814) => "USRP B210",
+                (0x3923, 0x7813) => "USRP B200",
+                (_, 0x0021) => "USRP B200mini",
+                (_, 0x0022 | 0x0023) => "USRP B205mini",
+                _ => "USRP B200/B210",
+            };
+            v.push(DeviceInfo {
+                driver: "usrp".into(),
+                args: if f.serial.is_empty() {
+                    "type=b200".into()
+                } else {
+                    format!("type=b200,serial={}", f.serial)
+                },
+                name: if uhd {
+                    format!("{model} (UHD cannot load it: firmware images missing, or in use)")
+                } else {
+                    format!("{model} (needs UHD)")
+                },
+            });
+        }
+    }
+    v
 }
 
 pub fn options(a: &Args) -> Result<rusty_air_sdr_uhd::Options> {
@@ -62,7 +101,22 @@ pub fn open(a: &Args, rate: f64) -> Result<UsrpSource> {
     if let Some(h) = a.get("host") {
         o.device.push(("addr".into(), h.to_owned()));
     }
-    UsrpSource::open(&o, rate)
+    UsrpSource::open(&o, rate).map_err(|e| match e {
+        // UHD's search skips a B2xx whose firmware image it cannot find and
+        // only says so in its log: with one plugged in, say what is missing
+        Error::Device(t)
+            if t.to_ascii_lowercase().contains("no devices found")
+                && !o.device.iter().any(|(k, _)| k == "addr" || k == "resource")
+                && !crate::usb::find(&B2XX_USB_IDS).is_empty() =>
+        {
+            Error::Device(format!(
+                "{} (UHD sees no B2xx although one is plugged in; if it is not in use by another program, \
+                 its firmware image is the likely cause)",
+                rusty_air_sdr_uhd::images::missing_note()
+            ))
+        }
+        e => e,
+    })
 }
 
 #[cfg(test)]

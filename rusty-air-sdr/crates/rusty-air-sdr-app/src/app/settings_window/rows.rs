@@ -169,8 +169,17 @@ pub fn rows() -> Vec<Row> {
         },
         Row {
             cat: Category::Spectrum,
-            label: "Waterfall contrast and smoothing",
-            keys: "weak signal noise satellite brightness filter average",
+            label: "Spectrum averaging",
+            keys: "flicker smoothing average trace line calm fast rsp",
+            differs: |s, d| s.spec_avg_s != d.spec_avg_s,
+            ui: |ui, s| {
+                ui.vertical(|ui| crate::widgets::spectrum_avg::controls(ui, &mut s.spec_avg_s));
+            },
+        },
+        Row {
+            cat: Category::Spectrum,
+            label: "Waterfall contrast, smoothing and speed",
+            keys: "weak signal noise satellite brightness filter average speed slow lines rows per second scroll",
             differs: |s, d| s.waterfall != d.waterfall,
             ui: |ui, s| {
                 ui.vertical(|ui| s.waterfall.controls(ui, s.auto_range));

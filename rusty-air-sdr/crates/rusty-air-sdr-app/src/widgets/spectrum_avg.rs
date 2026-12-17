@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
+//! Averaging of the spectrum trace in time (OnAir's "Spectrum averaging").
+//! The engine sends 30 spectra a second; with a fast radio each one jumps
+//! by the noise, and the trace flickers. The average is of power, over a
+//! time constant in seconds, so a steady signal keeps its level and the
+//! noise settles into a calm line. The waterfall keeps its own smoothing.
+
+use super::waterfall_look::RowSmoother;
+use egui::Ui;
+
+/// Longest averaging of the trace, in seconds.
+pub const MAX_AVG_S: f32 = 3.0;
+
+/// The setting in its range (a hand-edited settings file).
+pub fn sane(v: f32) -> f32 {
+    if v.is_finite() { v.clamp(0.0, MAX_AVG_S) } else { 0.0 }
+}
+
+/// The slider (the pop-up of the spectrum settings, the Settings window).
+pub fn controls(ui: &mut Ui, avg_s: &mut f32) {
+    ui.label("Spectrum averaging");
+    ui.add(
+        egui::Slider::new(avg_s, 0.0..=MAX_AVG_S)
+            .custom_formatter(|v, _| if v < 0.005 { "off".to_owned() } else { format!("{v:.2} s") })
+            .step_by(0.05),
+    )
+    .on_hover_text("Averages the spectrum line over time, so it stops flickering with a fast radio. More seconds: a calmer line that follows changes more slowly. The waterfall is not changed.");
+}
+
+/// The averaged trace of the spectrum view.
+#[derive(Debug, Default)]
+pub struct TraceAverager {
+    smoother: RowSmoother,
+    out: Vec<f32>,
+    /// The radio's centre of the average: a retune starts it again.
+    center: f64,
+}
+
+impl TraceAverager {
+    /// The trace `db` (of part `span` of the band at `center`) averaged
+    /// over `tau` s at `fps` frames a second. Only a `new` frame goes into
+    /// the average: a repaint without one shows the last average.
+    pub fn trace<'a>(&'a mut self, db: &'a [f32], span: (f64, f64), center: f64, new: bool, tau: f32, fps: f32) -> &'a [f32] {
+        if tau < 0.005 {
+            self.out.clear();
+            self.smoother = RowSmoother::default();
+            return db;
+        }
+        if center.to_bits() != self.center.to_bits() {
+            self.center = center;
+            self.smoother = RowSmoother::default();
+            self.out.clear();
+        }
+        if new || self.out.len() != db.len() {
+            let avg = self.smoother.smooth(db, span, tau, fps);
+            self.out.clear();
+            self.out.extend_from_slice(avg);
+        }
+        &self.out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn averaging_calms_the_trace() {
+        let mut a = TraceAverager::default();
+        // off: the frame as it is
+        assert_eq!(a.trace(&[-90.0], (0.0, 1.0), 1e8, true, 0.0, 30.0), &[-90.0]);
+        let mut spread = (f32::MAX, f32::MIN);
+        for i in 0..600 {
+            let v = if i % 2 == 0 { -95.0 } else { -85.0 };
+            let t = a.trace(&[v], (0.0, 1.0), 1e8, true, 1.0, 30.0)[0];
+            if i > 300 {
+                spread = (spread.0.min(t), spread.1.max(t));
+            }
+        }
+        // the frames jump 10 dB, the average under 1 dB
+        assert!(spread.1 - spread.0 < 1.0, "{spread:?}");
+        // a repaint without a new frame does not move the average
+        let last = a.trace(&[-50.0], (0.0, 1.0), 1e8, false, 1.0, 30.0)[0];
+        assert!((last - spread.0).abs() < 1.0 || (last - spread.1).abs() < 1.0, "{last}");
+        // a retune starts again
+        assert_eq!(a.trace(&[-50.0], (0.0, 1.0), 2e8, true, 1.0, 30.0), &[-50.0]);
+        assert_eq!(sane(f32::NAN), 0.0);
+        assert_eq!(sane(9.0), MAX_AVG_S);
+    }
+}

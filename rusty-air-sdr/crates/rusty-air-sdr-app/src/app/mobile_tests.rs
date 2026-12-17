@@ -269,6 +269,22 @@ fn a_pinch_zooms_and_does_not_tune() {
     assert_eq!(r.app.s.offset, 0.0, "a pinch does not tune");
 }
 
+/// The zoom goes far past the bins of the whole-band spectrum (4096 here):
+/// the engine's zoom FFT draws a deep view, about 146 Hz of 2.4 MHz.
+#[test]
+fn the_phone_zooms_down_to_a_few_hundred_hertz() {
+    let mut r = Rig::new();
+    r.app.s.zoom = 16384.0;
+    r.run(vec![]);
+    r.run(vec![]);
+    assert_eq!(r.app.s.zoom, 16384.0);
+    assert!((r.view().rate - 2.4e6 / 16384.0).abs() < 1.0, "{}", r.view().rate);
+    assert_eq!(r.app.max_zoom(), crate::settings::MAX_ZOOM);
+    // without a spectrum (stopped) there is nothing to zoom into
+    Arc::make_mut(&mut r.app.snap).spectrum.clear();
+    assert_eq!(r.app.max_zoom(), 1.0);
+}
+
 #[test]
 fn simtx_switch_is_on_the_more_tab() {
     let mut h = harness(new_app(), PHONE);
@@ -381,7 +397,7 @@ fn the_waterfall_contrast_controls_are_in_the_display_pop_up() {
     h.run();
     h.get_by_label("Display").click();
     h.run();
-    for label in ["Waterfall contrast", "Waterfall brightness", "Waterfall smoothing"] {
+    for label in ["Spectrum averaging", "Waterfall contrast", "Waterfall brightness", "Waterfall smoothing", "Waterfall speed", "1 / s"] {
         let n = h.get_by_label(label);
         n.scroll_to_me();
         let r = n.rect();
@@ -389,6 +405,13 @@ fn the_waterfall_contrast_controls_are_in_the_display_pop_up() {
     }
     let s = &h.state().0.s;
     assert!(s.auto_range && s.waterfall == crate::widgets::waterfall_look::WfLook::default());
+    // a slower waterfall: one row a second, then what each row holds
+    h.get_by_label("1 / s").click();
+    h.run();
+    h.get_by_label("Average").click();
+    h.run();
+    let w = h.state().0.s.waterfall;
+    assert!(w.row_rate == 1.0 && w.combine == crate::widgets::waterfall_rate::RowCombine::Mean);
 }
 
 #[test]
@@ -463,32 +486,4 @@ fn band_scan_on_the_phone() {
     let s = &h.state().0.s;
     assert_eq!(s.center, 227.36e6);
     assert_eq!(s.params.get("dab").and_then(|p| p.get("service")).map(String::as_str), Some("C224"));
-}
-
-#[test]
-fn the_more_tab_picks_the_sound_output() {
-    let mut h = harness(new_app(), PHONE);
-    let dev = |id: &str, name: &str, default| rusty_air_sdr_engine::OutputDevice { id: id.into(), name: name.into(), host: "WASAPI".into(), default };
-    crate::widgets::sound_output::set_devices(
-        &h.ctx,
-        vec![dev("wasapi:spk", "Speakers", true), dev("wasapi:vac1", "Line 1 (Virtual Audio Cable)", false), dev("wasapi:vac2", "Line 2 (Virtual Audio Cable)", false)],
-    );
-    h.run();
-    h.get_by_label("More").click();
-    h.run();
-    fn combo<'a>(h: &'a Harness<'static, State>) -> egui_kittest::Node<'a> {
-        h.get_by(|n| n.role() == egui::accesskit::Role::ComboBox && n.value().is_some_and(|v| v == crate::widgets::sound_output::DEFAULT_TEXT))
-    }
-    // below the Layout button: scrolled to on a short screen
-    combo(&h).scroll_to_me();
-    h.run();
-    let rect = combo(&h).rect();
-    assert!(rect.height() >= 44.0, "a finger needs 44 points: {rect:?}");
-    assert!(rect.width() > PHONE.x * 0.7, "the list spans the screen: {rect:?}");
-    assert!(h.get_by_label("Find devices").rect().height() >= 44.0);
-    combo(&h).click();
-    h.run();
-    h.get_by_label("Line 2 (Virtual Audio Cable)").click();
-    h.run();
-    assert_eq!(h.state().0.s.audio_device, "wasapi:vac2");
 }

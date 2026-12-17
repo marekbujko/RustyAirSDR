@@ -15,7 +15,7 @@ use rusty_air_sdr_core::{
 };
 use rusty_air_sdr_dsp::fir::lowpass_taps;
 use rusty_air_sdr_dsp::util::{mean_power, power_to_db};
-use rusty_air_sdr_dsp::{Agc, AmDemod, ComplexFir, DcBlocker, Pll};
+use rusty_air_sdr_dsp::{Agc, AmDemod, ComplexFir, DcBlocker, Pll, Resampler};
 
 pub(super) const FS: f32 = 48_000.0;
 pub(super) const RATE: u32 = 48_000;
@@ -38,7 +38,7 @@ impl Meter {
     pub(super) fn new(band_hz: f32) -> Self {
         Meter {
             level_db: -200.0,
-            band_hz: band_hz.clamp(100.0, 0.5 * NOISE_BW),
+            band_hz: band_hz.clamp(10.0, 0.5 * NOISE_BW),
             p_all: 0.0,
             p_band: 0.0,
         }
@@ -97,8 +97,44 @@ pub(super) fn clean(v: f32) -> f32 {
     }
 }
 
-/// Limits of the AM channel width, Hz.
-const AM_BW: (f32, f32) = (2_000.0, 20_000.0);
+/// Limits of the AM channel width, Hz. Down to 40 Hz to pick out one line
+/// of a radar or a carrier (sweeps per second of an HF radar).
+const AM_BW: (f32, f32) = (40.0, 20_000.0);
+
+/// Below this width the AM channel is filtered at a lower rate (see [`Narrow`]).
+const AM_NARROW_BELOW: f32 = 2_000.0;
+
+/// A channel narrower than [`AM_NARROW_BELOW`]: the 48 kHz samples go down
+/// to about 8 times the width, through the channel filter there (a filter
+/// this narrow at 48 kHz would need tens of thousands of taps) and back up
+/// to 48 kHz, so the rest of the receiver is the same as for a wide channel.
+struct Narrow {
+    down: Resampler,
+    chan: ComplexFir,
+    up: Resampler,
+    low: Vec<Complex32>,
+    filtered: Vec<Complex32>,
+}
+
+impl Narrow {
+    fn new(bw: f32) -> Self {
+        let factor = (FS / (8.0 * bw)).floor().max(2.0);
+        let rate = FS / factor;
+        Narrow {
+            down: Resampler::new(f64::from(FS), f64::from(rate)),
+            chan: ComplexFir::new(lowpass_taps(0.5 * bw / rate, 0.2 * bw / rate)),
+            up: Resampler::new(f64::from(rate), f64::from(FS)),
+            low: Vec::new(),
+            filtered: Vec::new(),
+        }
+    }
+
+    fn process(&mut self, iq: &[Complex32], out: &mut Vec<Complex32>) {
+        self.down.process(iq, &mut self.low);
+        self.chan.process(&self.low, &mut self.filtered);
+        self.up.process(&self.filtered, out);
+    }
+}
 
 /// A setting's number, checked against its range.
 pub(super) fn number(key: &str, value: &str, min: f32, max: f32) -> Result<f32> {
@@ -129,6 +165,8 @@ pub(super) fn float_param(key: &str, label: &str, value: f32, min: f32, max: f32
 pub struct AmReceiver {
     bandwidth_hz: f32,
     chan: ComplexFir,
+    /// The channel filter of a narrow channel, in place of `chan`.
+    narrow: Option<Narrow>,
     am: AmDemod,
     dc: DcBlocker<f32>,
     agc: Agc,
@@ -153,14 +191,21 @@ impl AmReceiver {
         Self::with_bandwidth(10_000.0)
     }
 
-    /// AM with a channel this wide, Hz (2 to 20 kHz).
+    /// AM with a channel this wide, Hz (40 Hz to 20 kHz).
     pub fn with_bandwidth(bandwidth_hz: f32) -> Self {
         let bw = bandwidth_hz.clamp(AM_BW.0, AM_BW.1);
+        let narrow = bw < AM_NARROW_BELOW;
         AmReceiver {
             bandwidth_hz: bw,
-            chan: ComplexFir::new(lowpass_taps(0.5 * bw / FS, 0.2 * bw / FS)),
+            chan: if narrow {
+                ComplexFir::new(vec![1.0])
+            } else {
+                ComplexFir::new(lowpass_taps(0.5 * bw / FS, 0.2 * bw / FS))
+            },
+            narrow: narrow.then(|| Narrow::new(bw)),
             am: AmDemod::new(FS),
-            dc: DcBlocker::new(FS, 30.0),
+            // the sound of a narrow channel is below bw / 2: keep most of it
+            dc: DcBlocker::new(FS, (bw / 8.0).clamp(2.0, 30.0)),
             agc: Agc::new(FS, 0.5, 0.005, 0.5, 100.0),
             pll: Pll::new(FS, 0.0, 30.0, 3_000.0),
             amss: AmssDecoder::new(f64::from(FS)),
@@ -182,7 +227,10 @@ impl Receiver for AmReceiver {
         if iq.is_empty() {
             return;
         }
-        self.chan.process(iq, &mut self.buf);
+        match self.narrow.as_mut() {
+            Some(n) => n.process(iq, &mut self.buf),
+            None => self.chan.process(iq, &mut self.buf),
+        }
         self.meter.update(iq, mean_power(&self.buf));
         self.audio.clear();
         for &x in &self.buf {

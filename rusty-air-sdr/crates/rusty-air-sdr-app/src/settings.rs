@@ -113,7 +113,12 @@ pub struct SourceForm {
     pub device_driver: String,
     /// Arguments of that radio ("serial=...", "host=...:port").
     pub device_args: String,
+    /// The network servers used before (KiwiSDR, OpenWebRX ...), the last
+    /// used first, and the user's favourites.
+    pub servers: Vec<SavedServer>,
 }
+
+pub use crate::settings_servers::SavedServer;
 
 impl Default for SourceForm {
     fn default() -> Self {
@@ -131,6 +136,7 @@ impl Default for SourceForm {
             rtl_driver: String::new(),
             device_driver: String::new(),
             device_args: String::new(),
+            servers: Vec::new(),
         }
     }
 }
@@ -226,6 +232,8 @@ pub struct Settings {
     pub wf_max_db: f32,
     /// Contrast, brightness and smoothing of the waterfall.
     pub waterfall: crate::widgets::waterfall_look::WfLook,
+    /// Averaging of the spectrum trace in time, seconds (0: off).
+    pub spec_avg_s: f32,
     /// Mark the signals that the long average of the spectrum finds, also
     /// those too faint to see.
     pub faint_marks: bool,
@@ -304,8 +312,9 @@ pub struct Settings {
     pub prefs: crate::prefs::Prefs,
 }
 
-/// Highest spectrum zoom.
-pub const MAX_ZOOM: f32 = 64.0;
+/// Highest spectrum zoom: 16384 shows 146 Hz of a 2.4 MS/s band, with
+/// bins of half a hertz (the engine's zoom FFT, `Snapshot::detail`).
+pub const MAX_ZOOM: f32 = 16384.0;
 
 impl Default for Settings {
     fn default() -> Self {
@@ -330,6 +339,7 @@ impl Default for Settings {
             wf_min_db: -100.0,
             wf_max_db: -40.0,
             waterfall: Default::default(),
+            spec_avg_s: 0.0,
             faint_marks: true,
             show_decodes: true,
             params: BTreeMap::new(),
@@ -457,6 +467,7 @@ impl Settings {
         self.second = self.second.sanitized();
         self.dock = self.dock.sanitized();
         self.waterfall = self.waterfall.sane();
+        self.spec_avg_s = crate::widgets::spectrum_avg::sane(self.spec_avg_s);
         for (lo, hi, dlo, dhi) in [
             (&mut self.spec_min_db, &mut self.spec_max_db, d.spec_min_db, d.spec_max_db),
             (&mut self.wf_min_db, &mut self.wf_max_db, d.wf_min_db, d.wf_max_db),

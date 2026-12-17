@@ -123,6 +123,12 @@ const OTHER: [(&str, &str, &str); 4] = [
     ("bandsim", "Simulated band", "signals=MHz:dBFS/..."),
 ];
 
+/// True for a radio reached over the network by an address (KiwiSDR,
+/// OpenWebRX ...): the ones whose servers the Source section remembers.
+pub fn is_network(driver: &str) -> bool {
+    NETWORK.iter().any(|n| n.0 == driver)
+}
+
 /// The name of a USB radio's driver, for one that is not plugged in now.
 fn usb_name(driver: &str) -> &str {
     match driver {
@@ -214,6 +220,7 @@ pub fn source_section(ui: &mut Ui, s: &mut Settings, text: &mut SourceUi, pendin
         ui.weak(n);
     }
     ui.horizontal_wrapped(|ui| source_fields(ui, s, &mut out, text));
+    saved_servers(ui, s, &mut out);
     let after = (s.source.kind, s.source.test_mode, s.source.test_follows_mode, s.source.rtl_usb_index, s.source.device_driver.clone(), s.source.device_args.clone());
     if after != before && !text.typed {
         out.apply_source = true;
@@ -264,7 +271,9 @@ fn radio_list(ui: &mut Ui, s: &mut Settings, lists: &DeviceLists) {
     let mut pick = |ui: &mut Ui, (key, name, _): (&str, &str, &str)| {
         let on = f.kind == SourceType::Device && f.device_driver == key;
         if ui.selectable_label(on, name).clicked() && !on {
-            (f.kind, f.device_driver, f.device_args) = (SourceType::Device, key.to_owned(), String::new());
+            // a network radio opens at the server used last (a starred one first)
+            let last = f.servers.iter().find(|v| v.driver == key).map(|v| v.args.clone()).unwrap_or_default();
+            (f.kind, f.device_driver, f.device_args) = (SourceType::Device, key.to_owned(), last);
         }
     };
     // the Android app has no SimTX (rusty_air_sdr_sdr::ANDROID_LEFT_OUT)
@@ -280,6 +289,59 @@ fn radio_list(ui: &mut Ui, s: &mut Settings, lists: &DeviceLists) {
         if ui.selectable_label(f.kind == k, k.name()).clicked() {
             f.kind = k;
         }
+    }
+}
+
+/// The servers of the chosen network radio used before, and the starred
+/// ones: a tap opens one, Fav keeps it at the top, Forget removes it. Under the
+/// address field, as buttons that a finger can hit (also in the phone layout).
+fn saved_servers(ui: &mut Ui, s: &mut Settings, out: &mut SourceOut) {
+    let f = &mut s.source;
+    if f.kind != SourceType::Device || !is_network(&f.device_driver) {
+        return;
+    }
+    let driver = f.device_driver.clone();
+    let now = f.device_args.trim().to_owned();
+    let starred = f.servers.iter().any(|v| v.driver == driver && v.favourite && v.args.trim() == now);
+    let list: Vec<_> = f.servers_of(&driver).cloned().collect();
+    let size = egui::vec2(36.0, 32.0);
+    ui.horizontal(|ui| {
+        ui.weak(if list.is_empty() { "No saved servers yet" } else { "Saved servers" });
+        if !now.is_empty() {
+            let (text, tip) = if starred { ("Favourite (remove)", "Remove this server from the favourites") } else { ("Add to favourites", "Keep this server at the top of the list") };
+            if ui.add(egui::Button::new(text).min_size(size)).on_hover_text(tip).clicked() {
+                f.set_favourite(&driver, &now, !starred);
+            }
+        }
+    });
+    let mut open = None;
+    let mut star = None;
+    let mut forget = None;
+    for v in &list {
+        ui.horizontal(|ui| {
+            let tip = if v.favourite { "A favourite: tap to remove it from the favourites" } else { "Make it a favourite: kept at the top" };
+            if ui.add(egui::Button::selectable(v.favourite, "Fav").min_size(size)).on_hover_text(tip).clicked() {
+                star = Some((v.args.clone(), !v.favourite));
+            }
+            if ui.add(egui::Button::new("Forget").min_size(size)).on_hover_text("Forget this server").clicked() {
+                forget = Some(v.args.clone());
+            }
+            let on = v.args.trim() == now;
+            let pick = egui::Button::selectable(on, RichText::new(&v.args).monospace()).min_size(egui::vec2(ui.available_width(), size.y)).truncate();
+            if ui.add(pick).on_hover_text("Open this server").clicked() {
+                open = Some(v.args.clone());
+            }
+        });
+    }
+    if let Some((args, fav)) = star {
+        f.set_favourite(&driver, &args, fav);
+    }
+    if let Some(args) = forget {
+        f.forget_server(&driver, &args);
+    }
+    if let Some(args) = open {
+        f.device_args = args;
+        out.apply_source = true;
     }
 }
 

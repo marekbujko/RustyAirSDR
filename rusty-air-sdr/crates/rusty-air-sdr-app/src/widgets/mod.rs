@@ -25,6 +25,7 @@ pub mod region;
 pub mod sheet;
 pub mod source;
 pub mod spectrum;
+pub mod spectrum_avg;
 pub mod tile_map;
 pub mod phone_bar;
 pub mod toolbar;
@@ -33,6 +34,7 @@ pub mod view;
 pub mod waterfall;
 pub mod waterfall_detail;
 pub mod waterfall_look;
+pub mod waterfall_rate;
 #[cfg(test)]
 mod waterfall_probe;
 pub mod waterfall_scale;

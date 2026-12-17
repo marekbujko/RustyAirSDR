@@ -45,6 +45,7 @@ impl RustyAirSdrApp {
             ui.checkbox(&mut self.s.show_labels, "Labels");
             ui.checkbox(&mut self.s.faint_marks, "Mark faint signals").on_hover_text(crate::widgets::faint_marks::SWITCH_HELP);
             ui.separator();
+            crate::widgets::spectrum_avg::controls(ui, &mut self.s.spec_avg_s);
             self.s.waterfall.controls(ui, self.s.auto_range);
             ui.separator();
             // Lists in the pop-up, not combo boxes: egui keeps one pop-up

@@ -16,6 +16,7 @@
 pub mod api;
 mod feed;
 pub mod ffi;
+pub mod images;
 mod setup;
 mod source;
 mod stream;
@@ -97,7 +98,15 @@ pub fn list() -> Vec<Radio> {
     let Some(a) = api::api() else {
         return Vec::new();
     };
-    let mut v: Vec<Radio> = a.find("type=b200").iter().map(|s| radio_of(s)).collect();
+    // UHD loads a B2xx's firmware while it searches
+    let mut hint = vec![("type".to_owned(), "b200".to_owned())];
+    images::add(&mut hint, None);
+    let hint: Vec<String> = hint.iter().map(|(k, v)| format!("{k}={v}")).collect();
+    let mut v: Vec<Radio> = a
+        .find(&hint.join(","))
+        .iter()
+        .map(|s| radio_of(s))
+        .collect();
     for r in feed::lock(&IN_USE).iter() {
         if !v.iter().any(|x| x.args == r.args) {
             v.push(r.clone());

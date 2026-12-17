@@ -148,7 +148,9 @@ fn param_widget(ui: &mut Ui, id: impl Hash + Copy + std::fmt::Debug, (name, lbl)
             let r = ui
                 .push_id(id, |ui| {
                     if slider_span(*min, *max) {
-                        ui.add(egui::Slider::new(&mut v, *min..=*max)).labelled_by(lbl)
+                        // a range over 100:1 (AM width 0.04 to 20 kHz) needs a log slider to reach its low end
+                        let log = *min > 0.0 && *max / *min >= 100.0;
+                        ui.add(egui::Slider::new(&mut v, *min..=*max).logarithmic(log)).labelled_by(lbl)
                     } else {
                         ui.add(egui::DragValue::new(&mut v).range(*min..=*max).speed(speed)).labelled_by(lbl)
                     }
