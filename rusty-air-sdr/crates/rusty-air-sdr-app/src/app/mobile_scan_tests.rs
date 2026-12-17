@@ -43,11 +43,12 @@ fn sweep_names_signals_and_name_again_on_the_phone() {
     h.get_by_label("Start fast scan").click();
     let named = wait(&mut h, 60, |h| h.query_by_label("Name").is_some());
     assert!(named, "no Name button: {:?}", labels(&h));
-    let b = h.get_by_label("Name");
-    b.scroll_to_me();
+    // a finger pushes the page up (the plots are not under it any more)
+    h.event(egui::Event::PointerMoved(pos2(200.0, 300.0)));
+    h.event(egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, -800.0), phase: TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: egui::Modifiers::NONE });
     h.run();
     let r = h.get_by_label("Name").rect();
-    assert!(r.height() >= 44.0 && r.left() >= 0.0 && r.right() <= PHONE.x + 0.5, "finger sized, inside the screen: {r:?}");
+    assert!(r.height() >= 44.0 && r.left() >= 0.0 && r.right() <= PHONE.x + 0.5 && r.top() >= 0.0 && r.bottom() <= PHONE.y - 60.0, "finger sized, on the screen above the tabs: {r:?}");
     h.get_by_label("Name").click();
     h.run();
     // asked again: no second "Name" until the sweep has named it once more
