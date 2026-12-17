@@ -21,7 +21,7 @@ your responsibility. Obey the law of your country on listening to radio traffic.
 | `ysf` | AMBE+2 (Yaesu) | Yaesu System Fusion | 7 bytes: the 49 voice bits of V/D mode 2 |
 | `aeroambe` | AMBE (4800x3600) | Inmarsat Aero | 12 bytes: the 96 coded bits as received |
 | `iridium` | Iridium AMBE | Iridium | 39 bytes: one voice field (two voice frames), 720 samples out |
-| `tetrapol` | RP-CELP | TETRAPOL | 16 bytes. The helper builds it only from a source file that you give (see below) |
+| `tetrapol` | RP-CELP | TETRAPOL | 16 bytes. The helper builds the C plug-in only from a source file that you give (see below); the Rust one needs none |
 
 The interface is the C ABI of `core/include/dect2/codec/speech_codec.h` (`rusty_air_sdr_speech_open`, `rusty_air_sdr_speech_close`,
 `rusty_air_sdr_speech_sample_rate`, `rusty_air_sdr_speech_decode`, and `rusty_air_sdr_speech_abi`, which must return 1).
@@ -107,7 +107,7 @@ A move to a newer mbelib-neo, which no longer needs the mirror, is discussed in 
 
 Some plug-ins also exist as a Rust port of the same mbelib-neo code
 ([rusty-air-sdr-codecs](https://github.com/ruslanjan/rusty-air-sdr-codecs), GPL-2.0-or-later). For now those are
-`ambe2`, `tetra`, `ysf`, `imbe`, `ambe` (D-STAR), `aeroambe` (Inmarsat Aero, below) and `iridium` (below). A Rust plug-in has the same file name and the same C interface as the C one, so the app needs no
+`ambe2`, `tetra`, `ysf`, `imbe`, `ambe` (D-STAR), `aeroambe` (Inmarsat Aero, below), `iridium` (below) and `tetrapol` (below). A Rust plug-in has the same file name and the same C interface as the C one, so the app needs no
 setting. It gives the same sound, sample for sample, as mbelib-neo built without SIMD, host tuning and fused
 multiply-add. For `ambe2`, `ysf`, `imbe` and `ambe` the C plug-ins of the helpers use those, so on real speech they differ from the
 Rust plug-in by a few steps (of 32768) in some samples (up to 7 for `imbe` on real P25 calls; `ambe` more, up to 257 in
@@ -131,6 +131,16 @@ from stack memory that it never set, so a C plug-in built without that flag can 
 to the next. On very loud frames both wrap round past 16 bits as the C code does on x86-64. `build-codecs.ps1` builds
 `iridium` only in Rust (`-Ids iridium -Rust`); its C plug-in comes from `build-codecs.sh`. No receiver of the app
 passes Iridium voice frames to it yet.
+
+`tetrapol` is a port of OnAir's `onair_codec_tetrapol.c` (the TETRAPOL RP-CELP decoder written for OnAir from PAS
+0001-7), and so it is GPL-3.0-or-later. It gives the same sound as the C plug-in, sample for sample (compared on Linux x86-64):
+the decoder is plain double arithmetic, and the port keeps C's order of operations and uses the correctly rounded
+values of the one library call (the fade of damaged frames), so the Rust plug-in itself uses no library maths and
+sounds the same on every computer. C builds on Windows, macOS and ARM were not compared. The Rust plug-in needs no source file: `build-codecs.sh
+--ids tetrapol --rust` builds it without `--tetrapol-src` (then there is no C copy to switch back to), and with
+`--rust`, `--ids all` includes it. `build-codecs.ps1` builds `tetrapol` only in Rust (`-Ids tetrapol -Rust`). The
+TETRAPOL receiver of the app counts voice frames but does not pass them to the codec yet, and the decoder's LAR
+tables and bit order are estimates that were never checked on a real call.
 
 The helpers still build the C plug-ins as before. Add the Rust option to also build the Rust plug-ins and put them
 in use:
@@ -188,7 +198,8 @@ mbelib of libaeroambe and `legacy/tools/addons/aeroambe`) and `iridium` (from th
 
 `tetrapol` is different. Its decoder is one file, `onair_codec_tetrapol.c`, in the `source` folder of the codec set of
 OnAir SDR. This repository does not contain codec source, and the helper does not download that file. Give it to the
-helper, and `all` then also builds `tetrapol`:
+helper, and `all` then also builds `tetrapol` (with `--rust` and no source file, `all` builds only the Rust
+`tetrapol`):
 
 ```
 bash tools/codec-builder/build-codecs.sh --android --ids all --tetrapol-src ~/OnAir-codecs-android-arm64.zip
@@ -196,7 +207,8 @@ bash tools/codec-builder/build-codecs.sh --android --ids all --tetrapol-src ~/On
 
 `--tetrapol-src` accepts the file, a folder that contains it (or contains `source/` with it), or the zip of the codec
 set. The same ids and the same option work without `--android`, for Linux and macOS. They do not work with `--web`,
-and the Windows helper (`build-codecs.ps1`) builds only the five mbelib-neo plug-ins.
+and the Windows helper (`build-codecs.ps1`) builds only the five mbelib-neo plug-ins in C (`aeroambe`, `iridium` and
+`tetrapol` only in Rust, with `-Rust`).
 
 Install on the phone:
 
