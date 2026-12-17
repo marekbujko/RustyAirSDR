@@ -13,7 +13,7 @@
 
 use crate::panels::scan::channels_rec::scan_recordings_dir;
 use crossbeam_channel::{Receiver, Sender, bounded};
-use rusty_air_sdr_core::Complex32;
+use rusty_air_sdr_core::{Complex32, ModeId};
 use rusty_air_sdr_scan::fastscan::Capture;
 use rusty_air_sdr_scan::hitlog::hit_file_name;
 use rusty_air_sdr_wide::sigid::{Verdict, identify_at};
@@ -27,6 +27,14 @@ pub(in crate::panels::scan) struct Label {
     /// The best candidate ("" when not known).
     pub name: String,
     pub headline: String,
+    /// The mode that decodes the best candidate, if the app has one.
+    pub mode: Option<ModeId>,
+    /// Its decoder read frames from the capture.
+    pub confirmed: bool,
+    /// The identifier is sure of it (verdict Likely).
+    pub likely: bool,
+    /// 0 ..= 1.
+    pub confidence: f64,
 }
 
 type Job = (f64, f64, f64, f64, Vec<Complex32>);
@@ -46,11 +54,16 @@ pub(in crate::panels::scan) struct Extras {
 pub(in crate::panels::scan) fn name_signal(freq_hz: f64, bw_hz: f64, centre_hz: f64, rate_hz: f64, x: &[Complex32]) -> Label {
     // the signal's own edges and its decoders, as the receiver's identifier
     let (_, r) = identify_at(x, rate_hz, centre_hz, freq_hz - centre_hz, bw_hz);
-    let name = match (r.verdict, r.cands.first()) {
-        (Verdict::Unknown, _) | (_, None) => String::new(),
-        (_, Some(c)) => c.name.clone(),
-    };
-    Label { freq_hz, name, headline: r.headline }
+    let best = r.cands.first().filter(|_| r.verdict != Verdict::Unknown);
+    Label {
+        freq_hz,
+        name: best.map(|c| c.name.clone()).unwrap_or_default(),
+        headline: r.headline.clone(),
+        mode: best.and_then(|c| c.mode),
+        confirmed: best.is_some_and(|c| c.decodes.is_some_and(|n| n > 0)),
+        likely: r.verdict == Verdict::Likely,
+        confidence: best.map_or(0.0, |c| c.confidence),
+    }
 }
 
 impl Extras {
