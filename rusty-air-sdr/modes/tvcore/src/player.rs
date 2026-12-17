@@ -261,7 +261,14 @@ impl Player {
         let pid = pid_of(p);
         let mut done = std::mem::take(&mut self.pending_pes);
         if let Some(a) = self.audio_pes.as_mut().filter(|a| a.pid() == pid) {
+            let dropped = a.dropped;
             a.push(p, |pes| done.push((true, pes.to_vec())));
+            // audio was lost on this PID: the decoder must not join the pieces on both sides of the gap
+            if a.dropped != dropped
+                && let Some(d) = &mut self.audio
+            {
+                d.loss();
+            }
         }
         if let Some(v) = self.video_pes.as_mut().filter(|v| v.pid() == pid) {
             v.push(p, |pes| done.push((false, pes.to_vec())));

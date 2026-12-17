@@ -1,6 +1,6 @@
 # Third-party crates of the Rust port
 
-The port depends on 468 crates from crates.io. Their licences are all compatible with GPL-3.0-or-later.
+The port depends on 466 crates from crates.io. Their licences are all compatible with GPL-3.0-or-later.
 Most are MIT and/or Apache-2.0; the others are listed here. Regenerate with `cargo metadata` (see git history of this file).
 
 | Crate | Version | Licence |
@@ -56,8 +56,6 @@ Most are MIT and/or Apache-2.0; the others are listed here. Regenerate with `car
 | subtle | 2.6.1 | BSD-3-Clause |
 | symphonia | 0.6.1 | MPL-2.0 |
 | symphonia-bundle-mp3 | 0.6.1 | MPL-2.0 |
-| symphonia-codec-aac | 0.6.1 | MPL-2.0 |
-| symphonia-common | 0.6.1 | MPL-2.0 |
 | symphonia-core | 0.6.1 | MPL-2.0 |
 | symphonia-metadata | 0.6.1 | MPL-2.0 |
 | target-lexicon | 0.13.6 | Apache-2.0 WITH LLVM-exception |

@@ -98,8 +98,14 @@ use rusty_air_sdr_mode_tvcore::{TsSink, TvFrontEnd};
 - **`bbunpack::BbUnpacker`**: DVB-S2/T2 baseband frames to TS packets. It checks the header CRC-8 and handles UPL,
   SYNCD and DFL; NM and HEM are supported. `pack_bbframes` is the test encoder.
 - **`player::Player`**: chooses the service and tracks (audio, subtitles, teletext page) and decodes audio and video.
-- **`audio::AudioDecoder`**: MPEG-1/2 audio layers I–III and ADTS AAC-LC through symphonia. Output is down-mixed and
-  resampled to 48 kHz.
+- **`audio::AudioDecoder`**: MPEG-1/2 audio layers I–III through symphonia; AAC through `rusty_aac` (the decoder DAB+
+  uses): ADTS and LATM in LOAS, found from the bytes whatever the PMT says (stream types 0x0F and 0x11, descriptor
+  0x7C), AAC-LC, HE-AAC (SBR) and HE-AAC v2 (Parametric Stereo), mono to 5.1. Output is down-mixed and resampled to
+  48 kHz. An AAC frame is decoded only after the next two headers were found where its length says (then each frame
+  at once while they keep following); after lost TS packets the partial PES packet is dropped and the AAC decoder
+  starts again (the LATM configuration is kept). Checked against FFmpeg 6.1.1 and 8.1.2 and FAAD2 2.11.2 on 60 test
+  streams and on broadcast captures: within 1 LSB of FFmpeg on all but a few frames of low-rate HE-AAC (see the
+  rusty-air-sdr-codecs repository, `tools/aac-compare`).
 - **`video::VideoDecoder`**: H.264 through `openh264`, only with the `video` feature.
 - **`output::TsRecorder`**: a `.ts` recorder that never blocks. Its queue is bounded and it writes on a thread. It can
   record one service, with a rewritten PAT.
@@ -165,8 +171,7 @@ There is no SNR threshold: this crate starts after the demodulator.
 
 ## Not ported
 
-- **Audio**: AC-3, E-AC-3, AC-4, DTS and DRA (symphonia has no decoders for them); AAC in LATM/LOAS; HE-AAC SBR and PS
-  (symphonia decodes AAC-LC only).
+- **Audio**: AC-3, E-AC-3, AC-4, DTS and DRA (no pure Rust decoder for them here); xHE-AAC (USAC).
 - **Video**: MPEG-2, HEVC and AVS/AVS+. No pure-Rust decoder is workable, so the status says "pictures not decoded". H.264 needs the `video` feature.
 - **Text**: GB2312, Big5 and EUC-KR text is not converted. The bytes are kept.
 - **Teletext**: shown as text only. It is not drawn as an image with mosaic graphics.
