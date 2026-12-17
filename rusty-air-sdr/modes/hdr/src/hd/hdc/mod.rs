@@ -10,7 +10,11 @@
 //! `rusty_aac`'s own decoding.
 //!
 //! HDC's parametric stereo (FAAD2's DRM parametric stereo with 32 time slots, sent in the SBR data of a mono core) is not reconstructed:
-//! such a programme plays in mono, and [`HdcDecoder::ps_seen`] says so.
+//! such a programme plays in mono. The SBR data of mono packets are walked with `modes/drm`'s SBR reader (HDC's SBR syntax is DRM's), so
+//! [`HdcDecoder::ps_seen`] says when parametric stereo is there.
+//!
+//! A damaged packet can pass the 8-bit CRC (about 1 in 256 do) and still parse; such packets often decode to samples far over full scale.
+//! A packet peaking over [`MAX_PEAK`] is refused ([`FrameError::Loud`]) and concealed like a lost one.
 
 mod bits;
 #[doc(hidden)]
@@ -25,6 +29,9 @@ pub use syntax::FrameError;
 pub const FRAME_OUT: usize = 2 * syntax::FRAME;
 /// Output sample rate.
 pub const RATE_OUT: u32 = 44_100;
+/// The loudest sample a packet may have (full scale is 1). Real stations peak a little over full scale (KUT: 1.13) after SBR; damaged
+/// packets that get through go to thousands.
+pub const MAX_PEAK: f32 = 2.0;
 
 /// The AudioSpecificConfig `rusty_aac` is built with: SBR (explicit) over AAC-LC at 22.05 kHz, 1024 lines (without SBR for the core-only
 /// tool mode).
@@ -49,6 +56,8 @@ fn asc(stereo: bool, sbr: bool) -> Vec<u8> {
 /// The decoder of one HDC programme.
 pub struct HdcDecoder {
     dec: Option<(bool, rusty_aac::AacDecoder)>,
+    /// Walks the SBR data of mono packets, for parametric stereo.
+    ps_reader: rusty_air_sdr_mode_drm::aacdec::hdc_sbr::HdcSbr,
     shape: u32,
     core_only: bool,
     /// Interleaved stereo output of the last packet, in [-1, 1].
@@ -59,7 +68,7 @@ pub struct HdcDecoder {
     pub block_type: u32,
     /// The last packet had SBR data.
     pub sbr: bool,
-    /// Parametric stereo data was seen in a mono programme (played in mono).
+    /// The last good packet is mono with parametric stereo data (played in mono).
     pub ps_seen: bool,
 }
 
@@ -73,6 +82,7 @@ impl HdcDecoder {
     pub fn new() -> Self {
         HdcDecoder {
             dec: None,
+            ps_reader: rusty_air_sdr_mode_drm::aacdec::hdc_sbr::HdcSbr::new(false),
             shape: 0,
             core_only: false,
             samples: Vec::new(),
@@ -101,13 +111,7 @@ impl HdcDecoder {
                 return Err(e);
             }
         };
-        let raw = match syntax::write_raw(&f, packet, !self.core_only) {
-            Ok(r) => r,
-            Err(e) => {
-                self.reset();
-                return Err(e);
-            }
-        };
+        let (raw, sbr) = syntax::write_raw(&f, packet, !self.core_only);
         let stereo = f.h.stereo;
         if self.dec.as_ref().map(|d| d.0) != Some(stereo) {
             self.dec = rusty_aac::AacDecoder::with_config_bytes(&asc(stereo, !self.core_only))
@@ -123,10 +127,22 @@ impl HdcDecoder {
                 self.reset();
                 Err(FrameError::Decoder)
             }
+            Ok(a) if a.samples.iter().any(|v| v.abs() > MAX_PEAK) => {
+                log::debug!("HDC: a packet decoded far over full scale (damaged)");
+                self.reset();
+                Err(FrameError::Loud)
+            }
             Ok(a) => {
                 self.shape = f.h.shape;
                 self.block_type = f.h.block_type;
-                self.sbr = f.sbr.is_some();
+                self.sbr = sbr;
+                self.ps_seen = false;
+                if let (false, Some((from, to))) = (stereo, f.sbr) {
+                    let src = bits::BitIn::new(packet);
+                    let mut o = bits::BitOut::default();
+                    o.bits_from(&src, from, to);
+                    self.ps_seen = self.ps_reader.read(&o.b, o.n) == Some(true);
+                }
                 let ch = a.channels.max(1) as usize;
                 let frames = a.samples.len() / ch;
                 self.samples.reserve(frames * 2);

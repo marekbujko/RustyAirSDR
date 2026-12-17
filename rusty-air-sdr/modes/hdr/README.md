@@ -34,7 +34,7 @@ NRSC-5 receiver for hybrid and all-digital FM (MP1, MP3: primary and extended pa
   FAAD2 decodes the AAC-LC stream written here to exactly the samples FAAD2-HDC gives for the packets; the core is within 0.012 LSB of
   FAAD2 (16-bit scale), and with SBR within 1 LSB of FFmpeg on the same stream (FAAD2's SBR differs from FFmpeg's on some frames;
   ours follows FFmpeg's); layer 2 gives nrsc5's packets byte for byte on nrsc5's sample recording. HDC's parametric stereo (FAAD2's
-  DRM parametric stereo with 32 slots) is not reconstructed: such a programme plays in mono. A missing or bad packet is a faded copy of
+  DRM parametric stereo with 32 slots) is not reconstructed: such a programme plays in mono, and the status says so (the SBR data of mono packets are walked with `modes/drm`'s SBR reader). A packet that decodes over 2x full scale (damaged, but through the 8-bit CRC) is refused. A missing or bad packet is a faded copy of
   the last one, then silence; the decoder restarts as nrsc5 restarts FAAD2. Tools: `examples/hdc_pcm.rs` (packets to PCM, and the
   AAC-LC stream as ADTS), `examples/hdc_pack.rs` (AAC-LC/HE-AAC to HDC packets, to make mono test packets) and `examples/hdr_file.rs`
   (an rtl-sdr recording through the receiver, with nrsc5's `--dump-hdc` file layout).
@@ -66,7 +66,7 @@ decode, stereo audio at 48 kHz; plain AM plays as mono. Generator with stereo or
 
 ## Tests
 
-`cargo test --release -p rusty-air-sdr-mode-hdr`: 44 tests, about 55 s wall time (most of it HD Radio AM, which needs 15 s of signal).
+`cargo test --release -p rusty-air-sdr-mode-hdr`: 46 tests, about 55 s wall time (most of it HD Radio AM, which needs 15 s of signal).
 SNR is in the bandwidth of the digital carriers.
 
 | Test | Signal | Result |
@@ -80,7 +80,8 @@ SNR is in the bandwidth of the digital carriers.
 | HD `mirrored_am_spectrum`, `emergency_alert` | | decoded |
 | HDC `kut_stereo_sbr_matches_faad_hdc` | real KUT packets (nrsc5 sample), stereo + SBR | within 1 LSB of FAAD2-HDC, RMS <= 0.29 |
 | HDC `mono_core_matches_faad_hdc`, `mono_sbr_matches_faad_hdc` | mono packets made by `hdc_pack`, block types 0, 1, 5, 6 | within 1 LSB of FAAD2-HDC |
-| HDC `damaged_packets`, `refused_headers`, `transcode_and_repack_round_trip` | flips, cuts, random, empty | no panic, finite, sound again after |
+| HDC `damaged_packets`, `refused_headers`, `transcode_and_repack_round_trip` | flips, cuts, random, empty | no panic, finite, nothing over 2x full scale (refused), sound again after |
+| HDC `parametric_stereo_is_noticed`, `long_sbr_data_play_the_core` | mono SBR packets, one with a PS extension added; a 300-byte SBR tail | PS noticed and played mono; core plays without SBR |
 | HD `elastic_buffer_orders_and_joins`, `timing_and_concealment` | PDUs with cut packets and a bad CRC | packets in order, gaps concealed in time |
 | CDR `qpsk_rate_3_4_decodes_everything` | mode 1 / spectrum 1, QPSK 3/4, 7 dB, +1234 Hz | network, 3 services, text, no bad code words |
 | CDR `rate_1_4_at_1_db` | QPSK 1/4, 1 dB, -800 Hz | all decodes |

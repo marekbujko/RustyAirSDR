@@ -101,7 +101,8 @@ fn mono_sbr_matches_faad_hdc() {
 fn transcode_and_repack_round_trip() {
     for p in packets(KUT) {
         let f = syntax::parse(&p).unwrap();
-        let raw = syntax::write_raw(&f, &p, true).unwrap();
+        let (raw, sbr) = syntax::write_raw(&f, &p, true);
+        assert!(sbr);
         let back = repack::hdc_from_raw(&raw, 0).unwrap();
         // the same packet, followed by the padding of the MPEG fill element
         assert_eq!(&back[..p.len()], &p[..]);
@@ -109,8 +110,8 @@ fn transcode_and_repack_round_trip() {
     }
 }
 
-/// Damaged packets: bit flips, cuts, random bytes, empty. Nothing panics, the output stays finite (`sound` clamps it), and good packets
-/// decode again afterwards.
+/// Damaged packets: bit flips, cuts, random bytes, empty. Nothing panics, the output stays finite and within [`MAX_PEAK`] (louder packets
+/// are refused as [`FrameError::Loud`]), and good packets decode again afterwards.
 #[test]
 fn damaged_packets() {
     let pk = packets(KUT);
@@ -122,8 +123,9 @@ fn damaged_packets() {
         seed ^= seed << 5;
         seed
     };
-    let check = |s: &[f32]| assert!(s.iter().all(|v| v.is_finite()));
-    for round in 0..400 {
+    let check = |s: &[f32]| assert!(s.iter().all(|v| v.is_finite() && v.abs() <= MAX_PEAK));
+    let mut loud = 0;
+    for round in 0..2000 {
         let mut p = pk[round % pk.len()].clone();
         match round % 4 {
             0 => {
@@ -136,8 +138,10 @@ fn damaged_packets() {
             2 => p.iter_mut().for_each(|b| *b = rnd() as u8),
             _ => p.clear(),
         }
-        if let Ok(s) = d.decode(&p) {
-            check(s);
+        match d.decode(&p) {
+            Ok(s) => check(s),
+            Err(FrameError::Loud) => loud += 1,
+            Err(_) => {}
         }
         // a good packet right after
         if let Ok(s) = d.decode(&pk[(round + 1) % pk.len()]) {
@@ -149,6 +153,10 @@ fn damaged_packets() {
         check(d.decode(p).expect("good packet after damage"));
     }
     assert!(d.sbr);
+    assert!(
+        loud > 0,
+        "some damaged packets decode far over full scale and are refused"
+    );
 }
 
 /// What FAAD2-HDC refuses is refused: reserved bit, ms_mask_present 3, max_sfb past the bands.
@@ -163,4 +171,81 @@ fn refused_headers() {
     q[0] = (q[0] & 0xF0) | 0x01; // shape 0, window sequence 0 ... (first max_sfb bit)
     q[1] = 0xFF;
     assert!(syntax::parse(&q).is_err());
+}
+
+/// The SBR data of the bits `from..to` of `p`, as bytes.
+fn sbr_bits(p: &[u8], from: usize, to: usize) -> bits::BitOut {
+    let mut o = bits::BitOut::default();
+    o.bits_from(&bits::BitIn::new(p), from, to);
+    o
+}
+
+/// HDC parametric stereo is noticed: the SBR data of real-syntax mono packets walk (DRM's SBR reader, 16 slots) without it; the same packet
+/// with a parametric stereo extension added (no stereo positions, no ambience) says so and still plays, in mono.
+#[test]
+fn parametric_stereo_is_noticed() {
+    use rusty_air_sdr_mode_drm::aacdec::hdc_sbr::HdcSbr;
+    let pk = packets(MONO_SBR);
+    let mut d = HdcDecoder::new();
+    let mut w = HdcSbr::new(false);
+    let mut walked = 0;
+    for p in &pk {
+        d.decode(p).expect("decodes");
+        assert!(d.sbr && !d.ps_seen);
+        let (a, b) = syntax::parse(p).unwrap().sbr.unwrap();
+        let o = sbr_bits(p, a, b);
+        if w.read(&o.b, o.n) == Some(false) {
+            walked += 1;
+        }
+    }
+    assert_eq!(walked, pk.len(), "every packet's SBR data walk");
+
+    let k = 3;
+    let mut d = HdcDecoder::new();
+    let mut w = HdcSbr::new(false);
+    for p in &pk[..k] {
+        d.decode(p).unwrap();
+        let (a, b) = syntax::parse(p).unwrap().sbr.unwrap();
+        let o = sbr_bits(p, a, b);
+        w.read(&o.b, o.n).unwrap();
+    }
+    let p = &pk[k];
+    let (a, b) = syntax::parse(p).unwrap().sbr.unwrap();
+    let o = sbr_bits(p, a, b);
+    assert_eq!(w.read(&o.b, o.n), Some(false));
+    // bs_extended_data is the last bit read: set it, then 1 byte of extension: id 0 (DRM PS), sa 0, pan 0, fill
+    let mut q = bits::BitOut::default();
+    q.bits_from(&bits::BitIn::new(p), 0, a + w.used - 1);
+    q.put(1, 1);
+    q.put(1, 4);
+    q.put(0, 2);
+    q.put(0, 2);
+    q.put(0, 4);
+    let n = q.n;
+    q.put(0, (8 - n % 8) as u32 % 8);
+    let s = d.decode(&q.b).expect("plays").to_vec();
+    assert!(d.ps_seen, "parametric stereo noticed");
+    assert!(s.chunks_exact(2).all(|f| f[0] == f[1]), "played in mono");
+    // the next packet has none
+    d.decode(&pk[k + 1]).unwrap();
+    assert!(!d.ps_seen);
+}
+
+/// SBR data longer than an MPEG fill element holds (269 bytes; FAAD2-HDC plays them): the packet plays its core alone, upsampled, and the
+/// next packets have SBR again.
+#[test]
+fn long_sbr_data_play_the_core() {
+    let pk = packets(KUT);
+    let mut d = HdcDecoder::new();
+    for p in &pk[..3] {
+        d.decode(p).unwrap();
+    }
+    let mut p = pk[3].clone();
+    p.extend(std::iter::repeat_n(0u8, 300));
+    let s = d.decode(&p).expect("plays");
+    assert_eq!(s.len(), 2 * FRAME_OUT);
+    assert!(!d.sbr);
+    let s = d.decode(&pk[4]).unwrap();
+    assert_eq!(s.len(), 2 * FRAME_OUT);
+    assert!(d.sbr);
 }

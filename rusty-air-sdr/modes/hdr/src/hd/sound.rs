@@ -6,7 +6,8 @@
 //!
 //! A missing packet, or one that failed its CRC, is concealed: the packet after the last good one is that packet again, faded out; then
 //! silence of the right length, so the sound keeps its timing. The decoder starts again from silence after such a gap (nrsc5 closes and
-//! opens FAAD2 there), so the next good packet fades in by itself. A packet the decoder refuses is concealed the same way.
+//! opens FAAD2 there), so the next good packet fades in by itself. A packet the decoder refuses is concealed the same way, and so is one
+//! that decodes far over full scale (a damaged packet that passed the CRC, see [`super::hdc::MAX_PEAK`]).
 
 use super::hdc::{FRAME_OUT, HdcDecoder, RATE_OUT};
 use super::l2::AudioPacket;
@@ -26,6 +27,8 @@ pub struct SoundStats {
     /// Block type of the last good packet (2 and 7 stereo).
     pub block_type: Option<u32>,
     pub sbr: bool,
+    /// The last good packet carried parametric stereo (played in mono).
+    pub ps: bool,
 }
 
 impl SoundStats {
@@ -34,7 +37,7 @@ impl SoundStats {
             return String::new();
         };
         format!(
-            "HDC {}{}; decoded {}, bad {}, lost {}",
+            "HDC {}{}{}; decoded {}, bad {}, lost {}",
             if matches!(bt, 2 | 7) {
                 "stereo"
             } else {
@@ -44,6 +47,11 @@ impl SoundStats {
                 " + SBR, 44.1 kHz"
             } else {
                 ", 22.05 kHz"
+            },
+            if self.ps {
+                ", parametric stereo (played in mono)"
+            } else {
+                ""
             },
             self.packets_ok,
             self.packets_bad,
@@ -118,6 +126,7 @@ impl HdSound {
                 self.stats.packets_ok += 1;
                 self.stats.block_type = Some(self.dec.block_type);
                 self.stats.sbr = self.dec.sbr;
+                self.stats.ps = self.dec.ps_seen;
                 self.bad_run = 0;
                 self.started = true;
                 let last = std::mem::take(&mut self.last);

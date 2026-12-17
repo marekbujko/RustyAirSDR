@@ -61,8 +61,9 @@ pub enum FrameError {
     Range,
     /// The AAC decoder refused the frame, or what it gave was not finite (a damaged packet that got through).
     Decoder,
-    /// The SBR data is too long for an MPEG fill element (more than 269 bytes).
-    SbrSize,
+    /// The packet decoded far louder than full scale (over [`super::MAX_PEAK`]): a damaged packet that passed the 8-bit CRC and still
+    /// parsed.
+    Loud,
 }
 
 /// The shared ics information of the frame.
@@ -429,8 +430,9 @@ fn mpeg_sbr(src: &BitIn, from: usize, to: usize, stereo: bool) -> Option<BitOut>
     Some(o)
 }
 
-/// Writes a read frame as an AAC-LC `raw_data_block`, with the SBR data in a fill element when `with_sbr`.
-pub(crate) fn write_raw(f: &Frame, frame: &[u8], with_sbr: bool) -> Result<Vec<u8>, FrameError> {
+/// Writes a read frame as an AAC-LC `raw_data_block`, with the SBR data in a fill element when `with_sbr`. The flag returned says whether
+/// SBR data went in: SBR data longer than a fill element holds (269 bytes) are left out and the core plays alone, upsampled.
+pub(crate) fn write_raw(f: &Frame, frame: &[u8], with_sbr: bool) -> (Vec<u8>, bool) {
     let src = BitIn::new(frame);
     let mut o = BitOut::default();
     if f.h.stereo {
@@ -447,13 +449,13 @@ pub(crate) fn write_raw(f: &Frame, frame: &[u8], with_sbr: bool) -> Result<Vec<u
     for c in &f.ch {
         put_ics(&mut o, &src, &f.h, c);
     }
+    let mut sbr = false;
     if let (true, Some((a, b))) = (with_sbr, f.sbr)
         && let Some(sb) = mpeg_sbr(&src, a, b, f.h.stereo)
+        && (4 + sb.n).div_ceil(8) <= 15 + 254
     {
         let bytes = (4 + sb.n).div_ceil(8);
-        if bytes > 15 + 254 {
-            return Err(FrameError::SbrSize);
-        }
+        sbr = true;
         o.put(ID_FIL, 3);
         if bytes >= 15 {
             o.put(15, 4);
@@ -466,7 +468,7 @@ pub(crate) fn write_raw(f: &Frame, frame: &[u8], with_sbr: bool) -> Result<Vec<u
         o.put(0, (bytes * 8 - 4 - sb.n) as u32);
     }
     o.put(7, 3); // ID_END
-    Ok(o.b)
+    (o.b, sbr)
 }
 
 /// An AAC-LC `raw_data_block` of silence with window shape `shape` (the decoder restart, as in `modes/drm`).

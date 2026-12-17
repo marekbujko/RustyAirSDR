@@ -27,10 +27,10 @@ impl DrmSbr {
                     f[e] = fr;
                 }
                 lead = 0;
-                trail = SLOTS;
+                trail = self.slots;
             }
             FIXVAR | VARFIX => {
-                let abs = r.get(2) + if class == FIXVAR { SLOTS } else { 0 };
+                let abs = r.get(2) + if class == FIXVAR { self.slots } else { 0 };
                 n_env = r.get(2) + 1;
                 for _ in 0..n_env - 1 {
                     rel0.push(2 * r.get(2) + 2);
@@ -49,12 +49,12 @@ impl DrmSbr {
                     trail = abs;
                 } else {
                     lead = abs;
-                    trail = SLOTS;
+                    trail = self.slots;
                 }
             }
             _ => {
                 let a0 = r.get(2);
-                let a1 = r.get(2) + SLOTS;
+                let a1 = r.get(2) + self.slots;
                 let n0 = r.get(2);
                 let n1 = r.get(2);
                 n_env = (n0 + n1 + 1).min(5);
