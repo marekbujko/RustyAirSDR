@@ -86,6 +86,7 @@ pub fn class_hint(f: f64, bw: f64, burst: f64) -> String {
             }
         }
         SigClass::Narrowband => "narrow digital / FM",
+        SigClass::Digital if (87.5e6..=108e6).contains(&f) && bw <= 110_000.0 => "possible WFM",
         SigClass::Digital if bw > 300_000.0 => "wide digital (DAB/TV/LTE)",
         SigClass::Digital => "digital",
         SigClass::Broadcast => "WFM broadcast",
