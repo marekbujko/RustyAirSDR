@@ -226,6 +226,8 @@ pub struct Settings {
     pub wf_max_db: f32,
     /// Contrast, brightness and smoothing of the waterfall.
     pub waterfall: crate::widgets::waterfall_look::WfLook,
+    /// Averaging of the spectrum trace in time, seconds (0: off).
+    pub spec_avg_s: f32,
     /// Mark the signals that the long average of the spectrum finds, also
     /// those too faint to see.
     pub faint_marks: bool,
@@ -330,6 +332,7 @@ impl Default for Settings {
             wf_min_db: -100.0,
             wf_max_db: -40.0,
             waterfall: Default::default(),
+            spec_avg_s: 0.0,
             faint_marks: true,
             show_decodes: true,
             params: BTreeMap::new(),
@@ -457,6 +460,7 @@ impl Settings {
         self.second = self.second.sanitized();
         self.dock = self.dock.sanitized();
         self.waterfall = self.waterfall.sane();
+        self.spec_avg_s = crate::widgets::spectrum_avg::sane(self.spec_avg_s);
         for (lo, hi, dlo, dhi) in [
             (&mut self.spec_min_db, &mut self.spec_max_db, d.spec_min_db, d.spec_max_db),
             (&mut self.wf_min_db, &mut self.wf_max_db, d.wf_min_db, d.wf_max_db),

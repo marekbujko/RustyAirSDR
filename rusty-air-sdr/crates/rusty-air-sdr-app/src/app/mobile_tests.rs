@@ -381,7 +381,7 @@ fn the_waterfall_contrast_controls_are_in_the_display_pop_up() {
     h.run();
     h.get_by_label("Display").click();
     h.run();
-    for label in ["Waterfall contrast", "Waterfall brightness", "Waterfall smoothing"] {
+    for label in ["Spectrum averaging", "Waterfall contrast", "Waterfall brightness", "Waterfall smoothing"] {
         let n = h.get_by_label(label);
         n.scroll_to_me();
         let r = n.rect();

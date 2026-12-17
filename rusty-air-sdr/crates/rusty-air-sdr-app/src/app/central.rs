@@ -385,6 +385,8 @@ impl RustyAirSdrApp {
                         spec_range: (self.s.spec_min_db, self.s.spec_max_db),
                         wf_range: (self.s.wf_min_db, self.s.wf_max_db),
                         wf_look: self.s.waterfall,
+                        avg_s: self.s.spec_avg_s,
+                        fps: super::SPECTRUM_FPS,
                         height: spec_h,
                         labels: self.s.show_labels,
                         grid: !self.s.prefs.hide_grid,

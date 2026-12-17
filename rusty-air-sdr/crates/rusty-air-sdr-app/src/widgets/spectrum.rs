@@ -6,6 +6,7 @@
 //! frequency. The plot shows a view of the band (`view::FreqView`); the app
 //! does the tuning, the zoom and the pan with the plot's response.
 
+use super::spectrum_avg::TraceAverager;
 use super::view::{bin_range, bins_band};
 use super::waterfall::{WfLevels, reduce_max};
 use super::waterfall_detail::{covers, noise_gain_db, remap};
@@ -166,6 +167,7 @@ pub struct SpectrumView {
     spec_range: Option<(f32, f32)>,
     wf_range: Option<(f32, f32)>,
     shown: Option<(f32, f32)>,
+    avg: TraceAverager,
 }
 
 /// What the spectrum reports back to the app.
@@ -203,6 +205,10 @@ pub struct SpectrumParams<'a> {
     pub wf_range: (f32, f32),
     /// Contrast and brightness of the waterfall with automatic levels.
     pub wf_look: WfLook,
+    /// Averaging of the trace in time, seconds (0: off).
+    pub avg_s: f32,
+    /// Spectrum frames a second that the engine makes.
+    pub fps: f32,
     pub height: f32,
     /// Draw the channel label (mode and frequency).
     pub labels: bool,
@@ -258,13 +264,13 @@ impl SpectrumView {
         self.last_seq = Some(p.seq);
         // the finer spectrum when it covers the view
         let trace = Trace::pick(p.spectrum, p.detail, p.band, p.view);
-        let src = trace.db;
+        let src = self.avg.trace(trace.db, trace.span, p.band.center, new, p.avg_s, p.fps);
         if p.peak_hold && !self.peak.is_empty() && self.peak_of != (trace.fft, trace.span) {
             carry_peak(&mut self.peak, self.peak_of, &trace);
         }
         self.peak_of = (trace.fft, trace.span);
         if new && p.peak_hold {
-            update_peak(&mut self.peak, src);
+            update_peak(&mut self.peak, trace.db);
         }
         if !p.peak_hold && !self.peak.is_empty() {
             self.peak.clear();
