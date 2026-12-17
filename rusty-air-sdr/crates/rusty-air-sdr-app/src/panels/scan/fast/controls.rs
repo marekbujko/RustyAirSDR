@@ -43,12 +43,14 @@ impl FastPanel {
             ui.add_enabled(!run, egui::TextEdit::singleline(&mut self.saved.profile.bands).desired_width(w).min_size(egui::vec2(w, 34.0)))
                 .on_hover_text(BANDS_HELP);
             self.preset_combo(ui, run, w);
+            self.identify_switch(ui, run);
         } else {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 self.run_buttons(ui, cx, run);
                 ui.add_enabled(!run, egui::TextEdit::singleline(&mut self.saved.profile.bands).desired_width(220.0)).on_hover_text(BANDS_HELP);
                 ui.label("range MHz");
                 self.preset_combo(ui, run, 240.0);
+                self.identify_switch(ui, run);
             });
         }
         egui::CollapsingHeader::new("Advanced").id_salt("fs-advanced").show(ui, |ui| self.advanced_ui(ui, run));
@@ -61,7 +63,13 @@ impl FastPanel {
         self.status_ui(ui, cx);
     }
 
-    /// Start sweep / Stop sweep, Whole span, the Scan menu and the help.
+    /// "Identify modes": pause on new signals to estimate the mode.
+    fn identify_switch(&mut self, ui: &mut Ui, run: bool) {
+        ui.add_enabled(!run, egui::Checkbox::new(&mut self.saved.identify, "Identify modes"))
+            .on_hover_text("Pause on new signals to estimate the mode. This slows the sweep. Without identification the list shows bandwidth hints.");
+    }
+
+    /// Start sweep / Stop sweep, Whole span, the Channels menu and the help.
     fn run_buttons(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>, run: bool) {
         let label = if run { "Stop sweep" } else { "Start sweep" };
         let tip = if run { "Stop the sweep: the radio goes back to the frequency it had before" } else { "Sweep the range once per pass, over and over, until Stop" };
@@ -166,8 +174,6 @@ impl FastPanel {
         ui.horizontal(|ui| {
             ui.checkbox(&mut self.saved.reliable_only, "confirmed channels only")
                 .on_hover_text("Hides signals seen in one sweep only, steady spurs and images of strong signals. Untick to see every raw hit, flagged.");
-            ui.add_enabled(!run, egui::Checkbox::new(&mut self.saved.identify, "name new signals"))
-                .on_hover_text("Stay on a new signal for about half a second and say what it probably is. The scan is slower while it does.");
             ui.add_enabled(!run, egui::Checkbox::new(&mut self.saved.record_hits, "record hits")).on_hover_text(
                 "Stay on the step of a new hit while it lasts (30 s at most) and save its channel as IQ (WAV, I left, Q right) in the scan recordings folder.",
             );
@@ -212,6 +218,9 @@ impl FastPanel {
 
     fn status_ui(&mut self, ui: &mut Ui, cx: &PanelCtx<'_>) {
         let s = &self.snap;
+        if self.extras.dropped > 0 {
+            ui.colored_label(AMBER, format!("Identification skipped {} captures. Try a smaller range.", self.extras.dropped));
+        }
         if !s.running {
             if self.running() {
                 ui.label(RichText::new("Starting the receiver for the sweep…").color(AMBER));

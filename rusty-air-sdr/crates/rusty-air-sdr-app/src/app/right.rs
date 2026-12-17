@@ -183,7 +183,8 @@ impl RustyAirSdrApp {
                 ui.selectable_value(&mut self.tab, Tab::Aircraft, format!("Aircraft{}", count(self.aircraft.store.len())));
             }
             if scan {
-                let n = self.extras.band_scan.found.len();
+                let source = source_key(&self.s.source);
+                let n = self.extras.band_scan.results(mode.0, &source).map_or(0, <[_]>::len);
                 let running = if self.extras.band_scan.running() { " *" } else { "" };
                 ui.selectable_value(&mut self.tab, Tab::BandScan, format!("Band scan{}{running}", count(n)))
                     .on_hover_text("Scan the channels of the band for multiplexes");
@@ -268,7 +269,8 @@ impl RustyAirSdrApp {
             Tab::BandScan => {
                 self.extras.band_scan.phone = self.mobile.on;
                 let can = (!self.can_retune()).then_some("A file or the test signal cannot be retuned: open a radio");
-                if let Some(a) = self.extras.band_scan.ui(ui, mode.0, can) {
+                let source = source_key(&self.s.source);
+                if let Some(a) = self.extras.band_scan.ui(ui, mode.0, &source, can) {
                     self.band_scan_action(a);
                 }
             }
@@ -322,8 +324,8 @@ impl RustyAirSdrApp {
                     // the DVB receiver takes the channel width from its setting
                     self.set_param("bandwidth".into(), format!("{} MHz", (width / 1e6).round()));
                 }
-                let center = self.s.center;
-                let a = self.extras.band_scan.start(mode, center, band_scan::clock());
+                let (source, tuning) = (source_key(&self.s.source), (self.s.center, self.s.offset));
+                let a = self.extras.band_scan.start(mode, &source, tuning, band_scan::clock());
                 if !self.snap.running {
                     self.start();
                 }
@@ -341,15 +343,16 @@ impl RustyAirSdrApp {
         }
     }
 
-    /// The radio goes to the channel (centre on it, no offset).
+    /// The radio goes to the channel (centre on it, no offset), or back to the tuning of before the scan.
     fn band_scan_tune(&mut self, a: Option<Action>) {
-        if let Some(Action::Tune(hz) | Action::Done(hz)) = a
-            && hz.is_finite()
-            && hz > 0.0
-            && self.can_retune()
-        {
-            self.s.center = hz;
-            self.s.offset = 0.0;
+        let (center, offset) = match a {
+            Some(Action::Tune(hz) | Action::Done(hz)) => (hz, 0.0),
+            Some(Action::Restore { center, offset }) => (center, offset),
+            None => return,
+        };
+        if center.is_finite() && center > 0.0 && offset.is_finite() && self.can_retune() {
+            self.s.center = center;
+            self.s.offset = offset;
         }
     }
 
@@ -359,10 +362,15 @@ impl RustyAirSdrApp {
             return;
         }
         let snap = Arc::clone(&self.snap);
+        let source = source_key(&self.s.source);
         let inp = Input {
             mode: snap.mode.map_or("", |m| m.0),
+            source: &source,
             running: snap.running,
             center: snap.center,
+            offset: snap.offset,
+            want_center: self.s.center,
+            want_offset: self.s.offset,
             status: &snap.receiver_status,
             decodes,
             now: band_scan::clock(),
@@ -372,4 +380,13 @@ impl RustyAirSdrApp {
         // the next frame comes without a mouse move
         self.poke();
     }
+}
+
+/// The radio of the source form, for the Band scan's [`band_scan::Scope`]: its kind and the fields that pick the
+/// device (not the driver of the same dongle, nor the saved servers).
+fn source_key(f: &crate::settings::SourceForm) -> String {
+    format!(
+        "{:?}|{}:{}|{}|{}|{}",
+        f.kind, f.rtl_host, f.rtl_port, f.rtl_usb_index, f.device_driver, f.device_args
+    )
 }

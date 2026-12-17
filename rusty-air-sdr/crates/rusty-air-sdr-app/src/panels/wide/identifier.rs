@@ -193,6 +193,13 @@ impl Identifier {
             .map_or(0.0, |a| a.at.elapsed().as_secs_f64());
         match self.cap.state() {
             CaptureState::Idle => {
+                if !what.is_empty() {
+                    // a job that went back to idle: the input stopped or ended first
+                    ui.colored_label(
+                        identifier_ui::AMBER,
+                        format!("{what}: stopped. The input stopped or ended before enough samples came."),
+                    );
+                }
                 ui.label("Scan lists every signal of the capture; Identify names the tuned one. Pick (beside the spectrum) names the signal you click.");
                 if !cx.snapshot.running {
                     ui.weak(STOPPED);
@@ -216,6 +223,7 @@ impl Identifier {
                     );
                     if ui.button("Cancel").clicked() {
                         self.cap.cancel();
+                        self.asked = None;
                     }
                 });
                 if !cx.snapshot.running {

@@ -12,125 +12,9 @@
 
 use rusty_air_sdr_core::{Decode, RxStatus};
 
-/// One band that can be scanned: its channels (label, centre in Hz) and their width.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ScanBand {
-    pub name: String,
-    pub channels: Vec<(String, f64)>,
-    pub width_hz: f64,
-    /// ISO codes of the countries whose band plans have the band.
-    pub countries: Vec<String>,
-}
-
-impl ScanBand {
-    /// "UHF TV 470-694 MHz, 28 channels (21-48), 8 MHz".
-    pub fn title(&self) -> String {
-        let (Some(first), Some(last)) = (self.channels.first(), self.channels.last()) else {
-            return self.name.clone();
-        };
-        let lo = (first.1 - self.width_hz / 2.0) / 1e6;
-        let hi = (last.1 + self.width_hz / 2.0) / 1e6;
-        format!(
-            "{} {lo:.0}-{hi:.0} MHz, {} channels ({}-{}), {:.3} MHz wide",
-            self.name,
-            self.channels.len(),
-            first.0,
-            last.0,
-            self.width_hz / 1e6
-        )
-        .replace(".000 MHz wide", " MHz wide")
-    }
-}
-
-/// The band plan names of the channels that a mode decodes ("DAB / DAB+", "DVB-T"), or None: no band scan.
-fn plan_modes(mode: &str) -> Option<&'static [&'static str]> {
-    match mode {
-        "dab" => Some(&["DAB / DAB+", "DAB"]),
-        "dvb" => Some(&["DVB-T2", "DVB-T"]),
-        _ => None,
-    }
-}
-
-/// Does the mode have a Band scan tab?
-pub fn supports(mode: &str) -> bool {
-    plan_modes(mode).is_some()
-}
-
-/// The bands of the built-in band plans with channels of `mode`, each once (the same band is in many plans), the
-/// band of the plan of `country` (ISO code, "" = none) first.
-pub fn bands_for(mode: &str, country: &str) -> Vec<ScanBand> {
-    let Some(names) = plan_modes(mode) else {
-        return Vec::new();
-    };
-    let mut out: Vec<ScanBand> = Vec::new();
-    for plan in rusty_air_sdr_store::bandplan::builtin_plans() {
-        for b in &plan.bands {
-            if !b
-                .modes
-                .iter()
-                .any(|m| names.iter().any(|n| m.eq_ignore_ascii_case(n)))
-            {
-                continue;
-            }
-            let channels: Vec<(String, f64)> = b
-                .list(200)
-                .into_iter()
-                .map(|c| (c.label, c.centre_hz))
-                .collect();
-            if channels.is_empty() {
-                continue;
-            }
-            let width_hz = if b.bandwidth_hz > 0.0 {
-                b.bandwidth_hz
-            } else {
-                b.step_hz
-            };
-            match out
-                .iter_mut()
-                .find(|o| o.channels == channels && o.width_hz == width_hz)
-            {
-                Some(o) => o.countries.extend(plan.countries.iter().cloned()),
-                None => out.push(ScanBand {
-                    name: b.name.clone(),
-                    channels,
-                    width_hz,
-                    countries: plan.countries.clone(),
-                }),
-            }
-        }
-    }
-    // first: the UHF band of the user's country, else any band of it, else the longest UHF band (TV is mostly on UHF)
-    let cc = country.to_uppercase();
-    let here = |b: &ScanBand| !cc.is_empty() && b.countries.contains(&cc);
-    let longest_uhf = out
-        .iter()
-        .enumerate()
-        .filter(|(_, b)| b.name.contains("UHF"))
-        .max_by_key(|(_, b)| b.channels.len())
-        .map(|(i, _)| i);
-    if let Some(i) = out
-        .iter()
-        .position(|b| here(b) && b.name.contains("UHF"))
-        .or_else(|| out.iter().position(here))
-        .or(longest_uhf)
-    {
-        let b = out.remove(i);
-        out.insert(0, b);
-    }
-    out
-}
-
-/// The country of the locale ("en_GB.UTF-8" -> "GB"), or "".
-pub fn locale_country() -> String {
-    let loc = std::env::var("LC_ALL")
-        .or_else(|_| std::env::var("LANG"))
-        .unwrap_or_default();
-    loc.split(['.', '@'])
-        .next()
-        .and_then(|l| l.split_once('_'))
-        .map(|(_, c)| c.to_uppercase())
-        .unwrap_or_default()
-}
+#[path = "band_scan_bands.rs"]
+mod bands;
+pub use bands::{ScanBand, bands_for, locale_country, supports};
 
 /// A service of a multiplex.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -159,17 +43,39 @@ pub struct Found {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
     Tune(f64),
-    /// The scan ended (finished or stopped): tune here.
+    /// The scan finished: tune to this multiplex (centre on it, no offset).
     Done(f64),
+    /// The scan was stopped or found nothing: back to the tuning of before (centre and offset).
+    Restore {
+        center: f64,
+        offset: f64,
+    },
+}
+
+/// What a scan's results belong to: the mode, the radio and the band it scanned. The list and its Play / Tune
+/// buttons are shown only while the app is on the same three.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Scope {
+    pub mode: String,
+    /// The radio ([`source_key`] of the app).
+    pub source: String,
+    /// The band's [`ScanBand::title`].
+    pub band: String,
 }
 
 /// What the scan sees of the app this frame.
 pub struct Input<'a> {
     /// The mode of the running receiver ("" when none).
     pub mode: &'a str,
+    /// The radio picked now (as in [`Scope::source`]).
+    pub source: &'a str,
     pub running: bool,
-    /// The centre the radio is on.
+    /// The centre and the offset the radio is on (from the engine).
     pub center: f64,
+    pub offset: f64,
+    /// The centre and the offset the app asks for now: the scan's own, unless the user tuned.
+    pub want_center: f64,
+    pub want_offset: f64,
     pub status: &'a RxStatus,
     pub decodes: &'a [Decode],
     /// Seconds (any clock that does not go back).
@@ -210,8 +116,13 @@ pub fn clock() -> f64 {
         .as_secs_f64()
 }
 
-/// After the radio is on the channel: status and decodes of the channel before are not counted.
+/// After the radio is on the channel: its status of the channel before is not counted. (Decodes are counted from the
+/// frame after the one that showed the radio on the channel: the engine resets the receiver and drops the waiting
+/// samples when it retunes, so every decode after that is of the new channel. DAB announces its names once, so a
+/// name in the first 400 ms must not be lost.)
 const SETTLE_S: f64 = 0.4;
+/// The app's tuning further than this from the channel the scan asked for: the user tuned away.
+const TOOK_OVER_HZ: f64 = 1e3;
 /// A radio that does not get to the channel in this time: the channel is skipped.
 const TUNE_TIMEOUT_S: f64 = 4.0;
 
@@ -232,10 +143,13 @@ pub struct BandScan {
     pub band: usize,
     bands: Vec<ScanBand>,
     bands_mode: String,
-    scan_mode: String,
     scan_channels: Vec<(String, f64)>,
     visit: Option<Visit>,
-    return_to: f64,
+    /// The centre and the offset before the scan.
+    return_to: (f64, f64),
+    /// What `found` belongs to (set at the start of a scan).
+    scope: Scope,
+    /// The multiplexes found; see [`BandScan::results`] for the ones to show.
     pub found: Vec<Found>,
     pub note: String,
     /// Phone layout: finger-sized buttons.
@@ -248,7 +162,13 @@ impl BandScan {
         if self.bands_mode != mode {
             self.bands = bands_for(mode, &locale_country());
             self.bands_mode = mode.to_owned();
-            self.band = 0;
+            // back in the mode of the last scan: its band again, so its results show
+            self.band = if self.scope.mode == mode {
+                let b = &self.scope.band;
+                self.bands.iter().position(|x| x.title() == *b).unwrap_or(0)
+            } else {
+                0
+            };
         }
         &self.bands
     }
@@ -264,14 +184,46 @@ impl BandScan {
         Some((v.idx, label.as_str(), *hz, self.scan_channels.len()))
     }
 
-    /// Start on the picked band of `mode`; the radio is at `center` now (it goes back there when nothing is found).
-    pub fn start(&mut self, mode: &str, center: f64, now: f64) -> Option<Action> {
-        let pick = self.band;
-        let band = self.bands(mode).get(pick)?.clone();
+    /// The title of the band picked now for `mode`, or "".
+    fn picked_title(&mut self, mode: &str) -> String {
+        self.bands(mode);
+        self.bands
+            .get(self.band)
+            .map(ScanBand::title)
+            .unwrap_or_default()
+    }
+
+    /// The results to show while the app is on `mode` and `source` with the band picked now: those of the last scan
+    /// when it was of the same mode, radio and band, else none (and the scope they belong to, to say so).
+    pub fn results(&mut self, mode: &str, source: &str) -> Result<&[Found], &Scope> {
+        let band = self.picked_title(mode);
+        let s = &self.scope;
+        if self.found.is_empty() || (s.mode == mode && s.source == source && s.band == band) {
+            Ok(&self.found)
+        } else {
+            Err(&self.scope)
+        }
+    }
+
+    /// Start on the picked band of `mode` with the radio `source`; the radio is at `center` + `offset` now (it goes
+    /// back there when the scan is stopped or finds nothing).
+    pub fn start(
+        &mut self,
+        mode: &str,
+        source: &str,
+        (center, offset): (f64, f64),
+        now: f64,
+    ) -> Option<Action> {
+        self.bands(mode);
+        let band = self.bands.get(self.band)?.clone();
         let first = band.channels.first()?.1;
-        self.scan_mode = mode.to_owned();
+        self.scope = Scope {
+            mode: mode.to_owned(),
+            source: source.to_owned(),
+            band: band.title(),
+        };
         self.scan_channels = band.channels;
-        self.return_to = center;
+        self.return_to = (center, offset);
         self.found.clear();
         self.note.clear();
         self.visit = Some(Visit {
@@ -285,13 +237,26 @@ impl BandScan {
         Some(Action::Tune(first))
     }
 
-    /// Stop now; the radio goes to the first multiplex found, else back to where it was.
+    /// Stop now (the user's Stop, or the radio stopped): the radio goes back to where it was, centre and offset.
     pub fn stop(&mut self, why: &str) -> Option<Action> {
         self.visit.take()?;
         self.note = why.to_owned();
-        Some(Action::Done(
-            self.found.first().map_or(self.return_to, |f| f.hz),
-        ))
+        let (center, offset) = self.return_to;
+        Some(Action::Restore { center, offset })
+    }
+
+    /// Stop without touching the tuning: the user took over (picked another mode or radio, or tuned).
+    pub fn cancel(&mut self, why: &str) -> Option<Action> {
+        self.visit.take()?;
+        self.note = why.to_owned();
+        None
+    }
+
+    /// The band is done: the radio goes to the first multiplex found, else back to where it was.
+    fn finish(&mut self, why: &str) -> Option<Action> {
+        let first = self.found.first().map(|f| f.hz);
+        let back = self.stop(why);
+        first.map(Action::Done).or(back)
     }
 
     /// One frame of the scan.
@@ -304,13 +269,24 @@ impl BandScan {
             }
             return self.stop("Stopped: the radio stopped.");
         }
-        if inp.mode != self.scan_mode {
-            return self.stop("Stopped: the mode changed.");
+        if inp.mode != self.scope.mode {
+            return self.cancel("Stopped: the mode changed.");
+        }
+        if inp.source != self.scope.source {
+            return self.cancel("Stopped: another radio was picked.");
         }
         let (label, hz) = self.scan_channels[v.idx].clone();
+        let on = (inp.center + inp.offset - hz).abs() < 25e3;
+        if (inp.want_center + inp.want_offset - hz).abs() > TOOK_OVER_HZ
+            || (v.t_on.is_some() && !on)
+        {
+            // the user (or anything else) tuned the radio during the visit: what comes now is not of this channel
+            return self.cancel("Stopped: the radio was tuned away from the scan.");
+        }
         let t_on = match v.t_on {
             Some(t) => t,
-            None if (inp.center - hz).abs() < 25e3 => {
+            None if on => {
+                // the decodes of this frame may be from before the retune: from the next frame on, all count
                 v.t_on = Some(inp.now);
                 v.last_new = inp.now;
                 return None;
@@ -321,14 +297,14 @@ impl BandScan {
             }
             None => return None,
         };
-        if inp.now - t_on < SETTLE_S {
-            return None;
-        }
         let f = &mut v.found;
-        for d in inp.decodes.iter().filter(|d| d.mode.0 == self.scan_mode) {
+        for d in inp.decodes.iter().filter(|d| d.mode.0 == self.scope.mode) {
             if take_decode(f, d) {
                 v.last_new = inp.now;
             }
+        }
+        if inp.now - t_on < SETTLE_S {
+            return None;
         }
         let st = inp.status;
         if st.locked || st.snr_db.is_some() {
@@ -344,7 +320,7 @@ impl BandScan {
             v.heard = true;
             f.status = st.text.clone();
         }
-        let d = dwell(&self.scan_mode);
+        let d = dwell(&self.scope.mode);
         let t = inp.now - t_on - SETTLE_S;
         let something = v.heard || !f.name.is_empty();
         let done = if something {
@@ -395,7 +371,7 @@ impl BandScan {
                     1 => "Done: 1 multiplex found.".to_owned(),
                     _ => format!("Done: {n} multiplexes found."),
                 };
-                self.stop(&why)
+                self.finish(&why)
             }
         }
     }

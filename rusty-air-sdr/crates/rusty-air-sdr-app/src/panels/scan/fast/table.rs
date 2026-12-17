@@ -64,8 +64,10 @@ const ROW_H: f32 = 40.0;
 impl FastPanel {
     /// The name that "name new signals" found for a channel, after its type.
     fn type_of(&self, c: &ChannelInfo) -> String {
-        match self.extras.label_at(c.hit.freq_hz).filter(|l| !l.name.is_empty()) {
+        let label = self.extras.label_at(c.hit.freq_hz);
+        match label.filter(|l| !l.name.is_empty()) {
             Some(l) => format!("{}: {}", c.type_text(), l.name),
+            None if label.is_some() => format!("Unknown ({})", c.type_text()),
             None => c.type_text().to_string(),
         }
     }
@@ -268,7 +270,7 @@ fn row_buttons(ui: &mut Ui, priority: bool, small: bool) -> Option<Act> {
         }
     };
     b("Tune", "Stop the sweep and tune the receiver here to listen", Act::Tune);
-    b("Save", "Add to the memories (group Fast scan) with the guessed mode", Act::Save);
+    b("Save", "Add to the memories (group Fast scan) with the identified or guessed mode", Act::Save);
     b("Lock", "Lockout: ignore this frequency from now on", Act::Lock);
     b(if priority { "Prio *" } else { "Prio" }, "Priority: its step is visited more often", Act::Prio);
     b(if small { "x" } else { "Remove" }, "Remove the row (it comes back if the signal does)", Act::Remove);

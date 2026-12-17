@@ -134,6 +134,7 @@ fn classes_and_images() {
     assert_eq!(class_hint(125e6, 12500.0, 0.3), "AM voice (keyed)");
     assert_eq!(class_hint(450e6, 20000.0, 1.0), "narrow digital / FM");
     assert_eq!(class_hint(450e6, 60000.0, 1.0), "digital");
+    assert_eq!(class_hint(88.9e6, 70e3, 1.0), "possible WFM");
     assert_eq!(class_hint(98e6, 200e3, 1.0), "WFM broadcast");
     assert!(is_image_of(99.5e6, -80.0, 100.5e6, -40.0, 100e6, 1e3, 18.0));
     assert!(!is_image_of(
