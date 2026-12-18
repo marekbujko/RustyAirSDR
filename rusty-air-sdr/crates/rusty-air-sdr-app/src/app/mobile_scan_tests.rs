@@ -37,11 +37,14 @@ fn sweep_names_signals_and_name_again_on_the_phone() {
     app.s.scan_tab = "Sweep".into();
     app.spawn_engine(true);
     let mut h = harness(app, PHONE);
+    // the receiver runs first (a runner without a sound card shows its error line above the page)
+    assert!(wait(&mut h, 20, |h| h.state().0.snap.running), "the receiver did not start");
     h.run();
     h.state_mut().0.panels.iter_mut().find(|p| p.id() == "scan_fastscan").unwrap().load(r#"{"profile":{"name":"Custom","bands":"400-402","min_dur_s":0.0},"identify":true}"#);
     h.run();
-    h.get_by_label("Start fast scan").click();
-    let named = wait(&mut h, 60, |h| h.query_by_label("Name").is_some());
+    // by its node, not its place: a status line (no sound card on a CI runner) can move the page between frames
+    h.get_by_label("Start fast scan").click_accesskit();
+    let named = wait(&mut h, 120, |h| h.query_by_label("Name").is_some());
     assert!(named, "no Name button: {:?}", labels(&h));
     // a finger pushes the page up (the plots are not under it any more)
     h.event(egui::Event::PointerMoved(pos2(200.0, 300.0)));
