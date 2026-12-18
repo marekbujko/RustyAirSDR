@@ -80,7 +80,13 @@ impl CdrReceiver {
                 self.out_log.push(format!("CDR text: {t}"));
             }
             self.service_decode(id);
-            self.sound_units(id, &ps.sf.audio);
+            if ps.sf.has_audio && !ps.audio_ok && ps.sf.audio.is_empty() {
+                // the audio section's header failed its CRC: the units of this logical frame are lost
+                self.sound_lost(id);
+            } else {
+                let damaged = damaged_units(ps, &self.bad_bytes);
+                self.sound_units(id, &ps.sf.audio, &damaged);
+            }
         }
     }
 
@@ -465,4 +471,16 @@ impl Receiver for CdrReceiver {
             _ => Err(Error::Unsupported(format!("no setting \"{key}\""))),
         }
     }
+}
+
+/// Per audio unit of `ps`: true when any of its bytes lies in `bad` (byte ranges of the service multiplex frame whose LDPC code
+/// word failed). The units carry no CRC, so such a unit is concealed, never decoded.
+pub(crate) fn damaged_units(ps: &ParsedSubFrame, bad: &[(usize, usize)]) -> Vec<bool> {
+    ps.audio_spans
+        .iter()
+        .map(|&(s, e)| {
+            let (s, e) = (ps.at + s, ps.at + e);
+            bad.iter().any(|&(bs, be)| bs < e && s < be)
+        })
+        .collect()
 }

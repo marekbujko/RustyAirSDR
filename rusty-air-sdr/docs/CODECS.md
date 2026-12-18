@@ -276,8 +276,10 @@ band extension is not decoded, so the sound stops at the core's bandwidth; the r
 
 - **Settings** (Decodes > Settings, on a phone too): *Audio service* (1 to 8, in the order of the multiplex),
   *Digital audio (DRA)* (off plays the analogue FM host of the hybrid modes, or nothing), *Analogue FM programme*.
-- A lost or damaged frame repeats the last one, fading, then gives silence. A frame whose samples would be more than
-  twice full scale is refused as damaged (the CRC of a CDR unit is short), so garbage does not play as a loud burst.
+- A lost or damaged frame repeats the last one, fading, then gives silence. The DRA units have no CRC of their own:
+  the LDPC code protects the whole logical frame and CRC-32s protect only the multiplex headers. So a unit with a byte
+  in an LDPC code word that failed is concealed, never decoded. A frame whose samples would still be more than twice
+  full scale is refused as damaged, so garbage does not play as a loud burst.
 - The output was checked against `dradec.c` sample for sample (0 LSB on the real clips and on synthetic frames), with
   two fixes to the C that the reference was patched with too; `tools/dra/README.md` has the method and every
   deliberate difference from the C.

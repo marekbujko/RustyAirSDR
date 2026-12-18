@@ -25,6 +25,8 @@ pub struct SoundStats {
     pub frames_bad: u64,
     /// Frames concealed because their logical frame was lost.
     pub frames_lost: u64,
+    /// Units concealed because they lie in an LDPC code word that failed.
+    pub frames_damaged: u64,
     pub rate: u32,
     pub channels: usize,
     /// The units carry DRA+ extension data (band extension, not decoded).
@@ -37,13 +39,14 @@ impl SoundStats {
             return String::new();
         }
         format!(
-            "DRA {} kHz {}{}; decoded {}, bad {}, lost {}",
+            "DRA {} kHz {}{}; decoded {}, bad {}, lost {}, damaged {}",
             self.rate as f64 / 1000.0,
             if self.channels > 1 { "stereo" } else { "mono" },
             if self.extension { ", core only (DRA+ band extension not decoded)" } else { "" },
             self.frames_ok,
             self.frames_bad,
-            self.frames_lost
+            self.frames_lost,
+            self.frames_damaged
         )
     }
 }
@@ -94,11 +97,17 @@ impl CdrSound {
     }
 
     /// The audio units of one logical frame of the service (stream 0 only: a second audio stream is another programme).
-    pub fn units(&mut self, units: &[AudioUnit]) {
+    /// `damaged[i]` (missing = false): unit i lies in an LDPC code word that failed. It is concealed like a lost frame, because a
+    /// DRA frame has no CRC and damaged bits that still parse can decode to a full-scale burst.
+    pub fn units(&mut self, units: &[AudioUnit], damaged: &[bool]) {
         let mut n = 0;
-        for u in units.iter().filter(|u| u.stream == 0) {
+        for (i, u) in units.iter().enumerate().filter(|(_, u)| u.stream == 0) {
             n += 1;
-            self.unit(&u.data);
+            if damaged.get(i).copied().unwrap_or(false) {
+                self.damaged();
+            } else {
+                self.unit(&u.data);
+            }
         }
         if n > 0 {
             self.per_logical = n;
@@ -115,6 +124,14 @@ impl CdrSound {
             self.stats.frames_lost += 1;
             self.conceal();
         }
+    }
+
+    fn damaged(&mut self) {
+        self.stats.frames_damaged += 1;
+        if self.started {
+            self.dec.reset();
+        }
+        self.conceal();
     }
 
     fn unit(&mut self, d: &[u8]) {
@@ -229,7 +246,8 @@ mod tests {
     }
 
     /// Good units play at 48 kHz stereo; a lost logical frame and a bad unit keep the timing; units of stream 1 are not played; the
-    /// sound stays in range; a unit whose extension bytes hold 0x7FFF still decodes once.
+    /// sound stays in range; a unit whose extension bytes hold 0x7FFF still decodes once; a unit marked damaged (failed LDPC code
+    /// word) is concealed, not decoded.
     #[test]
     fn timing_and_concealment() {
         let u = units(include_bytes!("../../tests/data/dra_guangzhou_stereo.fr"));
@@ -243,25 +261,28 @@ mod tests {
             total += o.len();
         };
         for c in u.chunks(15) {
-            s.units(c);
+            s.units(c, &[]);
             check(&mut s);
         }
         let other: Vec<AudioUnit> = u[..3].iter().map(|x| AudioUnit { stream: 1, ..x.clone() }).collect();
-        s.units(&other);
+        s.units(&other, &[]);
         check(&mut s);
         s.lost();
         check(&mut s);
         assert_eq!(s.bad_run(), 10, "the last logical frame had 10 units");
-        s.units(&[AudioUnit { stream: 0, rel_time: 0, data: vec![0x7F, 0xFF, 0, 0, 0, 0] }]);
+        s.units(&[AudioUnit { stream: 0, rel_time: 0, data: vec![0x7F, 0xFF, 0, 0, 0, 0] }], &[]);
         check(&mut s);
         assert_eq!(s.bad_run(), 11);
-        s.units(&u[..1]);
+        s.units(&u[..1], &[]);
         check(&mut s);
         assert_eq!(s.bad_run(), 0);
-        let frames = u.len() + 10 + 1 + 1;
+        s.units(&u[1..3], &[true]);
+        check(&mut s);
+        assert_eq!((s.stats.frames_damaged, s.bad_run()), (1, 0), "the first unit concealed, the second decoded");
+        let frames = u.len() + 10 + 1 + 1 + 2;
         let want = frames as f64 * FRAME as f64 * 2.0 * 2.0;
         assert!((total as f64 - want).abs() < 400.0, "{total} samples, want about {want}");
-        assert_eq!((s.stats.frames_ok, s.stats.frames_lost, s.stats.frames_bad), (u.len() as u64 + 1, 10, 1));
+        assert_eq!((s.stats.frames_ok, s.stats.frames_lost, s.stats.frames_bad), (u.len() as u64 + 2, 10, 1));
         assert!(s.stats.text().starts_with("DRA 24 kHz stereo, core only"), "{}", s.stats.text());
     }
 }

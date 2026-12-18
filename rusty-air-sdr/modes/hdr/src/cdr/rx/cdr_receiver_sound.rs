@@ -29,9 +29,10 @@ impl CdrReceiver {
     }
 
     /// The audio units of one logical frame of service `id`.
-    pub(super) fn sound_units(&mut self, id: u16, units: &[AudioUnit]) {
+    /// `damaged[i]`: unit i lies in an LDPC code word that failed, so it is concealed.
+    pub(super) fn sound_units(&mut self, id: u16, units: &[AudioUnit], damaged: &[bool]) {
         if self.follow_service(id) {
-            self.sound.units(units);
+            self.sound.units(units, damaged);
         }
     }
 

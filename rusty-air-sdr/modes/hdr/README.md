@@ -45,8 +45,9 @@ China Digital Radio, GY/T 268.1-2013 (physical layer) and GY/T 268.2-2013 (multi
   `cdr_signal`. Fixed 8160-sample pieces.
 * **Sound** (`dra/`, `sound.rs`, `rx/cdr_receiver_sound.rs`): the DRA core of the chosen audio service (setting `service`, 1 to 8
   in the order of the multiplex) is decoded by a Rust port of `dradec.c` (maliwen2015, MIT; FFT and IMDCT from FAAD2,
-  GPL-2.0-or-later) and played at 48 kHz stereo; lost or damaged frames repeat with a fade, then silence; frames that would be
-  over twice full scale are refused. The DRA+ band extension (aux data) is not decoded. Setting `digital` off, or no digital
+  GPL-2.0-or-later) and played at 48 kHz stereo; lost or damaged frames repeat with a fade, then silence. Units have no CRC, so a
+  unit with a byte in a failed LDPC code word is concealed, never decoded; frames that would be over twice full scale are refused.
+  The DRA+ band extension (aux data) is not decoded. Setting `digital` off, or no digital
   sound for 30 frames, plays the analog FM programme of the hybrid modes (setting `analog`). `tools/dra/README.md` describes the
   check against the C (0 LSB) and the deliberate differences.
 * **Generator** (`txgen.rs`): any transmission mode, spectrum mode, constellation, LDPC rate and allocation; two audio services

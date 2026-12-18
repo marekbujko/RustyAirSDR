@@ -24,7 +24,7 @@ impl DraDecoder {
         if ch == 0 || (!h.sum_diff && !h.jic) {
             let w = bs.get(4) as i32;
             if w > WIN_SHORT_BRIEF2SHORT {
-                return Err(DraError::Data("window type 13-15")); // types 13..15 do not exist (dradec.c reads past its window table)
+                return Err(DraError::Data("window type 13-15")); // types 13..15 are not defined (dradec.c plays them as short sequences)
             }
             let c = &mut self.chans[ch];
             c.win_type = w;

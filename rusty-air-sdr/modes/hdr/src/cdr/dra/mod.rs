@@ -13,7 +13,8 @@
 //! - joint intensity coding scales with the decoded step index (dradec.c indexes the step table with the band number instead);
 //! - the windows SHORT_SHORT2BRIEF and SHORT_BRIEF2BRIEF have their curves the right way round (win.rs);
 //! - the sum channel of channel pair n is channel n - 1 (dradec.c reads channel `ch & 2`, wrong from the third pair on);
-//! - window types 13 to 15 refuse the frame (dradec.c reads past its window table);
+//! - window types 13 to 15, which the standard does not define, refuse the frame (dradec.c takes them as short sequences and gives
+//!   the blocks types 9 to 12);
 //! - every index into a table or the spectrum is checked, so a damaged frame is refused, never read or written out of bounds;
 //! - a frame that decodes far over full scale is refused ([`MAX_PEAK`]): the core frame has no CRC.
 //!

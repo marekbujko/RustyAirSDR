@@ -57,7 +57,8 @@ and of the C window tables, so a change shows without the C.
    window table, so the overlap of a short and a brief block does not add up (`win.rs` test `short_sequences_overlap_perfectly`).
 3. **Sum channel of a channel pair**: Rust uses channel n - 1; the C reads channel `ch & 2`, which is wrong from the third
    pair on. No CDR stream has more than one pair.
-4. **Window types 13 to 15 refuse the frame**: the C reads past its window table.
+4. **Window types 13 to 15 refuse the frame**: the standard does not define them. The C takes them as short sequences
+   (its short-window test is true for them) and gives the blocks types 9 to 12.
 5. **Bounds checks**: every index into a table or the spectrum is checked; a damaged frame is refused, never read or
    written out of bounds. The recursive Huffman escape is capped at 4096.
 6. **Loud frames are refused**: a frame whose samples would be more than twice full scale (`MAX_PEAK`) is treated as

@@ -336,3 +336,42 @@ fn dra_sound_of_the_first_service() {
         assert!(status.contains("sound: service 1001, DRA 24 kHz stereo"), "{status}");
     }
 }
+
+/// DRA units have no CRC: a unit with a byte in a failed LDPC code word is found from its place in the multiplex frame and concealed
+/// instead of decoded, even when its damaged bits would still decode.
+#[test]
+fn units_in_failed_code_words_are_concealed() {
+    use crate::cdr::mux::*;
+    use crate::cdr::rx::damaged_units;
+    use crate::cdr::sound::CdrSound;
+    let real = dra_units();
+    let sf = MuxSubFrame {
+        has_audio: true,
+        mode1: true,
+        streams: vec![AudioStreamDesc::default()],
+        audio: real[..3].iter().map(|d| AudioUnit { stream: 0, rel_time: 0, data: d.clone() }).collect(),
+        ..Default::default()
+    };
+    let head = sub_frame_bytes(&MuxSubFrame { has_audio: true, mode1: true, streams: vec![AudioStreamDesc::default()], ..Default::default() });
+    let f = service_frame_bytes(&ServiceFrameHeader { version: 1, smf_id: 1, ..Default::default() }, &[head, sub_frame_bytes(&sf)], 4000);
+    let p = parse_service_frame(&f).expect("service frame");
+    let ps = &p.subs[1];
+    assert!(ps.header_ok && ps.audio_ok && ps.audio_spans.len() == 3);
+    for (u, &(s, e)) in sf.audio.iter().zip(&ps.audio_spans) {
+        assert_eq!(&f[ps.at + s..ps.at + e], &u.data[..], "span of a unit = its bytes in the frame");
+    }
+    let (s1, e1) = (ps.at + ps.audio_spans[1].0, ps.at + ps.audio_spans[1].1);
+    assert_eq!(damaged_units(ps, &[]), [false, false, false]);
+    assert_eq!(damaged_units(ps, &[(s1 + 10, s1 + 20)]), [false, true, false]);
+    assert_eq!(damaged_units(ps, &[(s1 - 1, s1)]), [true, false, false], "the last byte of unit 0");
+    assert_eq!(damaged_units(ps, &[(0, s1 - 1), (e1, e1 + 1)]), [true, false, true]);
+    // damaged bits in unit 1 that still parse: concealed, never decoded
+    let mut bad = f.clone();
+    bad[s1 + 40] ^= 0x10;
+    let p = parse_service_frame(&bad).expect("headers are intact");
+    let ps = &p.subs[1];
+    let mut snd = CdrSound::new();
+    snd.units(&ps.sf.audio, &damaged_units(ps, &[(s1 + 32, s1 + 48)]));
+    let st = &snd.stats;
+    assert_eq!((st.frames_ok, st.frames_damaged, st.frames_bad), (2, 1, 0), "{st:?}");
+}

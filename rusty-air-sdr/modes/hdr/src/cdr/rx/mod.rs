@@ -434,3 +434,5 @@ mod cdr_receiver_process_subframe;
 mod cdr_receiver_sound;
 
 pub use cdr_receiver::*;
+#[cfg(test)]
+pub(crate) use cdr_receiver_apply_smct::damaged_units;
