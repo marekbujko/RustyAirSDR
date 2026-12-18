@@ -20,6 +20,8 @@ mod sbr_tables;
 mod tables;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_stereo;
 
 pub use er::FrameError;
 
