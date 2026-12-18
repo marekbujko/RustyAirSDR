@@ -14,6 +14,9 @@ pub struct Run {
     pub decodes: Vec<String>,
     pub tables: usize,
     pub audio: usize,
+    /// Rate and channels of the last audio block, the loudest sample.
+    pub audio_shape: Option<(u32, u16)>,
+    pub audio_peak: f32,
 }
 
 pub fn run(cfg: CdrGenConfig, secs: f64, block: usize, ppm: f64) -> Run {
@@ -35,6 +38,8 @@ pub fn run_ch(cfg: CdrGenConfig, secs: f64, block: usize, ppm: f64, mirror: bool
         decodes: vec![],
         tables: 0,
         audio: 0,
+        audio_shape: None,
+        audio_peak: 0.0,
     };
     let mut done = 0;
     while done < total {
@@ -58,6 +63,8 @@ pub fn run_ch(cfg: CdrGenConfig, secs: f64, block: usize, ppm: f64, mirror: bool
         r.tables += out.tables.len();
         if let Some(a) = &out.audio {
             r.audio += a.samples.len();
+            r.audio_shape = Some((a.rate, a.channels));
+            r.audio_peak = a.samples.iter().fold(r.audio_peak, |m, v| m.max(v.abs()));
         }
         done += n;
     }
@@ -288,4 +295,44 @@ fn garbage_does_not_panic() {
     assert!(rx.set_param("analog", "false").is_ok());
     rx.reset();
     rx.process(&[Complex32::new(0.0, 0.0); 3], &mut out);
+}
+
+/// The real DRA+ units of a Guangzhou CDR station (OnAir issue #138), 340 bytes each.
+fn dra_units() -> std::sync::Arc<Vec<Vec<u8>>> {
+    let d = include_bytes!("../tests/data/dra_guangzhou_stereo.fr");
+    let mut v = Vec::new();
+    let mut i = 0;
+    while i + 2 <= d.len() {
+        let n = u16::from_le_bytes([d[i], d[i + 1]]) as usize;
+        v.push(d[i + 2..i + 2 + n].to_vec());
+        i += 2 + n;
+    }
+    std::sync::Arc::new(v)
+}
+
+/// Real DRA units through the test signal and the receiver: the first audio service plays them, at 48 kHz stereo, every unit decoded;
+/// in a hybrid mode the digital sound takes the place of the analogue programme.
+#[test]
+fn dra_sound_of_the_first_service() {
+    for sm in [1, 9] {
+        let r = run(
+            CdrGenConfig {
+                msd_mod: QAM64,
+                dra_units: Some(dra_units()),
+                ..cfg(sm, 25.0, 300.0)
+            },
+            6.0,
+            8192,
+            0.0,
+        );
+        check_full(&r, &format!("spectrum mode {sm} with DRA units"));
+        let st = r.rx.sound_stats();
+        assert!(st.frames_ok >= 60, "spectrum mode {sm}: {st:?}");
+        assert_eq!(st.frames_bad, 0, "spectrum mode {sm}: {st:?}");
+        assert_eq!((st.rate, st.channels, st.extension), (24_000, 2, true));
+        assert_eq!(r.audio_shape, Some((48_000, 2)));
+        assert!(r.audio_peak > 0.1 && r.audio_peak <= 1.0, "peak {}", r.audio_peak);
+        let status = rusty_air_sdr_core::Receiver::status(&r.rx).text;
+        assert!(status.contains("sound: service 1001, DRA 24 kHz stereo"), "{status}");
+    }
 }
