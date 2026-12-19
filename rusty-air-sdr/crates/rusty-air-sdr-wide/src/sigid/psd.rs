@@ -22,6 +22,7 @@ impl Mod {
             Mod::Ofdm => "OFDM",
             Mod::Chirp => "chirp",
             Mod::Pulse => "pulses (OOK / PPM)",
+            Mod::Mfsk => "MFSK",
         }
     }
 }

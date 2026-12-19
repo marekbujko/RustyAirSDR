@@ -4,13 +4,14 @@
 //! HD Radio receiver. Port of `core/src/hdr/hdr_rx.cpp`: the FM and AM Layer 1 receivers, Layer 2 and the data services, and what the
 //! screen shows. FM or AM is found by itself: both receivers search until one of them has block sync. A mirrored spectrum (I and Q
 //! swapped) is found and turned round. The sample clock error that the AM receiver measures is taken out by an interpolator (FM copes
-//! with its pilots). The analog host is demodulated for the sound (FM with 75 us de-emphasis, AM by its envelope): the digital audio is
-//! HDC, a patented codec that is not decoded; its packets are counted.
+//! with its pilots). The sound is the digital audio of the chosen program (HDC, decoded by `hd::hdc` through `hd::sound`) while its packets
+//! come; otherwise the analog host (FM with 75 us de-emphasis, AM by its envelope). Out at 48 kHz stereo.
 
 use super::ID;
 use super::fec::RATE_FM;
 use super::l2::*;
 use super::phy::{AmRx, FmRx, L1Sink, L1Stats};
+use super::sound::HdSound;
 use crate::util::{clean, push_audio};
 use rusty_air_sdr_core::{
     Complex32, Decode, Error, ImageOut, Param, Receiver, Result, RxOutput, RxStatus, TableOut,
@@ -27,12 +28,16 @@ pub const RATE: f64 = RATE_FM;
 const PIECE: usize = 7442;
 const REPORT_SEC: f64 = 0.25;
 const MIRROR_WAIT: f64 = 12.0;
+/// Concealed packets in a row (about 2 s) after which the analog host plays again.
+const DIGITAL_GONE: u32 = 22;
 
 struct Sink<'a> {
     l2: &'a mut L2Decoder,
     now: f64,
     last_p1: &'a mut f64,
     bad_p1: &'a mut u32,
+    /// Audio packets per L1 block for this receiver (2 FM, 4 AM), 0 while it is not the one in use.
+    frames: usize,
 }
 
 impl L1Sink for Sink<'_> {
@@ -52,6 +57,11 @@ impl L1Sink for Sink<'_> {
     }
     fn block_sync(&mut self) {
         self.l2.reset_transport();
+    }
+    fn block(&mut self) {
+        if self.frames > 0 {
+            self.l2.audio_advance(self.frames);
+        }
     }
 }
 
@@ -180,6 +190,10 @@ pub struct HdrReceiver {
     interp: Interp,
     analog: Analog,
     analog_on: bool,
+    sound: HdSound,
+    digital_on: bool,
+    /// The digital sound is what plays (its packets come).
+    digital_playing: bool,
     center_hz: f64,
     band: i32,
     mirror: bool,
@@ -209,7 +223,11 @@ pub struct HdrReceiver {
     next_constel: f64,
     work: Vec<C>,
     mirror_buf: Vec<C>,
+    /// 48 kHz stereo sound not yet handed out.
     pcm: Vec<f32>,
+    analog_buf: Vec<f32>,
+    /// For tools: every audio packet slot layer 2 gave, when `Some`.
+    pub packet_log: Option<Vec<AudioPacket>>,
 }
 
 impl Default for HdrReceiver {

@@ -12,8 +12,8 @@
 
 use super::fec::*;
 use num_complex::Complex64;
-use rusty_air_sdr_core::Complex32;
 use rustfft::{Fft, FftPlanner};
+use rusty_air_sdr_core::Complex32;
 use std::f32::consts::PI;
 use std::sync::Arc;
 
@@ -26,6 +26,8 @@ pub trait L1Sink {
     fn transfer(&mut self, bits: &[u8], channel: usize) -> bool;
     /// Block sync found (again): the transfer frames restart.
     fn block_sync(&mut self);
+    /// One L1 block (32 symbols) went by: time to take the next audio packets out (nrsc5 calls output_advance here).
+    fn block(&mut self) {}
 }
 
 #[derive(Debug, Clone, Default)]

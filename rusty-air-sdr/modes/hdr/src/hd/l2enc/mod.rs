@@ -174,6 +174,11 @@ pub struct AudioPduSpec {
     pub packet_bytes: Vec<usize>,
     pub fill: u8,
     pub psd_room: usize,
+    /// Packet contents (in place of `fill`; the lengths in `packet_bytes` must match).
+    pub data: Vec<Vec<u8>>,
+    /// The first packet is the rest of one begun in the last PDU / the last one goes on in the next.
+    pub pfirst: bool,
+    pub plast: bool,
 }
 
 /// Header, locators and header expansion.
@@ -191,7 +196,10 @@ pub fn audio_pdu(s: &AudioPduSpec, psd: &mut Vec<u8>) -> Vec<u8> {
     o[8] = ((s.codec_mode & 0xF) | ((s.stream_id & 3) << 4) | ((s.pdu_seq & 3) << 6)) as u8;
     o[9] = ((s.pdu_seq >> 2) & 1) as u8;
     o[10] = ((s.latency & 3) << 6) as u8;
-    o[11] = (((s.latency >> 2) & 1) | ((s.seq & 0x1F) << 3)) as u8;
+    o[11] = (((s.latency >> 2) & 1)
+        | ((s.pfirst as i32) << 1)
+        | ((s.plast as i32) << 2)
+        | ((s.seq & 0x1F) << 3)) as u8;
     o[12] = (((s.seq >> 5) & 1) | ((nop as i32 & 0x3F) << 1) | 0x80) as u8;
     o[13] = la as u8;
     let mut end = la;
@@ -217,9 +225,13 @@ pub fn audio_pdu(s: &AudioPduSpec, psd: &mut Vec<u8>) -> Vec<u8> {
     let take = psd.len().min(s.psd_room);
     o.extend(psd.drain(..take));
     o.resize(o.len() + s.psd_room - take, 0x7E);
-    for &b in &s.packet_bytes {
+    for (j, &b) in s.packet_bytes.iter().enumerate() {
         let st = o.len();
         o.resize(st + b, s.fill);
+        if let Some(d) = s.data.get(j) {
+            let n = d.len().min(b);
+            o[st..st + n].copy_from_slice(&d[..n]);
+        }
         let c = crc8(&o[st..]);
         o.push(c);
     }

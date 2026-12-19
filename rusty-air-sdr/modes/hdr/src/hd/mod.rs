@@ -4,10 +4,12 @@
 //! HD Radio (NRSC-5). Port of `core/src/hdr`.
 
 pub mod fec;
+pub mod hdc;
 pub mod l2;
 pub mod l2enc;
 pub mod phy;
 pub mod rx;
+pub mod sound;
 pub mod txgen;
 
 use rusty_air_sdr_core::ModeId;

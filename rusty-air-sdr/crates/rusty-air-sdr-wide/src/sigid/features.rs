@@ -17,6 +17,34 @@ pub fn find_regions(x: &[Complex32], fs: f64, max_n: usize, threshold_db: f64) -
     r
 }
 
+/// [`find_regions`] of a radio's span at `rf_hz`. Below 30 MHz the signals
+/// are narrow and many (CW, the digital modes, SSB voice a few hundred Hz to
+/// a few kHz apart): they are looked up in finer bins, and the joining of
+/// pieces into one wide plateau (a GSM cell) is left out, which made a
+/// stretch of a busy HF band one 200 kHz "signal".
+pub(super) fn regions_of_span(
+    x: &[Complex32],
+    fs: f64,
+    rf_hz: f64,
+    max_n: usize,
+    threshold_db: f64,
+) -> Vec<Region> {
+    if !(rf_hz > 0.0 && rf_hz < HF_TOP) {
+        return find_regions(x, fs, max_n, threshold_db);
+    }
+    if x.len() < 4096 || !(fs > 0.0) {
+        return Vec::new();
+    }
+    let p = psd(x, fs, (fs / 16384.0).max(5.0));
+    let mut r = p.span_regions(threshold_db);
+    r.sort_by(|a, b| b.power_db.total_cmp(&a.power_db));
+    r.truncate(max_n);
+    r
+}
+
+/// The top of HF, Hz.
+pub(super) const HF_TOP: f64 = 30e6;
+
 /// A wide signal of a few dB over the floor (a GSM cell) shows in fine bins
 /// only as the lines that poke out of it: a comb 1.733 kHz apart, the
 /// repeating dummy bursts of every slot. Those read as a dozen narrow
@@ -78,7 +106,10 @@ pub fn region_at(x: &[Complex32], fs: f64, click_hz: f64, fallback_width_hz: f64
 /// On and off: the duty, the bursts and their spacing (the C++ `gate`, simplified).
 pub(super) fn gate(w: &mut Work, f: &mut Features, sig_bw: f64) {
     let m = w.y.len();
-    let block_sec = (40.0 / sig_bw.max(1.0)).clamp(20e-6, 1e-3);
+    // a block of about one over the width for a narrow signal (CW, 80 Hz:
+    // blocks of 1 ms of its noise came and went, "bursts of 2 ms")
+    let bw = sig_bw.max(1.0);
+    let block_sec = (40.0 / bw).min((1.0 / bw).max(1e-3)).clamp(20e-6, 10e-3);
     let bl = ((block_sec * w.fsd) as usize).max(4);
     let nb = m / bl;
     w.on = vec![true; m];

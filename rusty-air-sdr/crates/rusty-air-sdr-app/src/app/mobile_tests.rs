@@ -16,6 +16,11 @@ use egui_kittest::kittest::Queryable;
 mod sheets;
 #[path = "mobile_switch_tests.rs"]
 mod switch_tests;
+#[path = "mobile_floor_tests.rs"]
+mod floor;
+
+#[path = "mobile_panorama_tests.rs"]
+mod panorama;
 
 const PHONE: egui::Vec2 = vec2(390.0, 800.0);
 
@@ -399,7 +404,7 @@ fn the_waterfall_contrast_controls_are_in_the_display_pop_up() {
     h.run();
     h.get_by_label("Display").click();
     h.run();
-    for label in ["Spectrum averaging", "Waterfall contrast", "Waterfall brightness", "Waterfall smoothing", "Waterfall speed", "1 / s"] {
+    for label in ["Spectrum averaging", "Noise floor", "Waterfall contrast", "Waterfall smoothing", "Waterfall speed", "1 / s"] {
         let n = h.get_by_label(label);
         n.scroll_to_me();
         let r = n.rect();
