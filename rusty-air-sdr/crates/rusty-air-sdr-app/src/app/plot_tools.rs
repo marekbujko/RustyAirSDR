@@ -28,6 +28,8 @@ impl RustyAirSdrApp {
     /// Panorama, wrapped when the spectrum is narrow.
     pub(super) fn spectrum_tool_row(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
+            // a button moves to the next line whole ("Whole s" was cut)
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
             ui.toggle_value(&mut self.s.show_labels, "Labels").on_hover_text("The channel label on the spectrum");
             ui.separator();
             self.scan_identify_buttons(ui);

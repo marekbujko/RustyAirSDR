@@ -133,6 +133,7 @@ pub fn workspace_tabs(ui: &mut Ui, s: &mut Settings) -> bool {
 
 pub fn toolbar(ui: &mut Ui, s: &mut Settings, st: &ToolbarState<'_>, text: &mut ToolbarText) -> ToolbarOut {
     let mut out = ToolbarOut::default();
+    let mut wrapped = false;
     ui.add_space(4.0);
     ui.horizontal(|ui| {
         // Start / Stop, like the play button of the C++ app.
@@ -206,55 +207,85 @@ pub fn toolbar(ui: &mut Ui, s: &mut Settings, st: &ToolbarState<'_>, text: &mut 
             }
         });
         ui.separator();
-
-        let red = Color32::from_rgb(220, 60, 50);
-        if st.recording {
-            ui.colored_label(red, RichText::new("REC").strong()).on_hover_text("A recording is on (see the Record section)");
+        recording_and_memory(ui, st.recording, &mut out);
+        // the second half (offset, level, sound, Settings) goes on a line of
+        // its own when the window is too narrow for both: it was cut off
+        let id = ui.scope_id().with("toolbar-tail");
+        if ui.available_width() >= ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(TAIL_WIDTH) {
+            ui.separator();
+            toolbar_tail(ui, s, st, text, &mut out, id);
         } else {
-            ui.weak("rec").on_hover_text("No recording");
+            wrapped = true;
         }
-        let memory = ui.button("Memory").on_hover_text("The memories (stored frequencies)");
-        tour::mark(ui.ctx(), Anchor::Memory, memory.rect);
-        if memory.clicked() {
-            out.open_memories = true;
-        }
-        ui.separator();
-        ui.weak("offset");
-        let mut khz = s.offset / 1e3;
-        let r = ui
-            .add(egui::DragValue::new(&mut khz).speed(s.step() / 1e3).max_decimals(3).suffix(" kHz"))
-            .on_hover_text(format!("The channel is {} from the centre. Drag or type to move it.", format_offset(s.offset)));
-        if r.changed() && khz.is_finite() {
-            s.offset = khz * 1e3;
-        }
-        ui.separator();
-        adc_meter(ui, st.adc_peak_db, &mut text.adc_hold);
-        ui.separator();
-
-        let icon = if s.muted { Icon::SpeakerOff } else { Icon::Speaker };
-        let mute = icon_button(ui, icon, "Mute", false, s.muted, vec2(30.0, 24.0), None)
-            .on_hover_text(if s.muted { "Sound is off. Click to hear it." } else { "Mute" });
-        if mute.clicked() {
-            s.muted = !s.muted;
-        }
-        let has_audio = registry::info(s.mode).is_some_and(|i| i.audio);
-        let volume = ui
-            .add_enabled(!s.muted, egui::Slider::new(&mut s.volume, 0.0..=1.0).show_value(false))
-            .on_hover_text(format!("Volume {:.0} %", s.volume * 100.0));
-        tour::mark(ui.ctx(), Anchor::Audio, mute.rect.union(volume.rect));
-        ui.label(format!("{:>3.0} %", s.volume * 100.0));
-        cleanup_button(ui, &mut s.cleanup, &mut s.cleanup_advanced, s.mode, st.cleanup);
-        if !has_audio {
-            ui.weak("(no sound)").on_hover_text("This mode makes no sound");
-        }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button("Settings").on_hover_text("Settings").clicked() {
-                out.open_settings = true;
-            }
-        });
     });
+    if wrapped {
+        ui.horizontal(|ui| {
+            let id = ui.scope_id().with("toolbar-tail");
+            toolbar_tail(ui, s, st, text, &mut out, id);
+        });
+    }
     ui.add_space(2.0);
     out
+}
+
+/// A guess of the width of `toolbar_tail` before it was drawn once.
+const TAIL_WIDTH: f32 = 640.0;
+
+/// REC and the Memory button.
+fn recording_and_memory(ui: &mut Ui, recording: bool, out: &mut ToolbarOut) {
+    let red = Color32::from_rgb(220, 60, 50);
+    if recording {
+        ui.colored_label(red, RichText::new("REC").strong()).on_hover_text("A recording is on (see the Record section)");
+    } else {
+        ui.weak("rec").on_hover_text("No recording");
+    }
+    let memory = ui.button("Memory").on_hover_text("The memories (stored frequencies)");
+    tour::mark(ui.ctx(), Anchor::Memory, memory.rect);
+    if memory.clicked() {
+        out.open_memories = true;
+    }
+}
+
+/// The second half of the toolbar: offset, ADC level, sound and Settings.
+/// Its width, without the free room before Settings, is kept under `id`.
+fn toolbar_tail(ui: &mut Ui, s: &mut Settings, st: &ToolbarState<'_>, text: &mut ToolbarText, out: &mut ToolbarOut, id: Id) {
+    let left = ui.cursor().left();
+    ui.weak("offset");
+    let mut khz = s.offset / 1e3;
+    let r = ui
+        .add(egui::DragValue::new(&mut khz).speed(s.step() / 1e3).max_decimals(3).suffix(" kHz"))
+        .on_hover_text(format!("The channel is {} from the centre. Drag or type to move it.", format_offset(s.offset)));
+    if r.changed() && khz.is_finite() {
+        s.offset = khz * 1e3;
+    }
+    ui.separator();
+    adc_meter(ui, st.adc_peak_db, &mut text.adc_hold);
+    ui.separator();
+
+    let icon = if s.muted { Icon::SpeakerOff } else { Icon::Speaker };
+    let mute = icon_button(ui, icon, "Mute", false, s.muted, vec2(30.0, 24.0), None)
+        .on_hover_text(if s.muted { "Sound is off. Click to hear it." } else { "Mute" });
+    if mute.clicked() {
+        s.muted = !s.muted;
+    }
+    let has_audio = registry::info(s.mode).is_some_and(|i| i.audio);
+    let volume = ui
+        .add_enabled(!s.muted, egui::Slider::new(&mut s.volume, 0.0..=1.0).show_value(false))
+        .on_hover_text(format!("Volume {:.0} %", s.volume * 100.0));
+    tour::mark(ui.ctx(), Anchor::Audio, mute.rect.union(volume.rect));
+    ui.label(format!("{:>3.0} %", s.volume * 100.0));
+    cleanup_button(ui, &mut s.cleanup, &mut s.cleanup_advanced, s.mode, st.cleanup);
+    if !has_audio {
+        ui.weak("(no sound)").on_hover_text("This mode makes no sound");
+    }
+    // and the room of Settings
+    let width = ui.cursor().left() - left + 90.0;
+    ui.data_mut(|d| d.insert_temp(id, width));
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        if ui.button("Settings").on_hover_text("Settings").clicked() {
+            out.open_settings = true;
+        }
+    });
 }
 
 /// The star beside the frequency, as in the C++ app: one press keeps this
