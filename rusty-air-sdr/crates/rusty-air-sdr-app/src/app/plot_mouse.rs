@@ -154,16 +154,17 @@ impl RustyAirSdrApp {
         };
         ui.weak(format_freq(freq));
         if ui.button("Identify signal").on_hover_text("Find out what the signal at this frequency is (the Signal identifier window)").clicked() {
-            self.identify = Some(self.identify_rf(self.band(), axis, freq));
-            self.open_panel(IDENTIFY_PANEL);
+            let (lo, hi) = self.identify_rf(self.band(), axis, freq);
+            self.ask_identify(crate::panels::IdentifyAsk::Region(lo, hi));
+            ui.close();
+        }
+        if ui.button("Scan visible signals").on_hover_text("Find every signal of the capture once and name each one (the Signal identifier window)").clicked() {
+            self.ask_identify(crate::panels::IdentifyAsk::Scan);
             ui.close();
         }
         if ui
-            .button("Identify all signals")
-            .on_hover_text(
-                "Find the carriers of the span, identify each one and decode it in the mode found (the Wide search \
-                 window). Whole span (every carrier in this mode) goes off: one or the other.",
-            )
+            .button("Monitor all signals continuously")
+            .on_hover_text("Keep finding the carriers of the span, identify each one and decode it, until you stop it (the Wide search window)")
             .clicked()
         {
             self.start_identify_all();

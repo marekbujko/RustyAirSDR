@@ -174,7 +174,7 @@ fn the_sweep_waits_for_the_panorama() {
     sh.get().panorama = true;
     let mut h = harness(Rig::new(Box::new(crate::panels::scan::fast::FastPanel::new(sh.clone()))));
     h.run();
-    h.get_by_label("Start fast scan").click();
+    h.get_by_label("Start sweep").click();
     h.run();
     assert!(h.query_by_label_contains("Panorama tab is scanning").is_some());
     assert!(!sh.get().sweeping);
