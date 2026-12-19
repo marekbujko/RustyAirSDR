@@ -61,6 +61,9 @@ pub fn parse_init(d: &[u8]) -> Option<TrackInfo> {
                 }
             }
         }
+        // AC-4 (ETSI TS 103 190-2 Annex E): the samples are raw_ac4_frame()s; the decoder reads everything it needs
+        // from their TOC, so the dac4 box is not needed.
+        b"ac-4" => t.codec = Codec::Ac4,
         b"avc1" | b"avc3" => {
             if let Some((l, ps)) = e
                 .get(78..)

@@ -33,6 +33,7 @@ impl Remux {
         match c {
             Codec::MpegAudio => 0x03,
             Codec::Aac => 0x0F,
+            Codec::Ac4 => 0x06,
             Codec::Avc => 0x1B,
             Codec::Hevc => 0x24,
             Codec::Other => 0,
@@ -93,6 +94,10 @@ impl Remux {
             }
             video |= matches!(st.info.codec, Codec::Avc | Codec::Hevc);
             let mut desc = Vec::new();
+            if st.info.codec == Codec::Ac4 {
+                // DVB extension descriptor, AC-4 (descriptor_tag_extension 0x15) with no optional fields
+                desc.extend_from_slice(&[0x7F, 2, 0x15, 0x00]);
+            }
             if st.info.lang.len() == 3 {
                 desc.extend_from_slice(&[0x0A, 4]);
                 desc.extend_from_slice(st.info.lang.as_bytes());
@@ -202,6 +207,7 @@ impl Remux {
                     v.extend_from_slice(&s.data);
                     (0xC0, v, false)
                 }
+                Codec::Ac4 => (0xBD, ac4_syncframe(&s.data), false),
                 Codec::Avc | Codec::Hevc => {
                     let mut v = Vec::with_capacity(s.data.len() + 64);
                     if st.info.codec == Codec::Avc {

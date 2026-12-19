@@ -3752,6 +3752,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
+name = "rusty-air-sdr-ac4"
+version = "0.2.0"
+
+[[package]]
 name = "rusty-air-sdr-ais-phy"
 version = "0.2.0"
 dependencies = [
@@ -4015,6 +4019,7 @@ dependencies = [
  "miniz_oxide 0.8.9",
  "roxmltree",
  "rustfft",
+ "rusty-air-sdr-ac4",
  "rusty-air-sdr-core",
  "rusty-air-sdr-dsp",
  "rusty-air-sdr-fec",
@@ -4690,6 +4695,7 @@ dependencies = [
  "log",
  "openh264",
  "rustls",
+ "rusty-air-sdr-ac4",
  "rusty-air-sdr-core",
  "rusty-air-sdr-dsp",
  "rusty_aac",
