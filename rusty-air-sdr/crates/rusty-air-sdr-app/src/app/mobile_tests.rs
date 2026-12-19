@@ -25,6 +25,8 @@ mod scan;
 
 #[path = "mobile_switch_tests.rs"]
 mod switch_tests;
+#[path = "mobile_width_tests.rs"]
+mod width_tests;
 
 const PHONE: egui::Vec2 = vec2(390.0, 800.0);
 

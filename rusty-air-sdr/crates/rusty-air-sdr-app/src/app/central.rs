@@ -225,26 +225,28 @@ impl RustyAirSdrApp {
         if self.mobile.on {
             return self.phone_spectrum_header(ui, band, vis);
         }
-        ui.horizontal(|ui| {
+        // wrapped: a narrow spectrum puts the frequencies on more lines
+        ui.horizontal_wrapped(|ui| {
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
             ui.label(RichText::new("SPECTRUM").strong());
             ui.monospace(format!("{:.4} MHz", (band.center + self.s.offset) / 1e6))
                 .on_hover_text("Where the mode listens. Click the spectrum or turn the wheel on it to move it.");
             ui.label(RichText::new(format!("\u{25BC} {:.4} MHz", band.center / 1e6)).monospace().color(CENTER_COLOR))
                 .on_hover_text("The radio's centre frequency (the arrow on the spectrum). Drag the frequency scale to move it.");
             self.run_state_label(ui);
+            // the trace of a zoomed view is from a larger FFT (`Snapshot::detail`)
+            let fft = Trace::pick(&self.snap.spectrum, self.snap.detail.as_deref(), self.band(), vis).fft;
+            let fft = if fft > 0 || self.s.prefs.fft_auto { fft } else { self.s.fft_size };
+            let (rbw, per_px) = resolution(band.rate, fft, vis.rate, plot_px);
+            // a narrow window has room for the bandwidth only, on a line of its own
+            let mut text = format!("RBW {}  {}/px  BW {}", hz_text(rbw), hz_text(per_px), hz_text(vis.rate));
+            if ui.available_size_before_wrap().x < text_width(ui, &text) + 12.0 {
+                text = format!("BW {}", hz_text(vis.rate));
+                if ui.available_size_before_wrap().x < text_width(ui, &text) + 12.0 {
+                    ui.end_row();
+                }
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                // the trace of a zoomed view is from a larger FFT (`Snapshot::detail`)
-                let fft = Trace::pick(&self.snap.spectrum, self.snap.detail.as_deref(), self.band(), vis).fft;
-                let fft = if fft > 0 || self.s.prefs.fft_auto { fft } else { self.s.fft_size };
-                let (rbw, per_px) = resolution(band.rate, fft, vis.rate, plot_px);
-                // a narrow window has room for the bandwidth only
-                let text = if ui.available_width() > 300.0 {
-                    format!("RBW {}  {}/px  BW {}", hz_text(rbw), hz_text(per_px), hz_text(vis.rate))
-                } else if ui.available_width() > 110.0 {
-                    format!("BW {}", hz_text(vis.rate))
-                } else {
-                    String::new()
-                };
                 ui.weak(text).on_hover_text(format!(
                     "Resolution bandwidth: {} per FFT bin ({} bins of {}). The plot shows {} bins.",
                     hz_text(rbw),
@@ -432,3 +434,8 @@ impl RustyAirSdrApp {
     }
 }
 
+/// The width of `text` in the weak body font.
+fn text_width(ui: &Ui, text: &str) -> f32 {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    ui.fonts_mut(|f| f.layout_no_wrap(text.to_owned(), font, egui::Color32::WHITE).size().x)
+}

@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
+//! Narrow desktop windows: the top bar, the spectrum's header and the status
+//! bar wrap instead of cutting their controls off. The phone draws none of
+//! them: its own header wraps (`the_spectrum_header_has_the_desktop_switches`).
+
+use super::*;
+
+/// Every widget named `label` lies inside a window of `size`.
+fn inside(h: &Harness<'static, State>, label: &str, size: egui::Vec2) {
+    let all: Vec<_> = h.query_all_by_label(label).map(|n| n.rect()).collect();
+    assert!(!all.is_empty(), "{label} is drawn");
+    for r in all {
+        assert!(r.left() >= -0.5 && r.right() <= size.x + 0.5 && r.bottom() <= size.y + 0.5 && r.width() > 1.0, "{label} cut off: {r:?}");
+    }
+}
+
+fn dmr_window(size: egui::Vec2) -> Harness<'static, State> {
+    let mut app = new_app();
+    app.s.mode = ModeId("dmr");
+    let mut h = harness(app, size);
+    h.run();
+    h.run();
+    h
+}
+
+#[test]
+fn a_1024_window_reaches_every_control_of_the_bars() {
+    let size = vec2(1024.0, 700.0);
+    let h = dmr_window(size);
+    assert!(!h.state().0.mobile.on);
+    for label in ["Settings", "Mute", "Memory", "Labels", "Scan", "Identify", "Pick", "Spectrum", "Whole span", "Follow calls", "Panorama"] {
+        inside(&h, label, size);
+    }
+    // the status bar: the readings wrap beside the clock, none under it
+    inside(&h, "decodes 0", size);
+    inside(&h, "receiver stages: --", size);
+    // the second half of the top bar is on a row of its own, under Modes
+    let modes = h.get_by_label("Modes").rect();
+    let mute = h.get_by_label("Mute").rect();
+    assert!(mute.top() > modes.bottom(), "wrapped: {modes:?} {mute:?}");
+}
+
+#[test]
+fn a_wide_window_keeps_the_top_bar_on_one_row() {
+    let size = vec2(1600.0, 900.0);
+    let h = dmr_window(size);
+    let modes = h.get_by_label("Modes").rect();
+    let mute = h.get_by_label("Mute").rect();
+    assert!(mute.top() < modes.bottom() && mute.left() > modes.right(), "one row: {modes:?} {mute:?}");
+    inside(&h, "Settings", size);
+}
+
+#[test]
+fn the_phone_has_none_of_the_desktop_bars() {
+    let h = dmr_window(PHONE);
+    assert!(h.state().0.mobile.on);
+    assert!(h.query_by_label("receiver stages: --").is_none() && h.query_by_label("Memory").is_none(), "desktop bars on the phone");
+    for label in ["Pick", "Display", "Whole span", "Follow calls"] {
+        inside(&h, label, PHONE);
+    }
+}
