@@ -375,12 +375,12 @@ fn main() {
                 keep,
             );
             let rf = c.mhz * 1e6 - dial;
-            let (_, tuned) = sigid::identify_at(&x, fs, rf, hz, w);
+            let (_, tuned) = sigid::identify_at(&x, fs, rf, hz, w, &sigid::RadioInfo::default());
             // a click on the signal
-            let (_, click) = sigid::identify_at(&x, fs, rf, dial + cen, 200.0);
+            let (_, click) = sigid::identify_at(&x, fs, rf, dial + cen, 200.0, &sigid::RadioInfo::default());
             // "All signals": the one found where the signal is
             // more than the panel's 12: the crowd is stronger, and the naming is measured here
-            let all = sigid::identify_all(&x, fs, rf, 40, |_| true);
+            let all = sigid::identify_all(&x, fs, rf, 40, &sigid::RadioInfo::default(), |_| true);
             let near: Option<&(Region, IdResult)> = all
                 .iter()
                 .filter(|(r, _)| r.lo_hz - 200.0 <= dial + cen && r.hi_hz + 200.0 >= dial + cen)

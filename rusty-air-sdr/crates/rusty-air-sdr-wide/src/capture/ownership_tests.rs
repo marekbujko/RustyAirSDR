@@ -286,7 +286,7 @@ fn one_signal_gets_its_seconds_at_a_wide_rate() {
 fn the_slice_names_tetra_as_the_whole_span_does_whatever_the_block_size() {
     let (rate, off) = (2.4e6, -300e3);
     let x = in_span("tetra", rate, off, 15.0, 2.0);
-    let direct = sigid::identify_at(&x, rate, CENTER, off, 25e3);
+    let direct = sigid::identify_at(&x, rate, CENTER, off, 25e3, &sigid::RadioInfo::default());
     assert_eq!(
         direct.1.cands[0].mode,
         Some(ModeId("tetra")),
