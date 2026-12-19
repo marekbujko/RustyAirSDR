@@ -10,6 +10,10 @@ and the app loads them when it starts. The plug-in files are the same as the C++
 Some voice codecs are covered by patents in some countries. To build, install and use them is your choice and
 your responsibility. Obey the law of your country on listening to radio traffic. Encrypted calls are never decoded.
 
+Broadcast sound is not a plug-in: DAB+, TV, DRM (AAC) and HD Radio (HDC) sound are decoded inside the app, in Rust
+(`modes/*`). HDC, the audio codec of HD Radio, is one of these: it is built in (`modes/hdr/src/hd/hdc`), adapted from
+FAAD2 with nrsc5's HDC patch. Like the voice codecs, it may be covered by patents in some countries.
+
 ## Plug-in ids
 
 | Id | Codec | Modes | Frame that the plug-in gets |
@@ -265,6 +269,24 @@ Rust one); with an older plug-in by the app, quieter frame by frame and silent a
 a call or after a pause is silent either way.
 
 The cell table shows the row "Voice": the timeslot that is played, why a call is not played, or that the codec is missing.
+
+## CDR sound (DRA), built in
+
+CDR (China Digital Radio, `cdr` mode) codes its sound with DRA+: a DRA core (GB/T 22726) and a band extension in the
+auxiliary data. The app decodes the DRA core itself, with no plug-in: `modes/hdr/src/cdr/dra` is a Rust port of the
+MIT decoder `dradec.c` of maliwen2015 (ffmpeg_cavs_dra), whose FFT and IMDCT come from FAAD2 (GPL-2.0-or-later). The
+band extension is not decoded, so the sound stops at the core's bandwidth; the receiver status says
+"core only (DRA+ band extension not decoded)". The C++ OnAir still needs its `libonair_dra` add-on (legacy/docs/CODECS.md).
+
+- **Settings** (Decodes > Settings, on a phone too): *Audio service* (1 to 8, in the order of the multiplex),
+  *Digital audio (DRA)* (off plays the analogue FM host of the hybrid modes, or nothing), *Analogue FM programme*.
+- A lost or damaged frame repeats the last one, fading, then gives silence. The DRA units have no CRC of their own:
+  the LDPC code protects the whole logical frame and CRC-32s protect only the multiplex headers. So a unit with a byte
+  in an LDPC code word that failed is concealed, never decoded. A frame whose samples would still be more than twice
+  full scale is refused as damaged, so garbage does not play as a loud burst.
+- The output was checked against `dradec.c` sample for sample (0 LSB on the real clips and on synthetic frames), with
+  two fixes to the C that the reference was patched with too; `tools/dra/README.md` has the method and every
+  deliberate difference from the C.
 
 ## Check that it works
 

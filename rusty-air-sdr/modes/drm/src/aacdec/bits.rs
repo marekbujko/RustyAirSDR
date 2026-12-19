@@ -58,7 +58,8 @@ impl BitOut {
             if self.n & 7 == 0 {
                 self.b.push(0);
             }
-            if (v >> i) & 1 != 0 {
+            // more than 32 bits (zero padding of a long segment): the high ones are 0
+            if i < 32 && (v >> i) & 1 != 0 {
                 *self.b.last_mut().unwrap() |= 0x80 >> (self.n & 7);
             }
             self.n += 1;

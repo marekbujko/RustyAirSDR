@@ -361,6 +361,17 @@ SPDX-FileCopyrightText = [
 ]
 SPDX-License-Identifier = "GPL-3.0-or-later"
 
+# HDC test packets: HD1 of nrsc5's sample recording (support/sample.xz, part of nrsc5), mono packets re-coded from that programme, and
+# FAAD2-HDC's output for them (rusty-air-sdr/modes/hdr/src/hd/hdc/tests.rs says how they were made)
+[[annotations]]
+path = "rusty-air-sdr/modes/hdr/tests/data/**"
+precedence = "closest"
+SPDX-FileCopyrightText = [
+  "Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors",
+  "nrsc5 authors (Theori, Clayton Smith and contributors, https://github.com/theori-io/nrsc5)",
+]
+SPDX-License-Identifier = "GPL-3.0-or-later"
+
 # e-Czas by sp5wwp (GPL-3.0, no "or later" stated)
 [[annotations]]
 path = [
@@ -569,3 +580,12 @@ path = [
 precedence = "closest"
 SPDX-FileCopyrightText = "Copyright (c) 2018-2023 Tomasz Lemiech (libacars); asn1c runtime Copyright (c) 2003-2017 Lev Walkin; see the header of each file"
 SPDX-License-Identifier = "MIT AND BSD-2-Clause"
+
+# Two changed lines of dradec.c (maliwen2015/ffmpeg_cavs_dra) with their context: the reference fixes of the DRA check.
+[[annotations]]
+path = [
+  "rusty-air-sdr/tools/dra/dradec-fixes.patch",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = "Copyright (c) 2021 maliwen2015"
+SPDX-License-Identifier = "MIT"
