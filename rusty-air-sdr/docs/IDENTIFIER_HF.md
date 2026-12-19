@@ -82,7 +82,7 @@ Top-1 right, of 156 runs (tuned / click / all):
 | | 192 kS/s | 2.048 MS/s |
 |---|---|---|
 | before (main at 2026-12-17) | 17 / 17 / 7 | 22 / 23 / 10 |
-| now | 69 / 66 / 66 | see the pull request |
+| now | 69 / 66 / 66 | 76 / 74 / 63 |
 
 Per signal at 192 kS/s, tuned / click / all, before -> now:
 
