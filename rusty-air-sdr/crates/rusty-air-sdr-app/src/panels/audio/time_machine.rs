@@ -125,8 +125,7 @@ impl Panel for TimeMachinePanel {
             if st.enabled {
                 ui.weak(format!("{:.0} s", st.filled_seconds));
             }
-            if ui
-                .small_button("…")
+            if crate::widgets::phone_bar::small_button(ui, "…")
                 .on_hover_text("Time machine settings")
                 .clicked()
             {

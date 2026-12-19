@@ -63,7 +63,7 @@ impl Panel for LogPanel {
         "scan_log"
     }
     fn title(&self) -> &str {
-        "Scan log"
+        "Hit log"
     }
     fn group(&self) -> PanelGroup {
         PanelGroup::Scan
@@ -97,7 +97,7 @@ impl Panel for LogPanel {
                 }
             }
             if ui.button("Save results…").clicked()
-                && let Some(p) = crate::filedlg::FileDialog::new().set_title("Save the scan log").set_file_name("scan-log.csv").add_filter("CSV", &["csv"]).save_file()
+                && let Some(p) = crate::filedlg::FileDialog::new().set_title("Save the hit log").set_file_name("scan-log.csv").add_filter("CSV", &["csv"]).save_file()
             {
                 let rows: Vec<HitRecord> = view(sh.log.iter(), &self.search, &self.mode, self.sort, self.desc).into_iter().cloned().collect();
                 self.note = match std::fs::write(&p, hitlog::to_csv(&rows)) {

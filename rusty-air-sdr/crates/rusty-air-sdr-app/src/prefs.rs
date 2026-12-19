@@ -285,21 +285,6 @@ pub fn dc_choice(ui: &mut egui::Ui, salt: &str, on: &mut bool, p: &mut Prefs) {
     });
 }
 
-/// The list of the FFT sizes, with "Automatic".
-pub fn fft_choice(ui: &mut egui::Ui, salt: &str, size: &mut usize, p: &mut Prefs) {
-    let now = if p.fft_auto { "Automatic".to_owned() } else { size.to_string() };
-    egui::ComboBox::from_id_salt(salt).selected_text(now).show_ui(ui, |ui| {
-        if ui.selectable_label(p.fft_auto, "Automatic").on_hover_text("The engine selects the size from the sample rate").clicked() {
-            p.fft_auto = true;
-        }
-        for n in crate::settings::FFT_SIZES {
-            if ui.selectable_label(!p.fft_auto && *size == n, n.to_string()).clicked() {
-                (*size, p.fft_auto) = (n, false);
-            }
-        }
-    });
-}
-
 #[cfg(test)]
 mod engine_tests {
     use super::*;

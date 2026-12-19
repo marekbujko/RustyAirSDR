@@ -61,6 +61,15 @@ impl DynamicFloor {
         &self.floor
     }
 
+    /// The floor of bin `b`, or `or` when it was never seen.
+    pub fn floor_or(&self, b: usize, or: f32) -> f32 {
+        if self.seen.get(b).copied().unwrap_or(false) {
+            self.floor[b]
+        } else {
+            or
+        }
+    }
+
     /// `x`: dB of the bins from `first`. A bin seen for the first time
     /// starts at min(x - 1, `seed_max`): give the median of the step, so a
     /// signal that is there from the first look is not its own floor.

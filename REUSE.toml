@@ -589,3 +589,31 @@ path = [
 precedence = "closest"
 SPDX-FileCopyrightText = "Copyright (c) 2021 maliwen2015"
 SPDX-License-Identifier = "MIT"
+
+# AC-4 test frames of the rusty-air-sdr-ac4 crate (see its NOTICE): androidx/media sample_ac4.ts (the _damaged_ file has flipped bits).
+[[annotations]]
+path = [
+  "rusty-air-sdr/crates/rusty-air-sdr-ac4/tests/data/androidx_*.units",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = "Copyright The Android Open Source Project"
+SPDX-License-Identifier = "Apache-2.0"
+
+# shaka-packager packager/app/test/testdata/ac4-sample/ac4.mp4, first 150 frames (the _damaged_ file has flipped bits).
+[[annotations]]
+path = [
+  "rusty-air-sdr/crates/rusty-air-sdr-ac4/tests/data/shaka_*.units",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = "Copyright Google LLC"
+SPDX-License-Identifier = "BSD-3-Clause"
+
+# Synthetic streams of the ac4-decoder test suite, and the reference's NOTICE carried with the port.
+[[annotations]]
+path = [
+  "rusty-air-sdr/crates/rusty-air-sdr-ac4/tests/data/libac4dec_*.units",
+  "rusty-air-sdr/crates/rusty-air-sdr-ac4/NOTICE",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = "Copyright 2026 Felbs; Rust port 2026 OnAir contributors"
+SPDX-License-Identifier = "Apache-2.0"

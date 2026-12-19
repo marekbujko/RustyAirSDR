@@ -227,6 +227,9 @@ pub struct Waterfall {
     /// and the running row.
     rate: (u64, RowCombine),
     group: RowGroup,
+    /// Rows since the history was cleared, and rows since the speed last
+    /// changed while older rows were on screen (their time scale differs).
+    speed_rows: (u64, Option<u64>),
 }
 
 impl Default for Waterfall {
@@ -245,6 +248,7 @@ impl Default for Waterfall {
             smooth: Default::default(),
             rate: (1, RowCombine::Peak),
             group: RowGroup::default(),
+            speed_rows: (0, None),
         }
     }
 }
@@ -290,6 +294,13 @@ impl Waterfall {
         self.group.reset();
         (self.fine, self.fine_on) = (None, false);
         self.full_upload = true;
+        self.speed_rows = (0, None);
+    }
+
+    /// Rows made since the speed last changed, when rows of the old speed
+    /// are still on screen (the time scale holds only for the newer ones).
+    pub fn rows_since_speed_change(&self) -> Option<u64> {
+        self.speed_rows.1
     }
 
     /// The history that the texture shows.
@@ -320,6 +331,9 @@ impl Waterfall {
     /// A row for every `frames` spectrum frames (1: every frame), put
     /// together as `how` says ([`super::waterfall_rate`]).
     pub fn set_row_rate(&mut self, frames: u64, how: RowCombine) {
+        if frames.max(1) != self.rate.0 && self.speed_rows.0 > 0 {
+            self.speed_rows.1 = Some(0);
+        }
         self.rate = (frames.max(1), how);
     }
 
@@ -365,6 +379,7 @@ impl Waterfall {
             self.ring = Ring::new(row.len(), self.ring.height());
             self.fine = None;
             self.full_upload = true;
+            self.speed_rows = (0, None);
         }
         let detail = detail.filter(|d| !d.db.is_empty());
         match &detail {
@@ -379,6 +394,8 @@ impl Waterfall {
             _ => {}
         }
         self.ring.push(&row);
+        self.speed_rows.0 += 1;
+        self.speed_rows.1 = self.speed_rows.1.map(|n| n + 1).filter(|&n| n < self.ring.height() as u64);
         if let (Some(f), Some(d)) = (self.fine.as_mut(), &detail) {
             f.push(&row, spectrum.len(), d);
         }

@@ -13,6 +13,18 @@ use std::cell::Cell;
 
 thread_local! {
     static PENDING: Cell<Option<bool>> = const { Cell::new(None) };
+    static AUDIO_TOGGLE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Ask the recorder to start the audio recording, or stop it when it runs
+/// (the Record key and command).
+pub fn post_audio_toggle() {
+    AUDIO_TOGGLE.with(|p| p.set(true));
+}
+
+/// Whether a start or stop of the audio recording waits, once.
+pub fn take_audio_toggle() -> bool {
+    AUDIO_TOGGLE.with(|p| p.replace(false))
 }
 
 /// Keep the request of this frame for the recorder (None: no request).
@@ -41,5 +53,13 @@ mod tests {
         post(Some(true));
         post(Some(false));
         assert_eq!(take(), Some(false));
+    }
+
+    #[test]
+    fn an_audio_toggle_is_taken_once() {
+        assert!(!take_audio_toggle());
+        post_audio_toggle();
+        assert!(take_audio_toggle());
+        assert!(!take_audio_toggle());
     }
 }

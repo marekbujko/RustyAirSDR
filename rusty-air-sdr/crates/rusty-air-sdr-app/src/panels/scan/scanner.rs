@@ -70,7 +70,7 @@ impl ScannerPanel {
         match &self.handle {
             Some(h) => {
                 if !h.send(c) {
-                    self.note = "The scanner is busy: try again.".into();
+                    self.note = "The hunt is busy: try again.".into();
                 }
             }
             None => self.note = "Start the engine first.".into(),
@@ -142,7 +142,7 @@ impl Panel for ScannerPanel {
         "scan_scanner"
     }
     fn title(&self) -> &str {
-        "Scanner"
+        "Hunt"
     }
     fn group(&self) -> PanelGroup {
         PanelGroup::Scan

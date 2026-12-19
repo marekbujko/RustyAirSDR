@@ -58,12 +58,12 @@ impl BandScan {
         self.band = pick;
         ui.horizontal_wrapped(|ui| {
             if running {
-                if button(ui, "Stop scan", true, "").clicked() {
+                if button(ui, "Stop band scan", true, "").clicked() {
                     act = Some(UiAction::Stop);
                 }
             } else if button(
                 ui,
-                "Scan band",
+                "Start band scan",
                 can.is_none() && !bands.is_empty(),
                 can.unwrap_or("No band for this mode"),
             )
@@ -95,15 +95,15 @@ impl BandScan {
                 // the results of another mode, radio or band: their Play / Tune would be wrong here
                 let why = if scope.mode != mode {
                     format!(
-                        "The last scan was in {}: its results are not shown here.",
+                        "The last band scan was in {}: its results are not shown here.",
                         scope.mode.to_uppercase()
                     )
                 } else if scope.source != source {
-                    "The last scan was with another radio: its results are not shown here."
+                    "The last band scan was with another radio: its results are not shown here."
                         .to_owned()
                 } else {
                     format!(
-                        "The last scan was of {}: pick that band to see its results.",
+                        "The last band scan was of {}: pick that band to see its results.",
                         scope.band
                     )
                 };
@@ -115,7 +115,7 @@ impl BandScan {
             ui.weak(if running {
                 "Nothing found yet."
             } else {
-                "No scan results yet."
+                "No band scan results yet."
             });
             return act;
         }
@@ -139,7 +139,7 @@ impl BandScan {
                             if let Some(s) = f.snr_db {
                                 ui.weak(format!("SNR {s:.0} dB"));
                             }
-                            if button(ui, "Tune", !running, "Stop the scan first").clicked() {
+                            if button(ui, "Tune", !running, "Stop the band scan first").clicked() {
                                 act = Some(UiAction::Tune(f.hz));
                             }
                         });
@@ -156,7 +156,11 @@ impl BandScan {
                                         ui,
                                         &format!("Play {}", s.name),
                                         !running && !s.id.is_empty(),
-                                        "Stop the scan first",
+                                        if running {
+                                            "Stop the band scan first"
+                                        } else {
+                                            "No service id was heard in the band scan: Tune to the multiplex and pick the service there"
+                                        },
                                     );
                                     if r.clicked() {
                                         act = Some(UiAction::Play(f.hz, s.id.clone()));

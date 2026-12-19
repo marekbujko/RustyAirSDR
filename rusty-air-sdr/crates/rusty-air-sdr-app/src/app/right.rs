@@ -17,6 +17,9 @@ use egui::{Color32, RichText, Ui};
 use rusty_air_sdr_modes::registry;
 use std::sync::Arc;
 
+#[path = "right_tabs.rs"]
+pub(super) mod right_tabs;
+
 /// The tabs of the right panel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(super) enum Tab {
@@ -178,6 +181,29 @@ impl RustyAirSdrApp {
         if !scan && self.tab == Tab::BandScan {
             self.tab = Tab::Decodes;
         }
+        // only the tabs that the mode fills (finding 9 of the review): the others would stay empty
+        let here = snap.mode == Some(mode);
+        let has = self.extras.right_tabs.tabs(
+            mode,
+            right_tabs::Outputs {
+                calls: self.calls.calls().any(|c| c.mode == mode),
+                text: !self.text.is_empty(),
+                images: here && !snap.images.is_empty(),
+                tables: here && !tables.is_empty(),
+            },
+        );
+        let shown = |t: Tab| match t {
+            Tab::Calls => has.calls,
+            Tab::Text => has.text,
+            Tab::Images => has.images,
+            Tab::Tables => has.tables,
+            Tab::Aircraft => aviation,
+            Tab::BandScan => scan,
+            Tab::Params | Tab::Receiver | Tab::Decodes => true,
+        };
+        if !shown(self.tab) {
+            self.tab = Tab::Decodes;
+        }
         ui.horizontal_wrapped(|ui| {
             if aviation {
                 ui.selectable_value(&mut self.tab, Tab::Aircraft, format!("Aircraft{}", count(self.aircraft.store.len())));
@@ -187,7 +213,7 @@ impl RustyAirSdrApp {
                 let n = self.extras.band_scan.results(mode.0, &source).map_or(0, <[_]>::len);
                 let running = if self.extras.band_scan.running() { " *" } else { "" };
                 ui.selectable_value(&mut self.tab, Tab::BandScan, format!("Band scan{}{running}", count(n)))
-                    .on_hover_text("Scan the channels of the band for multiplexes");
+                    .on_hover_text("Band scan: step through the channels of the band to find the multiplexes");
             }
             let tabs = [
                 (Tab::Params, format!("Settings{}", count(snap.params.len()))),
@@ -198,7 +224,7 @@ impl RustyAirSdrApp {
                 (Tab::Images, format!("Images{}", count(snap.images.len()))),
                 (Tab::Tables, format!("Tables{}", count(tables.len()))),
             ];
-            for (t, label) in tabs {
+            for (t, label) in tabs.into_iter().filter(|(t, _)| shown(*t)) {
                 ui.selectable_value(&mut self.tab, t, label);
             }
         });
@@ -233,7 +259,7 @@ impl RustyAirSdrApp {
             Tab::Params => {
                 if scan
                     && ui
-                        .add(egui::Button::new("Scan the band for multiplexes…").min_size(egui::vec2(0.0, if self.mobile.on { 44.0 } else { 0.0 })))
+                        .add(egui::Button::new("Band scan: find multiplexes…").min_size(egui::vec2(0.0, if self.mobile.on { 44.0 } else { 0.0 })))
                         .on_hover_text("Open the Band scan tab")
                         .clicked()
                 {

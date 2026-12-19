@@ -1,144 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-//! The audio output and the recorder.
+//! The recorder (audio and IQ).
 
 use super::*;
-
-#[derive(Serialize, Deserialize)]
-#[serde(default)]
-pub(super) struct OutputSaved {
-    device: String,
-    on: bool,
-    volume: f32,
-    /// False in an old file, where a volume of 0 was "not set".
-    #[serde(default)]
-    volume_set: bool,
-    cleanup: CleanupSettings,
-}
-
-impl Default for OutputSaved {
-    fn default() -> Self {
-        // full volume: 0 was "not set", and the window changed it when it opened
-        OutputSaved { device: String::new(), on: false, volume: 1.0, volume_set: true, cleanup: CleanupSettings::default() }
-    }
-}
-
-#[derive(Default)]
-pub(super) struct OutputPanel {
-    listen: Listener,
-    devices: Vec<OutputDevice>,
-    saved: OutputSaved,
-    want_on: bool,
-    error: String,
-}
-
-impl Panel for OutputPanel {
-    fn id(&self) -> &'static str {
-        "audio_output"
-    }
-    fn title(&self) -> &str {
-        "Audio output and clean-up"
-    }
-    fn group(&self) -> PanelGroup {
-        PanelGroup::Radio
-    }
-    fn attach(&mut self, engine: &mut EngineHost<'_>) {
-        engine.add_tap(self.listen.tap());
-    }
-    fn tick(&mut self, _cx: &mut PanelCtx<'_>) {
-        // the device opens on the first frame after load, not in load
-        if self.want_on && !self.listen.running() {
-            self.want_on = false;
-            if let Err(e) = self.listen.start(&self.saved.device) {
-                self.error = e;
-            }
-        }
-    }
-    fn ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
-        ui.label("A second audio output: the receiver audio through the clean-up, on the device you select.");
-        ui.horizontal(|ui| {
-            egui::ComboBox::from_id_salt("audio_out_dev")
-                .selected_text(if self.saved.device.is_empty() {
-                    "Default device"
-                } else {
-                    &self.saved.device
-                })
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.saved.device, String::new(), "Default device");
-                    for d in &self.devices {
-                        let t = format!("{} ({} Hz, {} ch)", d.name, d.rate, d.channels);
-                        ui.selectable_value(&mut self.saved.device, d.name.clone(), t);
-                    }
-                });
-            if ui.button("Find devices").clicked() {
-                self.devices = output_devices();
-                crate::notice::show(ui.ctx(), format!("{} sound outputs found", self.devices.len()));
-            }
-        });
-        ui.horizontal(|ui| {
-            if self.listen.running() {
-                if ui.button("Stop").clicked() {
-                    self.listen.stop();
-                    self.saved.on = false;
-                }
-            } else if ui.button("Start").clicked() {
-                self.error.clear();
-                match self.listen.start(&self.saved.device) {
-                    Ok(()) => self.saved.on = true,
-                    Err(e) => self.error = e,
-                }
-            }
-            if ui
-                .add(egui::Slider::new(&mut self.saved.volume, 0.0..=2.0).text("volume"))
-                .changed()
-            {
-                self.listen.ctl().set_volume(self.saved.volume);
-            }
-            let label = if cx.muted { "Unmute the main audio" } else { "Mute the main audio" };
-            if ui.button(label).clicked() {
-                cx.send(Command::SetMute(!cx.muted));
-            }
-        });
-        let st = self.listen.stats();
-        if st.running {
-            ui.label(format!(
-                "{}: {} Hz in, {} Hz out; lost blocks {}, ring full {}; noise reduction {:.1} dB",
-                st.device,
-                st.input_rate,
-                st.device_rate,
-                st.dropped,
-                st.overflow,
-                st.cleanup.nr_gain_db
-            ));
-        }
-        if !self.error.is_empty() {
-            ui.colored_label(egui::Color32::LIGHT_RED, &self.error);
-        }
-        ui.separator();
-        if cleanup_ui(ui, &mut self.saved.cleanup) {
-            self.listen.set_cleanup(self.saved.cleanup.clone());
-        }
-    }
-    fn save(&self) -> Option<String> {
-        serde_json::to_string(&self.saved).ok()
-    }
-    fn load(&mut self, saved: &str) {
-        if let Ok(s) = serde_json::from_str::<OutputSaved>(saved) {
-            self.saved = s;
-            if !self.saved.volume_set && self.saved.volume <= 0.0 {
-                self.saved.volume = 1.0; // an old file: 0 was "not set"
-            }
-            self.saved.volume_set = true;
-            self.saved.cleanup = self.saved.cleanup.clone().clamped();
-            self.listen.set_cleanup(self.saved.cleanup.clone());
-            self.listen.ctl().set_volume(self.saved.volume);
-            self.want_on = self.saved.on;
-        }
-    }
-}
-
-// ---------------------------------------------------------------- recorder
 
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
@@ -345,7 +210,7 @@ impl Panel for RecorderPanel {
             ui.checkbox(&mut self.s.split, "One file per transmission");
             ui.checkbox(
                 &mut self.s.clean,
-                "Clean-up (settings of the output panel profile)",
+                "Own clean-up (below)",
             );
         });
         ui.horizontal(|ui| {

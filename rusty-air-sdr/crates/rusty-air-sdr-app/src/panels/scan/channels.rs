@@ -163,7 +163,7 @@ impl Panel for ChannelsPanel {
         "scan_channels"
     }
     fn title(&self) -> &str {
-        "Scan channels"
+        "Listening channels"
     }
     fn group(&self) -> PanelGroup {
         PanelGroup::Scan

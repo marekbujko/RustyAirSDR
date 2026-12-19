@@ -404,6 +404,7 @@ impl FastScanTap {
                     return;
                 }
                 let hop = sc.plan().order[self.pos];
+                sc.set_lo_shift(t.dc_shift);
                 let ev = sc.process_hop(hop, &self.buf, self.centre, now);
                 measured = true;
                 // waiting hits that were on the air in this step

@@ -190,3 +190,33 @@ fn levels_per_row_keep_a_wide_weak_band() {
     assert!(idx(row[500]) - idx(row[50]) >= 8.0, "{} vs {}", idx(row[500]), idx(row[50]));
     assert!(idx(row[50]) > 0.0, "the noise is a dark grain, not black");
 }
+
+#[test]
+fn a_speed_change_marks_where_the_old_rows_start() {
+    let mut w = Waterfall::default();
+    // a speed set before any row: nothing old to mark
+    w.set_row_rate(2, RowCombine::Peak);
+    assert_eq!(w.rows_since_speed_change(), None);
+    w.set_row_rate(1, RowCombine::Peak);
+    for seq in 0..5 {
+        w.feed(&[-90.0; 8], seq, None);
+    }
+    assert_eq!(w.rows_since_speed_change(), None);
+    // the same speed every frame: no change
+    w.set_row_rate(1, RowCombine::Mean);
+    assert_eq!(w.rows_since_speed_change(), None);
+    w.set_row_rate(3, RowCombine::Peak);
+    assert_eq!(w.rows_since_speed_change(), Some(0));
+    for seq in 5..7 {
+        w.feed(&[-90.0; 8], seq, None);
+    }
+    assert_eq!(w.rows_since_speed_change(), Some(2));
+    // once the old rows have scrolled away the mark goes
+    for seq in 7..(7 + w.ring.height() as u64) {
+        w.feed(&[-90.0; 8], seq, None);
+    }
+    assert_eq!(w.rows_since_speed_change(), None);
+    w.set_row_rate(1, RowCombine::Peak);
+    w.clear();
+    assert_eq!(w.rows_since_speed_change(), None);
+}

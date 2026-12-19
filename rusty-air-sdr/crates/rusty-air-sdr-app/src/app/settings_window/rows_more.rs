@@ -11,6 +11,11 @@ use crate::settings::Settings;
 pub const CONTROLS: &[(&str, &str)] = &[
     ("Ctrl+K", "Command palette: type a command, a window or a mode"),
     ("F11", "Full screen"),
+    ("F5", "Start or stop the receiver"),
+    ("Ctrl+M", "Mute or unmute"),
+    ("Ctrl+R", "Record audio, or stop the recording"),
+    ("Ctrl+D", "Keep the tuned frequency in the memories (the star), or remove it"),
+    ("Ctrl+I", "Identify the tuned signal (while the receiver runs)"),
     ("Click on the spectrum", "Tune to the frequency"),
     ("Wheel on the spectrum", "Tune by one step (or zoom, see Spectrum and waterfall)"),
     ("Ctrl + wheel on the spectrum", "Zoom at the pointer"),
@@ -205,14 +210,8 @@ pub fn rows() -> Vec<Row> {
             cat: Category::Performance,
             label: "FFT size of the spectrum",
             keys: "cpu fft bins",
-            differs: |s, d| s.fft_size != d.fft_size,
-            ui: |ui, s| {
-                egui::ComboBox::from_id_salt("perf-fft").selected_text(s.fft_size.to_string()).show_ui(ui, |ui| {
-                    for n in crate::settings::FFT_SIZES {
-                        ui.selectable_value(&mut s.fft_size, n, n.to_string());
-                    }
-                });
-            },
+            differs: |s, d| s.fft_size != d.fft_size || s.prefs.fft_auto != d.prefs.fft_auto,
+            ui: |ui, s| crate::widgets::display_settings::fft_size(ui, crate::widgets::display_settings::Place::Row, s),
         },
         Row {
             cat: Category::Privacy,

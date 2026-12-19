@@ -171,7 +171,8 @@ There is no SNR threshold: this crate starts after the demodulator.
 
 ## Not ported
 
-- **Audio**: AC-3, E-AC-3, AC-4, DTS and DRA (no pure Rust decoder for them here); xHE-AAC (USAC).
+- **Audio**: AC-3, E-AC-3, DTS and DRA (no pure Rust decoder for them here); xHE-AAC (USAC). AC-4 is decoded by the
+  `rusty-air-sdr-ac4` crate (a Rust port of libac4dec), see `src/audio/ac4.rs`.
 - **Video**: MPEG-2, HEVC and AVS/AVS+. No pure-Rust decoder is workable, so the status says "pictures not decoded". H.264 needs the `video` feature.
 - **Text**: GB2312, Big5 and EUC-KR text is not converted. The bytes are kept.
 - **Teletext**: shown as text only. It is not drawn as an image with mosaic graphics.

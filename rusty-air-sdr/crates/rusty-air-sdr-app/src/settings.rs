@@ -310,6 +310,8 @@ pub struct Settings {
     pub tour: crate::tour::TourSettings,
     /// Time, power and the other preferences (`crate::prefs`).
     pub prefs: crate::prefs::Prefs,
+    /// The multiplexes of the last Band scan (DAB / DVB-T).
+    pub band_scan: crate::widgets::band_scan::SavedScan,
 }
 
 /// Highest spectrum zoom: 16384 shows 146 Hz of a 2.4 MS/s band, with
@@ -376,6 +378,7 @@ impl Default for Settings {
             dock: Default::default(),
             tour: Default::default(),
             prefs: crate::prefs::Prefs::default(),
+            band_scan: Default::default(),
         }
     }
 }

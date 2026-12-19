@@ -148,13 +148,20 @@ mod imp {
         /// Opens the device `name` ("" = the default) with a ring of
         /// `ring_seconds` of audio. Waits at most 5 s for the device.
         pub fn open(name: &str, ctl: Arc<OutputCtl>, ring_seconds: f64) -> Result<Self, String> {
+            Self::open_on(name, false, ctl, ring_seconds)
+        }
+
+        /// As [`AudioOutput::open`]; with `exact`, a device that is not
+        /// there is an error, not the default output (a copy of the sound
+        /// for another program must not play on the speakers instead).
+        pub fn open_on(name: &str, exact: bool, ctl: Arc<OutputCtl>, ring_seconds: f64) -> Result<Self, String> {
             let (ready_tx, ready_rx) = bounded::<Ready>(1);
             let (stop_tx, stop_rx) = bounded::<()>(1);
             let want = name.to_owned();
             let ctl2 = ctl.clone();
             let thread = std::thread::Builder::new()
                 .name("rusty-air-sdr-audio-out".into())
-                .spawn(move || match build(&want, ctl2, ring_seconds) {
+                .spawn(move || match build(&want, exact, ctl2, ring_seconds) {
                     Ok((stream, rate, name, tx)) => {
                         let _ = ready_tx.send(Ok((rate, name, tx)));
                         let _ = stop_rx.recv();
@@ -215,16 +222,33 @@ mod imp {
 
     type Built = (cpal::Stream, u32, String, OutWriter);
 
-    fn build(want: &str, ctl: Arc<OutputCtl>, ring_seconds: f64) -> Result<Built, String> {
-        let host = cpal::default_host();
-        let mut dev = None;
-        if !want.is_empty()
-            && let Ok(mut it) = host.output_devices()
-        {
-            dev = it.find(|d| device_name(d) == want);
+    /// The device `want`: an id of the main sound output's list
+    /// (`rusty_air_sdr_engine::output_devices`, `host:id`), else a name on
+    /// any host (the names this window saved before); None when it is gone.
+    fn find(want: &str) -> Option<cpal::Device> {
+        if want.is_empty() {
+            return None;
         }
-        let dev = match dev {
+        if let Ok(id) = want.parse::<cpal::DeviceId>()
+            && let Ok(host) = cpal::host_from_id(id.host())
+            && let Some(d) = host.device_by_id(&id)
+        {
+            return Some(d);
+        }
+        let default = cpal::default_host().id();
+        let hosts = std::iter::once(default).chain(cpal::available_hosts().into_iter().filter(|h| *h != default));
+        hosts.into_iter().find_map(|hid| {
+            let host = cpal::host_from_id(hid).ok()?;
+            let mut devs = host.output_devices().ok()?;
+            devs.find(|d| d.id().is_ok_and(|i| i.to_string() == want) || device_name(d) == want)
+        })
+    }
+
+    fn build(want: &str, exact: bool, ctl: Arc<OutputCtl>, ring_seconds: f64) -> Result<Built, String> {
+        let host = cpal::default_host();
+        let dev = match find(want) {
             Some(d) => d,
+            None if exact && !want.is_empty() => return Err(format!("the sound output {want} is not there")),
             None => host
                 .default_output_device()
                 .ok_or("no audio output device")?,
@@ -285,6 +309,9 @@ pub struct AudioOutput {
 #[cfg(not(feature = "device"))]
 impl AudioOutput {
     pub fn open(_name: &str, _ctl: Arc<OutputCtl>, _ring_seconds: f64) -> Result<Self, String> {
+        Err("this build has no audio output".into())
+    }
+    pub fn open_on(_name: &str, _exact: bool, _ctl: Arc<OutputCtl>, _ring_seconds: f64) -> Result<Self, String> {
         Err("this build has no audio output".into())
     }
     pub fn rate(&self) -> u32 {

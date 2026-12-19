@@ -92,8 +92,10 @@ fn saved_kiwisdr_servers_are_on_the_radio_tab() {
     assert_eq!(h.state().0.s.source.device_args, "host=b.example.org:8073");
 }
 
+/// The phone has one Sound output place, the Radio tab under Listen: the list and Find devices are finger
+/// sized and inside the screen; the More tab has none. The Record buttons there are finger sized too.
 #[test]
-fn the_more_tab_picks_the_sound_output() {
+fn the_radio_tab_picks_the_sound_output() {
     let mut h = harness(new_app(), PHONE);
     let dev = |id: &str, name: &str, default| rusty_air_sdr_engine::OutputDevice { id: id.into(), name: name.into(), host: "WASAPI".into(), default };
     crate::widgets::sound_output::set_devices(
@@ -101,23 +103,72 @@ fn the_more_tab_picks_the_sound_output() {
         vec![dev("wasapi:spk", "Speakers", true), dev("wasapi:vac1", "Line 1 (Virtual Audio Cable)", false), dev("wasapi:vac2", "Line 2 (Virtual Audio Cable)", false)],
     );
     h.run();
-    h.get_by_label("More").click();
-    h.run();
     fn combo<'a>(h: &'a Harness<'static, State>) -> egui_kittest::Node<'a> {
         h.get_by(|n| n.role() == egui::accesskit::Role::ComboBox && n.value().is_some_and(|v| v == crate::widgets::sound_output::DEFAULT_TEXT))
     }
-    // below the Layout button: scrolled to on a short screen
+    let sound_lists = |h: &Harness<'static, State>| {
+        h.query_all_by(|n| n.role() == egui::accesskit::Role::ComboBox && n.value().is_some_and(|v| v == crate::widgets::sound_output::DEFAULT_TEXT)).count()
+    };
+    h.get_by_label("Radio").click();
+    h.run();
     combo(&h).scroll_to_me();
     h.run();
     let rect = combo(&h).rect();
     assert!(rect.height() >= 44.0, "a finger needs 44 points: {rect:?}");
-    assert!(rect.width() > PHONE.x * 0.7, "the list spans the screen: {rect:?}");
-    assert!(h.get_by_label("Find devices").rect().height() >= 44.0);
+    assert!(rect.width() > PHONE.x * 0.7 && rect.right() <= PHONE.x + 0.5, "the list spans the screen: {rect:?}");
+    let find = h.get_by_label("Find devices").rect();
+    assert!(find.height() >= 44.0 && find.right() <= PHONE.x + 0.5, "Find devices: inside the screen, finger sized: {find:?}");
+    for l in ["Library", "Open folder", "Recorder…", "Record IQ", "Record audio"] {
+        h.get_by_label(l).scroll_to_me();
+        h.run();
+        let r = h.get_by_label(l).rect();
+        assert!(r.height() >= 44.0 && r.right() <= PHONE.x + 0.5, "{l}: inside the screen, finger sized: {r:?}");
+    }
+    combo(&h).scroll_to_me();
+    h.run();
     combo(&h).click();
     h.run();
     h.get_by_label("Line 2 (Virtual Audio Cable)").click();
     h.run();
     assert_eq!(h.state().0.s.audio_device, "wasapi:vac2");
+    h.get_by_label("More").click();
+    h.run();
+    assert_eq!(sound_lists(&h), 0, "the More tab has no second Sound output list");
+}
+
+/// Review B2: the copy of the sound on a second output (the old Audio output window) sits under the
+/// Sound output list of the phone's Radio tab, finger sized and on the screen, with no window of its own.
+#[test]
+fn the_radio_tab_plays_a_copy_on_a_second_output() {
+    let mut h = harness(new_app(), PHONE);
+    let dev = |id: &str, name: &str, default| rusty_air_sdr_engine::OutputDevice { id: id.into(), name: name.into(), host: "WASAPI".into(), default };
+    crate::widgets::sound_output::set_devices(&h.ctx, vec![dev("wasapi:spk", "Speakers", true), dev("wasapi:vac1", "Line 1 (Virtual Audio Cable)", false)]);
+    h.run();
+    h.get_by_label("Radio").click();
+    h.run();
+    let label = "Also play a copy on a second output";
+    h.get_by_label(label).scroll_to_me();
+    h.run();
+    let r = h.get_by_label(label).rect();
+    assert!(r.right() <= PHONE.x + 0.5 && r.height() >= 32.0, "inside the screen, finger sized: {r:?}");
+    h.get_by_label(label).click();
+    h.run();
+    // the copy's list: the second "System default" (the first is the main sound output)
+    fn is_default(n: &egui_kittest::kittest::AccessKitNode<'_>) -> bool {
+        n.role() == egui::accesskit::Role::ComboBox && n.value().is_some_and(|v| v == crate::widgets::sound_output::DEFAULT_TEXT)
+    }
+    assert_eq!(h.query_all_by(is_default).count(), 2, "the main list and the copy's");
+    let r = h.query_all_by(is_default).nth(1).expect("the copy's list").rect();
+    assert!(r.height() >= 44.0 && r.right() <= PHONE.x + 0.5, "finger sized, on the screen: {r:?}");
+    h.query_all_by(is_default).nth(1).expect("the copy's list").click();
+    h.run();
+    h.get_by_label("Line 1 (Virtual Audio Cable)").click();
+    h.run();
+    let saved = h.state().0.panels.iter().find(|p| p.id() == "audio_output").and_then(|p| p.save()).expect("the copy panel");
+    assert!(saved.contains("wasapi:vac1") && saved.contains("\"on\":true"), "{saved}");
+    // the main sound output did not change, and the copy has no menu entry or window
+    assert_eq!(h.state().0.s.audio_device, "");
+    assert!(h.state().0.panels.iter().all(|p| p.id() != "audio_output" || !p.in_menu()));
 }
 
 /// The Signal identifier as a phone sheet: its capture buttons are on the screen, finger sized, and off
@@ -130,7 +181,7 @@ fn the_signal_identifier_sheet_on_the_phone() {
     h.run();
     h.run();
     assert!(h.state().0.mobile.sheets.contains(crate::app::plot_mouse::IDENTIFY_PANEL));
-    for label in ["Strongest", "Identify tuned", "Scan signals"] {
+    for label in ["Strongest", "Identify tuned", "Identify all signals"] {
         let b = h.get_by_label(label);
         let r = b.rect();
         assert!(r.right() <= PHONE.x + 0.5 && r.height() >= 34.0, "{label}: inside the screen, finger sized: {r:?}");
@@ -219,4 +270,64 @@ fn cdr_sound_settings_on_the_phone() {
     h.run();
     let s = &h.state().0.s;
     assert_eq!(s.params.get("cdr").and_then(|p| p.get("digital")).map(String::as_str), Some("false"));
+}
+
+/// The Band scan's list outlives the app: saved with the settings, back on the phone's Band scan page.
+#[test]
+fn band_scan_results_survive_a_restart_on_the_phone() {
+    #[derive(Default)]
+    struct Mem(std::collections::HashMap<String, String>);
+    impl eframe::Storage for Mem {
+        fn get_string(&self, key: &str) -> Option<String> {
+            self.0.get(key).cloned()
+        }
+        fn set_string(&mut self, key: &str, value: String) {
+            self.0.insert(key.to_owned(), value);
+        }
+        fn remove_string(&mut self, key: &str) {
+            self.0.remove(key);
+        }
+        fn flush(&mut self) {}
+    }
+    let dab = |app: &mut RustyAirSdrApp| {
+        app.s.mode = ModeId("dab");
+        app.s.source.kind = crate::settings::SourceType::RtlUsb;
+        app.snap = Arc::new(Snapshot { running: true, mode: Some(ModeId("dab")), ..Snapshot::default() });
+    };
+    let mut h = harness(new_app(), PHONE);
+    dab(&mut h.state_mut().0);
+    h.run();
+    h.get_by_label("Decodes").click();
+    h.run();
+    h.get_by_label("Settings").click();
+    h.run();
+    h.get_by_label("Band scan: find multiplexes…").click();
+    h.run();
+    h.get_by_label("Start band scan").click();
+    h.run();
+    h.get_by_label("Stop band scan").click();
+    h.run();
+    let svc = crate::widgets::band_scan::Service { name: "Radio 4".into(), id: "C224".into(), info: "DAB+".into() };
+    let found = crate::widgets::band_scan::Found { label: "12C".into(), hz: 227.36e6, name: "BBC".into(), services: vec![svc], ..Default::default() };
+    h.state_mut().0.extras.band_scan.found.push(found);
+    let mut mem = Mem::default();
+    eframe::App::save(&mut h.state_mut().0, &mut mem);
+    let text = mem.0.values().find(|v| v.contains("Radio 4")).expect("the list is in the saved settings").clone();
+    let saved: crate::settings::Settings = ron::from_str(&text).unwrap();
+
+    // the next run
+    let mut app = new_app();
+    app.s = saved;
+    app.extras.band_scan.restore(app.s.band_scan.clone());
+    dab(&mut app);
+    let mut h = harness(app, PHONE);
+    h.run();
+    h.get_by_label("Decodes").click();
+    h.run();
+    h.get_by_label("Settings").click();
+    h.run();
+    h.get_by_label("Band scan: find multiplexes…").click();
+    h.run();
+    let p = h.get_by_label("Play Radio 4").rect();
+    assert!(p.height() >= 44.0 && p.right() <= PHONE.x + 0.5, "finger sized, inside the screen: {p:?}");
 }

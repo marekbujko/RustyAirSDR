@@ -154,10 +154,10 @@ impl RustyAirSdrApp {
         ui.add_space(10.0);
         ui.separator();
         let h = 34.0;
-        for (i, label) in ["Real", "SimTX"].into_iter().enumerate() {
+        for (i, label) in ["Real radio", "SimTX game"].into_iter().enumerate() {
             let sel = (i == 1) == on;
             let tip = if i == 0 {
-                "Real: your own radio, and Transmit goes where you set it."
+                "Real radio: your own radio, and Transmit goes where you set it."
             } else {
                 "SimTX (simtx.net), a free multiplayer radio simulator: receive what the SimTX game world hears at your place \
                  in it, see who transmits there, and send Transmit into the SimTX app on this computer. Nothing goes on the air."
@@ -183,7 +183,7 @@ impl RustyAirSdrApp {
         let on = self.simtx_on();
         let w = ui.available_width();
         ui.horizontal(|ui| {
-            for (i, label) in ["Real", "SimTX"].into_iter().enumerate() {
+            for (i, label) in ["Real radio", "SimTX game"].into_iter().enumerate() {
                 let sel = (i == 1) == on;
                 let b = egui::Button::selectable(sel, egui::RichText::new(label).size(16.0)).min_size(egui::vec2((w - 8.0) / 2.0, TOUCH_H));
                 if ui.add(b).clicked() && !sel {

@@ -8,7 +8,6 @@
 //! noise settles into a calm line. The waterfall keeps its own smoothing.
 
 use super::waterfall_look::RowSmoother;
-use egui::Ui;
 
 /// Longest averaging of the trace, in seconds.
 pub const MAX_AVG_S: f32 = 3.0;
@@ -16,17 +15,6 @@ pub const MAX_AVG_S: f32 = 3.0;
 /// The setting in its range (a hand-edited settings file).
 pub fn sane(v: f32) -> f32 {
     if v.is_finite() { v.clamp(0.0, MAX_AVG_S) } else { 0.0 }
-}
-
-/// The slider (the pop-up of the spectrum settings, the Settings window).
-pub fn controls(ui: &mut Ui, avg_s: &mut f32) {
-    ui.label("Spectrum averaging");
-    ui.add(
-        egui::Slider::new(avg_s, 0.0..=MAX_AVG_S)
-            .custom_formatter(|v, _| if v < 0.005 { "off".to_owned() } else { format!("{v:.2} s") })
-            .step_by(0.05),
-    )
-    .on_hover_text("Averages the spectrum line over time, so it stops flickering with a fast radio. More seconds: a calmer line that follows changes more slowly. The waterfall is not changed.");
 }
 
 /// The averaged trace of the spectrum view.
@@ -40,9 +28,11 @@ pub struct TraceAverager {
 
 impl TraceAverager {
     /// The trace `db` (of part `span` of the band at `center`) averaged
-    /// over `tau` s at `fps` frames a second. Only a `new` frame goes into
-    /// the average: a repaint without one shows the last average.
-    pub fn trace<'a>(&'a mut self, db: &'a [f32], span: (f64, f64), center: f64, new: bool, tau: f32, fps: f32) -> &'a [f32] {
+    /// over `tau` s at `fps` frames a second. `steps`: the engine frames
+    /// since the last call (0: none, a repaint shows the last average; more
+    /// than 1: the screen skipped frames, and the one shown stands for all
+    /// of them, so the average keeps its time constant in seconds).
+    pub fn trace<'a>(&'a mut self, db: &'a [f32], span: (f64, f64), center: f64, steps: u32, tau: f32, fps: f32) -> &'a [f32] {
         if tau < 0.005 {
             self.out.clear();
             self.smoother = RowSmoother::default();
@@ -53,8 +43,8 @@ impl TraceAverager {
             self.smoother = RowSmoother::default();
             self.out.clear();
         }
-        if new || self.out.len() != db.len() {
-            let avg = self.smoother.smooth(db, span, tau, fps);
+        if steps > 0 || self.out.len() != db.len() {
+            let avg = self.smoother.smooth(db, span, tau, fps / steps.max(1) as f32);
             self.out.clear();
             self.out.extend_from_slice(avg);
         }
@@ -70,11 +60,11 @@ mod tests {
     fn averaging_calms_the_trace() {
         let mut a = TraceAverager::default();
         // off: the frame as it is
-        assert_eq!(a.trace(&[-90.0], (0.0, 1.0), 1e8, true, 0.0, 30.0), &[-90.0]);
+        assert_eq!(a.trace(&[-90.0], (0.0, 1.0), 1e8, 1, 0.0, 30.0), &[-90.0]);
         let mut spread = (f32::MAX, f32::MIN);
         for i in 0..600 {
             let v = if i % 2 == 0 { -95.0 } else { -85.0 };
-            let t = a.trace(&[v], (0.0, 1.0), 1e8, true, 1.0, 30.0)[0];
+            let t = a.trace(&[v], (0.0, 1.0), 1e8, 1, 1.0, 30.0)[0];
             if i > 300 {
                 spread = (spread.0.min(t), spread.1.max(t));
             }
@@ -82,11 +72,29 @@ mod tests {
         // the frames jump 10 dB, the average under 1 dB
         assert!(spread.1 - spread.0 < 1.0, "{spread:?}");
         // a repaint without a new frame does not move the average
-        let last = a.trace(&[-50.0], (0.0, 1.0), 1e8, false, 1.0, 30.0)[0];
+        let last = a.trace(&[-50.0], (0.0, 1.0), 1e8, 0, 1.0, 30.0)[0];
         assert!((last - spread.0).abs() < 1.0 || (last - spread.1).abs() < 1.0, "{last}");
         // a retune starts again
-        assert_eq!(a.trace(&[-50.0], (0.0, 1.0), 2e8, true, 1.0, 30.0), &[-50.0]);
+        assert_eq!(a.trace(&[-50.0], (0.0, 1.0), 2e8, 1, 1.0, 30.0), &[-50.0]);
         assert_eq!(sane(f32::NAN), 0.0);
+    }
+
+    #[test]
+    fn a_slow_screen_averages_over_the_same_seconds() {
+        // a step from -100 to -80 dB, seen at 30 frames a second and at 10
+        // (every third engine frame drawn): after 1 s both are as far along
+        let (mut fast, mut slow) = (TraceAverager::default(), TraceAverager::default());
+        fast.trace(&[-100.0], (0.0, 1.0), 1e8, 1, 1.0, 30.0);
+        slow.trace(&[-100.0], (0.0, 1.0), 1e8, 1, 1.0, 30.0);
+        let mut f = 0.0;
+        for _ in 0..30 {
+            f = fast.trace(&[-80.0], (0.0, 1.0), 1e8, 1, 1.0, 30.0)[0];
+        }
+        let mut s = 0.0;
+        for _ in 0..10 {
+            s = slow.trace(&[-80.0], (0.0, 1.0), 1e8, 3, 1.0, 30.0)[0];
+        }
+        assert!((f - s).abs() < 0.1, "{f} {s}");
         assert_eq!(sane(9.0), MAX_AVG_S);
     }
 }

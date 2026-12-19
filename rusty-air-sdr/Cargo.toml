@@ -56,6 +56,7 @@ rusty-air-sdr-mode-atsc3 = { path = "modes/atsc3" }
 rusty-air-sdr-mode-atsc = { path = "modes/atsc" }
 rusty-air-sdr-mode-dvbt = { path = "modes/dvbt" }
 rusty-air-sdr-mode-tvcore = { path = "modes/tvcore" }
+rusty-air-sdr-ac4 = { path = "crates/rusty-air-sdr-ac4" }
 rusty-air-sdr-mode-modebuilder = { path = "modes/modebuilder" }
 rusty-air-sdr-mode-kaws = { path = "modes/kaws" }
 rusty-air-sdr-mode-kaal = { path = "modes/kaal" }

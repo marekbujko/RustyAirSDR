@@ -15,10 +15,7 @@ impl RustyAirSdrApp {
     pub(super) fn spawn_engine(&mut self, start_now: bool) {
         self.engine.shutdown();
         let source = match self.s.source.to_kind() {
-            Ok(k) => {
-                self.s.source.remember_server(crate::widgets::source::is_network);
-                k
-            }
+            Ok(k) => k,
             Err(e) => {
                 self.source_error = Some(e);
                 SourceKind::TestSignal(self.s.mode)
@@ -31,6 +28,8 @@ impl RustyAirSdrApp {
             fft_size: self.s.fft_size,
             spectrum_fps: SPECTRUM_FPS,
             audio: true,
+            // the chosen output opens first: no sound on the speakers before it
+            audio_device: self.s.audio_device.clone(),
             unpaced: false,
         };
         self.engine = EngineSlot::spawn(cfg, start_now);
@@ -40,6 +39,8 @@ impl RustyAirSdrApp {
             mode: Some(self.s.mode),
             offset: Some(self.s.offset),
             fft: Some(self.s.fft_size),
+            server: super::sent::PendingServer::of(&self.s.source),
+            audio_device: Some(self.s.audio_device.clone()),
             ..Sent::default()
         };
         self.waterfall.clear();
@@ -152,8 +153,9 @@ impl RustyAirSdrApp {
                     self.sent.bias_tee = None;
                 }
                 if self.engine.is_ok() && self.send(Command::SetSource(k.clone())) {
-                    // a KiwiSDR, OpenWebRX ... server goes to the top of the saved servers
-                    self.s.source.remember_server(crate::widgets::source::is_network);
+                    // a KiwiSDR, OpenWebRX ... server goes to the top of the saved
+                    // servers once it sends samples (poll)
+                    self.sent.server = super::sent::PendingServer::of(&self.s.source);
                     self.sent.source = Some(k);
                     self.waterfall.clear();
                     self.spectrum.reset_peak();
@@ -292,6 +294,11 @@ impl RustyAirSdrApp {
             }
             self.follow_amp(&snap);
             self.snap = snap;
+            if self.sent.server.as_mut().is_some_and(|p| p.heard(&self.snap))
+                && self.sent.server.take().is_some_and(|p| p.is_in(&self.s.source))
+            {
+                self.s.source.remember_server(crate::widgets::source::is_network);
+            }
             self.keep_channel_in_band();
             let d = self.engine.take_decodes(DECODES_PER_FRAME);
             let t = self.engine.take_text(TEXT_PER_FRAME);

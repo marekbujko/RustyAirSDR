@@ -33,7 +33,6 @@ fn buttons_with_nothing_to_act_on_are_off() {
         ("scan_log", "Clear"),
         ("scan_channels", "Mute all"),
         ("scan_channels", "Unmute all"),
-        ("scan_sweep", "Clear signals"),
         ("ham_heard", "Clear"),
         ("ham_spots", "Clear"),
         ("ham_aprs", "Clear"),

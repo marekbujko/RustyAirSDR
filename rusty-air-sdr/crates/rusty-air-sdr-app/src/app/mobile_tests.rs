@@ -16,6 +16,8 @@ use egui_kittest::kittest::Queryable;
 mod sheets;
 #[path = "mobile_floor_tests.rs"]
 mod floor;
+#[path = "mobile_display_tests.rs"]
+mod display;
 
 #[path = "mobile_panorama_tests.rs"]
 mod panorama;
@@ -25,6 +27,11 @@ mod scan;
 
 #[path = "mobile_switch_tests.rs"]
 mod switch_tests;
+#[path = "mobile_width_tests.rs"]
+mod width_tests;
+
+#[path = "mobile_tabs_tests.rs"]
+mod right_tabs;
 
 const PHONE: egui::Vec2 = vec2(390.0, 800.0);
 
@@ -302,13 +309,13 @@ fn simtx_switch_is_on_the_more_tab() {
     h.run();
     h.get_by_label("More").click();
     h.run();
-    let real = h.get_by_label("Real").rect();
+    let real = h.get_by_label("Real radio").rect();
     assert!(real.height() >= 44.0, "a finger needs 44 points: {real:?}");
-    h.get_by_label("SimTX").click();
+    h.get_by_label("SimTX game").click();
     h.run();
     assert!(h.state().0.simtx_on());
     assert!(h.query_by_label("SimTX settings").is_some());
-    h.get_by_label("Real").click();
+    h.get_by_label("Real radio").click();
     h.run();
     assert!(!h.state().0.simtx_on());
 }
@@ -361,7 +368,7 @@ fn the_spectrum_header_has_the_desktop_switches() {
     let mut h = harness(app, PHONE);
     h.run();
     assert_eq!(h.state().0.mobile.tab, PhoneTab::Spectrum);
-    for label in ["Scan", "Identify", "Pick", "Display", "Whole span", "Follow calls"] {
+    for label in ["Identify all", "Identify", "Pick", "Display", "Whole span", "Follow calls"] {
         let r = h.get_by_label(label).rect();
         assert!(r.right() <= PHONE.x + 0.5 && r.height() >= 34.0, "{label}: inside the screen, finger sized: {r:?}");
     }
@@ -402,63 +409,6 @@ fn follow_calls_on_the_phone_for_p25_and_nxdn() {
     }
 }
 
-#[test]
-fn the_waterfall_contrast_controls_are_in_the_display_pop_up() {
-    let mut h = harness(new_app(), PHONE);
-    h.run();
-    h.get_by_label("Display").click();
-    h.run();
-    for label in ["Spectrum averaging", "Noise floor", "Waterfall contrast", "Waterfall smoothing", "Waterfall speed", "1 / s"] {
-        let n = h.get_by_label(label);
-        n.scroll_to_me();
-        let r = n.rect();
-        assert!(r.left() >= 0.0 && r.right() <= PHONE.x + 0.5, "{label}: inside the screen: {r:?}");
-    }
-    let s = &h.state().0.s;
-    assert!(s.auto_range && s.waterfall == crate::widgets::waterfall_look::WfLook::default());
-    // a slower waterfall: one row a second, then what each row holds
-    h.get_by_label("1 / s").click();
-    h.run();
-    h.get_by_label("Average").click();
-    h.run();
-    let w = h.state().0.s.waterfall;
-    assert!(w.row_rate == 1.0 && w.combine == crate::widgets::waterfall_rate::RowCombine::Mean);
-}
-
-#[test]
-fn the_levels_per_row_switch_is_in_the_display_pop_up() {
-    let mut h = harness(new_app(), PHONE);
-    h.run();
-    assert!(h.state().0.s.waterfall.per_row, "on by default");
-    h.get_by_label("Display").click();
-    h.run();
-    let n = h.get_by_label("Levels per row");
-    n.scroll_to_me();
-    let r = n.rect();
-    assert!(r.left() >= 0.0 && r.right() <= PHONE.x + 0.5, "inside the screen: {r:?}");
-    assert!(r.height() >= 14.0, "big enough to tap: {r:?}");
-    n.click();
-    h.run();
-    assert!(!h.state().0.s.waterfall.per_row);
-}
-
-#[test]
-fn the_faint_signal_switch_is_in_the_display_pop_up() {
-    let mut h = harness(new_app(), PHONE);
-    h.run();
-    assert!(h.state().0.s.faint_marks, "on by default");
-    h.get_by_label("Display").click();
-    h.run();
-    let n = h.get_by_label("Mark faint signals");
-    n.scroll_to_me();
-    let r = n.rect();
-    assert!(r.left() >= 0.0 && r.right() <= PHONE.x + 0.5, "inside the screen: {r:?}");
-    assert!(r.height() >= 14.0, "big enough to tap: {r:?}");
-    n.click();
-    h.run();
-    assert!(!h.state().0.s.faint_marks);
-}
-
 /// finger sized and inside the screen, a scan tunes the radio to the first channel, and a found service plays from a tap.
 #[test]
 fn band_scan_on_the_phone() {
@@ -473,15 +423,15 @@ fn band_scan_on_the_phone() {
     h.run();
     h.get_by_label("Settings").click();
     h.run();
-    h.get_by_label("Scan the band for multiplexes…").click();
+    h.get_by_label("Band scan: find multiplexes…").click();
     h.run();
-    let r = h.get_by_label("Scan band").rect();
+    let r = h.get_by_label("Start band scan").rect();
     assert!(r.height() >= 44.0 && r.right() <= PHONE.x + 0.5, "finger sized, inside the screen: {r:?}");
-    h.get_by_label("Scan band").click();
+    h.get_by_label("Start band scan").click();
     h.run();
     assert!(h.state().0.extras.band_scan.running());
     assert_eq!(h.state().0.s.center, 174.928e6, "5A first");
-    h.get_by_label("Stop scan").click();
+    h.get_by_label("Stop band scan").click();
     h.run();
     assert!(!h.state().0.extras.band_scan.running());
     assert_eq!(h.state().0.s.center, 100e6, "nothing found: back where it was");
@@ -503,5 +453,5 @@ fn band_scan_on_the_phone() {
     h.state_mut().0.snap = Arc::new(Snapshot { running: true, mode: Some(ModeId("dvb")), ..Snapshot::default() });
     h.run();
     assert!(h.query_by_label("Play Radio 4").is_none());
-    h.get_by_label("The last scan was in DAB: its results are not shown here.");
+    h.get_by_label("The last band scan was in DAB: its results are not shown here.");
 }

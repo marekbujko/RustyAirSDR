@@ -19,3 +19,6 @@ roxmltree = "0.21.2"
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+rusty-air-sdr-ac4.workspace = true

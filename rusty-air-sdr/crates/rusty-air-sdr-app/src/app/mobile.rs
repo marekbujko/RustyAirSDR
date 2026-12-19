@@ -26,8 +26,6 @@ use crate::widgets::toolbar::ToolbarState;
 use egui::{Panel, RichText, Ui, vec2};
 use std::sync::Arc;
 
-/// The recordings that the file list of the phone layout shows.
-pub(super) const IQ_EXTENSIONS: [&str; 10] = ["cu8", "cs8", "cs16", "ci16", "cf32", "iq", "raw", "bin", "wav", "sigmf-meta"];
 /// Most files in the list.
 const MAX_FILES: usize = 200;
 
@@ -128,7 +126,7 @@ impl RustyAirSdrApp {
             status: &snap.status,
             recording: self.recording(),
             adc_peak_db: snap.adc_peak_db,
-            listen: self.band().center + self.s.offset,
+            listen: self.readout_hz(),
             cleanup: &snap.cleanup.stats,
             starred: self.starred,
         };
@@ -265,7 +263,7 @@ impl RustyAirSdrApp {
             for (ws, text, tip) in [
                 (Workspace::Tx, "Transmit", "Transmit"),
                 (Workspace::Ham, "Ham", "Amateur radio: operate, logbook, awards, spots"),
-                (Workspace::Scan, "Scan", "Sweep a frequency range, hunt a channel list, the hit log"),
+                (Workspace::Scan, "Scan", "Sweep a frequency range, a panorama wider than the radio, hunt a channel list, the hit log"),
             ] {
                 if big(ui, text, tip) {
                     self.s.workspace = ws;
@@ -307,30 +305,20 @@ impl RustyAirSdrApp {
                 self.s.prefs.phone = crate::prefs::PhoneLayout::Off;
             }
             ui.add_space(8.0);
-            // below Layout: the Layout button stays on a short screen
-            ui.label(RichText::new("Sound output").strong());
-            ui.scope(|ui| {
-                // finger-sized: the list and its rows as high as the buttons
-                ui.spacing_mut().interact_size.y = TOUCH_H;
-                ui.spacing_mut().button_padding.y = 12.0;
-                crate::widgets::sound_output::picker(ui, &mut self.s.audio_device, Some(w - 16.0), "phone");
-                crate::widgets::sound_output::find_button(ui, Some(vec2(w, TOUCH_H)));
-            });
-            ui.add_space(8.0);
             ui.weak(rusty_air_sdr_core::ATTRIBUTION);
         });
     }
 
     /// The header of the spectrum in the phone layout: the centre, the
     /// tuning step buttons, the zoom buttons and the width of the view, and
-    /// under them the switches of the desktop header (Scan, Identify, Pick,
+    /// under them the switches of the desktop header (Identify all, Identify, Pick,
     /// the settings of the picture with Labels, Whole span, Follow calls),
     /// wrapped to the width of the screen.
     pub(super) fn phone_spectrum_header(&mut self, ui: &mut Ui, band: Band, vis: Band) {
         self.phone_header_steps(ui, band, vis);
         ui.horizontal_wrapped(|ui| {
             // finger-sized buttons: 34 points high, as the buttons of the row above
-            ui.spacing_mut().button_padding = vec2(10.0, 8.0);
+            ui.spacing_mut().button_padding = vec2(8.0, 8.0);
             ui.spacing_mut().interact_size.y = PHONE_HEADER_H;
             // Labels is in Display (a row less, so the spectrum keeps its height)
             self.scan_identify_buttons(ui);
@@ -376,8 +364,8 @@ impl RustyAirSdrApp {
     /// Opens the file list of the phone layout on `dir` (Android: the files folder of the app),
     /// with the IQ recordings of the app (its `Recordings` folder) first.
     pub(super) fn open_file_list(&mut self, dir: std::path::PathBuf) {
-        let mut files = crate::filedlg::list_files(&dir.join("Recordings"), &IQ_EXTENSIONS, MAX_FILES);
-        files.extend(crate::filedlg::list_files(&dir, &IQ_EXTENSIONS, MAX_FILES.saturating_sub(files.len())));
+        let mut files = crate::filedlg::list_iq_files(&dir.join("Recordings"), MAX_FILES);
+        files.extend(crate::filedlg::list_iq_files(&dir, MAX_FILES.saturating_sub(files.len())));
         self.mobile.files = Some((dir, files));
     }
 

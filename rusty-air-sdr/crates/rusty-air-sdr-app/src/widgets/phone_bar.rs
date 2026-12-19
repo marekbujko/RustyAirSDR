@@ -18,6 +18,24 @@ use rusty_air_sdr_modes::registry;
 /// Height of a button of the phone bars (points): a finger needs 44 or more.
 pub const TOUCH_H: f32 = 46.0;
 
+/// Makes the buttons, lists and toggles of `ui` finger-sized (the parts of
+/// the desktop panels that the phone layout shows as they are).
+pub fn touch_sized(ui: &mut Ui) {
+    ui.spacing_mut().interact_size.y = TOUCH_H;
+    ui.spacing_mut().button_padding = vec2(12.0, 12.0);
+}
+
+/// True in a `touch_sized` ui.
+pub fn is_touch(ui: &Ui) -> bool {
+    ui.spacing().interact_size.y >= TOUCH_H
+}
+
+/// A small button on the desktop; in a `touch_sized` ui a button of full
+/// height (a small button ignores the height a finger needs).
+pub fn small_button(ui: &mut Ui, text: &str) -> egui::Response {
+    if is_touch(ui) { ui.button(text) } else { ui.small_button(text) }
+}
+
 /// The tabs at the bottom of the phone layout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PhoneTab {

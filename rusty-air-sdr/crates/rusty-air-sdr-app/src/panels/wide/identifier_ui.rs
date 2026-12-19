@@ -398,7 +398,7 @@ pub(super) fn capture_text(r: &CaptureResult) -> String {
 /// What the user asked for last: the operation line says it.
 #[derive(Debug, Clone)]
 pub(super) struct Asked {
-    /// "Scanning every signal of the capture", "Identifying the tuned channel" ...
+    /// "Identifying all signals of the capture", "Identifying the tuned channel" ...
     pub what: String,
     /// Where the receiver listened when it was asked (RF Hz).
     pub rf_hz: f64,

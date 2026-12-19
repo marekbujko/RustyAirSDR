@@ -31,7 +31,7 @@ pub(super) const SCAN_TABS: &[SubTab] = &[
         "A range wider than the radio's sample rate as one live spectrum and waterfall: the radio hops and the steps are stitched",
         Show::Panel("scan_panorama", None),
     ),
-    ("Hunt", "Scan a channel list: stop on a signal, lockouts, hit log", Show::Panel("scan_scanner", None)),
+    ("Hunt", "Step through a channel list and stop on each active one: lockouts, hit log", Show::Panel("scan_scanner", None)),
     (
         "Channels",
         "The listening set: several channels of the captured band at the same time, with mute, solo and record",
@@ -42,8 +42,18 @@ pub(super) const SCAN_TABS: &[SubTab] = &[
     ("Log", "Every hit of the sweep and the hunt", Show::Panel("scan_log", None)),
     (
         "Learn",
-        "Watchlists, automation rules and decode triggers",
-        Show::Stack(&[("Watchlists", "scan_watchlists"), ("Automation rules", "scan_rules"), ("Decode triggers", "scan_triggers")]),
+        "Watchlists, automation rules, decode triggers and the scheduler (timed jobs that tune the radio)",
+        Show::Stack(&[
+            ("Watchlists", "scan_watchlists"),
+            ("Automation rules", "scan_rules"),
+            ("Decode triggers", "scan_triggers"),
+            ("Scheduler", "scan_scheduler"),
+        ]),
+    ),
+    (
+        "Trunking",
+        "Trunking follower: follows the calls that a trunked control channel grants (DMR Tier III, P25, NXDN, TETRA, MPT 1327 ...)",
+        Show::Panel("toolbox_trunking", None),
     ),
 ];
 

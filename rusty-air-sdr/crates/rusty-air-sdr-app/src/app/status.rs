@@ -41,8 +41,22 @@ impl CpuMeter {
         self.last = Some((now, cpu));
     }
 
+    /// Percent of one core (343: three and a half cores busy).
     pub fn percent(&self) -> Option<f32> {
         self.percent
+    }
+}
+
+/// The status bar's CPU text: the share of all `cores` (so 100 % is the
+/// whole computer, not one core) and its hover with the one-core figure.
+pub fn cpu_text(percent_of_one_core: Option<f32>, cores: usize) -> (String, String) {
+    let cores = cores.max(1);
+    match percent_of_one_core {
+        Some(p) => (
+            format!("{:.0}%", p / cores as f32),
+            format!("CPU use of RustyAirSDR: {:.0}% of all {cores} cores ({p:.0}% of one core)", p / cores as f32),
+        ),
+        None => ("--".to_owned(), format!("CPU use of RustyAirSDR, as a share of all {cores} cores")),
     }
 }
 
@@ -93,84 +107,96 @@ impl RustyAirSdrApp {
     }
 
     pub(super) fn status_bar(&self, ui: &mut Ui) {
-        let snap = &self.snap;
+        // the clock first, at the right; the rest wraps to a second line in
+        // the room left of it, so a narrow window draws nothing over another
+        // (each in a row of one line's height: a layout of the panel's
+        // full height took the whole window)
         ui.horizontal(|ui| {
-            let ok = Color32::from_rgb(110, 200, 120);
-            if snap.running {
-                ui.colored_label(ok, "Receiving");
-            } else {
-                ui.weak("Stopped");
-            }
-            ui.separator();
-            let freq = if snap.center > 0.0 { snap.center + self.s.offset } else { self.s.center + self.s.offset };
-            ui.monospace(format_freq(freq));
-            if let Some(sw) = self.extras.sweep {
-                // the frequency above moves with each step of the sweep
-                ui.colored_label(super::plot_tools::SWEEP_COLOUR, format!("sweep step; back to {} at Stop", format_freq(sw.back_center + sw.back_offset)));
-            }
-            ui.separator();
-            ui.weak("mode");
-            ui.label(RichText::new(registry::name(self.s.mode)).monospace());
-            ui.separator();
-            ui.label(format!("RX {}", self.rx_id)).on_hover_text(match snap.source.as_str() {
-                "" => "no source".to_owned(),
-                _ if self.s.prefs.streamer => "hidden (streamer mode)".to_owned(),
-                t => t.to_owned(),
-            });
-            ui.weak(format_rate(snap.sample_rate));
-            ui.separator();
-            ui.weak("cpu");
-            match self.cpu.percent() {
-                Some(p) => ui.monospace(format!("{p:.0}%")),
-                None => ui.monospace("--"),
-            }
-            .on_hover_text("CPU use of RustyAirSDR (100% = one core)");
-            ui.separator();
-            let st = &snap.status;
-            if snap.running {
-                let off = snap.radio.dbm_offset();
-                if off != 0.0 {
-                    ui.monospace(format!("level {:.1} dBm", st.level_db + off))
-                        .on_hover_text(format!("{:.1} dBFS with the dBm offset of the radio ({off:+.1} dB)", st.level_db));
-                } else {
-                    ui.monospace(format!("level {:.1} dBFS", st.level_db));
-                }
-                ui.monospace(match st.snr_db {
-                    Some(s) => format!("SNR {s:.1} dB"),
-                    None => "SNR --".to_owned(),
-                });
-                crate::widgets::margin::label(ui, snap.margin.as_ref(), self.s.mode);
-                ui.separator();
-            }
-            // a receiver that does not count its frames: the decodes it gave since the mode was chosen
-            ui.label(format!("decodes {}", st.decodes.max(self.decode_count)));
-            // rows that leave the Decodes table are not lost (History keeps them): not counted here
-            if snap.dropped > 0 {
-                ui.separator();
-                ui.colored_label(ui.visuals().warn_fg_color, format!("dropped {}", snap.dropped))
-                    .on_hover_text("Blocks or decodes dropped because a consumer was slow");
-            }
-            if snap.finished {
-                ui.separator();
-                ui.weak("end of file");
-            }
-            ui.separator();
-            ui.weak("receiver stages: --").on_hover_text(
-                "The engine does not report the time of each receiver stage yet (the C++ app shows resampler, search, symbols...).",
-            );
-            let err = self.engine.error().map(str::to_owned).or_else(|| snap.error.clone());
-            if let Some(e) = err {
-                ui.separator();
-                ui.colored_label(ui.visuals().error_fg_color, e);
-            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let p = &self.s.prefs;
                 ui.monospace(format!("{} {}", time_of_day_utc(p.clock_time(std::time::SystemTime::now())), p.zone_text()))
                     .on_hover_text("The clock. View > Time selects UTC or local time.");
                 // the clock moves once per second even when the receiver stops
                 ui.ctx().request_repaint_after(Duration::from_secs(1));
+                // left to right again: a wrapped row takes the direction of its parent
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true), |ui| self.status_items(ui));
             });
         });
+    }
+
+    /// Everything of the status bar but the clock.
+    fn status_items(&self, ui: &mut Ui) {
+        let snap = &self.snap;
+        // a reading moves to the next line whole, not cut in two
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+        let ok = Color32::from_rgb(110, 200, 120);
+        if snap.running {
+            ui.colored_label(ok, "Receiving");
+        } else {
+            ui.weak("Stopped");
+        }
+        ui.separator();
+        let freq = if snap.center > 0.0 { snap.center + self.s.offset } else { self.s.center + self.s.offset };
+        ui.monospace(format_freq(freq));
+        if let Some(sw) = self.extras.sweep {
+            // the frequency above moves with each step of the sweep
+            ui.colored_label(super::plot_tools::SWEEP_COLOUR, format!("sweep step; back to {} at Stop", format_freq(sw.back_center + sw.back_offset)));
+        }
+        ui.separator();
+        ui.weak("mode");
+        ui.label(RichText::new(registry::name(self.s.mode)).monospace());
+        ui.separator();
+        ui.label(format!("RX {}", self.rx_id)).on_hover_text(match snap.source.as_str() {
+            "" => "no source".to_owned(),
+            _ if self.s.prefs.streamer => "hidden (streamer mode)".to_owned(),
+            t => t.to_owned(),
+        });
+        ui.weak(format_rate(snap.sample_rate));
+        ui.separator();
+        ui.weak("cpu");
+        // read once: on Linux it reads the cgroup files
+        static CORES: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+        let cores = *CORES.get_or_init(|| std::thread::available_parallelism().map_or(1, |n| n.get()));
+        let (text, hover) = cpu_text(self.cpu.percent(), cores);
+        ui.monospace(text).on_hover_text(hover);
+        ui.separator();
+        let st = &snap.status;
+        if snap.running {
+            let off = snap.radio.dbm_offset();
+            if off != 0.0 {
+                ui.monospace(format!("level {:.1} dBm", st.level_db + off))
+                    .on_hover_text(format!("{:.1} dBFS with the dBm offset of the radio ({off:+.1} dB)", st.level_db));
+            } else {
+                ui.monospace(format!("level {:.1} dBFS", st.level_db));
+            }
+            ui.monospace(match st.snr_db {
+                Some(s) => format!("SNR {s:.1} dB"),
+                None => "SNR --".to_owned(),
+            });
+            crate::widgets::margin::label(ui, snap.margin.as_ref(), self.s.mode);
+            ui.separator();
+        }
+        // a receiver that does not count its frames: the decodes it gave since the mode was chosen
+        ui.label(format!("decodes {}", st.decodes.max(self.decode_count)));
+        // rows that leave the Decodes table are not lost (History keeps them): not counted here
+        if snap.dropped > 0 {
+            ui.separator();
+            ui.colored_label(ui.visuals().warn_fg_color, format!("dropped {}", snap.dropped))
+                .on_hover_text("Blocks or decodes dropped because a consumer was slow");
+        }
+        if snap.finished {
+            ui.separator();
+            ui.weak("end of file");
+        }
+        ui.separator();
+        ui.weak("receiver stages: --").on_hover_text(
+            "The engine does not report the time of each receiver stage yet (the C++ app shows resampler, search, symbols...).",
+        );
+        let err = self.engine.error().map(str::to_owned).or_else(|| snap.error.clone());
+        if let Some(e) = err {
+            ui.separator();
+            ui.add(egui::Label::new(RichText::new(e).color(ui.visuals().error_fg_color)).wrap());
+        }
     }
 }
 
@@ -184,6 +210,14 @@ mod tests {
         assert_eq!(parse_stat_cpu(line), Some(3.0));
         assert_eq!(parse_stat_cpu("garbage"), None);
         assert_eq!(parse_stat_cpu("1 (x) S 1 2"), None);
+    }
+
+    #[test]
+    fn cpu_is_a_share_of_all_cores() {
+        assert_eq!(cpu_text(Some(343.0), 8).0, "43%");
+        assert!(cpu_text(Some(343.0), 8).1.contains("343% of one core"));
+        assert_eq!(cpu_text(Some(50.0), 0).0, "50%");
+        assert_eq!(cpu_text(None, 4).0, "--");
     }
 
     #[test]

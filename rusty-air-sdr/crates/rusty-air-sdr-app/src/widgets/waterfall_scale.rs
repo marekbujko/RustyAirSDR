@@ -39,7 +39,9 @@ pub fn age_text(seconds: f32) -> String {
 /// rows the engine makes each second; a row is one physical pixel high.
 /// `levels`: the dB range of the colours, or with levels per row the dB
 /// over the floor of each row (the bar then reads "dB over floor").
-pub fn paint_scales(painter: &Painter, rect: Rect, map: ColorMap, levels: WfLevels, rows_per_sec: f32, pixels_per_point: f32) {
+/// `speed_change`: rows made since the speed changed, when older rows of
+/// the old speed are below them: the ages stop there, at a marked line.
+pub fn paint_scales(painter: &Painter, rect: Rect, map: ColorMap, levels: WfLevels, rows_per_sec: f32, pixels_per_point: f32, speed_change: Option<u64>) {
     if rect.height() < 60.0 || rect.width() < 160.0 {
         return;
     }
@@ -55,7 +57,14 @@ pub fn paint_scales(painter: &Painter, rect: Rect, map: ColorMap, levels: WfLeve
     // the age of the rows
     let x = rect.left() + 4.0;
     label(pos2(x, rect.top() + 3.0), Align2::LEFT_TOP, "seconds ago".to_owned());
-    for (dy, s) in time_ticks(rect.height(), rows_per_sec / pixels_per_point.max(0.1)) {
+    let ppp = pixels_per_point.max(0.1);
+    let depth = speed_change.map_or(rect.height(), |rows| (rows as f32 / ppp).min(rect.height()));
+    if depth < rect.height() {
+        let y = rect.top() + depth;
+        painter.line_segment([pos2(rect.left(), y), pos2(rect.left() + 40.0, y)], Stroke::new(1.0, text));
+        label(pos2(x, y + 2.0), Align2::LEFT_TOP, "speed changed".to_owned());
+    }
+    for (dy, s) in time_ticks(depth, rows_per_sec / ppp) {
         let y = rect.top() + dy;
         painter.line_segment([pos2(rect.left(), y), pos2(rect.left() + 5.0, y)], Stroke::new(1.0, text));
         label(pos2(x + 4.0, y), Align2::LEFT_CENTER, age_text(s));

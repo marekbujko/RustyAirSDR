@@ -9,25 +9,25 @@
 
 use super::RustyAirSdrApp;
 use super::central::Axis;
-use crate::colormap::ColorMap;
 use crate::panels::IdentifyAsk;
-use crate::settings::FFT_SIZES;
 use crate::widgets::spectrum::Band;
 use egui::Ui;
 
 /// Why Scan and Identify are off.
-const STOPPED: &str = "Start the receiver first: Scan and Identify look at the samples that come in.";
+const STOPPED: &str = "Start the receiver first: Identify all and Identify look at the samples that come in.";
 /// The colour of the sweep's note.
 pub(super) const SWEEP_COLOUR: egui::Color32 = egui::Color32::from_rgb(230, 170, 60);
 /// The colour of the signal selected in the identifier's results.
 const ID_MARK: egui::Color32 = egui::Color32::from_rgb(90, 200, 255);
 
 impl RustyAirSdrApp {
-    /// The second row of the spectrum's header (desktop): Labels, Scan,
+    /// The second row of the spectrum's header (desktop): Labels, Identify all,
     /// Identify, Pick, the Spectrum button, Whole span, Follow calls and
-    /// Panorama, wrapped when the spectrum is narrow.
+    /// Full view, wrapped when the spectrum is narrow.
     pub(super) fn spectrum_tool_row(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
+            // a button moves to the next line whole ("Whole s" was cut)
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
             ui.toggle_value(&mut self.s.show_labels, "Labels").on_hover_text("The channel label on the spectrum");
             ui.separator();
             self.scan_identify_buttons(ui);
@@ -35,8 +35,8 @@ impl RustyAirSdrApp {
             self.spectrum_settings_button(ui, "Spectrum");
             self.whole_span_buttons(ui);
             if ui
-                .add_enabled(self.s.zoom > 1.0, egui::Button::new("Panorama"))
-                .on_hover_text("Show the whole band (zoom 1)")
+                .add_enabled(self.s.zoom > 1.0, egui::Button::new("Full view"))
+                .on_hover_text("Show the whole band (zoom 1). The Panorama of the Scan page is something else: a range wider than the radio, hop by hop.")
                 .on_disabled_hover_text("The whole band is shown. Ctrl + wheel zooms.")
                 .clicked()
             {
@@ -54,8 +54,8 @@ impl RustyAirSdrApp {
     pub(super) fn scan_identify_buttons(&mut self, ui: &mut Ui) {
         let run = self.snap.running;
         let scan = ui
-            .add_enabled(run, egui::Button::new("Scan"))
-            .on_hover_text("Scan the visible signals once: every signal of the capture is found and named, with how sure. The Signal identifier lists them.")
+            .add_enabled(run, egui::Button::new("Identify all"))
+            .on_hover_text("Identify every signal of the capture once: each one is found and named, with how sure. The Signal identifier lists them.")
             .on_disabled_hover_text(STOPPED);
         if scan.clicked() {
             self.ask_identify(IdentifyAsk::Scan);
@@ -79,6 +79,17 @@ impl RustyAirSdrApp {
         }
     }
 
+    /// The frequency of the big readout at the top: the tuned frequency, or
+    /// while a sweep retunes the radio the frequency it goes back to at Stop,
+    /// so the readout does not jump with each step (the status bar and the
+    /// spectrum header say where the radio is now).
+    pub(super) fn readout_hz(&self) -> f64 {
+        match self.extras.sweep {
+            Some(sw) => sw.back_center + sw.back_offset,
+            None => self.band().center + self.s.offset,
+        }
+    }
+
     /// Running, stopped, or the sweep that retunes the radio and where it
     /// goes back to, beside the frequencies of the header: the header's
     /// frequencies move with each step of a sweep.
@@ -86,7 +97,7 @@ impl RustyAirSdrApp {
         match self.extras.sweep {
             Some(sw) => {
                 ui.colored_label(SWEEP_COLOUR, format!("sweeping, back to {:.4} MHz at Stop", (sw.back_center + sw.back_offset) / 1e6))
-                    .on_hover_text(format!("The Sweep range of the Scan page retunes the radio step by step (now {:.4} MHz). Stop it on the Scan page.", sw.now_hz / 1e6));
+                    .on_hover_text(format!("The Sweep range tab of the Scan page retunes the radio step by step (now {:.4} MHz). Stop it on the Scan page.", sw.now_hz / 1e6));
             }
             None => {
                 ui.weak(if self.snap.running { "running" } else { "stopped" });
@@ -117,44 +128,42 @@ impl RustyAirSdrApp {
     }
 
     /// The button of the settings of the picture, with its pop-up. The
-    /// phone layout names it otherwise: its Spectrum tab is "Spectrum".
+    /// phone layout names it otherwise: its Spectrum tab is "Spectrum". The
+    /// pop-up keeps what is changed while looking at a signal; the rest is
+    /// in Settings > Spectrum and waterfall (its last button), and the
+    /// levels, auto and the noise floor are in the slider strip.
     pub(super) fn spectrum_settings_button(&mut self, ui: &mut Ui, label: &str) {
+        use crate::widgets::display_settings::{self as ds, Place::Popup};
         let button = ui.button(label).on_hover_text("The settings of the spectrum and the waterfall");
         egui::Popup::from_toggle_button_response(&button).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
             ui.set_min_width(190.0);
-            ui.checkbox(&mut self.s.peak_hold, "Peak hold").on_hover_text("Keep the highest level of each frequency as a second line");
-            if ui.add_enabled(self.s.peak_hold, egui::Button::new("Reset peak hold")).clicked() {
-                self.spectrum.reset_peak();
-            }
-            ui.checkbox(&mut self.s.auto_range, "Automatic levels").on_hover_text("The levels follow the noise floor (also the auto button under the Min slider)");
-            ui.checkbox(&mut self.s.show_labels, "Labels");
-            ui.checkbox(&mut self.s.faint_marks, "Mark faint signals").on_hover_text(crate::widgets::faint_marks::SWITCH_HELP);
-            ui.separator();
-            crate::widgets::spectrum_avg::controls(ui, &mut self.s.spec_avg_s);
-            self.s.waterfall.controls(ui, self.s.auto_range);
-            ui.separator();
-            // Lists in the pop-up, not combo boxes: egui keeps one pop-up
-            // open, so a combo box here closed this pop-up.
             ui.set_max_width(260.0);
-            ui.label("FFT size").on_hover_text("More bins: a finer picture and more processor time");
             ui.horizontal_wrapped(|ui| {
-                let p = &mut self.s.prefs;
-                if ui.selectable_label(p.fft_auto, "Automatic").on_hover_text("The engine selects the size from the sample rate").clicked() {
-                    p.fft_auto = true;
-                }
-                for n in FFT_SIZES {
-                    if ui.selectable_label(!p.fft_auto && self.s.fft_size == n, n.to_string()).clicked() {
-                        (self.s.fft_size, p.fft_auto) = (n, false);
-                    }
+                ds::peak_hold(ui, Popup, &mut self.s);
+                if ui.add_enabled(self.s.peak_hold, egui::Button::new("Reset peak hold")).clicked() {
+                    self.spectrum.reset_peak();
                 }
             });
-            ui.label("Colours");
-            ui.horizontal_wrapped(|ui| {
-                for m in ColorMap::ALL {
-                    ui.selectable_value(&mut self.s.colormap, m, m.name());
-                }
-            });
+            ds::labels(ui, Popup, &mut self.s);
+            ui.separator();
+            ds::averaging(ui, Popup, &mut self.s);
+            ds::contrast(ui, Popup, &mut self.s);
+            ds::speed(ui, Popup, &mut self.s);
+            ds::colours(ui, Popup, &mut self.s);
+            ui.separator();
+            if ui.button("All display settings…").on_hover_text("FFT size, levels, noise floor, smoothing, faint signals: Settings > Spectrum and waterfall").clicked() {
+                ui.close();
+                self.open_display_settings();
+            }
         });
+    }
+
+    /// The Settings window at its Spectrum and waterfall page: the one
+    /// place of every display setting.
+    pub(super) fn open_display_settings(&mut self) {
+        let w = &mut self.settings_window;
+        (w.open, w.cat) = (true, super::settings_window::Category::Spectrum);
+        w.search.clear();
     }
 
     /// A click on the plot while the Identify tool is on: identify the

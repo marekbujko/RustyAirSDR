@@ -72,3 +72,40 @@ impl SourceForm {
         self.servers.retain(|v| !(v.driver == driver && v.args.trim() == args.trim()));
     }
 }
+
+/// `text` with the values of secret arguments (`password=`, `key=`,
+/// `token=` ...) replaced by `***`, for a text the user may post in public.
+pub fn hide_secrets(text: &str) -> String {
+    const SECRET: [&str; 5] = ["password=", "passwd=", "pass=", "key=", "token="];
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((at, name)) = SECRET.iter().filter_map(|k| find_arg(rest, k).map(|i| (i, *k))).min() {
+        let value = at + name.len();
+        out.push_str(&rest[..value]);
+        out.push_str("***");
+        let end = rest[value..].find([',', ')', '\n']).map_or(rest.len(), |e| value + e);
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Where argument `name` ("key=") starts in `text`: at the start or after a
+/// separator, so "apikey=" is not "key=" (it is "apikey=").
+fn find_arg(text: &str, name: &str) -> Option<usize> {
+    text.match_indices(name).map(|(i, _)| i).find(|&i| i == 0 || text[..i].ends_with([',', ' ', '(', '\n']))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::hide_secrets;
+
+    #[test]
+    fn passwords_stay_out_of_diagnostics() {
+        let t = "source: Radio kiwisdr (host=kiwi:8073,password=se cret)\nerror: login, key=abc";
+        assert_eq!(hide_secrets(t), "source: Radio kiwisdr (host=kiwi:8073,password=***)\nerror: login, key=***");
+        assert_eq!(hide_secrets("host=a,passband=3000"), "host=a,passband=3000");
+        assert_eq!(hide_secrets("pass=x"), "pass=***");
+        assert_eq!(hide_secrets("no secrets"), "no secrets");
+    }
+}

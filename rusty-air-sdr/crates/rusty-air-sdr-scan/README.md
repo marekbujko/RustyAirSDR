@@ -4,7 +4,7 @@ Scanning and automation for RustyAirSDR: scan lists, the scanner, sweeps, the sc
 rules, "auto" signal parameter detectors and the trunk pool.
 
 Platform package `scan` (number 2): see [docs/PLATFORM_PLAN.md](../../docs/PLATFORM_PLAN.md). The panels are in
-`crates/rusty-air-sdr-app/src/panels/scan.rs` (menu group `Scan`): Scanner, Sweep, Scheduler, Watchlists, Rules, Triggers.
+`crates/rusty-air-sdr-app/src/panels/scan.rs` (menu group `Scan`): Sweep range, Panorama, Hunt, Scheduler, Watchlists, Rules, Triggers.
 
 Licence: GPL-3.0-or-later. Based on OnAir by Kristijonas Adomaitis - https://on-air.dev
 

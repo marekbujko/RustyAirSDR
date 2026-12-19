@@ -67,7 +67,7 @@ impl RustyAirSdrApp {
     pub(super) fn palette_items(&self) -> Vec<Item> {
         let mut v: Vec<Item> = Cmd::ALL.iter().map(|c| Item { kind: "Command", name: c.name().to_owned(), action: Action::Cmd(*c) }).collect();
         v.extend(Workspace::ALL.iter().map(|w| Item { kind: "Tab", name: w.name().to_owned(), action: Action::Workspace(*w) }));
-        v.extend(self.panels.iter().map(|p| Item { kind: "Window", name: p.title().to_owned(), action: Action::Panel(p.id().to_owned()) }));
+        v.extend(self.panels.iter().filter(|p| p.in_menu()).map(|p| Item { kind: "Window", name: p.title().to_owned(), action: Action::Panel(p.id().to_owned()) }));
         v.extend(rusty_air_sdr_modes::registry::all().iter().map(|d| Item { kind: "Mode", name: d.info.name.to_owned(), action: Action::Mode(d.info.id) }));
         v
     }
@@ -120,7 +120,13 @@ impl RustyAirSdrApp {
                     p.selected = 0;
                 }
                 for (n, it) in rows.iter().enumerate() {
-                    let b = egui::Button::selectable(n == p.selected, &it.name).right_text(RichText::new(it.kind).weak().small()).min_size(egui::vec2(ui.available_width(), 0.0));
+                    // a command with a key shows the key beside its kind
+                    let key = match &it.action {
+                        Action::Cmd(c) => c.key().map(|k| format!("{}   {}", ui.ctx().format_shortcut(&k), it.kind)),
+                        _ => None,
+                    };
+                    let right = RichText::new(key.unwrap_or_else(|| it.kind.to_owned())).weak().small();
+                    let b = egui::Button::selectable(n == p.selected, &it.name).right_text(right).min_size(egui::vec2(ui.available_width(), 0.0));
                     if ui.add(b).clicked() {
                         run = Some(it.action.clone());
                     }
@@ -145,6 +151,20 @@ impl RustyAirSdrApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_key_of_a_command_is_listed_in_the_settings() {
+        for c in Cmd::ALL {
+            if let Some(k) = c.key() {
+                let name = k.format(&egui::ModifierNames::NAMES, false);
+                assert!(
+                    crate::app::settings_window::rows_more::CONTROLS.iter().any(|(key, _)| *key == name),
+                    "{name} ({}) is not in Settings > Keyboard and mouse",
+                    c.name()
+                );
+            }
+        }
+    }
 
     #[test]
     fn the_filter_finds_and_orders() {

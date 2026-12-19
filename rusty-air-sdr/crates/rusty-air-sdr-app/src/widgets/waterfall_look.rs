@@ -5,12 +5,11 @@
 //! the colours and in the spectrum and how many dB the colours span (with
 //! automatic levels), and the smoothing of its rows in time (OnAir's
 //! "Auto: under the floor", "Auto: range" and "Waterfall time smoothing").
-//! The controls are in the pop-up of the spectrum settings, on the desktop
-//! and on the phone; the noise floor also has a slider beside the spectrum.
+//! The controls are in `display_settings`; the noise floor also has a
+//! slider beside the spectrum.
 
 use super::waterfall::WfLevels;
-use super::waterfall_rate::{ROW_RATES, RowCombine, rate_text};
-use egui::Ui;
+use super::waterfall_rate::{ROW_RATES, RowCombine};
 use serde::{Deserialize, Serialize};
 
 /// Least and most dB the colours span with automatic levels.
@@ -56,6 +55,16 @@ impl Default for WfLook {
     }
 }
 
+/// The listed speed nearest to `r` (a hand-edited value between two
+/// would light no speed button); 0, not a number or below: every frame.
+fn listed_rate(r: f32) -> f32 {
+    if !(r.is_finite() && r > 0.0) {
+        return 0.0;
+    }
+    let off = |v: f32| (v.ln() - r.ln()).abs();
+    ROW_RATES[1..].iter().copied().min_by(|a, b| off(*a).total_cmp(&off(*b))).unwrap_or(0.0)
+}
+
 impl WfLook {
     /// The values in their ranges (a hand-edited settings file).
     pub fn sane(self) -> WfLook {
@@ -66,7 +75,7 @@ impl WfLook {
             below_db: fix(self.below_db, BELOW_DB, d.below_db),
             smooth_s: fix(self.smooth_s, (0.0, MAX_SMOOTH_S), d.smooth_s),
             per_row: self.per_row,
-            row_rate: if self.row_rate.is_finite() { self.row_rate.clamp(0.0, ROW_RATES[1]) } else { 0.0 },
+            row_rate: listed_rate(self.row_rate),
             combine: self.combine,
         }
     }
@@ -94,73 +103,10 @@ impl WfLook {
             WfLevels::Fixed(range.0, range.1)
         }
     }
-
-    /// The sliders. `auto`: the levels follow the noise floor (the
-    /// noise floor and the contrast only work then).
-    pub fn controls(&mut self, ui: &mut Ui, auto: bool) {
-        ui.add_enabled_ui(auto, |ui| {
-            floor_slider(ui, &mut self.below_db).on_disabled_hover_text("Turn on Automatic levels, or set Min by hand");
-            ui.label("Waterfall contrast");
-            ui.add(egui::Slider::new(&mut self.span_db, SPAN_DB.1..=SPAN_DB.0).suffix(" dB").step_by(1.0))
-                .on_hover_text("How many dB the colours span over the noise. Fewer dB: a weak signal stands out more brightly; strong ones reach the top colour sooner.")
-                .on_disabled_hover_text("Turn on Automatic levels, or set Min and Max by hand");
-            ui.checkbox(&mut self.per_row, "Levels per row")
-                .on_hover_text("Each waterfall row takes its colours from its own noise floor: after a gain change a weak signal shows at once and the older rows keep their colours. The scale then reads dB over the floor. Off: one range for the whole view, which follows the floor slowly.")
-                .on_disabled_hover_text("Turn on Automatic levels");
-        });
-        ui.label("Waterfall smoothing");
-        ui.add(
-            egui::Slider::new(&mut self.smooth_s, 0.0..=MAX_SMOOTH_S)
-                .custom_formatter(|v, _| if v < 0.005 { "off".to_owned() } else { format!("{v:.2} s") })
-                .step_by(0.05),
-        )
-        .on_hover_text("Averages each row with the rows before it: the noise gets smoother and a weak steady signal shows as a line. Short bursts are smeared over a few rows.");
-        self.speed_controls(ui);
-    }
-
-    /// The speed of the waterfall: a list, not a combo box (a combo box
-    /// closes the pop-up these controls are in), wrapped for the phone.
-    fn speed_controls(&mut self, ui: &mut Ui) {
-        ui.label("Waterfall speed").on_hover_text("Rows a second. Slower keeps more time on the screen, for watching a band; no frame is dropped, each row holds all the frames of its time.");
-        ui.horizontal_wrapped(|ui| {
-            for r in ROW_RATES {
-                if ui.selectable_label(self.row_rate == r, rate_text(r)).clicked() {
-                    self.row_rate = r;
-                }
-            }
-        });
-        if self.row_rate > 0.0 {
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Each row holds");
-                ui.selectable_value(&mut self.combine, RowCombine::Peak, "Peaks")
-                    .on_hover_text("The highest level of each frequency in the row's time: a short burst still shows");
-                ui.selectable_value(&mut self.combine, RowCombine::Mean, "Average")
-                    .on_hover_text("The mean power of the row's time: smoother noise, a weak steady signal stands out; short bursts fade");
-            });
-        }
-    }
 }
 
 /// The help of the "Noise floor" control.
 pub const FLOOR_HELP: &str = "Where the noise sits in the picture. Plus lifts it higher in the spectrum and brighter in the waterfall, so what is just over it shows; minus pushes it down and darker, so the noise goes out of sight and only signals stay. Works with Automatic levels.";
-
-/// The "Noise floor" slider over `below_db`, read as the lift over the
-/// default (`WfLook::floor_lift`).
-fn floor_slider(ui: &mut Ui, below_db: &mut f32) -> egui::Response {
-    ui.label("Noise floor");
-    let mut lift = *below_db - DEFAULT_BELOW_DB;
-    let r = ui
-        .add(
-            egui::Slider::new(&mut lift, (BELOW_DB.0 - DEFAULT_BELOW_DB)..=(BELOW_DB.1 - DEFAULT_BELOW_DB))
-                .custom_formatter(|v, _| format!("{v:+.1} dB"))
-                .step_by(0.5),
-        )
-        .on_hover_text(FLOOR_HELP);
-    if r.changed() {
-        *below_db = (lift + DEFAULT_BELOW_DB).clamp(BELOW_DB.0, BELOW_DB.1);
-    }
-    r
-}
 
 /// Averages rows in power over time (`WfLook::smooth_s`). Starts again when
 /// the rows change their size or their part of the band.
@@ -211,6 +157,12 @@ mod tests {
         assert_eq!(l.range(-100.0), (-103.0, -63.0));
         let bad = WfLook { span_db: f32::NAN, below_db: 99.0, smooth_s: -1.0, per_row: false, row_rate: 99.0, ..WfLook::default() }.sane();
         assert_eq!(bad, WfLook { span_db: 40.0, below_db: BELOW_DB.1, smooth_s: 0.0, per_row: false, row_rate: 10.0, ..WfLook::default() });
+        // a speed between two listed ones becomes the nearer, so a button is lit
+        assert_eq!(listed_rate(3.0), 2.0);
+        assert_eq!(listed_rate(0.3), 0.2);
+        assert_eq!(listed_rate(0.01), 1.0 / 30.0);
+        assert_eq!(listed_rate(-1.0), 0.0);
+        assert!(ROW_RATES.iter().all(|&r| listed_rate(r) == r));
         // per row only with automatic levels
         assert_eq!(l.levels(true, (-100.0, -60.0)), WfLevels::PerRow { below: 3.0, span: 40.0 });
         assert_eq!(l.levels(false, (-100.0, -60.0)), WfLevels::Fixed(-100.0, -60.0));
