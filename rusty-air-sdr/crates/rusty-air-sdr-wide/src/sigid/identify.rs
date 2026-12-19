@@ -73,7 +73,11 @@ pub(super) fn identify_impl(x: &[Complex32], fs: f64, o: &Options) -> IdResult {
     f.bw20_hz = bw20;
     // one signal given whole (AM, a voice, an FSK pair): its width is the
     // region's, not the 99 % of a carrier that holds most of the power
-    let obw = if region && o.whole { obw.max(0.8 * (hi - lo)) } else { obw };
+    let obw = if region && o.whole {
+        obw.max(0.8 * (hi - lo))
+    } else {
+        obw
+    };
     f.obw_hz = obw;
     f.snr_db = snr;
     f.power_db = power;

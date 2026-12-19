@@ -130,7 +130,10 @@ pub fn identify_all(
             // an FSK pair as one signal (each tone was named apart)
             let w = (1.3 * reg.bw_hz).max(300.0);
             let (r, id) = identify_at(x, fs, rf_hz, reg.centre_hz, w);
-            let same = |q: &Region| (q.lo_hz - r.lo_hz).abs() < 0.2 * r.bw_hz && (q.hi_hz - r.hi_hz).abs() < 0.2 * r.bw_hz;
+            let same = |q: &Region| {
+                (q.lo_hz - r.lo_hz).abs() < 0.2 * r.bw_hz
+                    && (q.hi_hz - r.hi_hz).abs() < 0.2 * r.bw_hz
+            };
             if !out.iter().any(|(q, _)| same(q)) {
                 out.push((r, id));
             }

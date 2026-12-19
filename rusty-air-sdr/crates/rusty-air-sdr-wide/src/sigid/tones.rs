@@ -73,7 +73,6 @@ pub(super) fn tone_grid(w: &Work, sig_w: f64, capture_sec: f64) -> Option<ToneGr
             sets.push((d, c, peaks));
         }
     }
-    let debug = std::env::var("SIGID_TONES").is_ok();
     // MFSK: the widest spacing whose grid the peaks sit on, with three or
     // more places used (a grid of half or a third of the spacing fits too:
     // the widest is the one)
@@ -108,15 +107,6 @@ pub(super) fn tone_grid(w: &Work, sig_w: f64, capture_sec: f64) -> Option<ToneGr
             }
             sp *= 1.004;
         }
-    }
-    if debug {
-        eprintln!(
-            "tones: w {sig_w:.0} fs {fs:.0} mfsk {mfsk:?} | {}",
-            sets.iter()
-                .map(|b| format!("{:.1}:{:.2}/{}", b.0, b.1, b.2.len()))
-                .collect::<Vec<_>>()
-                .join(" ")
-        );
     }
     if let Some(m) = mfsk {
         if m.tones >= 3 {
@@ -163,7 +153,10 @@ pub(super) fn tone_grid(w: &Work, sig_w: f64, capture_sec: f64) -> Option<ToneGr
     // one tone: nearly every peak within a few Hz of the middle one
     let mid = median(&v);
     let spread: Vec<f64> = v.iter().map(|p| (p - mid).abs()).collect();
-    let near = spread.iter().filter(|&&d| d <= 8.0f64.max(0.02 * sig_w)).count();
+    let near = spread
+        .iter()
+        .filter(|&&d| d <= 8.0f64.max(0.02 * sig_w))
+        .count();
     (near as f64 >= 0.85 * n).then_some(ToneGrid {
         tones: 1,
         spacing_hz: 0.0,
@@ -247,10 +240,11 @@ pub(super) fn hf_tones(f: &mut Features, g: &ToneGrid) {
     f.tone_baud = g.baud;
     match g.tones {
         // two tones with pauses: two CW stations, or one with its clicks
-        1 | 2 if f.duty < 0.9
-            && f.bursts >= 2
-            && f.burst_ms >= 20.0
-            && !matches!(f.module, Mod::Bpsk | Mod::Qpsk) =>
+        1 | 2
+            if f.duty < 0.9
+                && f.bursts >= 2
+                && f.burst_ms >= 20.0
+                && !matches!(f.module, Mod::Bpsk | Mod::Qpsk) =>
         {
             f.module = Mod::Carrier;
             f.keyed = true;
@@ -324,8 +318,7 @@ fn frames(w: &Work, fs: f64, rate: f64, half: f64) -> Option<(f64, Vec<f64>)> {
         }
         let tone: f64 = (pk - kt..=pk + kt).map(|k| at(&b, k)).sum();
         let nt = (2 * kt + 1) as f64;
-        let c = ((tone - noise_bin * nt) / (band - noise_bin * nb).max(1e-30))
-            .clamp(0.0, 1.0);
+        let c = ((tone - noise_bin * nt) / (band - noise_bin * nb).max(1e-30)).clamp(0.0, 1.0);
         sum += c;
         used += 1;
         if c >= HOLD {
@@ -380,7 +373,10 @@ pub(super) fn levels(z: &[Complex32], fs: f64, r: &Region) -> Vec<f64> {
     let nfft = len.next_power_of_two();
     let bin = fs / nfft as f64;
     let fft = FftPlanner::new().plan_fft_forward(nfft);
-    let (k0, k1) = ((r.lo_hz / bin).floor() as i64, (r.hi_hz / bin).ceil() as i64);
+    let (k0, k1) = (
+        (r.lo_hz / bin).floor() as i64,
+        (r.hi_hz / bin).ceil() as i64,
+    );
     let mut out = Vec::new();
     let mut b = vec![Complex32::default(); nfft];
     let mut o = 0;
@@ -430,6 +426,10 @@ fn steady_sum(a: &[f64], b: &[f64]) -> bool {
         (v.iter().map(|x| (x - m).powi(2)).sum::<f64>() / n).sqrt() / m.max(1e-30)
     };
     let s: Vec<f64> = a.iter().zip(b).map(|(p, q)| p + q).collect();
-    let on: Vec<f64> = s.iter().copied().filter(|&v| v > 0.3 * quantile(&s, 0.9)).collect();
+    let on: Vec<f64> = s
+        .iter()
+        .copied()
+        .filter(|&v| v > 0.3 * quantile(&s, 0.9))
+        .collect();
     on.len() as f64 >= 0.6 * s.len() as f64 && cv(&on) < 0.4 && cv(a) > 0.5 && cv(b) > 0.5
 }

@@ -56,9 +56,6 @@ pub(super) fn zoom_at(
             .filter(|r| r.hi_hz > -half && r.lo_hz < half)
             .filter(|r| r.lo_hz <= reg.centre_hz && r.hi_hz >= reg.centre_hz)
             .max_by(|a, b| a.power_db.total_cmp(&b.power_db));
-        if std::env::var("SIGID_ZOOM").is_ok() {
-            eprintln!("zoom: half {half:.0} fine {:.0}..{:.0} coarse {:?} one {:?}", reg.lo_hz, reg.hi_hz, coarse.map(|c| (c.lo_hz as i64, c.hi_hz as i64)), coarse.map(|c| one_signal(&z, zr, &c, &reg, &regs)));
-        }
         if let Some(c) = coarse
             && c.bw_hz >= (2.0 * reg.bw_hz).max(WIDE_ONE)
             && one_signal(&z, zr, &c, &reg, &regs)
@@ -70,6 +67,7 @@ pub(super) fn zoom_at(
         // over the noise, where its pieces come and go together
         if let Some(u) = channel_union(&spans, half)
             && width_hz >= VOICE_CHANNEL
+            && rf_hz + hz < HF_TOP
             && u.bw_hz >= (3.0 * reg.bw_hz).max(WIDE_ONE)
             && one_signal(&z, zr, &u, &reg, &regs)
         {
@@ -111,6 +109,10 @@ fn channel_union(spans: &[Region], half: f64) -> Option<Region> {
 /// AM), Hz.
 const VOICE_CHANNEL: f64 = 1800.0;
 
+/// How much the pieces of a voice vary in level, over 100 ms: the spread
+/// over the mean (a steady carrier in noise about 0.05).
+const COMES_AND_GOES: f64 = 0.25;
+
 /// See [`joined`], Hz.
 const COARSE_GAP: f64 = 250.0;
 
@@ -141,16 +143,26 @@ fn one_signal(z: &[Complex32], zr: f64, c: &Region, top: &Region, regs: &[Region
     pieces.sort_by(|a, b| b.power_db.total_cmp(&a.power_db));
     pieces.truncate(5);
     // syllables, not the 20 ms frames: speech harmonics move with the pitch
-    let lv: Vec<Vec<f64>> = pieces.iter().map(|r| smooth(&levels(z, zr, r), 5)).collect();
+    let lv: Vec<Vec<f64>> = pieces
+        .iter()
+        .map(|r| smooth(&levels(z, zr, r), 5))
+        .collect();
+    // steady carriers side by side do not come and go: their levels
+    // correlate by chance
+    let cv = |v: &[f64]| {
+        let m = v.iter().sum::<f64>() / v.len().max(1) as f64;
+        let var = v.iter().map(|x| (x - m).powi(2)).sum::<f64>() / v.len().max(1) as f64;
+        var.sqrt() / m.max(1e-30)
+    };
+    if lv.iter().map(|v| cv(v)).sum::<f64>() / (lv.len() as f64) < COMES_AND_GOES {
+        return false;
+    }
     let (mut sum, mut n) = (0.0, 0);
     for i in 0..lv.len() {
         for j in i + 1..lv.len() {
             sum += corr(&lv[i], &lv[j]);
             n += 1;
         }
-    }
-    if std::env::var("SIGID_ZOOM").is_ok() {
-        eprintln!("  pieces {} corr {:.2} {:?}", pieces.len(), sum / n.max(1) as f64, pieces.iter().map(|r| (r.centre_hz as i64, r.bw_hz as i64)).collect::<Vec<_>>());
     }
     n > 0 && sum / n as f64 >= 0.25
 }
@@ -219,4 +231,3 @@ fn baseband(x: &[Complex32], fs: f64, hz: f64, rate: f64) -> Vec<Complex32> {
     rusty_air_sdr_dsp::Resampler::new(fs, rate).process(&m, &mut y);
     y
 }
-

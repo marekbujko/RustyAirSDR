@@ -252,6 +252,8 @@ const UNKNOWN_BELOW: f64 = 0.30;
 const LIKELY_FROM: f64 = 0.60;
 
 #[cfg(test)]
+mod hf_tests;
+#[cfg(test)]
 mod mode_tests;
 #[cfg(test)]
 mod tests;

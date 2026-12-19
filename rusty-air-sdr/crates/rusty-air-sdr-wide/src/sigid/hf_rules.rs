@@ -17,7 +17,9 @@ const FIXED_TONES: &[&str] = &["THOR", "DominoEX", "MFSK"];
 
 /// The usual shifts of 2-tone FSK on HF (RTTY, NAVTEX, SITOR, weather
 /// RTTY), Hz.
-const SHIFTS: &[f64] = &[85.0, 170.0, 200.0, 340.0, 425.0, 450.0, 500.0, 850.0, 1000.0];
+const SHIFTS: &[f64] = &[
+    85.0, 170.0, 200.0, 340.0, 425.0, 450.0, 500.0, 850.0, 1000.0,
+];
 
 /// The tone spacings of a row, Hz: the table has one; the modes with
 /// several speeds have more.
@@ -47,13 +49,17 @@ fn windows(name: &str) -> &'static [f64] {
         "FT4" => &[
             3.575, 7.0475, 10.140, 14.080, 18.104, 21.140, 24.919, 28.180, 50.318,
         ],
-        "JT65" => &[1.838, 3.570, 7.076, 10.138, 14.076, 18.102, 21.076, 24.917, 28.076],
+        "JT65" => &[
+            1.838, 3.570, 7.076, 10.138, 14.076, 18.102, 21.076, 24.917, 28.076,
+        ],
         "JS8Call" => &[3.578, 7.078, 10.130, 14.078, 18.104, 21.078, 24.922, 28.078],
         "WSPR" => &[
             0.4742, 1.8366, 3.5686, 5.2872, 7.0386, 10.1387, 14.0956, 18.1046, 21.0946, 24.9246,
             28.1246, 50.293,
         ],
-        "PSK31" => &[3.580, 7.040, 7.070, 10.142, 14.070, 18.100, 21.070, 24.920, 28.120],
+        "PSK31" => &[
+            3.580, 7.040, 7.070, 10.142, 14.070, 18.100, 21.070, 24.920, 28.120,
+        ],
         _ => &[],
     }
 }
@@ -72,12 +78,20 @@ pub(super) fn hf_rules(f: &Features, k: &Known) -> Vec<(f64, f64, String)> {
         if KEYED.contains(&k.name) {
             out.push((25.0, 25.0, "one tone keyed on and off".into()));
         } else {
-            out.push((-10.0, 25.0, "one tone keyed on and off, not its signal".into()));
+            out.push((
+                -10.0,
+                25.0,
+                "one tone keyed on and off, not its signal".into(),
+            ));
         }
     } else if f.tones >= 3 && f.tone_hz > 0.0 {
         let (n, d) = (f.tones, f.tone_hz);
         if rows_tones >= 3 {
-            let list: Vec<f64> = if sp.is_empty() { vec![k.tone_hz] } else { sp.to_vec() };
+            let list: Vec<f64> = if sp.is_empty() {
+                vec![k.tone_hz]
+            } else {
+                sp.to_vec()
+            };
             let e = list
                 .iter()
                 .filter(|&&s| s > 0.0)
@@ -90,18 +104,18 @@ pub(super) fn hf_rules(f: &Features, k: &Known) -> Vec<(f64, f64, String)> {
             } else if e < 0.1 {
                 out.push((12.0, 30.0, format!("tones {d:.2} Hz apart are close")));
             } else {
-                out.push((-15.0, 30.0, format!("tones {d:.2} Hz apart are not its own")));
+                out.push((
+                    -15.0,
+                    30.0,
+                    format!("tones {d:.2} Hz apart are not its own"),
+                ));
             }
             if k.tones >= 2 && n.abs_diff(k.tones as usize) <= 1 {
                 out.push((8.0, 8.0, format!("{n} tones, as many as it has")));
             } else if FIXED_TONES.contains(&k.name) && 3 * n < k.tones as usize {
                 out.push((-10.0, 10.0, format!("only {n} tones, it has {}", k.tones)));
             } else if k.tones >= 2 && n > k.tones as usize + 2 {
-                out.push((
-                    -10.0,
-                    10.0,
-                    format!("{n} tones used, it has {}", k.tones),
-                ));
+                out.push((-10.0, 10.0, format!("{n} tones used, it has {}", k.tones)));
             }
         } else {
             out.push((
@@ -118,7 +132,11 @@ pub(super) fn hf_rules(f: &Features, k: &Known) -> Vec<(f64, f64, String)> {
                 .map(|s| (d / s - 1.0).abs())
                 .fold(f64::MAX, f64::min);
             if k.tones == 2 && e < 0.06 {
-                out.push((25.0, 25.0, format!("two tones {d:.0} Hz apart, a usual shift")));
+                out.push((
+                    25.0,
+                    25.0,
+                    format!("two tones {d:.0} Hz apart, a usual shift"),
+                ));
             } else if k.tones == 2 {
                 out.push((8.0, 25.0, format!("two tones {d:.0} Hz apart")));
             }
@@ -132,7 +150,11 @@ pub(super) fn hf_rules(f: &Features, k: &Known) -> Vec<(f64, f64, String)> {
     if !w.is_empty() && f.rf_hz > 0.0 {
         let mhz = f.rf_hz / 1e6;
         if let Some(d) = w.iter().find(|&&d| mhz >= d - 0.0002 && mhz <= d + 0.0035) {
-            out.push((15.0, 15.0, format!("in the {} window above {d:.4} MHz", k.name)));
+            out.push((
+                15.0,
+                15.0,
+                format!("in the {} window above {d:.4} MHz", k.name),
+            ));
         } else if mhz < 30.0 {
             out.push((-5.0, 15.0, format!("not in a {} window", k.name)));
         }
@@ -160,17 +182,15 @@ pub(super) fn hf_speech(w: &Work, f: &mut Features) -> bool {
     if nb < 40 {
         return false;
     }
-    let pb: Vec<f64> = w
-        .y
-        .chunks_exact(bl)
-        .map(|b| (b.iter().map(|v| v.norm_sqr() as f64).sum::<f64>() / bl as f64 - w.noise).max(0.0))
-        .collect();
+    let pb: Vec<f64> =
+        w.y.chunks_exact(bl)
+            .map(|b| {
+                (b.iter().map(|v| v.norm_sqr() as f64).sum::<f64>() / bl as f64 - w.noise).max(0.0)
+            })
+            .collect();
     let mean = pb.iter().sum::<f64>() / pb.len() as f64;
     let sd = (pb.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / pb.len() as f64).sqrt();
     let speech = mean > 0.0 && sd / mean > SPEECH_CV;
-    if std::env::var("SIGID_ZOOM").is_ok() {
-        eprintln!("speech? cv {:.2} obw {:.0} mod {:?}", sd / mean.max(1e-30), f.obw_hz, f.module);
-    }
     if speech && f.module == Mod::Ofdm {
         f.module = Mod::Am;
         f.ofdm_tu_sec = 0.0;

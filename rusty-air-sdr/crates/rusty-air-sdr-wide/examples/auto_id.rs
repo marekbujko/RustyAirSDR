@@ -33,6 +33,7 @@ fn main() {
         rf_hz: abs,
         lo_hz: 0.0,
         hi_hz: 0.0,
+        whole: false,
     };
     for (i, w) in y.chunks_exact(n).enumerate() {
         let r = sigid::identify(w, orate, &o);
