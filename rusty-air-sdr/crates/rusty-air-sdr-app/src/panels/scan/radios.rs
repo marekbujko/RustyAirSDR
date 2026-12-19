@@ -199,7 +199,7 @@ impl Panel for RadiosPanel {
         "scan_radios"
     }
     fn title(&self) -> &str {
-        "Scan radios"
+        "Sweep radios"
     }
     fn group(&self) -> PanelGroup {
         PanelGroup::Scan

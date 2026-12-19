@@ -93,7 +93,7 @@ impl Panel for ListsPanel {
         "scan_lists"
     }
     fn title(&self) -> &str {
-        "Scan lists"
+        "Hunt lists"
     }
     fn group(&self) -> PanelGroup {
         PanelGroup::Scan

@@ -146,7 +146,7 @@ fn the_signal_identifier_sheet_on_the_phone() {
     h.run();
     h.run();
     assert!(h.state().0.mobile.sheets.contains(crate::app::plot_mouse::IDENTIFY_PANEL));
-    for label in ["Strongest", "Identify tuned", "Scan signals"] {
+    for label in ["Strongest", "Identify tuned", "Identify all signals"] {
         let b = h.get_by_label(label);
         let r = b.rect();
         assert!(r.right() <= PHONE.x + 0.5 && r.height() >= 34.0, "{label}: inside the screen, finger sized: {r:?}");

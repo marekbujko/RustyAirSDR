@@ -431,7 +431,7 @@ impl Panel for Search {
         if let Ok(v) = serde_json::from_str::<SearchSaved>(saved) {
             // the search is not started again at launch: it decodes every
             // carrier of the span in the background, which the user forgets
-            // (it came on with "Identify all signals" of the spectrum menu)
+            // (it came on with "Monitor all signals continuously" of the spectrum menu)
             self.on = false;
             self.cfg = AutoConfig {
                 force: String::new(),

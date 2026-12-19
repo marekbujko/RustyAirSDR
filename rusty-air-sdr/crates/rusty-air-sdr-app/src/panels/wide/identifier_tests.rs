@@ -192,7 +192,7 @@ fn the_capture_buttons_are_off_while_stopped() {
     let panel = Identifier::new(Rc::new(Wide::spawn(WideConfig::default())));
     let mut h = harness_of(panel, CENTER, false, 520.0);
     h.run_steps(2);
-    for b in ["Strongest", "Identify tuned", "Scan signals"] {
+    for b in ["Strongest", "Identify tuned", "Identify all signals"] {
         assert!(h.get_by_label(b).accesskit_node().is_disabled(), "{b}");
     }
     h.get_by_label_contains("Start the radio or a recording first");
@@ -200,8 +200,8 @@ fn the_capture_buttons_are_off_while_stopped() {
     h.get_by_label_contains("auto = 2.00 s: one signal gets 2.00 s");
     h.state_mut().running = true;
     h.run_steps(2);
-    assert!(!h.get_by_label("Scan signals").accesskit_node().is_disabled());
-    h.get_by_label("Scan signals").click();
+    assert!(!h.get_by_label("Identify all signals").accesskit_node().is_disabled());
+    h.get_by_label("Identify all signals").click();
     h.run_steps(2);
     assert!(matches!(
         h.state().panel.cap.state(),

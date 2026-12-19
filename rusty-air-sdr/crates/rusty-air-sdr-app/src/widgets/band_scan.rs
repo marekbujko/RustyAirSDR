@@ -304,7 +304,7 @@ impl BandScan {
             || (v.t_on.is_some() && !on)
         {
             // the user (or anything else) tuned the radio during the visit: what comes now is not of this channel
-            return self.cancel("Stopped: the radio was tuned away from the scan.");
+            return self.cancel("Stopped: the radio was tuned away from the band scan.");
         }
         let t_on = match v.t_on {
             Some(t) => t,

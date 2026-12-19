@@ -16,16 +16,16 @@ use crate::widgets::spectrum::Band;
 use egui::Ui;
 
 /// Why Scan and Identify are off.
-const STOPPED: &str = "Start the receiver first: Scan and Identify look at the samples that come in.";
+const STOPPED: &str = "Start the receiver first: Identify all and Identify look at the samples that come in.";
 /// The colour of the sweep's note.
 pub(super) const SWEEP_COLOUR: egui::Color32 = egui::Color32::from_rgb(230, 170, 60);
 /// The colour of the signal selected in the identifier's results.
 const ID_MARK: egui::Color32 = egui::Color32::from_rgb(90, 200, 255);
 
 impl RustyAirSdrApp {
-    /// The second row of the spectrum's header (desktop): Labels, Scan,
+    /// The second row of the spectrum's header (desktop): Labels, Identify all,
     /// Identify, Pick, the Spectrum button, Whole span, Follow calls and
-    /// Panorama, wrapped when the spectrum is narrow.
+    /// Full view, wrapped when the spectrum is narrow.
     pub(super) fn spectrum_tool_row(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
             // a button moves to the next line whole ("Whole s" was cut)
@@ -37,8 +37,8 @@ impl RustyAirSdrApp {
             self.spectrum_settings_button(ui, "Spectrum");
             self.whole_span_buttons(ui);
             if ui
-                .add_enabled(self.s.zoom > 1.0, egui::Button::new("Panorama"))
-                .on_hover_text("Show the whole band (zoom 1)")
+                .add_enabled(self.s.zoom > 1.0, egui::Button::new("Full view"))
+                .on_hover_text("Show the whole band (zoom 1). The Panorama of the Scan page is something else: a range wider than the radio, hop by hop.")
                 .on_disabled_hover_text("The whole band is shown. Ctrl + wheel zooms.")
                 .clicked()
             {
@@ -56,8 +56,8 @@ impl RustyAirSdrApp {
     pub(super) fn scan_identify_buttons(&mut self, ui: &mut Ui) {
         let run = self.snap.running;
         let scan = ui
-            .add_enabled(run, egui::Button::new("Scan"))
-            .on_hover_text("Scan the visible signals once: every signal of the capture is found and named, with how sure. The Signal identifier lists them.")
+            .add_enabled(run, egui::Button::new("Identify all"))
+            .on_hover_text("Identify every signal of the capture once: each one is found and named, with how sure. The Signal identifier lists them.")
             .on_disabled_hover_text(STOPPED);
         if scan.clicked() {
             self.ask_identify(IdentifyAsk::Scan);
@@ -99,7 +99,7 @@ impl RustyAirSdrApp {
         match self.extras.sweep {
             Some(sw) => {
                 ui.colored_label(SWEEP_COLOUR, format!("sweeping, back to {:.4} MHz at Stop", (sw.back_center + sw.back_offset) / 1e6))
-                    .on_hover_text(format!("The Sweep range of the Scan page retunes the radio step by step (now {:.4} MHz). Stop it on the Scan page.", sw.now_hz / 1e6));
+                    .on_hover_text(format!("The Sweep range tab of the Scan page retunes the radio step by step (now {:.4} MHz). Stop it on the Scan page.", sw.now_hz / 1e6));
             }
             None => {
                 ui.weak(if self.snap.running { "running" } else { "stopped" });

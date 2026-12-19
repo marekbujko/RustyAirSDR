@@ -31,7 +31,7 @@ pub(super) const SCAN_TABS: &[SubTab] = &[
         "A range wider than the radio's sample rate as one live spectrum and waterfall: the radio hops and the steps are stitched",
         Show::Panel("scan_panorama", None),
     ),
-    ("Hunt", "Scan a channel list: stop on a signal, lockouts, hit log", Show::Panel("scan_scanner", None)),
+    ("Hunt", "Step through a channel list and stop on each active one: lockouts, hit log", Show::Panel("scan_scanner", None)),
     (
         "Channels",
         "The listening set: several channels of the captured band at the same time, with mute, solo and record",
