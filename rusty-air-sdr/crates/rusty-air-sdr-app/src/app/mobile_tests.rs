@@ -20,6 +20,12 @@ mod floor;
 #[path = "mobile_panorama_tests.rs"]
 mod panorama;
 
+#[path = "mobile_scan_tests.rs"]
+mod scan;
+
+#[path = "mobile_switch_tests.rs"]
+mod switch_tests;
+
 const PHONE: egui::Vec2 = vec2(390.0, 800.0);
 
 fn new_app() -> RustyAirSdrApp {
@@ -355,7 +361,7 @@ fn the_spectrum_header_has_the_desktop_switches() {
     let mut h = harness(app, PHONE);
     h.run();
     assert_eq!(h.state().0.mobile.tab, PhoneTab::Spectrum);
-    for label in ["Labels", "Identify", "Display", "Whole span", "Follow calls"] {
+    for label in ["Scan", "Identify", "Pick", "Display", "Whole span", "Follow calls"] {
         let r = h.get_by_label(label).rect();
         assert!(r.right() <= PHONE.x + 0.5 && r.height() >= 34.0, "{label}: inside the screen, finger sized: {r:?}");
     }
@@ -366,7 +372,7 @@ fn the_spectrum_header_has_the_desktop_switches() {
     h.get_by_label("Whole span: on").click();
     h.run();
     assert!(!h.state().0.s.follow_calls && !h.state().0.s.whole_span);
-    h.get_by_label("Identify").click();
+    h.get_by_label("Pick").click();
     h.run();
     assert!(h.state().0.identify_tool);
     // the settings of the picture open from a tap

@@ -47,7 +47,7 @@ impl RustyAirSdrApp {
                 identify,
                 identify_all,
                 whole_span: self.s.whole_span,
-                follow_calls: self.s.follow_calls,
+                follow_calls: self.follow_calls_here(),
                 muted: self.s.muted,
                 source: self.sent.source.as_ref(),
                 new_memories: &self.memories_in,
@@ -91,6 +91,7 @@ impl RustyAirSdrApp {
         // the decodes go to the panels once
         self.frame_decodes.clear();
         self.frame_text.clear();
+        (self.extras.id_mark, self.extras.sweep) = (req.id_mark, req.sweep);
         self.apply_requests(req);
     }
 
@@ -113,7 +114,7 @@ impl RustyAirSdrApp {
                 identify: None,
                 identify_all: None,
                 whole_span: self.s.whole_span,
-                follow_calls: self.s.follow_calls,
+                follow_calls: self.follow_calls_here(),
                 muted: self.s.muted,
                 source: self.sent.source.as_ref(),
                 new_memories: &[],
@@ -151,7 +152,7 @@ impl RustyAirSdrApp {
                 new_memories: &[],
                 identify_all: None,
                 whole_span: self.s.whole_span,
-                follow_calls: self.s.follow_calls,
+                follow_calls: self.follow_calls_here(),
                 muted: self.s.muted,
                 requests: &mut req,
             };
