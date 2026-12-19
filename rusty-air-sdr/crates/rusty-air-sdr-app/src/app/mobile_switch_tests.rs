@@ -18,13 +18,13 @@ fn identify_all_and_whole_span_are_one_or_the_other_on_the_phone() {
     let mut h = harness(app, PHONE);
     h.run();
     h.run();
-    assert!(h.query_by_label("Identify all: on").is_some());
+    assert!(h.query_by_label("Monitoring all: stop").is_some());
     let r = h.get_by_label("Whole span").rect();
     assert!(r.right() <= PHONE.x + 0.5 && r.height() >= 34.0, "finger sized: {r:?}");
     h.get_by_label("Whole span").click();
     h.run();
     assert!(h.state().0.s.whole_span);
-    assert!(!h.state().0.search_on && h.query_by_label("Identify all: on").is_none(), "Identify all stopped");
+    assert!(!h.state().0.search_on && h.query_by_label("Monitoring all: stop").is_none(), "Identify all stopped");
 
     let mut app = new_app();
     app.s.mode = ModeId("dmr");

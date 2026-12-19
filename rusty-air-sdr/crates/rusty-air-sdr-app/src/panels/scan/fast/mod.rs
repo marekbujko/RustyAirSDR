@@ -116,6 +116,9 @@ pub(super) struct FastPanel {
     fw: Option<fw::FwRun>,
     /// The user's memories: a memory on a channel gives it its mode.
     memories: hitmode::Memories,
+    /// The centre and offset when the sweep started: the radio goes back
+    /// there at Stop (the banner and the status bar say it).
+    pub(super) return_to: Option<(f64, f64)>,
 }
 
 impl FastPanel {
@@ -134,6 +137,7 @@ impl FastPanel {
             extras: extras::Extras::default(),
             fw: None,
             memories: hitmode::Memories::default(),
+            return_to: None,
         }
     }
 
@@ -185,6 +189,9 @@ impl FastPanel {
         self.selected = None;
         // which clock spurs the radio can show
         self.extras.radio = cx.source.map(RadioInfo::of_source).unwrap_or_default();
+        if !self.running() {
+            self.return_to = Some((cx.center, cx.offset));
+        }
         if self.fw.is_some() {
             self.msg = "The firmware sweep runs: stop it first.".into();
             return;
@@ -368,6 +375,11 @@ impl Panel for FastPanel {
                 sh.sweep_radio = self.snap.radio.clone();
             }
         }
+        // the spectrum header and the status bar say that the frequency moves, and where it goes back to
+        if self.snap.running && !self.snap.fixed_source {
+            let (back_center, back_offset) = self.return_to.unwrap_or((cx.center, cx.offset));
+            cx.requests.sweep = Some(crate::panels::SweepState { now_hz: self.snap.center_hz, back_center, back_offset });
+        }
         if std::mem::take(&mut self.saved.start_on_load) {
             let s = self.start_of(cx, false);
             self.start(cx, s);
@@ -395,18 +407,23 @@ impl Panel for FastPanel {
         }
     }
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
-        if !table::phone(ui) {
+        // the phone: the page scrolls, so the plots never push the channel list
+        // off the screen; a narrow window folds the traces so the list is in reach
+        let phone = table::phone(ui);
+        let mut page = |ui: &mut Ui| {
             self.controls_ui(ui, cx);
-            self.plots_ui(ui, cx);
+            if ui.available_width() < 600.0 {
+                egui::CollapsingHeader::new("Traces").id_salt("fs-traces").show(ui, |ui| self.plots_ui(ui, cx));
+            } else {
+                self.plots_ui(ui, cx);
+            }
             self.table_ui(ui, cx);
-            return;
+        };
+        if phone {
+            egui::ScrollArea::vertical().id_salt("fs-phone").auto_shrink([false, false]).show(ui, page);
+        } else {
+            page(ui);
         }
-        // the phone: the page scrolls, so the plots never push the channel list off the screen
-        egui::ScrollArea::vertical().id_salt("fs-phone").auto_shrink([false, false]).show(ui, |ui| {
-            self.controls_ui(ui, cx);
-            self.plots_ui(ui, cx);
-            self.table_ui(ui, cx);
-        });
     }
     fn save(&self) -> Option<String> {
         serde_json::to_string(&self.saved).ok()

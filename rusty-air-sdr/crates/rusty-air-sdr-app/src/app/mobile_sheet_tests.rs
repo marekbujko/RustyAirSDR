@@ -130,7 +130,7 @@ fn the_signal_identifier_sheet_on_the_phone() {
     h.run();
     h.run();
     assert!(h.state().0.mobile.sheets.contains(crate::app::plot_mouse::IDENTIFY_PANEL));
-    for label in ["Strongest signal", "Tuned channel", "All signals"] {
+    for label in ["Strongest", "Identify tuned", "Scan signals"] {
         let b = h.get_by_label(label);
         let r = b.rect();
         assert!(r.right() <= PHONE.x + 0.5 && r.height() >= 34.0, "{label}: inside the screen, finger sized: {r:?}");
@@ -167,7 +167,7 @@ fn hd_radio_sound_settings_on_the_phone() {
 fn sweep_exposes_identification_on_a_phone() {
     let mut app = new_app();
     app.s.workspace = Workspace::Scan;
-    app.s.scan_tab = "Sweep".into();
+    app.s.scan_tab = "Sweep range".into();
     let mut h = harness(app, PHONE);
     h.run();
     let r = h.get_by_label("Identify modes").rect();
