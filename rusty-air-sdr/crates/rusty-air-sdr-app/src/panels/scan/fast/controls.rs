@@ -3,14 +3,14 @@
 
 //! The controls of the Sweep range tab: Start sweep / Stop sweep, Whole
 //! span, the Channels menu, the help, the range, the presets, the Advanced
-//! section, the banner of what the sweep does now and where the radio goes
-//! back to, and the status lines. A narrow window (the phone) stacks the
-//! buttons, the range and the preset.
+//! section (with the numbers of the sweep engine), and the banner of what
+//! the sweep does now and where the radio goes back to. A narrow window (the
+//! phone) stacks the buttons, the range and the preset.
 
 use super::FastPanel;
 use crate::panels::PanelCtx;
 use egui::{Color32, RichText, Ui};
-use rusty_air_sdr_scan::fastscan::{FastScanCmd, ScanPhase, builtin_profiles, ceiling_mhz_per_s, radio_profiles};
+use rusty_air_sdr_scan::fastscan::{FastScanCmd, FastScanSnapshot, ScanPhase, builtin_profiles, ceiling_mhz_per_s, radio_profiles};
 
 /// Below this width the controls are stacked (the phone).
 const NARROW: f32 = 600.0;
@@ -25,7 +25,9 @@ const HELP: &[&str] = &[
     "A channel is listed as confirmed once it was seen in two sweeps. Images of strong signals, steady spurs and the radio's DC spike are flagged.",
     "Click a channel to select it (its detail is above the list); Tune stops the sweep and listens, Save puts it in the memories, Lock ignores it from now on, Prio visits it more often.",
     "A file or the test signal cannot retune: the sweep then looks only at the part of the range that is in the capture.",
-    "Everything else (step, dwell, threshold) is under Advanced.",
+    "Everything else (step, dwell, threshold) and the numbers of the sweep engine are under Advanced.",
+    "The plot: click tunes (to the channel nearest the click), the wheel zooms, a drag pans, Ctrl+drag picks a range to sweep, a double click shows the whole range.",
+    "Under it, the coverage: white where this pass has looked, grey where only an earlier pass has.",
 ];
 
 impl FastPanel {
@@ -53,7 +55,10 @@ impl FastPanel {
                 self.identify_switch(ui, run);
             });
         }
-        egui::CollapsingHeader::new("Advanced").id_salt("fs-advanced").show(ui, |ui| self.advanced_ui(ui, run));
+        egui::CollapsingHeader::new("Advanced").id_salt("fs-advanced").show(ui, |ui| {
+            self.engine_ui(ui);
+            self.advanced_ui(ui, run);
+        });
         if !self.msg.is_empty() {
             ui.colored_label(AMBER, &self.msg);
         }
@@ -216,6 +221,8 @@ impl FastPanel {
         });
     }
 
+    /// What the sweep does now: a banner while it runs, the radio it went
+    /// back to after a Stop.
     fn status_ui(&mut self, ui: &mut Ui, cx: &PanelCtx<'_>) {
         let s = &self.snap;
         if !s.running {
@@ -236,31 +243,46 @@ impl FastPanel {
             format!("Sweeping {range} MHz: now {:.3} MHz, step {}/{}, pass {}. Stop sweep returns the radio to {:.4} MHz.", s.center_hz / 1e6, s.hop + 1, s.hops.max(1), s.pass, (bc + bo) / 1e6)
         };
         ui.label(RichText::new(banner).strong().color(AMBER));
-        let phase = match s.phase {
-            ScanPhase::Idle => "idle",
-            ScanPhase::WaitingForSource => "waiting for the source",
-            ScanPhase::Tuning => "tuning",
-            ScanPhase::Settling => "settling",
-            ScanPhase::Measuring => "measuring",
-        };
-        let dwell = s.profile.as_ref().map_or(0.0, |p| p.dwell_ms);
-        let ceiling = radio_profiles().into_iter().find(|r| r.name == s.radio).map(|r| ceiling_mhz_per_s(&r, dwell / 1e3));
-        let mut line = format!("{}: {:.1} MHz/s measured", s.radio, s.stats.mhz_per_s);
-        if let Some(c) = ceiling {
-            line.push_str(&format!(" (ceiling {c:.0})"));
-        }
-        if let Some(p) = &s.plan {
-            line.push_str(&format!(", {} steps per pass, pass {:.2} s, settle {:.1} ms", p.hops, s.stats.pass_s, p.settle_s * 1e3));
-        }
-        line.push_str(&format!(", {} active hits", s.stats.active_hits));
-        ui.label(RichText::new(line).weak());
-        let mut line2 = format!("pass {}, step {}/{} at {:.3} MHz, {phase}; {} confirmed of {} channels", s.pass, s.hop + 1, s.hops, s.center_hz / 1e6, s.stats.confirmed, s.channels.len());
-        if let Some(p) = &s.profile {
-            line2.push_str(&format!("; step {:.1} kHz, dwell {:.1} ms{}", p.step_khz, p.dwell_ms, if self.saved.auto_params { " (automatic)" } else { "" }));
-        }
-        if s.fixed_source {
-            line2.push_str("; the source does not retune");
-        }
-        ui.label(RichText::new(line2).weak());
     }
+
+    /// The numbers of the sweep engine (speed, steps, phase, step and
+    /// dwell), at the top of Advanced: they are for tuning the sweep, not
+    /// for reading the band.
+    fn engine_ui(&self, ui: &mut Ui) {
+        for l in engine_lines(&self.snap, self.saved.auto_params) {
+            ui.label(RichText::new(l).weak());
+        }
+    }
+}
+
+/// The lines of [`FastPanel::engine_ui`]; none while no sweep runs.
+pub(super) fn engine_lines(s: &FastScanSnapshot, auto_params: bool) -> Vec<String> {
+    if !s.running {
+        return Vec::new();
+    }
+    let phase = match s.phase {
+        ScanPhase::Idle => "idle",
+        ScanPhase::WaitingForSource => "waiting for the source",
+        ScanPhase::Tuning => "tuning",
+        ScanPhase::Settling => "settling",
+        ScanPhase::Measuring => "measuring",
+    };
+    let dwell = s.profile.as_ref().map_or(0.0, |p| p.dwell_ms);
+    let ceiling = radio_profiles().into_iter().find(|r| r.name == s.radio).map(|r| ceiling_mhz_per_s(&r, dwell / 1e3));
+    let mut line = format!("Sweep engine, {}: {:.1} MHz/s measured", s.radio, s.stats.mhz_per_s);
+    if let Some(c) = ceiling {
+        line.push_str(&format!(" (ceiling {c:.0})"));
+    }
+    if let Some(p) = &s.plan {
+        line.push_str(&format!(", {} steps per pass, pass {:.2} s, settle {:.1} ms", p.hops, s.stats.pass_s, p.settle_s * 1e3));
+    }
+    line.push_str(&format!(", {} active hits", s.stats.active_hits));
+    let mut line2 = format!("pass {}, step {}/{} at {:.3} MHz, {phase}; {} confirmed of {} channels", s.pass, s.hop + 1, s.hops, s.center_hz / 1e6, s.stats.confirmed, s.channels.len());
+    if let Some(p) = &s.profile {
+        line2.push_str(&format!("; step {:.1} kHz, dwell {:.1} ms{}", p.step_khz, p.dwell_ms, if auto_params { " (automatic)" } else { "" }));
+    }
+    if s.fixed_source {
+        line2.push_str("; the source does not retune");
+    }
+    vec![line, line2]
 }

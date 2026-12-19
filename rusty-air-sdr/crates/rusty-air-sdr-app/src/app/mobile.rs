@@ -128,7 +128,7 @@ impl RustyAirSdrApp {
             status: &snap.status,
             recording: self.recording(),
             adc_peak_db: snap.adc_peak_db,
-            listen: self.band().center + self.s.offset,
+            listen: self.readout_hz(),
             cleanup: &snap.cleanup.stats,
             starred: self.starred,
         };

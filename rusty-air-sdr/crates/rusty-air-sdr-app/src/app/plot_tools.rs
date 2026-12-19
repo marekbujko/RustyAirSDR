@@ -79,6 +79,17 @@ impl RustyAirSdrApp {
         }
     }
 
+    /// The frequency of the big readout at the top: the tuned frequency, or
+    /// while a sweep retunes the radio the frequency it goes back to at Stop,
+    /// so the readout does not jump with each step (the status bar and the
+    /// spectrum header say where the radio is now).
+    pub(super) fn readout_hz(&self) -> f64 {
+        match self.extras.sweep {
+            Some(sw) => sw.back_center + sw.back_offset,
+            None => self.band().center + self.s.offset,
+        }
+    }
+
     /// Running, stopped, or the sweep that retunes the radio and where it
     /// goes back to, beside the frequencies of the header: the header's
     /// frequencies move with each step of a sweep.

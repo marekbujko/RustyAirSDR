@@ -85,6 +85,13 @@ fn sweep_range_on_the_phone() {
         panic!("{found:?}: {labels:?} err {:?} msg", h.state().0.snap.error);
     }
     assert!(h.query_by_label_contains("Stop sweep returns the radio to").is_some(), "the banner says where the radio goes back to");
+    // the top readout stays on the frequency the radio goes back to, not on the step now
+    let sw = h.state().0.extras.sweep.expect("the sweep says where the radio goes back to");
+    let back = sw.back_center + sw.back_offset;
+    let readout = h.state().0.readout_hz();
+    assert!((readout - back).abs() < 1.0 && !(400e6..=410e6).contains(&readout), "readout {readout} back {back} now {}", sw.now_hz);
+    // the numbers of the sweep engine are under Advanced (folded)
+    assert!(h.query_by_label_contains("Sweep engine").is_none(), "the engine numbers are not on the page");
     for (l, r) in &found {
         assert!(r.height() >= 40.0 && r.right() <= PHONE.x + 0.5, "{l}: {r:?}");
     }
