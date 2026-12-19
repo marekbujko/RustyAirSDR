@@ -22,6 +22,9 @@ use super::tables::*;
 
 #[path = "hcr.rs"]
 mod hcr;
+#[cfg(test)]
+#[path = "lc2drm.rs"]
+pub(crate) mod lc2drm;
 #[path = "raw.rs"]
 mod raw;
 use hcr::hcr;
@@ -260,9 +263,13 @@ pub(crate) fn parse(data: &[u8], crc: u8, rate_hz: u32, stereo: bool) -> Result<
     let nch = if stereo { 2 } else { 1 };
     let mut ch = vec![Ics::default(), Ics::default()];
     ch.truncate(nch);
-    for s in ch.iter_mut() {
+    for (c, s) in ch.iter_mut().enumerate() {
         s.tns = r.get(1) != 0;
-        r.get(1); // ltp_data_present: read and not used (FAAD2 ignores it for DRM)
+        // ltp_data_present: FAAD2's DRM build (no LTP) refuses the frame when the first channel's bit is set (its error 26) and reads the
+        // second channel's bit without looking at it
+        if r.get(1) != 0 && c == 0 {
+            return Err(FrameError::SideInfo);
+        }
         side_info(&mut r, &h, s)?;
         let max_len = if stereo { 6144 } else { 12288 };
         s.len = s.len.min(max_len);

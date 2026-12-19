@@ -20,8 +20,43 @@ mod sbr_tables;
 mod tables;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_stereo;
 
 pub use er::FrameError;
+
+/// The AAC Huffman codebooks (scale factors, spectral codebooks 1 to 11) as prefix trees, shared with the HD Radio HDC decoder of
+/// `modes/hdr`.
+/// HD Radio (HDC) SBR, which has DRM's SBR syntax: walked to see whether it carries parametric stereo.
+pub mod hdc_sbr {
+    /// The SBR reader of one HDC programme.
+    pub struct HdcSbr {
+        sbr: super::sbr::DrmSbr,
+        /// Bits the last good SBR data took.
+        pub used: usize,
+    }
+
+    impl HdcSbr {
+        pub fn new(stereo: bool) -> Self {
+            HdcSbr {
+                sbr: super::sbr::DrmSbr::new_hdc(stereo),
+                used: 0,
+            }
+        }
+
+        /// The SBR data of a packet, MSB first in the first `bits` bits of `d`: `Some(ps)` when they read well, `ps` true when they carry
+        /// parametric stereo (extension 0); `None` when they do not read (no header seen yet, cut or damaged).
+        pub fn read(&mut self, d: &[u8], bits: usize) -> Option<bool> {
+            let used = self.sbr.walk(d, bits)?;
+            self.used = used;
+            Some(self.sbr.drm_ps)
+        }
+    }
+}
+
+pub mod huffman {
+    pub use super::huff::{Cb, Tree, cb, scale_tree, spec_tree};
+}
 
 /// Samples per channel of a core frame.
 pub const FRAME: usize = er::FRAME;

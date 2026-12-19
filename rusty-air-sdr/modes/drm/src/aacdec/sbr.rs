@@ -25,7 +25,7 @@ const FIXFIX: u32 = 0;
 const FIXVAR: u32 = 1;
 const VARFIX: u32 = 2;
 const VARVAR: u32 = 3;
-/// SBR time slots of a 960 frame.
+/// SBR time slots of a 960 frame (DRM); HDC's 1024 frame has 16.
 const SLOTS: u32 = 15;
 /// bs_samplerate_mode is always 1 in DRM: two QMF slots per time slot.
 const RATE: u32 = 2;
@@ -64,6 +64,8 @@ struct Grid {
 pub(crate) struct DrmSbr {
     /// SBR sample rate (twice the core rate).
     rate: u32,
+    /// SBR time slots of a frame.
+    slots: u32,
     stereo: bool,
     h: Header,
     /// bs_limiter_bands, bs_limiter_gains, bs_interpol_freq, bs_smoothing_mode of the header (they do not change the tables).
@@ -98,6 +100,7 @@ impl DrmSbr {
     pub(crate) fn new(core_rate: u32, stereo: bool) -> Self {
         DrmSbr {
             rate: 2 * core_rate,
+            slots: SLOTS,
             stereo,
             h: Header::default(),
             extra2: EXTRA2_DEFAULT,
@@ -221,6 +224,47 @@ impl DrmSbr {
             }
         }
         Some(o)
+    }
+
+    /// HD Radio (HDC): the same SBR syntax as DRM (no extension type, the extra bit in a single channel element; FAAD2 with nrsc5's
+    /// HDC patch takes DRM's path for both), on a 1024 frame at a 22.05 kHz core, sent forwards and without a CRC.
+    pub(crate) fn new_hdc(stereo: bool) -> Self {
+        DrmSbr {
+            slots: 16,
+            ..DrmSbr::new(22_050, stereo)
+        }
+    }
+
+    /// Walks the SBR data in the first `bits` bits of `d` (forwards, no CRC, as HDC sends them). True when they read well; on an error
+    /// the state stays as it was before them. [`Self::drm_ps`] then says whether they carried parametric stereo. Gives the bits read.
+    pub(crate) fn walk(&mut self, d: &[u8], bits: usize) -> Option<usize> {
+        self.drm_ps = false;
+        self.tr.clear();
+        let kept = (
+            self.h,
+            self.extra2,
+            self.prev,
+            self.header_count,
+            self.tab,
+            self.grid,
+            self.coupling,
+        );
+        let mut r = BitIn::new(d, bits);
+        let mut skip_bit = None;
+        let ok = self.extension_data(&mut r, bits.div_ceil(8), &mut skip_bit) && !r.bad;
+        if !ok {
+            (
+                self.h,
+                self.extra2,
+                self.prev,
+                self.header_count,
+                self.tab,
+                self.grid,
+                self.coupling,
+            ) = kept;
+            self.drm_ps = false;
+        }
+        ok.then_some(r.pos)
     }
 
     /// FAAD2 sbr_extension_data (DRM): true when it read without an error.

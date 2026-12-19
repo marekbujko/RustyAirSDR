@@ -47,6 +47,12 @@ AAC sound (`aacdec/tests.rs`, frames from the Dream sample recordings in `tests/
 (12 kHz, long and grouped short windows) within 1 LSB (RMS <= 0.29) of FAAD2 2.11.2 with DRM support and the
 short-window fix below; 40 Deutsche Welle frames (24 kHz + SBR) read with their SBR data; a bad CRC refused; 150
 rounds of damaged frames (bit flips, cuts, random bytes) never panic and give finite sound; concealment keeps time.
+Stereo (`aacdec/tests_stereo.rs`): no DRM stereo recording is at hand, so `aacdec/lc2drm.rs` (test only) turns fdk-aac
+2.0.3 AAC-LC stereo access units (1024 frame, no band above the last 960 band, so also valid 960 blocks) into DRM
+frames, every Huffman codeword a priority codeword. 12, 24 and 48 kHz excerpts with long and short windows, M/S (mask
+and all bands), intensity stereo, TNS and VCB11 are within 1 LSB (RMS <= 0.29) of the patched FAAD2; 24 kHz + SBR
+(HE-AAC stereo, coupled and independent SBR channel pairs) decodes with good SBR data in every frame; damaged stereo
+frames with a CRC made to fit never panic. The material is made by the codecs repo's `tools/drm-aac-compare/stereo.sh`.
 
 Checked by hand against FAAD2 2.11.2 (DRM build, float) and fdk-aac 2.0.3 (an outside tool) on 10 Dream and
 sigidwiki recordings (tools and frame dumps: `examples/drm_frames.rs`, `examples/drm_aac_pcm.rs`):
@@ -54,10 +60,24 @@ sigidwiki recordings (tools and frame dumps: `examples/drm_frames.rs`, `examples
 * Core (no SBR): at most 0.017 LSB from FAAD2 on five streams, one of them damaged. FAAD2 2.11.2 leaves out the
   de-interleave of short-window spectra after Huffman codeword reordering, which fdk-aac does; with it both agree
   (fdk-aac within 2 LSB, it is fixed point). The FAAD2 reference has that fix as a patch.
+* Core: FFmpeg 6.1.1 decoding the AAC-LC stream written here (a third decoder) is within 0.008 LSB of ours on the
+  four clean mono streams.
 * SBR: the SBR data read equals FAAD2's on every frame both take. fdk-aac decodes the AAC-LC + SBR stream written
   here to the very same samples as it decodes the DRM frames, so what is left is `rusty_aac`'s SBR against the
-  others': below 4 kHz within 1 LSB of FAAD2; in the SBR band the three decoders differ in noise phase, not level
-  (band energies equal on average, 99.9 % of frame x band cells within 1 dB of fdk-aac on Deutsche Welle).
+  others': below each stream's crossover (one QMF band under k0) within 1 LSB of FAAD2 (Deutsche Welle 0.88,
+  RTL 0.35, cvc 0.52); in the SBR band the three decoders differ in noise phase, not level (band energies equal on
+  average, 99.9 % of frame x band cells within 1 dB of fdk-aac on Deutsche Welle). On RTL the long-term SBR level
+  from 4.5 to 12 kHz is 0.16 to 0.20 dB above fdk-aac's and FAAD2's (which agree); 60 % of its cells within 1 dB is
+  what different noise in the SBR band gives. Where FAAD2 restarts SBR after a header (the comparison mode
+  `--faad-sbr`, after damaged SBR data) its first frames differ below the crossover too (Deutschlandradio, one run).
+* Stereo (synthetic frames, see Tests): within 0.18 LSB of FAAD2 at 12, 24 and 48 kHz; fdk-aac within 2.5 LSB (fixed
+  point; it alone differs at one frame, the encoder's last). Three differences in the stereo path found with fuzzed
+  frames are now as FAAD2: a set LTP bit in the first channel refuses the frame; with M/S in all bands
+  (`ms_mask_present` 2) intensity bands are not inverted (ISO/IEC 14496-3; `rusty_aac` inverts them, so it gets a
+  mask); intensity bands in the left channel are silent and still take M/S. Intensity positions are clamped to
+  -120..=100 (FAAD2 clamps to +-120, `rusty_aac` refuses past 100; past 100 is silent either way). Stereo + SBR: SBR
+  data equal to FAAD2's, below the crossover within 0.28 LSB, 97 % of SBR band cells within 1 dB of FAAD2. fdk-aac
+  reads the 1024 encoder's SBR time grids with DRM's 15 slots differently, so it is no reference for these frames.
 
 Generator -> noise (deterministic PRNG) -> receiver; every test checks the label, the text message, the slides
 (exact pixels) and that each audio frame matches the transmitted pattern exactly.

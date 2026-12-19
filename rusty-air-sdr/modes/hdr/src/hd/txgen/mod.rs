@@ -94,7 +94,7 @@ pub const CONTENT: TestContent = TestContent {
     name: "OnAir HD",
     long_name: "ONAIR HD RADIO TEST STATION",
     slogan: "Station data you can see, sound you cannot hear",
-    message: "This is a test signal made by OnAir. HD Radio sound uses the HDC codec, which OnAir does not decode.",
+    message: "This is a test signal made by OnAir. Its audio packets are filler: there is no HDC encoder.",
     country: "US",
     facility_id: 54321,
     lat: 40.75,
