@@ -137,21 +137,31 @@ pub fn plan_fast(c: &FastScanConfig, r: &RadioProfile) -> FastPlan {
     for b in &bands {
         let b0 = ((b.lo_hz - all.lo_hz) / p.bin_hz + 0.5).floor().max(0.0) as usize;
         let b1 = (((b.hi_hz - all.lo_hz) / p.bin_hz).floor() as usize + 1).min(total);
-        let mut first = b0;
-        while first < b1 {
-            let n = bph.min(b1 - first);
+        // The steps share the band evenly (none wider than `bph`): a band
+        // that is not a whole number of steps has no thin last step whose
+        // few bins the floor and the detector cannot judge. A step is tuned
+        // to the middle of its bins; on a radio with a DC spike, `bph / 2`
+        // over its first bin, as far up as the capture allows, so the spike
+        // is not on the middle of a short range (where the signal that the
+        // user looks for often is) and, on a step under half the usable
+        // width, not on the step at all.
+        let lead = |n: usize| if r.dc_frac > 0.0 { bph / 2 } else { n / 2 };
+        let nb = b1.saturating_sub(b0);
+        let nh = nb.div_ceil(bph);
+        for k in 0..nh {
+            let first = b0 + k * nb / nh;
+            let n = b0 + (k + 1) * nb / nh - first;
             let lo = p.freq_of(first);
             let hi = p.freq_of(first + n - 1);
-            first += bph;
             if c.exclusions.iter().any(|e| lo >= e.lo_hz && hi <= e.hi_hz) {
                 continue;
             }
             p.hops.push(Hop {
-                center_hz: p.freq_of(first - bph + bph / 2),
+                center_hz: p.freq_of(first + lead(n)),
                 lo_hz: lo,
                 hi_hz: hi,
                 dc_bin: r.dc_frac > 0.0,
-                first_bin: first - bph,
+                first_bin: first,
                 n_bins: n,
                 priority: c.priority.iter().any(|q| hi >= q.lo_hz && lo <= q.hi_hz),
             });

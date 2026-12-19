@@ -73,6 +73,9 @@ pub struct FastScanner {
     pass: u64,
     visited: Vec<u64>,
     dc_frac: f64,
+    /// The radio is tuned this far below the centre (the engine's tune
+    /// beside the DC spike): its DC spot is not in the middle.
+    lo_shift_hz: f64,
 }
 
 /// The fewest steps for the step-shape calibration (a signal must be at one
@@ -124,8 +127,18 @@ impl FastScanner {
             pass: 0,
             visited: vec![0; tb],
             dc_frac: r.dc_frac,
+            lo_shift_hz: 0.0,
             plan,
         })
+    }
+
+    /// The engine tunes the radio `hz` below the centre of the capture and
+    /// mixes the samples back (tune beside the DC spike; 0: not in use).
+    /// The radio's DC spot, and the DC removal's leftover of a signal that
+    /// sat on it in the step before, are then at -`hz`, not in the middle:
+    /// that spot is filled in from the bins next to it.
+    pub fn set_lo_shift(&mut self, hz: f64) {
+        self.lo_shift_hz = if hz.is_finite() { hz } else { 0.0 };
     }
 
     pub fn plan(&self) -> &FastPlan {
@@ -237,11 +250,19 @@ impl FastScanner {
         let n = self.plan.fft_size as i64;
         let u = self.plan.bins_per_hop as i64;
         let bin = self.plan.bin_hz;
-        // the DC spot of the capture is interpolated from the bins next to it
+        // The DC spot of the radio is filled in from the bins next to it:
+        // the middle of the capture, or with tune beside (`lo_shift_hz`)
+        // the spot the radio is really tuned to. There, it is filled on any
+        // radio: what the DC removal keeps of a signal that sat on the spot
+        // in the step before is a carrier for the first few ms.
         let dc_frac = if h.dc_bin { self.dc_frac } else { 0.0 };
-        if dc_frac > 0.0 && n > 32 {
-            let d = (n / 2) as usize;
-            let w = ((dc_frac * n as f64 * 0.5).ceil() as usize).max(2);
+        let shift = (self.lo_shift_hz / bin).round() as i64;
+        let w = (dc_frac * n as f64 * 0.5).ceil() as i64;
+        // a shifted spot is seldom on a bin: one more for the window's skirt
+        let w = if shift != 0 { w.max(3) } else { w.max(2) };
+        let d = n / 2 - shift;
+        if (dc_frac > 0.0 || shift != 0) && d - w > 0 && d + w < n - 1 {
+            let (d, w) = (d as usize, w as usize);
             let (a, b) = (self.pw[d - w - 1], self.pw[d + w + 1]);
             for k in 0..=2 * w {
                 self.pw[d - w + k] = a + (b - a) * (k + 1) as f32 / (2 * w + 2) as f32;
@@ -250,38 +271,68 @@ impl FastScanner {
         let Some((j0, j1, base)) = self.hop_window(hop, centre_hz) else {
             return ev;
         };
-        let (j0, j1, off) = (j0 as i64, j1 as i64, base - (n / 2 - u / 2));
-        let mut step: Vec<f32> = (0..u)
-            .map(|j| self.pw[(base + j).clamp(0, n - 1) as usize])
-            .collect();
+        // The middle `u` bins of the capture, which hold the step on a
+        // radio tuned to it (and lie a little to one side of it for a file).
+        let w0 = (n / 2 - u / 2) as usize;
+        let mut step = self.pw[w0..w0 + u as usize].to_vec();
+        let off = ((h.center_hz - centre_hz) / bin).round() as i64;
         // The shape of the step is learned as the median over the steps: with
         // few steps it learns the signals themselves and takes away a steady
         // carrier (or makes a wide one flat), so it is not used then.
-        if off == 0 && j0 == 0 && j1 == h.n_bins as i64 && self.plan.hops.len() >= MIN_CAL_HOPS {
+        let cal = off == 0 && self.plan.hops.len() >= MIN_CAL_HOPS;
+        if cal {
             self.cal.apply(&mut step);
         }
-        let (j0, j1) = (j0 as usize, j1 as usize);
-        let part = &step[j0..j1];
+        // The detector also looks past the step's own bins, as far as the
+        // good part of the capture and the range go: a signal across the
+        // border of two steps is then seen whole (from the step that holds
+        // its centre) and not as two halves.
+        let edge = n / 20;
+        let first = h.first_bin as i64;
+        let ja = (edge - base).max(-first).min(j0 as i64);
+        let jb = (n - edge - base)
+            .min(self.plan.total_bins as i64 - first)
+            .max(j1 as i64);
+        let wide: Vec<f32> = (ja..jb)
+            .map(|j| {
+                let k = (base + j).clamp(0, n - 1);
+                let s = k - w0 as i64;
+                if cal && (0..u).contains(&s) {
+                    step[s as usize]
+                } else {
+                    self.pw[k as usize]
+                }
+            })
+            .collect();
+        let own = (j0 as i64 - ja) as usize..(j1 as i64 - ja) as usize;
+        let part = &wide[own.clone()];
         let g0 = h.first_bin + j0;
-        let mut tmp = part.to_vec();
-        let mid = tmp.len() / 2;
-        let med = *tmp.select_nth_unstable_by(mid, f32::total_cmp).1;
+        // The floor guide is the median of the whole capture, not of the
+        // step's own bins: a narrow step (a short range) that a wide signal
+        // fills would take the signal for the floor.
+        let mid = step.len() / 2;
+        let med = *step.select_nth_unstable_by(mid, f32::total_cmp).1;
         self.floor.update(g0, part, t, med - 1.0);
         let nb = part.len();
-        let fl = &self.floor.floors()[g0..g0 + nb];
+        let ga = (first + ja) as usize;
+        let wfl: Vec<f32> = (0..wide.len())
+            .map(|i| self.floor.floor_or(ga + i, med - 1.0))
+            .collect();
+        let fl = &wfl[own];
         let det = self.tracker.detect_db();
-        let cands = find_candidates(
-            part,
-            fl,
-            self.plan.freq_of(g0),
+        let lo = self.plan.freq_of(g0) - bin * 0.5;
+        let hi = self.plan.freq_of(g0 + nb - 1) + bin * 0.5;
+        let mut cands = find_candidates(
+            &wide,
+            &wfl,
+            self.plan.freq_of(ga),
             bin,
             det,
             det.min(4.0),
             1,
-            Some(&self.plan.mask[g0..g0 + nb]),
+            Some(&self.plan.mask[ga..ga + wide.len()]),
         );
-        let lo = self.plan.freq_of(g0) - bin * 0.5;
-        let hi = self.plan.freq_of(g0 + nb - 1) + bin * 0.5;
+        cands.retain(|c| c.freq_hz >= lo && c.freq_hz < hi);
         self.tracker.observe(t, lo, hi, &cands, &mut ev);
         self.qual.look(&h, bin, self.pass, t, self.tracker.hits());
         let dt = if self.last_t[hop] > 0.0 {
@@ -325,9 +376,10 @@ impl FastScanner {
     pub fn hop_window(&self, hop: usize, centre_hz: f64) -> Option<(usize, usize, i64)> {
         let h = self.plan.hops.get(hop)?;
         let n = self.plan.fft_size as i64;
-        let u = self.plan.bins_per_hop as i64;
         let off = ((h.center_hz - centre_hz) / self.plan.bin_hz).round() as i64;
-        let base = n / 2 - u / 2 + off;
+        // bins of the step below its centre
+        let lead = ((h.center_hz - h.lo_hz) / self.plan.bin_hz).round() as i64;
+        let base = n / 2 - lead + off;
         let edge = n / 20;
         let j0 = (edge - base).max(0);
         let j1 = (n - edge - base).min(h.n_bins as i64);
