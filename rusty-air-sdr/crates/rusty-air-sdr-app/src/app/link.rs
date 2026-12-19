@@ -28,6 +28,8 @@ impl RustyAirSdrApp {
             fft_size: self.s.fft_size,
             spectrum_fps: SPECTRUM_FPS,
             audio: true,
+            // the chosen output opens first: no sound on the speakers before it
+            audio_device: self.s.audio_device.clone(),
             unpaced: false,
         };
         self.engine = EngineSlot::spawn(cfg, start_now);
@@ -38,6 +40,7 @@ impl RustyAirSdrApp {
             offset: Some(self.s.offset),
             fft: Some(self.s.fft_size),
             server: super::sent::PendingServer::of(&self.s.source),
+            audio_device: Some(self.s.audio_device.clone()),
             ..Sent::default()
         };
         self.waterfall.clear();

@@ -99,9 +99,8 @@ pub enum Command {
     SetMute(bool),
     /// The sound output: an id of [`output_devices`], "" (or a gone one) is the default.
     SetAudioDevice(String),
-    /// FFT size of the spectrum (power of two, 256..=65536), or 0 for Auto
-    /// (the C++ default: bins of about 125 Hz or finer, 32768 bins at
-    /// 2.4 Msps; it follows the rate).
+    /// FFT size of the spectrum (power of two, 256..=65536), or 0 for Auto (the C++
+    /// default: bins of about 125 Hz or finer, 32768 bins at 2.4 Msps; follows the rate).
     SetFftSize(usize),
     /// The part of the band that the spectrum plot shows: its low and high
     /// edge as fractions of the band (0 = centre - rate/2), or None for the
@@ -186,8 +185,9 @@ pub struct EngineConfig {
     pub fft_size: usize,
     /// Spectrum frames per second sent to the UI.
     pub spectrum_fps: f32,
-    /// Play audio on the default output device.
+    /// Play audio, on `audio_device` (as `Command::SetAudioDevice`; "": default).
     pub audio: bool,
+    pub audio_device: String,
     /// Run as fast as possible with no real-time pacing (CLI file decode).
     pub unpaced: bool,
 }
@@ -201,6 +201,7 @@ impl Default for EngineConfig {
             fft_size: 2048,
             spectrum_fps: 25.0,
             audio: true,
+            audio_device: String::new(), // opened first: no sound elsewhere before the command
             unpaced: false,
         }
     }
