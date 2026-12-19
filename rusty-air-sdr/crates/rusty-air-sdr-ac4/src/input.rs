@@ -149,15 +149,45 @@ pub fn sync_frames<'a>(d: &'a [u8], info: &mut SyncInfo) -> Vec<Option<&'a [u8]>
 pub struct SyncSplitter {
     buf: Vec<u8>,
     pub info: SyncInfo,
+    /// largest frame taken so far (bytes with header), for the plausible size
+    max_total: usize,
 }
 
 /// Bytes held at most before the splitter gives up on the data (a frame is at most 16 MiB by the syntax, AC-4 frames
 /// in practice are a few kB).
 const MAX_HOLD: usize = 1 << 20;
+/// A frame is believed up to this many times the largest frame seen so far (at least `MIN_CAP` bytes).
+const CAP_FACTOR: usize = 8;
+const MIN_CAP: usize = 32 * 1024;
+
+/// A sync word at `p` whose frame is confirmed by the data: its CRC holds, or the next sync word (or ID3) follows it.
+fn confirmed(d: &[u8], p: usize, cap: usize) -> bool {
+    let n = d.len();
+    let Some(f) = frame_at(d, p).filter(|f| f.fs != 0 && f.total <= cap) else {
+        return false;
+    };
+    if f.total > n - p {
+        return false;
+    }
+    if f.crc && crc16(&d[p + 2..p + f.total], 0) == 0 {
+        return true;
+    }
+    let nx = p + f.total;
+    (nx + 2 <= n && is_sync(d, nx)) || (nx + 3 <= n && &d[nx..nx + 3] == b"ID3")
+}
 
 impl SyncSplitter {
     pub fn new() -> SyncSplitter {
         SyncSplitter::default()
+    }
+
+    /// The largest frame size believed.
+    fn cap(&self) -> usize {
+        if self.max_total == 0 {
+            MAX_HOLD
+        } else {
+            (self.max_total * CAP_FACTOR).max(MIN_CAP)
+        }
     }
 
     /// Data was lost: drop the partial frame.
@@ -181,7 +211,24 @@ impl SyncSplitter {
                 self.info.n_skipped += 1;
                 continue;
             };
-            if f.total > n - o {
+            let cap = self.cap();
+            let too_big = f.total > cap;
+            if too_big || f.total > n - o {
+                // A damaged frame_size must not hold the stream: a confirmed frame that starts inside the claimed span
+                // (anywhere, when the size is past belief) ends this one, which is lost.
+                let to = if too_big { n } else { o + f.total };
+                if let Some(p) = (o + 1..to.min(n)).find(|&p| is_sync(d, p) && confirmed(d, p, cap))
+                {
+                    self.info.n_skipped += (p - o) as i64;
+                    frame(None);
+                    o = p;
+                    continue;
+                }
+                if too_big && n - o > cap {
+                    o += 1;
+                    self.info.n_skipped += 1;
+                    continue;
+                }
                 break;
             }
             let crc_ok = f.crc && crc16(&d[o + 2..o + f.total], 0) == 0;
@@ -208,6 +255,7 @@ impl SyncSplitter {
                 }
             }
             frame(Some(&d[o + f.hdr..o + f.hdr + f.fs]));
+            self.max_total = self.max_total.max(f.total);
             o += f.total;
         }
         self.buf.drain(..o.min(n));
@@ -277,6 +325,50 @@ mod tests {
             got.push(f.map(|x| x.to_vec()))
         });
         assert_eq!(got, batch);
+    }
+
+    /// A damaged frame_size in a stream without CRC (as the ATSC 3.0 remux writes it) loses that frame, and the
+    /// splitter does not wait for the bytes the size claims.
+    #[test]
+    fn damaged_frame_size_does_not_stall() {
+        let frames: Vec<Vec<u8>> = (0..300)
+            .map(|i| {
+                (0..900 + (i * 13) % 200)
+                    .map(|j| (j * 31 + i * 7) as u8 & 0x7F)
+                    .collect()
+            })
+            .collect();
+        for case in 0..3 {
+            let mut units: Vec<Vec<u8>> = frames.iter().map(|f| syncframe(f, false)).collect();
+            let u = &mut units[100];
+            match case {
+                0 => u[2..4].copy_from_slice(&[0xF0, 0x00]),
+                1 => u[2..4].copy_from_slice(&[0xFF, 0xFF]),
+                _ => {
+                    let fs = (((u[2] as usize) << 8) | u[3] as usize) + 256;
+                    u[2..4].copy_from_slice(&[(fs >> 8) as u8, fs as u8]);
+                }
+            }
+            let mut sp = SyncSplitter::new();
+            let mut got: Vec<Option<Vec<u8>>> = Vec::new();
+            for (i, u) in units.iter().enumerate() {
+                sp.push(u, |f| got.push(f.map(|x| x.to_vec())));
+                // a frame without CRC waits for the next one's sync word; one more for the damaged frame
+                assert!(
+                    got.len() + 2 >= i,
+                    "case {case}: {} frames out after unit {i}",
+                    got.len()
+                );
+            }
+            let good = got.iter().filter(|f| f.is_some()).count();
+            assert_eq!(good, 298, "case {case}");
+            assert!(got.len() <= 299, "case {case}");
+            assert_eq!(
+                got.last().unwrap().as_deref(),
+                Some(&frames[298][..]),
+                "case {case}"
+            );
+        }
     }
 
     #[test]
