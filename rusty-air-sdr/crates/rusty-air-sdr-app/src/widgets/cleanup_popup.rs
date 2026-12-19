@@ -55,7 +55,7 @@ pub fn cleanup_button(ui: &mut Ui, bank: &mut CleanupBank, advanced: &mut bool, 
     let active = bank.settings_for(mode.0).master;
     let resp = icon_button(ui, active).on_hover_text("Audio cleanup: noise reduction, notch, leveller ...");
     let mut changed = false;
-    let width = if *advanced { 400.0 } else { 330.0 };
+    let width = (ui.ctx().content_rect().width() - 32.0).clamp(200.0, if *advanced { 400.0 } else { 330.0 });
     egui::Popup::from_toggle_button_response(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).width(width).show(|ui| {
         ui.set_min_width(width);
         changed = popup_ui(ui, bank, advanced, mode, stats);
@@ -143,7 +143,7 @@ pub fn popup_ui(ui: &mut Ui, bank: &mut CleanupBank, advanced: &mut bool, mode: 
     if *advanced {
         reset = advanced_ui(ui, &mut s, stats);
     } else {
-        basic_ui(ui, &mut s, profile);
+        basic_ui(ui, &mut s, profile, stats);
     }
     if reset {
         bank.reset(profile);
@@ -171,21 +171,35 @@ fn percent(ui: &mut Ui, v: &mut f32, prefix: &str, name: egui::Id) -> Response {
     r
 }
 
-fn basic_ui(ui: &mut Ui, s: &mut CleanupSettings, profile: AudioProfile) {
-    ui.horizontal(|ui| {
+fn basic_ui(ui: &mut Ui, s: &mut CleanupSettings, profile: AudioProfile, stats: &CleanupStats) {
+    ui.horizontal_wrapped(|ui| {
         ui.checkbox(&mut s.master, "On").on_hover_text(TIP_ON);
-        ui.add_space(8.0);
-        ui.add_enabled_ui(s.master, |ui| {
-            let name = ui.weak("Strength").id;
-            percent(ui, &mut s.nr_strength, "", name);
-        });
+        if s.nr {
+            ui.add_enabled_ui(s.master, |ui| {
+                let name = ui.weak("Noise reduction").id;
+                percent(ui, &mut s.nr_strength, "", name);
+            });
+        }
     });
-    ui.weak(stages_text(s));
     if is_speech(profile) {
-        ui.add_enabled_ui(s.master, |ui| {
-            ui.checkbox(&mut s.neural, "Voice noise remover (neural)").on_hover_text(TIP_NEURAL);
-        });
+        let mut enabled = s.master && s.neural;
+        if ui.checkbox(&mut enabled, "AI voice cleanup").on_hover_text(TIP_NEURAL).changed() {
+            s.neural = enabled;
+            s.master |= enabled;
+        }
+        if enabled {
+            if stats.active && !stats.neural_ok {
+                ui.weak("AI unavailable at this audio rate. Try 48 kHz.");
+            } else {
+                ui.horizontal(|ui| {
+                    let name = ui.weak("AI strength").id;
+                    percent(ui, &mut s.neural_strength, "", name);
+                });
+                ui.weak("RNNoise runs locally on playback audio.");
+            }
+        }
     }
+    ui.weak(stages_text(s));
 }
 
 /// Each stage of the chain. True when the user asks for the preset.

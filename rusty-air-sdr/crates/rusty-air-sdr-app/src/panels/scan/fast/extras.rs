@@ -27,6 +27,7 @@ pub(in crate::panels::scan) struct Label {
     /// The best candidate ("" when not known).
     pub name: String,
     pub headline: String,
+    pub mode: Option<&'static str>,
 }
 
 type Job = (f64, f64, f64, f64, Vec<Complex32>);
@@ -48,12 +49,28 @@ pub(in crate::panels::scan) fn name_signal(freq_hz: f64, bw_hz: f64, centre_hz: 
     let (_, r) = identify_at(x, rate_hz, centre_hz, freq_hz - centre_hz, bw_hz);
     let name = match (r.verdict, r.cands.first()) {
         (Verdict::Unknown, _) | (_, None) => String::new(),
+        (Verdict::Ambiguous, Some(c)) => format!("{}?", c.name),
         (_, Some(c)) => c.name.clone(),
     };
-    Label { freq_hz, name, headline: r.headline }
+    let mode = match (r.verdict, r.cands.first()) {
+        (Verdict::Likely, Some(c)) => c.mode.map(|id| id.0),
+        _ => None,
+    };
+    Label { freq_hz, name, headline: r.headline, mode }
 }
 
 impl Extras {
+    pub fn reset_identification(&mut self) {
+        self.labels.clear();
+        self.id_tx = None;
+        self.id_rx = None;
+        self.dropped = 0;
+    }
+
+    pub fn mode_at(&self, hz: f64, hint: &str) -> &'static str {
+        self.label_at(hz).and_then(|l| l.mode).unwrap_or_else(|| super::table::tune_mode(hz, hint))
+    }
+
     fn identifier(&mut self) -> Option<&Sender<Job>> {
         if self.id_tx.is_none() {
             let (tx, rx) = bounded::<Job>(2);
@@ -141,6 +158,16 @@ impl Extras {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn identification_overrides_the_hint_for_this_sweep_only() {
+        let mut e = Extras::default();
+        e.labels.push(Label { freq_hz: 450e6, name: "DMR".into(), headline: String::new(), mode: Some("dmr") });
+        assert_eq!(e.mode_at(450e6, "NFM"), "dmr");
+        assert_eq!(e.mode_at(451e6, "NFM"), "nfm");
+        e.reset_identification();
+        assert_eq!(e.mode_at(450e6, "NFM"), "nfm");
+    }
 
     #[test]
     fn a_carrier_is_named_and_a_hit_is_written_as_iq() {

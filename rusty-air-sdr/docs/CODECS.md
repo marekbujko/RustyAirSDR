@@ -10,6 +10,10 @@ and the app loads them when it starts. The plug-in files are the same as the C++
 Some voice codecs are covered by patents in some countries. To build, install and use them is your choice and
 your responsibility. Obey the law of your country on listening to radio traffic. Encrypted calls are never decoded.
 
+Broadcast sound is not a plug-in: DAB+, TV, DRM (AAC) and HD Radio (HDC) sound are decoded inside the app, in Rust
+(`modes/*`). HDC, the audio codec of HD Radio, is one of these: it is built in (`modes/hdr/src/hd/hdc`), adapted from
+FAAD2 with nrsc5's HDC patch. Like the voice codecs, it may be covered by patents in some countries.
+
 ## Plug-in ids
 
 | Id | Codec | Modes | Frame that the plug-in gets |

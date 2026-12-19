@@ -119,3 +119,56 @@ fn the_more_tab_picks_the_sound_output() {
     h.run();
     assert_eq!(h.state().0.s.audio_device, "wasapi:vac2");
 }
+
+/// HD Radio's sound settings (the digital program HD1 to HD8, digital audio on or off, the analog host) are on the phone's Decodes tab,
+/// in its Settings, inside the screen.
+#[test]
+fn hd_radio_sound_settings_on_the_phone() {
+    let mut app = new_app();
+    app.s.mode = ModeId("hd_radio");
+    let def = rusty_air_sdr_modes::registry::lookup("hd_radio").expect("hd_radio");
+    Arc::make_mut(&mut app.snap).params = (def.receiver)().params();
+    app.tab = Tab::Params;
+    app.mobile.tab = PhoneTab::Decodes;
+    let mut h = harness(app, PHONE);
+    h.run();
+    for label in ["Program", "Digital audio (HDC)"] {
+        let nodes: Vec<_> = h.get_all_by_label(label).collect();
+        assert!(!nodes.is_empty(), "{label}");
+        for n in nodes {
+            let r = n.rect();
+            assert!(r.right() <= PHONE.x + 0.5 && r.bottom() <= PHONE.y, "{label}: inside the screen: {r:?}");
+        }
+    }
+    let tallest = h.get_all_by_label("Program").map(|n| n.rect().height()).fold(0.0, f32::max);
+    assert!(tallest >= 30.0, "the program list is finger sized: {tallest}");
+}
+
+#[test]
+fn sweep_exposes_identification_on_a_phone() {
+    let mut app = new_app();
+    app.s.workspace = Workspace::Scan;
+    app.s.scan_tab = "Sweep".into();
+    let mut h = harness(app, PHONE);
+    h.run();
+    let r = h.get_by_label("Identify modes").rect();
+    assert!(r.left() >= 0.0 && r.right() <= PHONE.x && r.bottom() <= PHONE.y, "{r:?}");
+}
+
+#[test]
+fn phone_can_enable_ai_voice_for_digital_speech() {
+    let mut app = new_app();
+    app.s.mode = ModeId("dmr");
+    app.s.cleanup_advanced = false;
+    let mut h = harness(app, PHONE);
+    h.run();
+    h.get_by_label("Audio cleanup").click();
+    h.run();
+    let ai = h.get_by_label("AI voice cleanup");
+    assert!(ai.rect().right() <= PHONE.x && ai.rect().bottom() <= PHONE.y);
+    ai.click();
+    h.run();
+    let s = h.state().0.s.cleanup.settings_for("dmr");
+    assert!(s.master && s.neural);
+    h.get_by_label("AI strength");
+}
