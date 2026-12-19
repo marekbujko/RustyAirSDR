@@ -2,8 +2,8 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 //! The MP4 fragments ROUTE delivers (init segments and media segments, one stream per component) turned into one
-//! MPEG-2 transport stream for the TV front end: PAT, PMT and SDT, MPEG audio as it is, AAC with ADTS headers,
-//! H.264 and HEVC from length-prefixed to Annex B with their parameter sets before key frames. The components keep
+//! MPEG-2 transport stream for the TV front end: PAT, PMT and SDT, MPEG audio as it is, AAC with ADTS headers, AC-4
+//! in sync frames, H.264 and HEVC from length-prefixed to Annex B with their parameter sets before key frames. The components keep
 //! their common timeline. The C++ app does this with libavformat (`core/src/atsc3/atsc3_remux.cpp`); this is a small
 //! native demuxer and muxer instead, and also writes the fragments of the generator.
 use crate::util::{be16, be32, put32};
@@ -78,6 +78,9 @@ fn full_box(ty: &[u8; 4], version: u8, flags: u32, body: &[u8]) -> Vec<u8> {
 pub enum Codec {
     MpegAudio,
     Aac,
+    /// AC-4: raw frames in the MP4 samples, sent as AC-4 sync frames (TS 103 190-1 Annex H) on stream type 0x06
+    /// with the DVB AC-4 descriptor (EN 300 468 annex D.7), as DVB carries it.
+    Ac4,
     Avc,
     Hevc,
     Other,
@@ -343,6 +346,21 @@ pub struct Remux {
     pub dropped_codecs: BTreeSet<String>,
     pub samples: u64,
     since_psi: u32,
+}
+
+/// One raw AC-4 frame as an ac4_syncframe() without CRC (TS 103 190-1 Annex H.2: sync word 0xAC40, frame_size in 16
+/// bits, or 0xFFFF and 24 bits).
+fn ac4_syncframe(frame: &[u8]) -> Vec<u8> {
+    let n = frame.len().min(0xFF_FFFF);
+    let mut v = Vec::with_capacity(n + 7);
+    v.extend_from_slice(&[0xAC, 0x40]);
+    if n < 0xFFFF {
+        v.extend_from_slice(&[(n >> 8) as u8, n as u8]);
+    } else {
+        v.extend_from_slice(&[0xFF, 0xFF, (n >> 16) as u8, (n >> 8) as u8, n as u8]);
+    }
+    v.extend_from_slice(&frame[..n]);
+    v
 }
 
 fn adts(asc: &[u8], len: usize) -> [u8; 7] {

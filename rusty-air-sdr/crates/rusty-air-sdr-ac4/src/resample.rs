@@ -42,6 +42,12 @@ fn gcd(mut a: i32, mut b: i32) -> i32 {
     a
 }
 
+impl Default for RsFilter {
+    fn default() -> RsFilter {
+        RsFilter::new()
+    }
+}
+
 impl RsFilter {
     pub fn new_ratio(up: i32, down: i32) -> Option<RsFilter> {
         if up < 1 || down < 1 {
@@ -49,7 +55,13 @@ impl RsFilter {
         }
         let g = gcd(up, down);
         let (up, down) = (up / g, down / g);
-        let mut f = RsFilter { up, down, half: 0, nph: 0, ph: Vec::new() };
+        let mut f = RsFilter {
+            up,
+            down,
+            half: 0,
+            nph: 0,
+            ph: Vec::new(),
+        };
         if up == down {
             return Some(f);
         }
@@ -67,7 +79,11 @@ impl RsFilter {
         for n in 0..ntaps {
             let m = n as f64 - alpha;
             let x = fc * m;
-            let sinc = if x == 0.0 { 1.0 } else { (PI * x).sin() / (PI * x) };
+            let sinc = if x == 0.0 {
+                1.0
+            } else {
+                (PI * x).sin() / (PI * x)
+            };
             let r = (n as f64 - alpha) / alpha;
             let a = 1.0 - r * r;
             let win = bessel_i0(beta * (if a > 0.0 { 1.0 - r * r } else { 0.0 }).sqrt()) / i0b;
@@ -109,7 +125,11 @@ pub struct RsState {
 
 impl Default for RsState {
     fn default() -> Self {
-        RsState { hist: [0.0; RS_HIST], n_in: DELAY, n_out: 0 }
+        RsState {
+            hist: [0.0; RS_HIST],
+            n_in: DELAY,
+            n_out: 0,
+        }
     }
 }
 

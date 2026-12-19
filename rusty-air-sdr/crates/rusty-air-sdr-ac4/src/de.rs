@@ -49,15 +49,26 @@ pub struct DeMat {
 
 impl Default for DeMat {
     fn default() -> Self {
-        DeMat { on: false, has: [false; 3], g: [[0.0; 64]; 3], ms: false, msa: 0, msb: 0, msg: [0.0; 64], nx: 0, xch: [0; 3], h: [[[0.0; 64]; 3]; 3] }
+        DeMat {
+            on: false,
+            has: [false; 3],
+            g: [[0.0; 64]; 3],
+            ms: false,
+            msa: 0,
+            msb: 0,
+            msg: [0.0; 64],
+            nx: 0,
+            xch: [0; 3],
+            h: [[[0.0; 64]; 3]; 3],
+        }
     }
 }
 
 const DE_NR: [i32; 8] = [0, 1, 1, 2, 1, 2, 2, 3];
 const DE_OFF: [i32; 4] = [0, 31, 30, 60];
 const PAR_CI: [f64; 32] = [
-    0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.5, 1.75, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5,
-    5.0, 5.5, 6.0, 6.5, 7.0, 7.5, 8.0, 8.5, 9.0,
+    0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.5, 1.75, 2.0, 2.5,
+    3.0, 3.5, 4.0, 4.5, 5.0, 5.5, 6.0, 6.5, 7.0, 7.5, 8.0, 8.5, 9.0,
 ];
 const BAND_FIRST: [usize; 8] = [0, 1, 2, 4, 7, 11, 17, 27];
 
@@ -193,7 +204,13 @@ fn diff(b: &mut Bits, books: &[&Huff; 4], k: usize) -> R<i32> {
     Ok(books[k].decode(b)? - DE_OFF[k])
 }
 
-fn de_data(b: &mut Bits, iframe: bool, st: &mut DeState, books: &[&Huff; 4], out: &mut DeEntry) -> R<()> {
+fn de_data(
+    b: &mut Bits,
+    iframe: bool,
+    st: &mut DeState,
+    books: &[&Huff; 4],
+    out: &mut DeEntry,
+) -> R<()> {
     let method = st.method;
     let n_ch = DE_NR[(st.channel_config & 7) as usize];
     let t = (method % 2) as usize;
@@ -260,7 +277,14 @@ fn de_data(b: &mut Bits, iframe: bool, st: &mut DeState, books: &[&Huff; 4], out
 /// The audio substream's metadata() up to its dialogue enhancement data: sub read at bit pos with ch_mode
 /// (Table 88). Returns the entry (kind DE_NONE when absent or not parsing). books: DE_HCB_ABS_0, DIFF_0, ABS_1,
 /// DIFF_1.
-pub fn de_metadata(sub: &[u8], pos: usize, ch_mode: i32, iframe: bool, st: &mut DeState, books: &[&Huff; 4]) -> DeEntry {
+pub fn de_metadata(
+    sub: &[u8],
+    pos: usize,
+    ch_mode: i32,
+    iframe: bool,
+    st: &mut DeState,
+    books: &[&Huff; 4],
+) -> DeEntry {
     let mut b = Bits::new(sub, e::ELEMENT_PARSE);
     let mut stage = 0;
     let mut ent = DeEntry::default();
@@ -318,9 +342,9 @@ pub fn de_metadata(sub: &[u8], pos: usize, ch_mode: i32, iframe: bool, st: &mut 
 }
 
 const MIX_COEF: [f64; 32] = [
-    0.0, 6.32e-3, 1e-2, 1.79e-2, 3.16e-2, 5.65e-2, 7.87e-2, 0.111, 0.156, 0.218, 0.303, 0.37, 0.448, 0.533, 0.577,
-    0.622, 0.7071, 0.783, 0.846, 0.894, 0.929, 0.953, 0.976, 0.9877, 0.9938, 0.9969, 0.9984, 0.9995, 0.99984, 0.99995,
-    0.99998, 1.0,
+    0.0, 6.32e-3, 1e-2, 1.79e-2, 3.16e-2, 5.65e-2, 7.87e-2, 0.111, 0.156, 0.218, 0.303, 0.37,
+    0.448, 0.533, 0.577, 0.622, 0.7071, 0.783, 0.846, 0.894, 0.929, 0.953, 0.976, 0.9877, 0.9938,
+    0.9969, 0.9984, 0.9995, 0.99984, 0.99995, 0.99998, 1.0,
 ];
 
 fn cross(e: &DeEntry, chans: &[i32], g: f64, m: &mut DeMat) {
@@ -421,7 +445,14 @@ fn full(m: &DeMat, k: i32, sb: usize) -> (f64, f64) {
     if m.ms && (k == m.msa || k == m.msb) {
         ((m.msg[sb] + 1.0) / 2.0, (m.msg[sb] - 1.0) / 2.0)
     } else {
-        (if m.has[k as usize] { m.g[k as usize][sb] } else { 1.0 }, 0.0)
+        (
+            if m.has[k as usize] {
+                m.g[k as usize][sb]
+            } else {
+                1.0
+            },
+            0.0,
+        )
     }
 }
 
@@ -453,7 +484,15 @@ fn mat_el(m: &DeMat, ch: &[i32], i: usize, j: usize, sb: usize) -> f64 {
 }
 
 /// de.apply on one QMF slot of the channels ch (0 L, 1 R, 2 C) at frame position off, from prev to cur.
-pub fn de_apply(prev: &DeMat, cur: &DeMat, ch: &[i32], re: &mut [[f64; 64]], im: &mut [[f64; 64]], off: i32, nts: i32) {
+pub fn de_apply(
+    prev: &DeMat,
+    cur: &DeMat,
+    ch: &[i32],
+    re: &mut [[f64; 64]],
+    im: &mut [[f64; 64]],
+    off: i32,
+    nts: i32,
+) {
     let n = ch.len();
     if !cur.on && !prev.on {
         return;

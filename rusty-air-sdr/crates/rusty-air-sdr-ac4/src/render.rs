@@ -60,10 +60,16 @@ const LAY: [&[i32]; 8] = [
     &[RN_L, RN_R],
     &[RN_L, RN_R, RN_C, RN_LFE, RN_LS, RN_RS],
     &[RN_L, RN_R, RN_C, RN_LFE, RN_LS, RN_RS, RN_TSL, RN_TSR],
-    &[RN_L, RN_R, RN_C, RN_LFE, RN_LS, RN_RS, RN_TFL, RN_TFR, RN_TBL, RN_TBR],
+    &[
+        RN_L, RN_R, RN_C, RN_LFE, RN_LS, RN_RS, RN_TFL, RN_TFR, RN_TBL, RN_TBR,
+    ],
     &[RN_L, RN_R, RN_C, RN_LFE, RN_LS, RN_RS, RN_LB, RN_RB],
-    &[RN_L, RN_R, RN_C, RN_LFE, RN_LS, RN_RS, RN_LB, RN_RB, RN_TSL, RN_TSR],
-    &[RN_L, RN_R, RN_C, RN_LFE, RN_LS, RN_RS, RN_LB, RN_RB, RN_TFL, RN_TFR, RN_TBL, RN_TBR],
+    &[
+        RN_L, RN_R, RN_C, RN_LFE, RN_LS, RN_RS, RN_LB, RN_RB, RN_TSL, RN_TSR,
+    ],
+    &[
+        RN_L, RN_R, RN_C, RN_LFE, RN_LS, RN_RS, RN_LB, RN_RB, RN_TFL, RN_TFR, RN_TBL, RN_TBR,
+    ],
 ];
 const FAM: [i32; 8] = [0, 0, 0, 1, 2, 3, 4, 5];
 const CI_74: i32 = 0;
@@ -77,16 +83,28 @@ const CI_10: i32 = 7;
 
 /// Layout 1 .. 7: its channel count (0 for others).
 pub fn layout_channels(layout: i32) -> usize {
-    if (1..=7).contains(&layout) { LAY_N[layout as usize] } else { 0 }
+    if (1..=7).contains(&layout) {
+        LAY_N[layout as usize]
+    } else {
+        0
+    }
 }
 
 /// Layout 1 .. 7: its channel ids (empty for others).
 pub fn layout_ids(layout: i32) -> &'static [i32] {
-    if (1..=7).contains(&layout) { LAY[layout as usize] } else { &[] }
+    if (1..=7).contains(&layout) {
+        LAY[layout as usize]
+    } else {
+        &[]
+    }
 }
 
 fn dbg(x: f64) -> f64 {
-    if x == f64::NEG_INFINITY { 0.0 } else { 10f64.powf(x / 20.0) }
+    if x == f64::NEG_INFINITY {
+        0.0
+    } else {
+        10f64.powf(x / 20.0)
+    }
 }
 
 fn input_config(ids: &[i32]) -> i32 {
@@ -169,7 +187,11 @@ fn family_matrix(ci: i32, fam: i32, g: &[f64; CDMX_NG], m: &mut M) {
         add(m, RN_TBL, RN_TBL, 1.0);
         add(m, RN_TBR, RN_TBR, 1.0);
     } else if fam == 1 || fam == 4 {
-        let gt = if ci == CI_54 && fam == 4 { m3 } else { dbg(g[G_T1]) };
+        let gt = if ci == CI_54 && fam == 4 {
+            m3
+        } else {
+            dbg(g[G_T1])
+        };
         add(m, RN_TSL, RN_TFL, gt);
         add(m, RN_TSL, RN_TBL, gt);
         add(m, RN_TSR, RN_TFR, gt);
@@ -281,7 +303,12 @@ pub fn render_matrix_dmx(ids: &[i32], layout: i32, c: Option<&Cdmx>, dmx: i32, r
                         }
                     }
                 }
-                if fam == 4 && c.bs_ch_config == 1 && c.has_cfg[1] && c.has_g[1][G_T1] && !(c.has_cfg[4] && c.has_g[4][G_T1]) {
+                if fam == 4
+                    && c.bs_ch_config == 1
+                    && c.has_cfg[1]
+                    && c.has_g[1][G_T1]
+                    && !(c.has_cfg[4] && c.has_g[4][G_T1])
+                {
                     g[G_T1] = c.g[1][G_T1];
                 }
             }
@@ -295,10 +322,22 @@ pub fn render_matrix_dmx(ids: &[i32], layout: i32, c: Option<&Cdmx>, dmx: i32, r
         let cc = c.copied().unwrap_or_default();
         let mut cmg = dbg(if st { cc.loro_c } else { -3.0 });
         let mut smg = dbg(if st { cc.loro_s } else { -3.0 });
-        let lmg = if st && cc.lfe_mixgain >= 0 { dbg(5.5 - cc.lfe_mixgain as f64) } else { 0.0 };
+        let lmg = if st && cc.lfe_mixgain >= 0 {
+            dbg(5.5 - cc.lfe_mixgain as f64)
+        } else {
+            0.0
+        };
         if meth != 0 {
-            cmg = dbg(if st { if cc.has_ltrt { cc.ltrt_c } else { cc.loro_c } } else { -3.0 });
-            smg = dbg(if st { if cc.has_ltrt { cc.ltrt_s } else { cc.loro_s } } else { -3.0 });
+            cmg = dbg(if st {
+                if cc.has_ltrt { cc.ltrt_c } else { cc.loro_c }
+            } else {
+                -3.0
+            });
+            smg = dbg(if st {
+                if cc.has_ltrt { cc.ltrt_s } else { cc.loro_s }
+            } else {
+                -3.0
+            });
         }
         let s = |x: i32| x as usize;
         if ci == CI_10 {
@@ -335,7 +374,11 @@ pub fn render_matrix_dmx(ids: &[i32], layout: i32, c: Option<&Cdmx>, dmx: i32, r
     }
     for o in 0..LAY_N[layout as usize] {
         for i in 0..n_in {
-            r[o * n_in + i] = if ids[i] >= 0 && (ids[i] as usize) < RN_N { m[out[o] as usize][ids[i] as usize] } else { 0.0 };
+            r[o * n_in + i] = if ids[i] >= 0 && (ids[i] as usize) < RN_N {
+                m[out[o] as usize][ids[i] as usize]
+            } else {
+                0.0
+            };
         }
     }
 }
@@ -477,8 +520,16 @@ pub fn obj_gains(x: f64, y: f64, z: f64, ids: &[i32], g: &mut [f64]) {
         az = (-xx).atan2(yy) * (180.0 / PI);
     }
     let nt = !top.is_empty();
-    let wt = if zz > 0.0 && nt { (zz * PI / 2.0).sin() } else { 0.0 };
-    let we = if zz > 0.0 && nt { (zz * PI / 2.0).cos() } else { 1.0 };
+    let wt = if zz > 0.0 && nt {
+        (zz * PI / 2.0).sin()
+    } else {
+        0.0
+    };
+    let we = if zz > 0.0 && nt {
+        (zz * PI / 2.0).cos()
+    } else {
+        1.0
+    };
     ring_gains(az, centre, &ear, &aze, we, g);
     if wt != 0.0 {
         ring_gains(az, centre, &top, &azt, wt, g);
@@ -488,5 +539,9 @@ pub fn obj_gains(x: f64, y: f64, z: f64, ids: &[i32], g: &mut [f64]) {
 /// objrender.bed_position
 pub fn bed_position(id: i32) -> (f64, f64, f64) {
     let a = az_of(id, false) * (PI / 180.0);
-    ((1.0 - a.sin()) / 2.0, (1.0 - a.cos()) / 2.0, if is_top(id) { 1.0 } else { 0.0 })
+    (
+        (1.0 - a.sin()) / 2.0,
+        (1.0 - a.cos()) / 2.0,
+        if is_top(id) { 1.0 } else { 0.0 },
+    )
 }

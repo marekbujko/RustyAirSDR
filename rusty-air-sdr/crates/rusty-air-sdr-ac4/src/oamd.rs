@@ -27,7 +27,18 @@ pub struct Obj {
 
 impl Default for Obj {
     fn default() -> Self {
-        let mut o = Obj { gain: f64::NEG_INFINITY, priority: 0.0, active: false, px: 0, py: 0, pz: 0, x: 0.0, y: 0.0, z: 0.0, zone_mask: 0 };
+        let mut o = Obj {
+            gain: f64::NEG_INFINITY,
+            priority: 0.0,
+            active: false,
+            px: 0,
+            py: 0,
+            pz: 0,
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+            zone_mask: 0,
+        };
         default_render(&mut o);
         o
     }
@@ -90,7 +101,18 @@ impl Default for ObjState {
 impl Obj {
     /// All zero (the C's memset state, before ac4_obj_init).
     pub const fn zeroed() -> Obj {
-        Obj { gain: 0.0, priority: 0.0, active: false, px: 0, py: 0, pz: 0, x: 0.0, y: 0.0, z: 0.0, zone_mask: 0 }
+        Obj {
+            gain: 0.0,
+            priority: 0.0,
+            active: false,
+            px: 0,
+            py: 0,
+            pz: 0,
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+            zone_mask: 0,
+        }
     }
 }
 
@@ -138,11 +160,23 @@ impl Default for AjocFrame {
 }
 
 fn clip3i(lo: i32, hi: i32, v: i32) -> i32 {
-    if v < lo { lo } else if v > hi { hi } else { v }
+    if v < lo {
+        lo
+    } else if v > hi {
+        hi
+    } else {
+        v
+    }
 }
 
 fn clip3d(lo: f64, hi: f64, v: f64) -> f64 {
-    if v < lo { lo } else if v > hi { hi } else { v }
+    if v < lo {
+        lo
+    } else if v > hi {
+        hi
+    } else {
+        v
+    }
 }
 
 fn set_pos(o: &mut Obj, px: i32, py: i32, pz: i32, ext: &[i32; 3]) {
@@ -152,9 +186,21 @@ fn set_pos(o: &mut Obj, px: i32, py: i32, pz: i32, ext: &[i32; 3]) {
     o.px = px;
     o.py = py;
     o.pz = pz;
-    o.x = clip3d(0.0, 1.0, clip3i(0, 62, px) as f64 / 62.0 + ex as f64 / (62 * 5) as f64);
-    o.y = clip3d(0.0, 1.0, clip3i(0, 62, py) as f64 / 62.0 + ey as f64 / (62 * 5) as f64);
-    o.z = clip3d(-1.0, 1.0, clip3i(-15, 15, pz) as f64 / 15.0 + ez as f64 / (15 * 5) as f64);
+    o.x = clip3d(
+        0.0,
+        1.0,
+        clip3i(0, 62, px) as f64 / 62.0 + ex as f64 / (62 * 5) as f64,
+    );
+    o.y = clip3d(
+        0.0,
+        1.0,
+        clip3i(0, 62, py) as f64 / 62.0 + ey as f64 / (62 * 5) as f64,
+    );
+    o.z = clip3d(
+        -1.0,
+        1.0,
+        clip3i(-15, 15, pz) as f64 / 15.0 + ez as f64 / (15 * 5) as f64,
+    );
 }
 
 fn s3(v: u32) -> i32 {
@@ -162,7 +208,9 @@ fn s3(v: u32) -> i32 {
 }
 
 fn oamd_timing_data(b: &mut Bits, t: &mut OamdTiming) -> R<i32> {
-    const TAB: [i32; 16] = [32, 64, 128, 256, 320, 480, 1000, 1001, 1024, 1600, 1601, 1602, 1920, 2000, 2002, 2048];
+    const TAB: [i32; 16] = [
+        32, 64, 128, 256, 320, 480, 1000, 1001, 1024, 1600, 1601, 1602, 1920, 2000, 2002, 2048,
+    ];
     let mut so = 0;
     if b.flag()? {
         if b.bit()? == 0 {
@@ -217,7 +265,13 @@ fn object_basic_info(b: &mut Bits, o: &mut Obj) -> R<()> {
         o.priority = 1.0;
         return Ok(());
     }
-    let md = if b.bit()? == 0 { 0 } else if b.bit()? == 0 { 2 } else { 3 };
+    let md = if b.bit()? == 0 {
+        0
+    } else if b.bit()? == 0 {
+        2
+    } else {
+        3
+    };
     if md == 0 || md == 2 {
         if b.bit()? == 0 {
             let v = b.u(6)? as i32;
@@ -228,12 +282,20 @@ fn object_basic_info(b: &mut Bits, o: &mut Obj) -> R<()> {
     } else {
         o.gain = 0.0;
     }
-    o.priority = if md == 2 || md == 3 { b.u(5)? as f64 / 31.0 } else { 1.0 };
+    o.priority = if md == 2 || md == 3 {
+        b.u(5)? as f64 / 31.0
+    } else {
+        1.0
+    };
     Ok(())
 }
 
 fn object_render_info(b: &mut Bits, o: &mut Obj, all_new: bool, no_delta: bool) -> R<()> {
-    let (other, zone, pos) = if all_new { (true, true, true) } else { (b.flag()?, b.flag()?, b.flag()?) };
+    let (other, zone, pos) = if all_new {
+        (true, true, true)
+    } else {
+        (b.flag()?, b.flag()?, b.flag()?)
+    };
     const Z: [i32; 3] = [0, 0, 0];
     if pos {
         let diff = if no_delta { false } else { b.flag()? };
@@ -241,7 +303,11 @@ fn object_render_info(b: &mut Bits, o: &mut Obj, all_new: bool, no_delta: bool) 
             let dx = s3(b.u(3)?);
             let dy = s3(b.u(3)?);
             let dz = s3(b.u(3)?);
-            let (px, py, pz) = (clip3i(0, 62, o.px + dx), clip3i(0, 62, o.py + dy), clip3i(-15, 15, o.pz + dz));
+            let (px, py, pz) = (
+                clip3i(0, 62, o.px + dx),
+                clip3i(0, 62, o.py + dy),
+                clip3i(-15, 15, o.pz + dz),
+            );
             set_pos(o, px, py, pz, &Z);
         } else {
             let px = b.u(6)? as i32;
@@ -360,7 +426,15 @@ fn object_info_block(b: &mut Bits, o: &mut Obj, no_delta: bool, dyn_: bool) -> R
 }
 
 #[allow(clippy::too_many_arguments)]
-fn dyndata_single(b: &mut Bits, objs: &mut [Obj], n: usize, ty: &[i8], n_blocks: i32, ifr: bool, mut blk: impl FnMut(usize, usize, Obj)) -> R<()> {
+fn dyndata_single(
+    b: &mut Bits,
+    objs: &mut [Obj],
+    n: usize,
+    ty: &[i8],
+    n_blocks: i32,
+    ifr: bool,
+    mut blk: impl FnMut(usize, usize, Obj),
+) -> R<()> {
     for i in 0..n {
         let dyn_ = ty[i] == OBJ_DYN;
         for k in 0..n_blocks.max(0) as usize {
@@ -373,7 +447,15 @@ fn dyndata_single(b: &mut Bits, objs: &mut [Obj], n: usize, ty: &[i8], n_blocks:
     Ok(())
 }
 
-fn ajoc_huff(b: &mut Bits, bk: &[Huff], wet: usize, fine: usize, nb: usize, dfonly: bool, v: &mut [i32; 23]) -> R<i32> {
+fn ajoc_huff(
+    b: &mut Bits,
+    bk: &[Huff],
+    wet: usize,
+    fine: usize,
+    nb: usize,
+    dfonly: bool,
+    v: &mut [i32; 23],
+) -> R<i32> {
     let diff = if dfonly { 0 } else { b.bit()? as i32 };
     let h = &bk[6 * wet + 3 * fine..];
     if diff == 0 {
@@ -397,7 +479,16 @@ fn ajoc_huff(b: &mut Bits, bk: &[Huff], wet: usize, fine: usize, nb: usize, dfon
 }
 
 #[allow(clippy::too_many_arguments)]
-fn q_diff(sent: bool, diff: i32, v: &[i32; 23], nb: usize, nq: i32, prev: &mut [u8; 23], pn: &mut u8, q: &mut [u8; 23]) {
+fn q_diff(
+    sent: bool,
+    diff: i32,
+    v: &[i32; 23],
+    nb: usize,
+    nq: i32,
+    prev: &mut [u8; 23],
+    pn: &mut u8,
+    q: &mut [u8; 23],
+) {
     let mid = (nq - 1) / 2;
     if !sent {
         for x in q.iter_mut().take(nb) {
@@ -415,16 +506,33 @@ fn q_diff(sent: bool, diff: i32, v: &[i32; 23], nb: usize, nq: i32, prev: &mut [
         }
     } else {
         for i in 0..nb {
-            let base = if *pn as usize == nb { prev[i] as i32 } else { mid };
+            let base = if *pn as usize == nb {
+                prev[i] as i32
+            } else {
+                mid
+            };
             let x = base + v[i];
-            q[i] = (if x < 0 { 0 } else if x > nq - 1 { nq - 1 } else { x }) as u8;
+            q[i] = (if x < 0 {
+                0
+            } else if x > nq - 1 {
+                nq - 1
+            } else {
+                x
+            }) as u8;
         }
     }
     prev[..nb].copy_from_slice(&q[..nb]);
     *pn = nb as u8;
 }
 
-fn ajoc_side(b: &mut Bits, bk: &[Huff], n_dmx: usize, n_umx: usize, st: &mut ObjState, fr: &mut AjocFrame) -> R<()> {
+fn ajoc_side(
+    b: &mut Bits,
+    bk: &[Huff],
+    n_dmx: usize,
+    n_umx: usize,
+    st: &mut ObjState,
+    fr: &mut AjocFrame,
+) -> R<()> {
     const NB: [u8; 8] = [23, 15, 12, 9, 7, 5, 3, 1];
     let nd = b.u(3)? as usize;
     let mut ss = [0u8; AJOC_NU];
@@ -482,13 +590,39 @@ fn ajoc_side(b: &mut Bits, bk: &[Huff], n_dmx: usize, n_umx: usize, st: &mut Obj
             let fine = if qs { 0 } else { 1 };
             for ch in 0..n_dmx {
                 let sent = ss[o] == 0 || dryp[o][ch] != 0;
-                let df = if sent { ajoc_huff(b, bk, 0, fine, nb, dfonly, &mut v)? } else { 0 };
-                q_diff(sent, df, &v, nb, nqd, &mut st.qd[o][ch], &mut st.nd_[o][ch], &mut fr.q[dp][o][ch]);
+                let df = if sent {
+                    ajoc_huff(b, bk, 0, fine, nb, dfonly, &mut v)?
+                } else {
+                    0
+                };
+                q_diff(
+                    sent,
+                    df,
+                    &v,
+                    nb,
+                    nqd,
+                    &mut st.qd[o][ch],
+                    &mut st.nd_[o][ch],
+                    &mut fr.q[dp][o][ch],
+                );
             }
             for d in 0..nd {
                 let sent = ss[o] == 0 || wetp[o][d] != 0;
-                let df = if sent { ajoc_huff(b, bk, 1, fine, nb, dfonly, &mut v)? } else { 0 };
-                q_diff(sent, df, &v, nb, nqw, &mut st.qw[o][d], &mut st.nw_[o][d], &mut fr.q[dp][o][AJOC_ND + d]);
+                let df = if sent {
+                    ajoc_huff(b, bk, 1, fine, nb, dfonly, &mut v)?
+                } else {
+                    0
+                };
+                q_diff(
+                    sent,
+                    df,
+                    &v,
+                    nb,
+                    nqw,
+                    &mut st.qw[o][d],
+                    &mut st.nw_[o][d],
+                    &mut fr.q[dp][o][AJOC_ND + d],
+                );
             }
         }
     }
@@ -537,7 +671,14 @@ pub fn ajoc_input_order(n_fb: usize, pos: &mut [usize]) {
 }
 
 /// The rest of audio_data_ajoc after the downmix's A-SPX blocks; bk: the twelve AC4T_AJOC_BOOKS.
-pub fn ajoc_tail(b: &mut Bits, bk: &[Huff], info: &TocSub, ifr: bool, st: &mut ObjState, fr: &mut AjocFrame) -> R<()> {
+pub fn ajoc_tail(
+    b: &mut Bits,
+    bk: &[Huff],
+    info: &TocSub,
+    ifr: bool,
+    st: &mut ObjState,
+    fr: &mut AjocFrame,
+) -> R<()> {
     let lfe = info.lfe != 0;
     let l = if lfe { 1 } else { 0 };
     let n_dmx = info.n_dmx as usize + l;
@@ -545,10 +686,18 @@ pub fn ajoc_tail(b: &mut Bits, bk: &[Huff], info: &TocSub, ifr: bool, st: &mut O
     let mut dt = [0i8; 17];
     let mut ut = [0i8; 65];
     for i in 0..n_dmx {
-        dt[i] = if lfe && i == 0 { RN_LFE as i8 } else { info.dmx_type[i - l] };
+        dt[i] = if lfe && i == 0 {
+            RN_LFE as i8
+        } else {
+            info.dmx_type[i - l]
+        };
     }
     for i in 0..n_umx {
-        ut[i] = if lfe && i == 0 { RN_LFE as i8 } else { info.umx_type[i - l] };
+        ut[i] = if lfe && i == 0 {
+            RN_LFE as i8
+        } else {
+            info.umx_type[i - l]
+        };
     }
     if !st.init {
         st.dmx = [Obj::default(); 17];
@@ -565,7 +714,9 @@ pub fn ajoc_tail(b: &mut Bits, bk: &[Huff], info: &TocSub, ifr: bool, st: &mut O
         }
         let mut nb = st.blocks;
         let dblk = &mut fr.dblk;
-        dyndata_single(b, &mut st.dmx, n_dmx, &dt, nb, ifr, |k, i, o| dblk[k][i] = o)?;
+        dyndata_single(b, &mut st.dmx, n_dmx, &dt, nb, ifr, |k, i, o| {
+            dblk[k][i] = o
+        })?;
         if nb > OAMD_NB as i32 {
             nb = OAMD_NB as i32;
         }
@@ -597,7 +748,9 @@ pub fn ajoc_tail(b: &mut Bits, bk: &[Huff], info: &TocSub, ifr: bool, st: &mut O
     }
     let mut nb = st.blocks;
     let ublk = &mut fr.ublk;
-    dyndata_single(b, &mut st.umx, n_umx, &ut, nb, ifr, |k, i, o| ublk[k][i] = o)?;
+    dyndata_single(b, &mut st.umx, n_umx, &ut, nb, ifr, |k, i, o| {
+        ublk[k][i] = o
+    })?;
     if nb > OAMD_NB as i32 {
         nb = OAMD_NB as i32;
     }
@@ -612,7 +765,15 @@ pub fn ajoc_tail(b: &mut Bits, bk: &[Huff], info: &TocSub, ifr: bool, st: &mut O
 }
 
 /// elements.objs_tail: the oamd_substream of group g for its direct-coded substream s.
-pub fn objs_tail(b: &mut Bits, g: &TocGroup, s: &TocSub, ndot: bool, alternative: bool, st: &mut ObjState, fr: &mut AjocFrame) -> R<()> {
+pub fn objs_tail(
+    b: &mut Bits,
+    g: &TocGroup,
+    s: &TocSub,
+    ndot: bool,
+    alternative: bool,
+    st: &mut ObjState,
+    fr: &mut AjocFrame,
+) -> R<()> {
     let n = g.n_obj;
     let k0 = s.oamd_offset;
     let nk = s.n_types;

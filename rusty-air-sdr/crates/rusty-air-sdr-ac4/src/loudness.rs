@@ -4,9 +4,11 @@
 //! drc_frame (TS 103 190-2 6.2.2.3), the mixing and custom downmix metadata, and the output stage. Port of
 //! libac4dec `loudness.c`.
 
-use crate::bits::{Bits, Huff, R, e};
-use crate::render::{CDMX_NG, Cdmx, G_B, G_F1, G_F2, G_T1, G_T2A, G_T2B, G_T2C, G_T2D, G_T2E, G_T2F};
 use crate::MAX_FRAME;
+use crate::bits::{Bits, Huff, R, e};
+use crate::render::{
+    CDMX_NG, Cdmx, G_B, G_F1, G_F2, G_T1, G_T2A, G_T2B, G_T2C, G_T2D, G_T2E, G_T2F,
+};
 
 const DRC_CB_OFF: i32 = 127;
 pub const DRC_AUTO: i32 = -1;
@@ -299,7 +301,10 @@ fn cdmx_params(b: &mut Bits, c: &mut Cdmx, bs: i32, occ: usize) -> R<()> {
 }
 
 fn custom_dmx_data(b: &mut Bits, pm: &[i32; 5]) -> R<Cdmx> {
-    let mut c = Cdmx { lfe_mixgain: -1, ..Default::default() };
+    let mut c = Cdmx {
+        lfe_mixgain: -1,
+        ..Default::default()
+    };
     let cm = pm[0];
     let back = pm[2] != 0;
     let pairs = pm[3];
@@ -354,7 +359,11 @@ fn custom_dmx_data(b: &mut Bits, pm: &[i32; 5]) -> R<Cdmx> {
 fn lc_val(b: &mut Bits, has: &mut [bool; LC_N], v: &mut [f64; LC_N], k: usize) -> R<()> {
     let x = b.u(5)?;
     has[k] = true;
-    v[k] = if x == 31 { 0.0 } else { (15.0 - x as f64) / 2.0 };
+    v[k] = if x == 31 {
+        0.0
+    } else {
+        (15.0 - x as f64) / 2.0
+    };
     Ok(())
 }
 
@@ -424,10 +433,18 @@ fn mix_metadata(b: &mut Bits, n_groups: i64, pm: Option<&[i32; 5]>, m: &mut Meta
             for i in 0..n_groups {
                 let v = b.u(6)?;
                 if (i as usize) < MAX_SG {
-                    g[i as usize] = if v == 63 { f64::NEG_INFINITY } else { -0.25 * v as f64 };
+                    g[i as usize] = if v == 63 {
+                        f64::NEG_INFINITY
+                    } else {
+                        -0.25 * v as f64
+                    };
                 }
             }
-            m.n_sg = if n_groups < MAX_SG as i64 { n_groups as i32 } else { MAX_SG as i32 };
+            m.n_sg = if n_groups < MAX_SG as i64 {
+                n_groups as i32
+            } else {
+                MAX_SG as i32
+            };
             let n = m.n_sg as usize;
             m.sg[..n].copy_from_slice(&g[..n]);
             m.sg_state = 2;
@@ -441,7 +458,11 @@ fn mix_metadata(b: &mut Bits, n_groups: i64, pm: Option<&[i32; 5]>, m: &mut Meta
             if has[k] {
                 let x = b.u(8)?;
                 v[k] = if k < 3 {
-                    if x == 0xFF { f64::NEG_INFINITY } else { -0.3 * x as f64 }
+                    if x == 0xFF {
+                        f64::NEG_INFINITY
+                    } else {
+                        -0.3 * x as f64
+                    }
                 } else if x < 0xF0 {
                     1.5 * x as f64
                 } else {
@@ -469,7 +490,10 @@ pub fn v0_metadata(sub: &[u8], bit: usize) -> Option<Meta> {
     }
     b.p = bit;
     let r = (|| -> R<Meta> {
-        let mut m = Meta { dialnorm: -(b.u(7)? as f64) / 4.0, ..Default::default() };
+        let mut m = Meta {
+            dialnorm: -(b.u(7)? as f64) / 4.0,
+            ..Default::default()
+        };
         if b.flag()? && b.flag()? {
             if b.u(2)? == 3 {
                 b.u(4)?;
@@ -545,7 +569,10 @@ fn drc_config(b: &mut Bits) -> R<DrcConfig> {
     let n = (b.u(3)? + 1) as usize;
     let mut c = DrcConfig::default();
     for i in 0..n {
-        let mut m = DrcMode { id: b.u(3)? as i32, ..Default::default() };
+        let mut m = DrcMode {
+            id: b.u(3)? as i32,
+            ..Default::default()
+        };
         if m.id > 3 {
             m.lo = -(b.u(5)? as f64);
             m.hi = -(b.u(5)? as f64);
@@ -641,7 +668,15 @@ fn drc_gains(b: &mut Bits, hcb: &Huff, cfg: i32, n_ch: i32, n_sf: i32, g: &mut D
 }
 
 /// drc_frame (4.2.14.5): false = b_drc_present 0, true = parsed into m.
-fn drc_frame(b: &mut Bits, hcb: &Huff, iframe: bool, state: &mut DrcConfig, ch_mode: i32, fl: i32, m: &mut Meta) -> R<bool> {
+fn drc_frame(
+    b: &mut Bits,
+    hcb: &Huff,
+    iframe: bool,
+    state: &mut DrcConfig,
+    ch_mode: i32,
+    fl: i32,
+    m: &mut Meta,
+) -> R<bool> {
     if !b.flag()? {
         return Ok(false);
     }
@@ -668,7 +703,14 @@ fn drc_frame(b: &mut Bits, hcb: &Huff, iframe: bool, state: &mut DrcConfig, ch_m
             let ver = b.u(2)?;
             if ver <= 1 {
                 let n_ch = if ch_mode == 0 || ch_mode == 1 { 1 } else { 3 };
-                drc_gains(b, hcb, md.gains_config, n_ch, drc_subframes(fl), &mut m.gains[md.id as usize])?;
+                drc_gains(
+                    b,
+                    hcb,
+                    md.gains_config,
+                    n_ch,
+                    drc_subframes(fl),
+                    &mut m.gains[md.id as usize],
+                )?;
             }
             if ver >= 1 {
                 b.p = start.wrapping_add(size as usize);
@@ -689,8 +731,16 @@ fn drc_frame(b: &mut Bits, hcb: &Huff, iframe: bool, state: &mut DrcConfig, ch_m
 /// b_pres_4_back_channels_present, pres_top_channel_pairs, b_pres_has_lfe.
 #[allow(clippy::too_many_arguments)]
 pub fn pres_metadata(
-    sub: &[u8], b_alternative: bool, b_pres_ndot: bool, n_substreams: i64, state: &mut DrcConfig, hcb: &Huff, ch_mode: i32,
-    fl: i32, n_groups: i64, pm: Option<&[i32; 5]>,
+    sub: &[u8],
+    b_alternative: bool,
+    b_pres_ndot: bool,
+    n_substreams: i64,
+    state: &mut DrcConfig,
+    hcb: &Huff,
+    ch_mode: i32,
+    fl: i32,
+    n_groups: i64,
+    pm: Option<&[i32; 5]>,
 ) -> Option<Meta> {
     let mut b = Bits::new(sub, e::ELEMENT_PARSE);
     let mut m = Meta::default();
@@ -788,16 +838,53 @@ struct Profile {
 }
 
 const PROFILE: [Profile; 6] = [
-    Profile { v: [0.0; 8], has_sc: false, tc: [0.0; 6] },
-    Profile { v: [0.0, 5.0, 6.0, -12.0, -24.0, 35.0, 15.0, -5.0], has_sc: true, tc: [100.0, 3000.0, 10.0, 1000.0, 15.0, 20.0] },
-    Profile { v: [-10.0, 10.0, 6.0, -22.0, -24.0, 40.0, 20.0, -5.0], has_sc: true, tc: [100.0, 3000.0, 10.0, 1000.0, 15.0, 20.0] },
-    Profile { v: [0.0, 5.0, 12.0, -24.0, -24.0, 35.0, 15.0, -5.0], has_sc: true, tc: [100.0, 10000.0, 10.0, 1000.0, 15.0, 20.0] },
-    Profile { v: [-10.0, 10.0, 12.0, -34.0, -15.0, 40.0, 0.0, 0.0], has_sc: false, tc: [100.0, 3000.0, 10.0, 1000.0, 15.0, 20.0] },
-    Profile { v: [0.0, 5.0, 15.0, -19.0, -24.0, 35.0, 15.0, -5.0], has_sc: true, tc: [100.0, 1000.0, 10.0, 200.0, 10.0, 10.0] },
+    Profile {
+        v: [0.0; 8],
+        has_sc: false,
+        tc: [0.0; 6],
+    },
+    Profile {
+        v: [0.0, 5.0, 6.0, -12.0, -24.0, 35.0, 15.0, -5.0],
+        has_sc: true,
+        tc: [100.0, 3000.0, 10.0, 1000.0, 15.0, 20.0],
+    },
+    Profile {
+        v: [-10.0, 10.0, 6.0, -22.0, -24.0, 40.0, 20.0, -5.0],
+        has_sc: true,
+        tc: [100.0, 3000.0, 10.0, 1000.0, 15.0, 20.0],
+    },
+    Profile {
+        v: [0.0, 5.0, 12.0, -24.0, -24.0, 35.0, 15.0, -5.0],
+        has_sc: true,
+        tc: [100.0, 10000.0, 10.0, 1000.0, 15.0, 20.0],
+    },
+    Profile {
+        v: [-10.0, 10.0, 12.0, -34.0, -15.0, 40.0, 0.0, 0.0],
+        has_sc: false,
+        tc: [100.0, 3000.0, 10.0, 1000.0, 15.0, 20.0],
+    },
+    Profile {
+        v: [0.0, 5.0, 15.0, -19.0, -24.0, 35.0, 15.0, -5.0],
+        has_sc: true,
+        tc: [100.0, 1000.0, 10.0, 200.0, 10.0, 10.0],
+    },
 ];
 
 fn curve_points(m: &DrcMode, profile: i32, tc: &mut [f64; 6], has_th: &mut bool) -> Option<Curve> {
-    let mut p = Curve { l0l: 0.0, l0h: 0.0, gmb: 0.0, lmb: 0.0, gsb: 0.0, lsb: 0.0, gmc: 0.0, lmc: 0.0, gsc: 0.0, lsc: 0.0, has_gsb: false, has_gsc: false };
+    let mut p = Curve {
+        l0l: 0.0,
+        l0h: 0.0,
+        gmb: 0.0,
+        lmb: 0.0,
+        gsb: 0.0,
+        lsb: 0.0,
+        gmc: 0.0,
+        lmc: 0.0,
+        gsc: 0.0,
+        lsc: 0.0,
+        has_gsb: false,
+        has_gsc: false,
+    };
     if m.default_profile != 0 {
         if !(1..=5).contains(&profile) {
             return None;
@@ -831,7 +918,11 @@ fn curve_points(m: &DrcMode, profile: i32, tc: &mut [f64; 6], has_th: &mut bool)
     } else {
         p.lsb = p.l0l;
     }
-    p.lmb = if p.gmb > 0.0 { p.lsb - (1 + m.l_max_boost) as f64 } else { p.l0l };
+    p.lmb = if p.gmb > 0.0 {
+        p.lsb - (1 + m.l_max_boost) as f64
+    } else {
+        p.l0l
+    };
     p.gmc = (0 - m.g_max_cut) as f64;
     if m.n_cut != 0 {
         p.has_gsc = true;
@@ -840,7 +931,11 @@ fn curve_points(m: &DrcMode, profile: i32, tc: &mut [f64; 6], has_th: &mut bool)
     } else {
         p.lsc = p.l0h;
     }
-    p.lmc = if p.gmc < 0.0 { p.lsc + (1 + m.l_max_cut) as f64 } else { p.l0h };
+    p.lmc = if p.gmc < 0.0 {
+        p.lsc + (1 + m.l_max_cut) as f64
+    } else {
+        p.l0h
+    };
     if m.tc_default != 0 {
         tc[0] = 100.0;
         tc[1] = 3000.0;
@@ -867,7 +962,11 @@ pub fn curve_gain(x: f64, pv: &[f64; 10]) -> f64 {
     }
     if x <= lsb {
         let d = lsb - lmb;
-        return if d != 0.0 { gsb + (gmb - gsb) * ((lsb - x) / d) } else { gsb };
+        return if d != 0.0 {
+            gsb + (gmb - gsb) * ((lsb - x) / d)
+        } else {
+            gsb
+        };
     }
     if x <= l0l {
         let d = l0l - lsb;
@@ -882,7 +981,11 @@ pub fn curve_gain(x: f64, pv: &[f64; 10]) -> f64 {
     }
     if x <= lmc {
         let d = lmc - lsc;
-        return if d != 0.0 { gsc + (gmc - gsc) * ((x - lsc) / d) } else { gsc };
+        return if d != 0.0 {
+            gsc + (gmc - gsc) * ((x - lsc) / d)
+        } else {
+            gsc
+        };
     }
     gmc
 }
@@ -927,8 +1030,17 @@ pub struct Leveler {
 }
 
 impl Leveler {
-    pub fn new(n_ch: usize, slot: &[i32], backs: bool, target: f64, drc: i32, rate: f64) -> Leveler {
-        const W: [f64; 12] = [1.0, 1.0, 1.0, 0.0, 1.41, 1.41, 1.0, 1.0, 1.41, 1.41, 1.0, 1.0];
+    pub fn new(
+        n_ch: usize,
+        slot: &[i32],
+        backs: bool,
+        target: f64,
+        drc: i32,
+        rate: f64,
+    ) -> Leveler {
+        const W: [f64; 12] = [
+            1.0, 1.0, 1.0, 0.0, 1.41, 1.41, 1.0, 1.0, 1.41, 1.41, 1.0, 1.0,
+        ];
         const GRP: [usize; 12] = [0, 0, 1, 0, 2, 2, 2, 2, 2, 2, 2, 2];
         let mut lv = Leveler {
             n_ch,
@@ -955,7 +1067,11 @@ impl Leveler {
                 sl = 6;
             }
             let sl = sl as usize;
-            lv.w[k] = if backs && (sl == 6 || sl == 7) { 1.41 } else { W[sl] };
+            lv.w[k] = if backs && (sl == 6 || sl == 7) {
+                1.41
+            } else {
+                W[sl]
+            };
             lv.grp[k] = GRP[sl];
         }
         lv
@@ -1040,7 +1156,11 @@ impl Leveler {
             let m = if self.drc == DRC_AUTO {
                 select_mode(&cfg, self.target).copied()
             } else {
-                cfg.m.iter().take(cfg.n_modes.max(0) as usize).find(|m| m.id == self.drc).copied()
+                cfg.m
+                    .iter()
+                    .take(cfg.n_modes.max(0) as usize)
+                    .find(|m| m.id == self.drc)
+                    .copied()
             };
             if let Some(m) = m {
                 self.mode_id = m.id;
@@ -1071,7 +1191,11 @@ impl Leveler {
                         let t = SLOT as f64 * 1000.0 / self.rate;
                         for s in 0..n_slot {
                             let mut ms = 0.0;
-                            let e = if (s + 1) * SLOT < n { (s + 1) * SLOT } else { n };
+                            let e = if (s + 1) * SLOT < n {
+                                (s + 1) * SLOT
+                            } else {
+                                n
+                            };
                             for k in 0..self.n_ch {
                                 let mut acc = 0.0;
                                 for i in s * SLOT..e {
@@ -1126,7 +1250,11 @@ fn scale_db_set(b: &mut Bits, v: &mut f64) -> R<bool> {
         return Ok(false);
     }
     let x = b.u(8)?;
-    *v = if x == 0xff { f64::NEG_INFINITY } else { -0.3 * x as f64 };
+    *v = if x == 0xff {
+        f64::NEG_INFINITY
+    } else {
+        -0.3 * x as f64
+    };
     Ok(true)
 }
 
@@ -1191,7 +1319,14 @@ fn two_lev(b: &mut Bits) -> R<()> {
     Ok(())
 }
 
-fn v0_extended(b: &mut Bits, cm: i32, assoc: bool, dialog: bool, m: &mut Meta, dmax: &mut i32) -> R<()> {
+fn v0_extended(
+    b: &mut Bits,
+    cm: i32,
+    assoc: bool,
+    dialog: bool,
+    m: &mut Meta,
+    dmax: &mut i32,
+) -> R<()> {
     if assoc {
         m.has_assoc = true;
         for i in 0..3 {
@@ -1253,7 +1388,15 @@ fn v0_extended(b: &mut Bits, cm: i32, assoc: bool, dialog: bool, m: &mut Meta, d
 /// (-1: not sent). What parses is kept.
 #[allow(clippy::too_many_arguments)]
 pub fn v0_sub_metadata(
-    sub: &[u8], cm: i32, iframe: bool, assoc: bool, dialog: bool, drc: bool, state: &mut DrcConfig, hcb: &Huff, fl: i32,
+    sub: &[u8],
+    cm: i32,
+    iframe: bool,
+    assoc: bool,
+    dialog: bool,
+    drc: bool,
+    state: &mut DrcConfig,
+    hcb: &Huff,
+    fl: i32,
 ) -> Option<(Meta, i32)> {
     let mut b = Bits::new(sub, e::ELEMENT_PARSE);
     let p0 = (|| -> R<Option<usize>> {

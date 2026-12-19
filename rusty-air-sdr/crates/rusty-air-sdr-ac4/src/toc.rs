@@ -146,7 +146,14 @@ pub struct TocPres {
 
 impl TocPres {
     fn new() -> TocPres {
-        TocPres { config: -1, presentation_id: -1, pres_substream: -1, enabled: 1, md_compat: -1, ..Default::default() }
+        TocPres {
+            config: -1,
+            presentation_id: -1,
+            pres_substream: -1,
+            enabled: 1,
+            md_compat: -1,
+            ..Default::default()
+        }
     }
 }
 
@@ -225,7 +232,11 @@ fn content_type(b: &mut Bits, g: &mut TocGroup) -> R<()> {
             for i in 0..n {
                 let c = b.u(8)?;
                 if i < 15 {
-                    s.push(if (32..127).contains(&c) { c as u8 as char } else { '?' });
+                    s.push(if (32..127).contains(&c) {
+                        c as u8 as char
+                    } else {
+                        '?'
+                    });
                 }
             }
             g.language = s;
@@ -320,7 +331,15 @@ fn presentation_config_ext_info(b: &mut Bits) -> R<()> {
 }
 
 /// 6.2.1.3; frf_out receives frame_rate_factor, multi is set when frame_rate_factor or the fraction is not 1.
-fn presentation_v1_info_t(b: &mut Bits, fri: i32, frf_out: &mut i32, multi: &mut i32, p: &mut TocPres, max_group: &mut i64, mut t: Option<&mut Toc>) -> R<()> {
+fn presentation_v1_info_t(
+    b: &mut Bits,
+    fri: i32,
+    frf_out: &mut i32,
+    multi: &mut i32,
+    p: &mut TocPres,
+    max_group: &mut i64,
+    mut t: Option<&mut Toc>,
+) -> R<()> {
     let single = b.flag()?;
     let mut cfg: u64 = 0;
     *p = TocPres::new();
@@ -438,7 +457,14 @@ fn note_cmode(t: &mut Toc, cm: i64) {
 
 fn info_chan(b: &mut Bits, present: bool, frf: i32, t: &mut Toc) -> R<TocSub> {
     let cm = channel_mode(b)?;
-    let mut s = TocSub { kind: 0, channel_mode: cm, back4: 1, centre: 1, top: 3, ..Default::default() };
+    let mut s = TocSub {
+        kind: 0,
+        channel_mode: cm,
+        back4: 1,
+        centre: 1,
+        top: 3,
+        ..Default::default()
+    };
     note_cmode(t, cm);
     if (11..=14).contains(&cm) {
         s.back4 = b.bit()? as i32;
@@ -452,7 +478,18 @@ fn info_chan(b: &mut Bits, present: bool, frf: i32, t: &mut Toc) -> R<TocSub> {
 const ISF_N: [i32; 6] = [4, 8, 10, 14, 15, 30];
 const BED_AJOC_N: [i32; 8] = [2, 3, 5, 7, 9, 7, 9, 11];
 const NONSTD: [i8; 17] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 13, 10, 11, 14, 15, 3];
-const STD: [[i8; 2]; 10] = [[0, 1], [2, -9], [3, -9], [4, 5], [6, 7], [8, 9], [12, 13], [10, 11], [14, 15], [3, -9]];
+const STD: [[i8; 2]; 10] = [
+    [0, 1],
+    [2, -9],
+    [3, -9],
+    [4, 5],
+    [6, 7],
+    [8, 9],
+    [12, 13],
+    [10, 11],
+    [14, 15],
+    [3, -9],
+];
 
 /// toc.obj_assignment: the type of each of n_signals signals (types: its length kept).
 fn obj_assignment(b: &mut Bits, n_signals: i64, types: &mut [i8]) -> R<()> {
@@ -550,7 +587,11 @@ pub(crate) fn oamd_common_data(b: &mut Bits) -> R<()> {
 }
 
 fn info_ajoc(b: &mut Bits, present: bool, frf: i32, t: &Toc) -> R<TocSub> {
-    let mut s = TocSub { kind: 1, channel_mode: -1, ..Default::default() };
+    let mut s = TocSub {
+        kind: 1,
+        channel_mode: -1,
+        ..Default::default()
+    };
     s.lfe = b.bit()? as i32;
     s.static_dmx = b.bit()? as i32;
     if s.static_dmx == 0 {
@@ -590,7 +631,12 @@ fn info_obj(b: &mut Bits, present: bool, frf: i32, t: &Toc) -> R<TocSub> {
         &[0, 1, 2, 3, 4, 5, 6, 7, 12, 13],
         &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
     ];
-    let mut s = TocSub { kind: 2, channel_mode: -1, n_assign: -1, ..Default::default() };
+    let mut s = TocSub {
+        kind: 2,
+        channel_mode: -1,
+        n_assign: -1,
+        ..Default::default()
+    };
     let code = b.ui(3)?;
     if code > 5 {
         return Err(b.eof_code);
@@ -756,7 +802,12 @@ fn obj_split(g: &mut TocGroup) {
         s.obj_bed = g.bed_mask;
         for i in 0..s.n_types as usize {
             let t = s.types[i];
-            puto(g, if t <= obj_isf_i(0) { OBJ_ISF } else { t }, (t as i32 == RN_LFE as i32) as u8, 0);
+            puto(
+                g,
+                if t <= obj_isf_i(0) { OBJ_ISF } else { t },
+                (t as i32 == RN_LFE as i32) as u8,
+                0,
+            );
         }
         g.subs[j] = s;
     }
@@ -766,7 +817,12 @@ fn substream_group_info(b: &mut Bits, frf: i32, t: &mut Toc) -> R<TocGroup> {
     let present = b.flag()?;
     let hsf = b.flag()?;
     let single = b.flag()?;
-    let mut g = TocGroup { substreams_present: present as i32, hsf_ext: hsf as i32, content_classifier: -1, ..Default::default() };
+    let mut g = TocGroup {
+        substreams_present: present as i32,
+        hsf_ext: hsf as i32,
+        content_classifier: -1,
+        ..Default::default()
+    };
     let n_lf: u64 = if single {
         1
     } else {
@@ -790,7 +846,11 @@ fn substream_group_info(b: &mut Bits, frf: i32, t: &mut Toc) -> R<TocGroup> {
     }
     for _ in 0..n_lf {
         let s = if g.channel_coded != 0 {
-            let sv = if t.bitstream_version == 1 { b.bit()? as i32 } else { 1 };
+            let sv = if t.bitstream_version == 1 {
+                b.bit()? as i32
+            } else {
+                1
+            };
             let mut s = info_chan(b, present, frf, t)?;
             s.sus_ver = sv;
             s
@@ -819,8 +879,19 @@ fn substream_group_info(b: &mut Bits, frf: i32, t: &mut Toc) -> R<TocGroup> {
 /// ac4_substream_info (TS 103 190-1 Table 9): bitstream_version 0 / 1, a substream group of its own.
 fn substream_info_v0(b: &mut Bits, frf: i32, t: &mut Toc) -> R<TocGroup> {
     let cm = channel_mode(b)?;
-    let mut g = TocGroup { substreams_present: 1, channel_coded: 1, content_classifier: -1, n_subs: 1, n_subs_all: 1, ..Default::default() };
-    let mut s = TocSub { kind: 0, channel_mode: cm, ..Default::default() };
+    let mut g = TocGroup {
+        substreams_present: 1,
+        channel_coded: 1,
+        content_classifier: -1,
+        n_subs: 1,
+        n_subs_all: 1,
+        ..Default::default()
+    };
+    let mut s = TocSub {
+        kind: 0,
+        channel_mode: cm,
+        ..Default::default()
+    };
     note_cmode(t, cm);
     s.sf_multiplier = -1;
     if t.fs_index == 1 && b.flag()? {
@@ -846,7 +917,14 @@ fn substream_info_v0(b: &mut Bits, frf: i32, t: &mut Toc) -> R<TocGroup> {
     Ok(g)
 }
 
-fn presentation_info_v0(b: &mut Bits, fri: i32, frf_out: &mut i32, multi: &mut i32, t: &mut Toc, p: &mut TocPres) -> R<()> {
+fn presentation_info_v0(
+    b: &mut Bits,
+    fri: i32,
+    frf_out: &mut i32,
+    multi: &mut i32,
+    t: &mut Toc,
+    p: &mut TocPres,
+) -> R<()> {
     const NSUB: [i32; 6] = [2, 2, 2, 3, 3, 1];
     let single = b.flag()?;
     let mut cfg: u64 = 0;
@@ -958,7 +1036,10 @@ fn presentation_info_v0(b: &mut Bits, fri: i32, frf_out: &mut i32, multi: &mut i
 
 /// Parse the TOC into t (cleared first; partly filled on failure, as the C).
 pub fn parse(b: &mut Bits, t: &mut Toc) -> R<()> {
-    *t = Toc { sequence_counter: -1, ..Default::default() };
+    *t = Toc {
+        sequence_counter: -1,
+        ..Default::default()
+    };
     let mut max_group: i64 = -1;
     let mut frf = 1;
     let mut bv = b.u(2)? as u64;
@@ -1009,7 +1090,8 @@ pub fn parse(b: &mut Bits, t: &mut Toc) -> R<()> {
         }
         for _ in 0..n_pres {
             let mut p = TocPres::new();
-            let r = presentation_v1_info_t(b, fri, &mut frf, &mut multi, &mut p, &mut max_group, None);
+            let r =
+                presentation_v1_info_t(b, fri, &mut frf, &mut multi, &mut p, &mut max_group, None);
             t.rate_multi = multi;
             r?;
             if t.pres.len() < MAX_PRES {
@@ -1069,7 +1151,11 @@ pub fn audio_substreams(t: &Toc, pi: i32, max: usize) -> Vec<(TocSub, i64)> {
         return out;
     }
     let p = &t.pres[pi as usize];
-    let de = if (p.config == 1 || p.config == 4) && p.n_groups > 1 { p.groups[1] } else { -1 };
+    let de = if (p.config == 1 || p.config == 4) && p.n_groups > 1 {
+        p.groups[1]
+    } else {
+        -1
+    };
     for pass in 0..2 {
         for k in 0..p.n_groups {
             let gi = p.groups[k];
@@ -1078,8 +1164,17 @@ pub fn audio_substreams(t: &Toc, pi: i32, max: usize) -> Vec<(TocSub, i64)> {
             }
             let g = &t.groups[gi as usize];
             for s in &g.subs[..g.n_subs] {
-                let kind_ok = if pass == 0 { s.kind == 0 || s.kind == 2 } else { s.kind == 1 };
-                if kind_ok && s.index >= 0 && s.index < t.n_sizes as i64 && s.index < MAX_SIZES as i64 && out.len() < max {
+                let kind_ok = if pass == 0 {
+                    s.kind == 0 || s.kind == 2
+                } else {
+                    s.kind == 1
+                };
+                if kind_ok
+                    && s.index >= 0
+                    && s.index < t.n_sizes as i64
+                    && s.index < MAX_SIZES as i64
+                    && out.len() < max
+                {
                     out.push((*s, gi));
                 }
             }
@@ -1104,7 +1199,10 @@ pub fn substream_type(t: &Toc, pi: i32, gi: i64) -> i32 {
     if p.config < 0 {
         return 0;
     }
-    let pos = p.groups[..p.n_groups].iter().position(|&g| g == gi).unwrap_or(0);
+    let pos = p.groups[..p.n_groups]
+        .iter()
+        .position(|&g| g == gi)
+        .unwrap_or(0);
     if p.config <= 4 {
         return CFG[p.config as usize][pos.min(2)];
     }
@@ -1172,7 +1270,11 @@ pub fn choose(t: &Toc, index: i32, id: i64, language: &str) -> i32 {
         return if (index as usize) < np { index } else { -1 };
     }
     if id >= 0 {
-        return t.pres.iter().position(|p| p.presentation_id == id).map_or(-1, |i| i as i32);
+        return t
+            .pres
+            .iter()
+            .position(|p| p.presentation_id == id)
+            .map_or(-1, |i| i as i32);
     }
     for pass in 0..4 {
         let want_lang = pass < 2;
@@ -1182,7 +1284,8 @@ pub fn choose(t: &Toc, index: i32, id: i64, language: &str) -> i32 {
         }
         let cand = |pi: usize| t.pres[pi].enabled != 0 && audio_substream(t, pi as i32).is_some();
         if want_lang {
-            let hit = (0..np).any(|pi| cand(pi) && pres_language(t, pi).is_some_and(|l| lang_eq(l, language)));
+            let hit = (0..np)
+                .any(|pi| cand(pi) && pres_language(t, pi).is_some_and(|l| lang_eq(l, language)));
             if !hit {
                 continue;
             }

@@ -83,7 +83,8 @@ SNR is noise over the whole 6.912 MHz band against the mean power of the signal.
   (about real time on the 4-core test machine, slower when the clock correction resamples every frame, and far
   slower when many FEC blocks fail at 50 iterations each).
 * Inter-subframe HTI, the LDM Enhanced layer, channel bonding / MIMO, ROHC compressed IP (ALP type 2).
-* The remux's real-time pacing and start-up wait (`atsc3_remux.cpp` with libav); AC-4 / E-AC-3 audio (dropped,
-  as in C++, which could not decode them either).
+* The remux's real-time pacing and start-up wait (`atsc3_remux.cpp` with libav); E-AC-3 audio (dropped,
+  as in C++). AC-4 tracks are passed on as DVB AC-4 (stream type 0x06 with the AC-4 descriptor, each MP4 sample
+  as a sync frame), and the TV front end decodes them with `rusty-air-sdr-ac4`.
 * The sync's `skip()` (lost samples announced by the source).
 * The generator's HEVC video and AAC (the C++ used libav); this one sends MPEG audio only, one PLP, one subframe.

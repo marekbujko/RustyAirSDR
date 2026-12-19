@@ -81,7 +81,10 @@ fn main() {
         std::process::exit(2);
     };
     let mut data = Vec::new();
-    std::fs::File::open(&a[1]).unwrap().read_to_end(&mut data).unwrap();
+    std::fs::File::open(&a[1])
+        .unwrap()
+        .read_to_end(&mut data)
+        .unwrap();
     let mut o = std::io::BufWriter::new(std::fs::File::create(&a[2]).unwrap());
     let mut fr = Frame::default();
     let mut p = 0;

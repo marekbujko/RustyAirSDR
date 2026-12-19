@@ -20,8 +20,12 @@ pub const GRP_NONE: i32 = 0;
 pub const GRP_CONCEALED: i32 = 1;
 pub const GRP_DATA: i32 = 2;
 
-const TPL_HI: [i32; 23] = [18, 19, 20, 21, 22, 23, 24, 26, 28, 30, 32, 34, 36, 38, 40, 42, 44, 47, 50, 53, 56, 59, 62];
-const TPL_LO: [i32; 21] = [10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 22, 24, 26, 28, 30, 32, 35, 38, 42, 46];
+const TPL_HI: [i32; 23] = [
+    18, 19, 20, 21, 22, 23, 24, 26, 28, 30, 32, 34, 36, 38, 40, 42, 44, 47, 50, 53, 56, 59, 62,
+];
+const TPL_LO: [i32; 21] = [
+    10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 22, 24, 26, 28, 30, 32, 35, 38, 42, 46,
+];
 
 pub const FIXFIX: i32 = 0;
 pub const FIXVAR: i32 = 1;
@@ -159,7 +163,11 @@ fn patches(t: &mut AspxTab, c: &AspxCfg) -> Option<()> {
 /// The A-SPX tables of a configuration at aspx_xover_subband_offset xover; None when unusable (aspx.config).
 pub fn aspx_tables(c: &AspxCfg, xover: i32) -> Option<AspxTab> {
     let mut t = AspxTab::default();
-    let (tpl, tpl_len): (&[i32], i32) = if c.master_freq_scale == 1 { (&TPL_HI, 23) } else { (&TPL_LO, 21) };
+    let (tpl, tpl_len): (&[i32], i32) = if c.master_freq_scale == 1 {
+        (&TPL_HI, 23)
+    } else {
+        (&TPL_LO, 21)
+    };
     let n = (if c.master_freq_scale == 1 { 22 } else { 20 }) - 2 * c.start_freq - 2 * c.stop_freq;
     let base = 2 * c.start_freq;
     if n < 0 {
@@ -184,11 +192,16 @@ pub fn aspx_tables(c: &AspxCfg, xover: i32) -> Option<AspxTab> {
     t.n_lo = t.n_hi - t.n_hi / 2;
     t.lo[0] = t.hi[0];
     for s in 1..=t.n_lo as usize {
-        t.lo[s] = if t.n_hi % 2 == 0 { t.hi[2 * s] } else { t.hi[2 * s - 1] };
+        t.lo[s] = if t.n_hi % 2 == 0 {
+            t.hi[2 * s]
+        } else {
+            t.hi[2 * s - 1]
+        };
     }
     t.sba = t.master[0];
     t.sbz = t.master[n as usize];
-    let mut n_noise = (c.noise_sbg as f64 * (t.sbz as f64 / t.sbx as f64).log2() + 0.5).floor() as i32;
+    let mut n_noise =
+        (c.noise_sbg as f64 * (t.sbz as f64 / t.sbx as f64).log2() + 0.5).floor() as i32;
     if n_noise < 1 {
         n_noise = 1;
     }
@@ -276,13 +289,25 @@ pub struct AspxBooks {
 impl AspxBooks {
     pub fn new() -> AspxBooks {
         AspxBooks {
-            h: AC4T_ASPX_BOOKS.iter().map(|b| Huff::build(b).expect("book")).collect(),
+            h: AC4T_ASPX_BOOKS
+                .iter()
+                .map(|b| Huff::build(b).expect("book"))
+                .collect(),
             centre: AC4T_ASPX_BOOKS
                 .iter()
                 .enumerate()
-                .map(|(i, b)| if i % 3 == 0 { 0 } else { (b.len.len() as i32 - 1) / 2 })
+                .map(|(i, b)| {
+                    if i % 3 == 0 {
+                        0
+                    } else {
+                        (b.len.len() as i32 - 1) / 2
+                    }
+                })
                 .collect(),
-            acpl: AC4T_ACPL_BOOKS.iter().map(|b| Huff::build(b).expect("book")).collect(),
+            acpl: AC4T_ACPL_BOOKS
+                .iter()
+                .map(|b| Huff::build(b).expect("book"))
+                .collect(),
         }
     }
 }
@@ -366,11 +391,19 @@ fn freq_res(borders: &[i32], atsg: i32, tsg_ptr: i32, mode: i32, nats: i32) -> i
         return 1;
     }
     let a = atsg as usize;
-    if (borders[a + 1] - borders[a]) as f64 > (nats as f64 / 6.0 + 3.25) { 1 } else { 0 }
+    if (borders[a + 1] - borders[a]) as f64 > (nats as f64 / 6.0 + 3.25) {
+        1
+    } else {
+        0
+    }
 }
 
 fn sine_at_end(st: &mut AspxState, grp: usize, ch: usize, tsg_ptr: i32, num_env: i32) -> i32 {
-    let r = if st.has_ptr[grp][ch] != 0 && st.ptr[grp][ch] == st.nenv[grp][ch] { 0 } else { -1 };
+    let r = if st.has_ptr[grp][ch] != 0 && st.ptr[grp][ch] == st.nenv[grp][ch] {
+        0
+    } else {
+        -1
+    };
     st.ptr[grp][ch] = tsg_ptr;
     st.nenv[grp][ch] = num_env;
     st.has_ptr[grp][ch] = 1;
@@ -407,7 +440,16 @@ fn tab_border(nats: i32, n: i32, a: &mut [i32]) -> Option<()> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn aspx_framing(b: &mut Bits, cfg: &AspxCfg, nats: i32, b_iframe: bool, st: &mut AspxState, grp: usize, ch: usize, f: &mut AspxFraming) -> R<()> {
+fn aspx_framing(
+    b: &mut Bits,
+    cfg: &AspxCfg,
+    nats: i32,
+    b_iframe: bool,
+    st: &mut AspxState,
+    grp: usize,
+    ch: usize,
+    f: &mut AspxFraming,
+) -> R<()> {
     let n_rel_bits = if nats > 8 { 2 } else { 1 };
     *f = AspxFraming::default();
     let ic = int_class(b)?;
@@ -543,7 +585,14 @@ fn read_bits(b: &mut Bits, n: i32, dst: &mut [u8]) -> R<()> {
     Ok(())
 }
 
-fn hfgen_iwc(b: &mut Bits, t: &AspxTab, two_ch: bool, balance: i32, nats: i32, c: &mut [AspxChd; 2]) -> R<()> {
+fn hfgen_iwc(
+    b: &mut Bits,
+    t: &AspxTab,
+    two_ch: bool,
+    balance: i32,
+    nats: i32,
+    c: &mut [AspxChd; 2],
+) -> R<()> {
     let (n_noise, n_hi) = (t.n_noise as usize, t.n_hi);
     for i in 0..n_noise {
         c[0].tna[i] = b.u(2)? as u8;
@@ -621,10 +670,21 @@ fn book_kind(signal: bool, qmode: i32, smode: i32) -> usize {
     }
 }
 
-fn ec_sig(b: &mut Bits, bk: &AspxBooks, t: &AspxTab, c: &mut AspxChd, qmode: i32, smode: i32) -> R<()> {
+fn ec_sig(
+    b: &mut Bits,
+    bk: &AspxBooks,
+    t: &AspxTab,
+    c: &mut AspxChd,
+    qmode: i32,
+    smode: i32,
+) -> R<()> {
     let kind = book_kind(true, qmode, smode);
     for env in 0..c.fr.num_env as usize {
-        let n_sbg = if c.fr.freq_res[env] != 0 { t.n_hi } else { t.n_lo };
+        let n_sbg = if c.fr.freq_res[env] != 0 {
+            t.n_hi
+        } else {
+            t.n_lo
+        };
         let mut k = 0usize;
         if c.dir_sig[env] == 0 {
             let cc = bk.centre[3 * kind + 1];
@@ -674,7 +734,18 @@ fn ec_noise(b: &mut Bits, bk: &AspxBooks, t: &AspxTab, c: &mut AspxChd, smode: i
 /// aspx_data_2ch (two_ch) or aspx_data_1ch into out, for num_aspx_timeslots nats; tab_out receives the block's
 /// tables.
 #[allow(clippy::too_many_arguments)]
-pub fn aspx_data(b: &mut Bits, bk: &AspxBooks, cfg: &AspxCfg, nats: i32, b_iframe: bool, two_ch: bool, st: &mut AspxState, grp: usize, out: &mut AspxGrp, tab_out: Option<&mut AspxTab>) -> R<()> {
+pub fn aspx_data(
+    b: &mut Bits,
+    bk: &AspxBooks,
+    cfg: &AspxCfg,
+    nats: i32,
+    b_iframe: bool,
+    two_ch: bool,
+    st: &mut AspxState,
+    grp: usize,
+    out: &mut AspxGrp,
+    tab_out: Option<&mut AspxTab>,
+) -> R<()> {
     *out = AspxGrp::default();
     if b_iframe {
         st.xover[grp] = b.ui(3)?;
@@ -780,7 +851,13 @@ pub struct Acpl1Q {
 }
 
 /// acpl_data_2ch; with out, differentially decoded against qs (updated).
-pub fn acpl_data_2ch(b: &mut Bits, bk: &AspxBooks, cfg: &AcplCfg, mut qs: Option<&mut AcplQState>, mut out: Option<&mut AcplFrame>) -> R<()> {
+pub fn acpl_data_2ch(
+    b: &mut Bits,
+    bk: &AspxBooks,
+    cfg: &AcplCfg,
+    mut qs: Option<&mut AcplQState>,
+    mut out: Option<&mut AcplFrame>,
+) -> R<()> {
     let n = cfg.num_param_bands as usize;
     let st = cfg.param_band as usize;
     let mut tsl = [0i32; 2];
@@ -792,10 +869,21 @@ pub fn acpl_data_2ch(b: &mut Bits, bk: &AspxBooks, cfg: &AcplCfg, mut qs: Option
         }
     }
     if let Some(o) = out.as_deref_mut() {
-        *o = AcplFrame { kind: GRP_DATA, cfg: *cfg, interp, n_sets, ts: tsl, ..Default::default() };
+        *o = AcplFrame {
+            kind: GRP_DATA,
+            cfg: *cfg,
+            interp,
+            n_sets,
+            ts: tsl,
+            ..Default::default()
+        };
     }
     for p in 0..11 {
-        let q = if ACPL_WHICH[p] != 0 { cfg.quant_mode_1 } else { cfg.quant_mode_0 };
+        let q = if ACPL_WHICH[p] != 0 {
+            cfg.quant_mode_1
+        } else {
+            cfg.quant_mode_0
+        };
         let qi = if q != 0 { 1 } else { 0 };
         let base = 6 * ACPL_TYPE[p] + 3 * qi;
         let off = ACPL_CB_OFF[ACPL_TYPE[p]][qi];
@@ -830,7 +918,13 @@ pub fn acpl_data_2ch(b: &mut Bits, bk: &AspxBooks, cfg: &AcplCfg, mut qs: Option
 }
 
 /// acpl_data_1ch (Table 61); with out, differentially decoded against qs (updated).
-pub fn acpl_data_1ch(b: &mut Bits, bk: &AspxBooks, cfg: &Acpl1Cfg, mut qs: Option<&mut Acpl1Q>, mut out: Option<&mut Acpl1Frame>) -> R<()> {
+pub fn acpl_data_1ch(
+    b: &mut Bits,
+    bk: &AspxBooks,
+    cfg: &Acpl1Cfg,
+    mut qs: Option<&mut Acpl1Q>,
+    mut out: Option<&mut Acpl1Frame>,
+) -> R<()> {
     let n = cfg.num_param_bands as usize;
     let st = cfg.param_band as usize;
     let qm = if cfg.quant_mode != 0 { 1 } else { 0 };
@@ -843,7 +937,14 @@ pub fn acpl_data_1ch(b: &mut Bits, bk: &AspxBooks, cfg: &Acpl1Cfg, mut qs: Optio
         }
     }
     if let Some(o) = out.as_deref_mut() {
-        *o = Acpl1Frame { kind: GRP_DATA, cfg: *cfg, interp, n_sets, ts: tsl, ..Default::default() };
+        *o = Acpl1Frame {
+            kind: GRP_DATA,
+            cfg: *cfg,
+            interp,
+            n_sets,
+            ts: tsl,
+            ..Default::default()
+        };
     }
     for p in 0..2 {
         let base = 6 * p + 3 * qm;

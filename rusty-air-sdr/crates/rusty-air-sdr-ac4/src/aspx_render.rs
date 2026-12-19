@@ -10,10 +10,10 @@
 
 use std::hint::black_box;
 
-use crate::acpl::{AcplState, AcplWork, Slot, acpl1_run, acpl_run, zslots};
+use crate::acpl::{AcplState, AcplWork, Slot, acpl_run, acpl1_run, zslots};
 use crate::aspx::{
-    Acpl1Frame, AcplFrame, AspxChd, AspxFraming, AspxGrp, AspxTab, GRP_CONCEALED, GRP_NONE, MAX_ENV, MAX_NOISE,
-    MAX_NTS, MAX_SBG,
+    Acpl1Frame, AcplFrame, AspxChd, AspxFraming, AspxGrp, AspxTab, GRP_CONCEALED, GRP_NONE,
+    MAX_ENV, MAX_NOISE, MAX_NTS, MAX_SBG,
 };
 use crate::bits::np_sum;
 use crate::de::{DE_HOLD, DeEntry, DeMat, de_apply, de_frame};
@@ -95,7 +95,13 @@ fn np_max(a: f64, b: f64) -> f64 {
 }
 
 /// One slot of analysis.
-pub fn qmf_analyse_slot(q: &QmfTables, filt: &mut [f64; NWIN], x: &[f64], ore: &mut Slot, oim: &mut Slot) {
+pub fn qmf_analyse_slot(
+    q: &QmfTables,
+    filt: &mut [f64; NWIN],
+    x: &[f64],
+    ore: &mut Slot,
+    oim: &mut Slot,
+) {
     filt.copy_within(0..NWIN - NSB, NSB);
     for i in 0..NSB {
         filt[i] = x[NSB - 1 - i];
@@ -246,8 +252,12 @@ pub struct AspxPair {
     pub deout: [Vec<f64>; 2],
 }
 
-const NEW_CHIRP: [[f64; 4]; 4] =
-    [[0.0, 0.6, 0.9, 0.98], [0.6, 0.75, 0.9, 0.98], [0.0, 0.75, 0.9, 0.98], [0.0, 0.75, 0.9, 0.98]];
+const NEW_CHIRP: [[f64; 4]; 4] = [
+    [0.0, 0.6, 0.9, 0.98],
+    [0.6, 0.75, 0.9, 0.98],
+    [0.0, 0.75, 0.9, 0.98],
+    [0.0, 0.75, 0.9, 0.98],
+];
 const SINE_RE: [f64; 4] = [1.0, 0.0, -1.0, 0.0];
 const SINE_IM: [f64; 4] = [0.0, 1.0, 0.0, -1.0];
 const ENV_SCALE: f64 = 64.0 * 2.0 * 1536.0;
@@ -319,7 +329,16 @@ fn polyfit3(n: usize, x: &[f64], y: &[f64]) -> [f64; 4] {
 
 /// Pseudocode 82 + 91 (map_scf)
 #[allow(clippy::too_many_arguments)]
-fn map_scf(q: &[[i64; MAX_SBG]; MAX_ENV], nq: &[i32; MAX_ENV], n_env: usize, t: &AspxTab, fr: &AspxFraming, n_sb: usize, a: f64, out: &mut Mat) -> bool {
+fn map_scf(
+    q: &[[i64; MAX_SBG]; MAX_ENV],
+    nq: &[i32; MAX_ENV],
+    n_env: usize,
+    t: &AspxTab,
+    fr: &AspxFraming,
+    n_sb: usize,
+    a: f64,
+    out: &mut Mat,
+) -> bool {
     for k in 0..n_sb {
         for e in 0..n_env {
             out[k][e] = 0.0;
@@ -337,7 +356,9 @@ fn map_scf(q: &[[i64; MAX_SBG]; MAX_ENV], nq: &[i32; MAX_ENV], n_env: usize, t: 
             if hi > n_sb as i32 {
                 hi = n_sb as i32;
             }
-            let Some(v) = pow2(q[e][s] as f64 / a) else { return false };
+            let Some(v) = pow2(q[e][s] as f64 / a) else {
+                return false;
+            };
             let v = ENV_SCALE * v;
             for k in lo.max(0)..hi {
                 out[k as usize][e] = v;
@@ -350,8 +371,17 @@ fn map_scf(q: &[[i64; MAX_SBG]; MAX_ENV], nq: &[i32; MAX_ENV], n_env: usize, t: 
 /// Pseudocode 84 (map_scf_joint)
 #[allow(clippy::too_many_arguments)]
 fn map_scf_joint(
-    qa: &[[i64; MAX_SBG]; MAX_ENV], na: &[i32; MAX_ENV], qb: &[[i64; MAX_SBG]; MAX_ENV], nb: &[i32; MAX_ENV], n_env: usize,
-    t: &AspxTab, fr: &AspxFraming, n_sb: usize, a: f64, am: &mut Mat, bm: &mut Mat,
+    qa: &[[i64; MAX_SBG]; MAX_ENV],
+    na: &[i32; MAX_ENV],
+    qb: &[[i64; MAX_SBG]; MAX_ENV],
+    nb: &[i32; MAX_ENV],
+    n_env: usize,
+    t: &AspxTab,
+    fr: &AspxFraming,
+    n_sb: usize,
+    a: f64,
+    am: &mut Mat,
+    bm: &mut Mat,
 ) -> bool {
     for k in 0..n_sb {
         for e in 0..n_env {
@@ -380,10 +410,16 @@ fn map_scf_joint(
             }
             let va = qa[e][s] as f64;
             let vb = qb[e][s] as f64;
-            let Some(nom) = pow2(va / a + 1.0) else { return false };
+            let Some(nom) = pow2(va / a + 1.0) else {
+                return false;
+            };
             let nom = nom * ENV_SCALE;
-            let Some(pa) = pow2(PAN_OFFSET as f64 - vb / a) else { return false };
-            let Some(pb) = pow2(vb / a - PAN_OFFSET as f64) else { return false };
+            let Some(pa) = pow2(PAN_OFFSET as f64 - vb / a) else {
+                return false;
+            };
+            let Some(pb) = pow2(vb / a - PAN_OFFSET as f64) else {
+                return false;
+            };
             for k in lo..hi {
                 am[k as usize][e] = nom / (1.0 + pa);
                 bm[k as usize][e] = nom / (1.0 + pb);
@@ -395,8 +431,15 @@ fn map_scf_joint(
 
 #[allow(clippy::too_many_arguments)]
 fn map_noise_joint(
-    qa: &[[i64; MAX_NOISE]; 2], ne_a: i32, qb: &[[i64; MAX_NOISE]; 2], ne_b: i32, t: &AspxTab, n_sb: usize, n_env: usize,
-    am: &mut Mat, bm: &mut Mat,
+    qa: &[[i64; MAX_NOISE]; 2],
+    ne_a: i32,
+    qb: &[[i64; MAX_NOISE]; 2],
+    ne_b: i32,
+    t: &AspxTab,
+    n_sb: usize,
+    n_env: usize,
+    am: &mut Mat,
+    bm: &mut Mat,
 ) -> bool {
     for k in 0..n_sb {
         for e in 0..n_env {
@@ -405,8 +448,16 @@ fn map_noise_joint(
         }
     }
     for e in 0..n_env {
-        let ia = if (e as i32) < ne_a - 1 { e as i32 } else { ne_a - 1 } as usize;
-        let ib = if (e as i32) < ne_b - 1 { e as i32 } else { ne_b - 1 } as usize;
+        let ia = if (e as i32) < ne_a - 1 {
+            e as i32
+        } else {
+            ne_a - 1
+        } as usize;
+        let ib = if (e as i32) < ne_b - 1 {
+            e as i32
+        } else {
+            ne_b - 1
+        } as usize;
         for s in 0..t.n_noise.max(0) as usize {
             let mut lo = t.noise[s] - t.sbx;
             let mut hi = t.noise[s + 1] - t.sbx;
@@ -437,7 +488,14 @@ fn map_noise_joint(
     true
 }
 
-fn map_noise(q: &[[i64; MAX_NOISE]; 2], ne: i32, t: &AspxTab, n_sb: usize, n_env: usize, out: &mut Mat) -> bool {
+fn map_noise(
+    q: &[[i64; MAX_NOISE]; 2],
+    ne: i32,
+    t: &AspxTab,
+    n_sb: usize,
+    n_env: usize,
+    out: &mut Mat,
+) -> bool {
     let mut dq = [[0.0f64; MAX_NOISE]; 2];
     for e in 0..ne.max(0) as usize {
         for s in 0..t.n_noise.max(0) as usize {
@@ -453,7 +511,11 @@ fn map_noise(q: &[[i64; MAX_NOISE]; 2], ne: i32, t: &AspxTab, n_sb: usize, n_env
         }
     }
     for e in 0..n_env {
-        let src = if (e as i32) < ne - 1 { e as i32 } else { ne - 1 } as usize;
+        let src = if (e as i32) < ne - 1 {
+            e as i32
+        } else {
+            ne - 1
+        } as usize;
         for s in 0..t.n_noise.max(0) as usize {
             let mut lo = t.noise[s] - t.sbx;
             let mut hi = t.noise[s + 1] - t.sbx;
@@ -474,8 +536,18 @@ fn map_noise(q: &[[i64; MAX_NOISE]; 2], ne: i32, t: &AspxTab, n_sb: usize, n_env
 /// Pseudocodes 94..101 (aspx_envadj.adjust)
 #[allow(clippy::too_many_arguments)]
 fn adjust(
-    t: &AspxTab, n_sb: usize, n_env: usize, sig: &Mat, est: &Mat, noise: &Mat, fr: &AspxFraming,
-    sidx: &[[u8; MAX_ENV]; NSB], area: &[[u8; MAX_ENV]; NSB], gain_out: &mut Mat, noise_out: &mut Mat, sine_out: &mut Mat,
+    t: &AspxTab,
+    n_sb: usize,
+    n_env: usize,
+    sig: &Mat,
+    est: &Mat,
+    noise: &Mat,
+    fr: &AspxFraming,
+    sidx: &[[u8; MAX_ENV]; NSB],
+    area: &[[u8; MAX_ENV]; NSB],
+    gain_out: &mut Mat,
+    noise_out: &mut Mat,
+    sine_out: &mut Mat,
 ) {
     let mut tr = [false; MAX_ENV];
     let mut gain = [[0.0f64; MAX_ENV]; NSB];
@@ -499,7 +571,9 @@ fn adjust(
             noise_lev[k][e] = (snf * noise[k][e]).sqrt();
             sine_lev[k][e] = (snf * sidx[k][e] as f64).sqrt();
             if area[k][e] != 0 {
-                gain[k][e] = (sig[k][e] * noise[k][e] / ((EPSILON + est[k][e]) * (1.0 + noise[k][e]))).sqrt();
+                gain[k][e] = (sig[k][e] * noise[k][e]
+                    / ((EPSILON + est[k][e]) * (1.0 + noise[k][e])))
+                    .sqrt();
             }
             maxg[k][e] = 0.0;
             boost[k][e] = 1.0;
@@ -514,7 +588,11 @@ fn adjust(
         if hi > n_sb as i32 {
             hi = n_sb as i32;
         }
-        if hi <= lo { None } else { Some((lo as usize, hi as usize)) }
+        if hi <= lo {
+            None
+        } else {
+            Some((lo as usize, hi as usize))
+        }
     };
     for i in 0..(t.n_lim - 1).max(0) as usize {
         let Some((lo, hi)) = groups(i) else { continue };
@@ -540,7 +618,11 @@ fn adjust(
                 maxg[k][e] = MAX_SIG_GAIN;
             }
             lim_gain[k][e] = np_min(gain[k][e], maxg[k][e]);
-            let ratio = if gain[k][e] > 0.0 { maxg[k][e] / np_max(gain[k][e], 1e-30) } else { 1.0 };
+            let ratio = if gain[k][e] > 0.0 {
+                maxg[k][e] / np_max(gain[k][e], 1e-30)
+            } else {
+                1.0
+            };
             noise_lim[k][e] = np_min(noise_lev[k][e], noise_lev[k][e] * ratio);
         }
     }
@@ -564,7 +646,11 @@ fn adjust(
             }
             den = den + ds;
             for k in lo..hi {
-                dn += if sine_lev[k][e] == 0.0 && !tr[e] { noise_lim[k][e] * noise_lim[k][e] } else { 0.0 };
+                dn += if sine_lev[k][e] == 0.0 && !tr[e] {
+                    noise_lim[k][e] * noise_lim[k][e]
+                } else {
+                    0.0
+                };
             }
             den = den + dn;
             let v = np_min((nom / den).sqrt(), MAX_BOOST_FACT);
@@ -665,7 +751,13 @@ impl AspxPair {
 
     /// Pseudocodes 86, 87 for subbands below sba
     #[allow(clippy::type_complexity)]
-    fn tna_alpha(&self, c: usize, sba: i32, a0: i64, nts: i64) -> ([f64; 64], [f64; 64], [f64; 64], [f64; 64]) {
+    fn tna_alpha(
+        &self,
+        c: usize,
+        sba: i32,
+        a0: i64,
+        nts: i64,
+    ) -> ([f64; 64], [f64; 64], [f64; 64], [f64; 64]) {
         let mut a0r = [0.0f64; 64];
         let mut a0i = [0.0f64; 64];
         let mut a1r = [0.0f64; 64];
@@ -700,8 +792,10 @@ impl AspxPair {
             a1r[sb] = 0.0;
             a1i[sb] = 0.0;
             if !(dr == 0.0 && di == 0.0) {
-                let pr = (cr[0][1] * cr[1][2] - ci[0][1] * ci[1][2]) - (cr[0][2] * cr[1][1] - ci[0][2] * ci[1][1]);
-                let pi = (cr[0][1] * ci[1][2] + ci[0][1] * cr[1][2]) - (cr[0][2] * ci[1][1] + ci[0][2] * cr[1][1]);
+                let pr = (cr[0][1] * cr[1][2] - ci[0][1] * ci[1][2])
+                    - (cr[0][2] * cr[1][1] - ci[0][2] * ci[1][1]);
+                let pi = (cr[0][1] * ci[1][2] + ci[0][1] * cr[1][2])
+                    - (cr[0][2] * ci[1][1] + ci[0][2] * cr[1][1]);
                 let den = dr * dr + di * di;
                 a1r[sb] = (pr * dr + pi * di) / den;
                 a1i[sb] = (pi * dr - pr * di) / den;
@@ -786,8 +880,18 @@ impl AspxPair {
     /// Pseudocode 89 over analysis slots [ta, tz) into the output ring
     #[allow(clippy::too_many_arguments)]
     fn generate(
-        &mut self, c: usize, t: &AspxTab, ta: i64, tz: i64, nts: i64, a0r: &[f64; 64], a0i: &[f64; 64], a1r: &[f64; 64],
-        a1i: &[f64; 64], chirp: &[f64; MAX_NOISE], gv: Option<&[f64; 64]>,
+        &mut self,
+        c: usize,
+        t: &AspxTab,
+        ta: i64,
+        tz: i64,
+        nts: i64,
+        a0r: &[f64; 64],
+        a0i: &[f64; 64],
+        a1r: &[f64; 64],
+        a1i: &[f64; 64],
+        chirp: &[f64; MAX_NOISE],
+        gv: Option<&[f64; 64]>,
     ) {
         let mut sum_sb = 0;
         let mut g = 0i32;
@@ -798,7 +902,11 @@ impl AspxPair {
                 if g < t.n_noise && t.noise[(g + 1) as usize] == hi as i32 {
                     g += 1;
                 }
-                let ch = if g < t.n_noise { chirp[g as usize] } else { 0.0 };
+                let ch = if g < t.n_noise {
+                    chirp[g as usize]
+                } else {
+                    0.0
+                };
                 for ts in ta..tz {
                     let mut xr = self.are[c][qi(ts)][pp];
                     let mut xi = self.aim[c][qi(ts)][pp];
@@ -832,7 +940,14 @@ impl AspxPair {
     }
 
     /// Pseudocode 80 (aspx_env.reconstruct)
-    fn reconstruct(&mut self, c: usize, d: &AspxChd, t: &AspxTab, q: &mut [[i64; MAX_SBG]; MAX_ENV], nq: &mut [i32; MAX_ENV]) {
+    fn reconstruct(
+        &mut self,
+        c: usize,
+        d: &AspxChd,
+        t: &AspxTab,
+        q: &mut [[i64; MAX_SBG]; MAX_ENV],
+        nq: &mut [i32; MAX_ENV],
+    ) {
         let delta: i64 = if d.ch == 1 && d.balance == 1 { 2 } else { 1 };
         for e in 0..d.fr.num_env.max(0) as usize {
             let res = d.fr.freq_res[e];
@@ -853,13 +968,25 @@ impl AspxPair {
                     let base = if !self.sprev_valid[c] {
                         0
                     } else if res == self.sprev_res[c] {
-                        if si < self.sprev_n[c] { self.sprev[c][s] } else { 0 }
+                        if si < self.sprev_n[c] {
+                            self.sprev[c][s]
+                        } else {
+                            0
+                        }
                     } else if res == 0 && self.sprev_res[c] == 1 {
                         let i = if si < t.n_lo + 1 { t.low2high[s] } else { 0 };
-                        if i < self.sprev_n[c] { self.sprev[c][i as usize] } else { 0 }
+                        if i < self.sprev_n[c] {
+                            self.sprev[c][i as usize]
+                        } else {
+                            0
+                        }
                     } else {
                         let i = if si < t.n_hi { t.high2low[s] } else { 0 };
-                        if i < self.sprev_n[c] { self.sprev[c][i as usize] } else { 0 }
+                        if i < self.sprev_n[c] {
+                            self.sprev[c][i as usize]
+                        } else {
+                            0
+                        }
                     };
                     q[e][s] = base + delta * d.sig[e][s] as i64;
                 }
@@ -907,7 +1034,16 @@ impl AspxPair {
 
     /// Pseudocode 90, aspx_interpolation 1 (aspx_envadj.estimate)
     #[allow(clippy::too_many_arguments)]
-    fn estimate(&self, c: usize, t: &AspxTab, bd: &[i32], n_env: usize, slot: i64, nts: i64, est: &mut Mat) {
+    fn estimate(
+        &self,
+        c: usize,
+        t: &AspxTab,
+        bd: &[i32],
+        n_env: usize,
+        slot: i64,
+        nts: i64,
+        est: &mut Mat,
+    ) {
         let n_sb = t.num_sb.max(0) as usize;
         let mut row = [0.0f64; 64 * 2];
         for k in 0..n_sb {
@@ -941,7 +1077,17 @@ impl AspxPair {
 
     /// Pseudocode 90, aspx_interpolation 0 (aspx_envadj.estimate_groups)
     #[allow(clippy::too_many_arguments)]
-    fn estimate_groups(&self, c: usize, t: &AspxTab, fr: &AspxFraming, bd: &[i32], n_env: usize, slot: i64, nts: i64, est: &mut Mat) {
+    fn estimate_groups(
+        &self,
+        c: usize,
+        t: &AspxTab,
+        fr: &AspxFraming,
+        bd: &[i32],
+        n_env: usize,
+        slot: i64,
+        nts: i64,
+        est: &mut Mat,
+    ) {
         let n_sb = t.num_sb.max(0) as usize;
         let mut buf: Vec<f64> = Vec::with_capacity(64 * 2 * MAX_NTS);
         for k in 0..n_sb {
@@ -967,7 +1113,8 @@ impl AspxPair {
                 buf.clear();
                 for sb in tab[g]..tab[g + 1] {
                     for ts in ta..tz {
-                        let h = self.qre[c][qi(ts)][sb as usize].hypot(self.qim[c][qi(ts)][sb as usize]);
+                        let h = self.qre[c][qi(ts)][sb as usize]
+                            .hypot(self.qim[c][qi(ts)][sb as usize]);
                         buf.push(h * h);
                     }
                 }
@@ -980,7 +1127,15 @@ impl AspxPair {
     }
 
     /// Pseudocodes 92, 93 for one channel: sine_idx_sb and sine_area_sb
-    fn sines(&self, c: usize, t: &AspxTab, d: &AspxChd, n_env: usize, sidx: &mut [[u8; MAX_ENV]; NSB], area: &mut [[u8; MAX_ENV]; NSB]) {
+    fn sines(
+        &self,
+        c: usize,
+        t: &AspxTab,
+        d: &AspxChd,
+        n_env: usize,
+        sidx: &mut [[u8; MAX_ENV]; NSB],
+        area: &mut [[u8; MAX_ENV]; NSB],
+    ) {
         let n_sb = t.num_sb.max(0) as usize;
         for k in 0..n_sb {
             for e in 0..n_env {
@@ -1006,7 +1161,11 @@ impl AspxPair {
         }
         for e in 0..n_env {
             let tab = if d.fr.freq_res[e] != 0 { &t.hi } else { &t.lo };
-            let ng = if d.fr.freq_res[e] != 0 { t.n_hi } else { t.n_lo };
+            let ng = if d.fr.freq_res[e] != 0 {
+                t.n_hi
+            } else {
+                t.n_lo
+            };
             for g in 0..ng.max(0) as usize {
                 let a = tab[g] - t.sbx;
                 let z = tab[g + 1] - t.sbx;
@@ -1047,7 +1206,11 @@ impl AspxPair {
             if tz[c] > nts {
                 tz[c] = nts;
             }
-            n[c] = if tz[c] > ta[c] { (tz[c] - ta[c]) as usize } else { 0 };
+            n[c] = if tz[c] > ta[c] {
+                (tz[c] - ta[c]) as usize
+            } else {
+                0
+            };
             for ts in ta[c]..tz[c] {
                 let mut acc = 0.0;
                 for sb in 0..sbx {
@@ -1104,7 +1267,11 @@ impl AspxPair {
             }
             for i in 0..n[c] {
                 let s0 = qi(ta[c] + i as i64);
-                let g = (if d[c].comp_on != 0 { l[c][i].powf(expo) } else { gv }) * gg;
+                let g = (if d[c].comp_on != 0 {
+                    l[c][i].powf(expo)
+                } else {
+                    gv
+                }) * gg;
                 for sb in 0..sbx {
                     self.are[c][s0][sb] *= g;
                     self.aim[c][s0][sb] *= g;
@@ -1167,10 +1334,32 @@ impl AspxPair {
         let mut ne1 = d1.fr.num_env.max(0) as usize;
         if joint {
             let ne = ne0.min(ne1);
-            if !map_scf_joint(&qa, &nqa, &qb, &nqb, ne, t, &d0.fr, n_sb, env_a(d0.qmode), &mut sig_a, &mut sig_b) {
+            if !map_scf_joint(
+                &qa,
+                &nqa,
+                &qb,
+                &nqb,
+                ne,
+                t,
+                &d0.fr,
+                n_sb,
+                env_a(d0.qmode),
+                &mut sig_a,
+                &mut sig_b,
+            ) {
                 return;
             }
-            if !map_noise_joint(&na, d0.fr.num_noise, &nb, d1.fr.num_noise, t, n_sb, ne, &mut ns_a, &mut ns_b) {
+            if !map_noise_joint(
+                &na,
+                d0.fr.num_noise,
+                &nb,
+                d1.fr.num_noise,
+                t,
+                n_sb,
+                ne,
+                &mut ns_a,
+                &mut ns_b,
+            ) {
                 return;
             }
             ne0 = ne;
@@ -1211,14 +1400,29 @@ impl AspxPair {
             let n_noise = t.n_noise.max(0) as usize;
             self.chirps(c, &dc.tna, n_noise, &mut ch);
             let any = ch[..n_noise].iter().any(|&v| v != 0.0);
-            let (a0r, a0i, a1r, a1i) =
-                if any { self.tna_alpha(c, t.sba, a0, nts) } else { ([0.0; 64], [0.0; 64], [0.0; 64], [0.0; 64]) };
+            let (a0r, a0i, a1r, a1i) = if any {
+                self.tna_alpha(c, t.sba, a0, nts)
+            } else {
+                ([0.0; 64], [0.0; 64], [0.0; 64], [0.0; 64])
+            };
             let mut gv = [0.0f64; 64];
             if f.preflat != 0 && tz_i > ta_i {
                 gv = self.preflat_gain(c, sbx, ta_i, tz_i);
             }
             if tz_i > ta_i {
-                self.generate(c, t, ta_i, tz_i, nts, &a0r, &a0i, &a1r, &a1i, &ch, if f.preflat != 0 { Some(&gv) } else { None });
+                self.generate(
+                    c,
+                    t,
+                    ta_i,
+                    tz_i,
+                    nts,
+                    &a0r,
+                    &a0i,
+                    &a1r,
+                    &a1i,
+                    &ch,
+                    if f.preflat != 0 { Some(&gv) } else { None },
+                );
             }
             if f.interpolation == 0 {
                 self.estimate_groups(c, t, &dc.fr, bd, ne, slot, nts, &mut est);
@@ -1369,7 +1573,11 @@ impl AspxPair {
                 w.xi[c][i] = self.qim[c][qi(a + i as i64)];
             }
         }
-        let af = if fr.acpl.kind != GRP_NONE { Some(&fr.acpl) } else { None };
+        let af = if fr.acpl.kind != GRP_NONE {
+            Some(&fr.acpl)
+        } else {
+            None
+        };
         acpl_run(&mut self.acpl, w, af, n, self.nts);
         for c in 0..5 {
             for i in 0..n {
@@ -1501,7 +1709,11 @@ impl AspxPair {
         }
         let a = self.nts as i64 * f + self.tso as i64;
         let mut z = a + self.nts as i64;
-        let cur = if fr.de.kind == DE_HOLD { self.de_prev } else { de_frame(&fr.de, self.de_level) };
+        let cur = if fr.de.kind == DE_HOLD {
+            self.de_prev
+        } else {
+            de_frame(&fr.de, self.de_level)
+        };
         if z > nts_lim {
             z = nts_lim;
         }
@@ -1527,7 +1739,15 @@ impl AspxPair {
                     for c in 0..2 {
                         re[0] = self.dre[c][s];
                         im[0] = self.dim[c][s];
-                        de_apply(&self.de_prev, &cur, &self.de_ch[..1], &mut re[..1], &mut im[..1], off, self.nts);
+                        de_apply(
+                            &self.de_prev,
+                            &cur,
+                            &self.de_ch[..1],
+                            &mut re[..1],
+                            &mut im[..1],
+                            off,
+                            self.nts,
+                        );
                         self.dre[c][s] = re[0];
                         self.dim[c][s] = im[0];
                     }
@@ -1538,7 +1758,15 @@ impl AspxPair {
                     im[c] = self.dim[c][s];
                 }
                 let ch = self.de_ch;
-                de_apply(&self.de_prev, &cur, &ch, &mut re[..2], &mut im[..2], off, self.nts);
+                de_apply(
+                    &self.de_prev,
+                    &cur,
+                    &ch,
+                    &mut re[..2],
+                    &mut im[..2],
+                    off,
+                    self.nts,
+                );
                 for c in 0..2 {
                     self.dre[c][s] = re[c];
                     self.dim[c][s] = im[c];
@@ -1555,7 +1783,15 @@ impl AspxPair {
                     im[n] = self.uim[c][s];
                     n += 1;
                 }
-                de_apply(&self.de_prev, &cur, &ch[..n], &mut re[..n], &mut im[..n], off, self.nts);
+                de_apply(
+                    &self.de_prev,
+                    &cur,
+                    &ch[..n],
+                    &mut re[..n],
+                    &mut im[..n],
+                    off,
+                    self.nts,
+                );
                 for i in 0..n {
                     let c = ch[i] as usize;
                     self.ure[c][s] = re[i];
@@ -1571,25 +1807,46 @@ impl AspxPair {
         for c in 0..2 {
             for i in 0..nts {
                 let s = qi(slot0 + i as i64);
-                qmf_synth_slot(q, &mut self.syn[c], &self.qre[c][s], &self.qim[c][s], &mut y[c][64 * i..64 * i + 64]);
+                qmf_synth_slot(
+                    q,
+                    &mut self.syn[c],
+                    &self.qre[c][s],
+                    &self.qim[c][s],
+                    &mut y[c][64 * i..64 * i + 64],
+                );
             }
         }
         if self.de_on == 1 && self.de_level != 0.0 {
             for c in 0..2 {
                 for i in 0..nts {
                     let s = qi(slot0 + i as i64);
-                    qmf_synth_slot(q, &mut self.dsyn[c], &self.dre[c][s], &self.dim[c][s], &mut self.deout[c][64 * i..64 * i + 64]);
+                    qmf_synth_slot(
+                        q,
+                        &mut self.dsyn[c],
+                        &self.dre[c][s],
+                        &self.dim[c][s],
+                        &mut self.deout[c][64 * i..64 * i + 64],
+                    );
                 }
             }
         }
         if self.acpl_on != 0 {
             for c in 0..5 {
-                if (self.acpl_on == 2 && c >= 2) || (self.acpl_on == 3 && c == 2) || (self.acpl_on == 4 && c == 4) {
+                if (self.acpl_on == 2 && c >= 2)
+                    || (self.acpl_on == 3 && c == 2)
+                    || (self.acpl_on == 4 && c == 4)
+                {
                     continue;
                 }
                 for i in 0..nts {
                     let s = qi(slot0 + i as i64);
-                    qmf_synth_slot(q, &mut self.usyn[c], &self.ure[c][s], &self.uim[c][s], &mut self.upout[c][64 * i..64 * i + 64]);
+                    qmf_synth_slot(
+                        q,
+                        &mut self.usyn[c],
+                        &self.ure[c][s],
+                        &self.uim[c][s],
+                        &mut self.upout[c][64 * i..64 * i + 64],
+                    );
                 }
             }
         }
@@ -1607,7 +1864,13 @@ impl AspxPair {
             for i in 0..self.nts.max(0) as usize {
                 let s = qi(s0 + i as i64);
                 match res[c] {
-                    Some(r) => qmf_analyse_slot(q, &mut self.rana[c], &r[64 * i..], &mut self.rre[c][s], &mut self.rim[c][s]),
+                    Some(r) => qmf_analyse_slot(
+                        q,
+                        &mut self.rana[c],
+                        &r[64 * i..],
+                        &mut self.rre[c][s],
+                        &mut self.rim[c][s],
+                    ),
                     None => {
                         self.rre[c][s] = [0.0; 64];
                         self.rim[c][s] = [0.0; 64];
@@ -1626,7 +1889,14 @@ impl AspxPair {
 
     /// Take core frame j (x: fl samples each) with its A-SPX frame f. When j >= 1, writes the pair's output frame
     /// j - 1 to y and the core delayed by the QMF bank's 577 samples to dc; returns true.
-    pub fn push(&mut self, q: &QmfTables, x: [&[f64]; 2], f: &AspxFrame, y: &mut [Vec<f64>; 2], dc: &mut [Vec<f64>; 2]) -> bool {
+    pub fn push(
+        &mut self,
+        q: &QmfTables,
+        x: [&[f64]; 2],
+        f: &AspxFrame,
+        y: &mut [Vec<f64>; 2],
+        dc: &mut [Vec<f64>; 2],
+    ) -> bool {
         let j = self.n_in;
         let nt = self.nts as i64;
         let s0 = j * nt;

@@ -4,9 +4,11 @@
 //! Audio of the player: the elementary stream is cut into frames (MPEG audio headers, ADTS, LOAS) and decoded, then
 //! resampled to 48 kHz mono or stereo. MPEG-1/2 layer I, II and III go to `symphonia`; AAC (ADTS or LATM in LOAS:
 //! AAC-LC, HE-AAC with SBR, HE-AAC v2 with Parametric Stereo, mono to 5.1) goes to `rusty_aac`, the decoder DAB+ uses.
-//! Both are pure Rust. AC-3, E-AC-3, AC-4, DTS and DRA have no pure Rust decoder here (see README).
+//! AC-4 (DVB, and ATSC 3.0 through the remux) goes to `rusty-air-sdr-ac4`, a Rust port of libac4dec.
+//! All are pure Rust. AC-3, E-AC-3, DTS and DRA have no pure Rust decoder here (see README).
 
 mod aac;
+mod ac4;
 
 use aac::{Aac, aac_frame_len, chained, same_aac_sync};
 use rusty_air_sdr_dsp::AudioResampler;
@@ -30,7 +32,9 @@ pub enum AudioCodec {
     /// AAC: stream types 0x0F (ADTS) and 0x11 (LATM in LOAS), descriptor 0x7C. The transport is found from the
     /// bytes, so a stream labelled with the other one still plays.
     Aac,
-    /// Anything else (AC-3, E-AC-3, DTS, DRA, AC-4): not decoded.
+    /// AC-4 in sync frames: stream type 0x06 with the DVB AC-4 descriptor.
+    Ac4,
+    /// Anything else (AC-3, E-AC-3, DTS, DRA): not decoded.
     Unsupported,
 }
 
@@ -40,6 +44,7 @@ impl AudioCodec {
         match name {
             "MPEG-1 audio" | "MPEG audio" => AudioCodec::Mpeg,
             "AAC" | "HE-AAC" => AudioCodec::Aac,
+            "AC-4" => AudioCodec::Ac4,
             _ => AudioCodec::Unsupported,
         }
     }
@@ -128,6 +133,7 @@ pub struct AudioDecoder {
     dec: Option<Box<dyn SymDecoder>>,
     dec_key: (u32, u8, u8),
     aac: Option<Box<Aac>>,
+    ac4: Option<Box<ac4::Ac4>>,
     /// The last AAC frame was followed by another header: the next one may be decoded before the one after it
     /// arrives. Cleared on a loss and on any skipped byte.
     locked: bool,
@@ -158,6 +164,7 @@ impl AudioDecoder {
             dec: None,
             dec_key: (0, 0, 0),
             aac: None,
+            ac4: None,
             locked: false,
             rs: Vec::new(),
             rs_rate: 0,
@@ -184,11 +191,18 @@ impl AudioDecoder {
         if let Some(a) = &mut self.aac {
             a.restart();
         }
+        if let Some(a) = &mut self.ac4 {
+            a.loss();
+        }
     }
 
     /// Elementary stream bytes of one PES packet, with its PTS.
     pub fn push(&mut self, es: &[u8], pts: Option<f64>) {
         if self.codec == AudioCodec::Unsupported {
+            return;
+        }
+        if self.codec == AudioCodec::Ac4 {
+            self.push_ac4(es, pts);
             return;
         }
         if pts.is_some() {
@@ -260,6 +274,32 @@ impl AudioDecoder {
             self.decode(&frame, (h.rate, h.channels, h.layer));
         }
         self.buf.drain(..pos);
+    }
+
+    /// AC-4: the decoder gives each frame `ac4::LOOKAHEAD` frames later, with the PTS of the frame it is, so the
+    /// clock follows the sound that plays. A frame the decoder concealed counts as an error.
+    fn push_ac4(&mut self, es: &[u8], pts: Option<f64>) {
+        let mut dec = self.ac4.take().unwrap_or_else(|| Box::new(ac4::Ac4::new()));
+        dec.push(es, pts, |f, p| {
+            if !ac4::frame_ok(f) {
+                self.errors += 1;
+            }
+            if p.is_some() {
+                self.pts = p;
+            }
+            if f.n_channels == 0 || f.n_samples == 0 || f.sample_rate <= 0 {
+                return;
+            }
+            let ch = f.n_channels;
+            self.scratch.clear();
+            for i in 0..f.n_samples {
+                for c in 0..ch {
+                    self.scratch.push(f.pcm[c][i] as f32);
+                }
+            }
+            self.emit(f.sample_rate as u32, ch);
+        });
+        self.ac4 = Some(dec);
     }
 
     /// One ADTS or LOAS frame through `rusty_aac`. A frame the decoder refuses leaves it usable for the next one.
@@ -417,7 +457,11 @@ mod tests {
         assert_eq!(len, 0x2E << 3 | 3);
         // LOAS: 13-bit length after the 11-bit sync
         assert_eq!(aac_frame_len(&[0x56, 0xE1, 0x23]), Some(3 + 0x123));
-        assert_eq!(aac_frame_len(&[0x56, 0xFF, 0xFF]), Some(8194), "the longest LOAS frame");
+        assert_eq!(
+            aac_frame_len(&[0x56, 0xFF, 0xFF]),
+            Some(8194),
+            "the longest LOAS frame"
+        );
         assert_eq!(aac_frame_len(&[0x56, 0xE0, 0x00]), None);
         // sampling frequency index 15
         assert!(aac_frame_len(&[0xFF, 0xF1, 0x7C, 0x80, 0x2E, 0x7F, 0xFC]).is_none());
@@ -425,7 +469,7 @@ mod tests {
 
     #[test]
     fn junk_does_not_panic() {
-        for c in [AudioCodec::Mpeg, AudioCodec::Aac] {
+        for c in [AudioCodec::Mpeg, AudioCodec::Aac, AudioCodec::Ac4] {
             let mut d = AudioDecoder::new(c);
             let mut x = 12345u32;
             let junk: Vec<u8> = (0..100_000)

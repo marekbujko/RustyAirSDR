@@ -21,25 +21,27 @@
 use crate::acpl::Slot;
 use crate::ajoc::{AjocFull, bed_of, obj_matrix, obj_matrix_ex};
 use crate::asf::{
-    self, ACPL1_5X, ACPL1_ICE, ACPL1_PAIR, AcplCfg, Acpl1Cfg, AspxCfg, Books, Element, NCH,
+    self, ACPL1_5X, ACPL1_ICE, ACPL1_PAIR, Acpl1Cfg, AcplCfg, AspxCfg, Books, Element, NCH,
 };
 use crate::aspx::{
-    self, Acpl1Q, AcplQState, AspxBooks, AspxGrp, AspxState, AspxTab, GRP_CONCEALED, GRP_DATA, GRP_NONE,
-    MAX_NTS,
+    self, Acpl1Q, AcplQState, AspxBooks, AspxGrp, AspxState, AspxTab, GRP_CONCEALED, GRP_DATA,
+    GRP_NONE, MAX_NTS,
 };
 use crate::aspx_render::{AspxFrame, AspxPair, QRING, QmfTables};
 use crate::bits::{Bits, Huff, R, e, np_sum, reason_name};
 use crate::de::{DE_HOLD, DE_NONE, DeEntry, DeState, de_metadata};
 use crate::filterbank::{FbState, FbTables, fb_block};
 use crate::loudness::{
-    DRC_AUTO, DRC_OFF, DrcConfig, LC_5X, LC_5X2, LC_5X4, LC_7X, LC_7X2, LC_7X4, LC_LORO, LC_LTRT, LC_N, Leveler,
-    MAX_SG, Meta, full_scale, pres_metadata, v0_sub_metadata,
+    DRC_AUTO, DRC_OFF, DrcConfig, LC_5X, LC_5X2, LC_5X4, LC_7X, LC_7X2, LC_7X4, LC_LORO, LC_LTRT,
+    LC_N, Leveler, MAX_SG, Meta, full_scale, pres_metadata, v0_sub_metadata,
 };
-use crate::oamd::{AJOC_ND, AjocFrame, OAMD_NB, Obj, ObjState, ajoc_input_order, ajoc_tail, objs_tail};
+use crate::oamd::{
+    AJOC_ND, AjocFrame, OAMD_NB, Obj, ObjState, ajoc_input_order, ajoc_tail, objs_tail,
+};
 use crate::rates::{frame_len_base, rate_ratio};
 use crate::render::{
-    self, Cdmx, RN_C, RN_L, RN_LB, RN_LFE, RN_LS, RN_LW, RN_R, RN_RB, RN_RS, RN_RW, RN_TBL, RN_TBR, RN_TFL, RN_TFR,
-    RN_TSR,
+    self, Cdmx, RN_C, RN_L, RN_LB, RN_LFE, RN_LS, RN_LW, RN_R, RN_RB, RN_RS, RN_RW, RN_TBL, RN_TBR,
+    RN_TFL, RN_TFR, RN_TSR,
 };
 use crate::resample::{RsFilter, RsState};
 use crate::spectra::{SnfRng, matrix, noise_fill, packed_spectrum, ungroup, unmix, unmix_windows};
@@ -490,7 +492,9 @@ fn chosen_sub(c: &Config, t: &Toc) -> Option<TocSub> {
 }
 
 fn element_of_toc(c: &Config, t: &Toc) -> i32 {
-    let Some(s) = chosen_sub(c, t) else { return ELEMENT_AUTO };
+    let Some(s) = chosen_sub(c, t) else {
+        return ELEMENT_AUTO;
+    };
     if s.kind == 1 || s.kind == 2 {
         return ELEMENT_AJOC;
     }
@@ -573,7 +577,9 @@ pub fn probe_present(cfg: Option<&Config>, data: &[u8]) -> i32 {
     let Some(t) = toc_probe(data) else { return 0 };
     match chosen_sub(&c, &t) {
         Some(s) if (11..=14).contains(&s.channel_mode) => {
-            16 | (if s.back4 != 0 { 1 } else { 0 }) | (if s.centre != 0 { 2 } else { 0 }) | (s.top << 2)
+            16 | (if s.back4 != 0 { 1 } else { 0 })
+                | (if s.centre != 0 { 2 } else { 0 })
+                | (s.top << 2)
         }
         _ => 0,
     }
@@ -607,7 +613,13 @@ pub fn rate_info(fs_index: i32, frame_rate_index: i32) -> Option<(i32, i32, i32,
         return None;
     }
     let (u, dn) = rate_ratio(fs_index, frame_rate_index);
-    Some((fl, u, dn, if fs_index == 0 { 44100 } else { 48000 }, FPS[frame_rate_index as usize]))
+    Some((
+        fl,
+        u,
+        dn,
+        if fs_index == 0 { 44100 } else { 48000 },
+        FPS[frame_rate_index as usize],
+    ))
 }
 
 const CONTENT: [&str; 8] = [
@@ -668,7 +680,11 @@ pub fn presentations(data: &[u8]) -> Option<Vec<Presentation>> {
 
 /// The level the output guard is scaled to, per element.
 pub fn ref_peak(e: i32) -> f64 {
-    if e == ELEMENT_PAIR || e == ELEMENT_MONO { 2.0e5 } else { 9.0e5 }
+    if e == ELEMENT_PAIR || e == ELEMENT_MONO {
+        2.0e5
+    } else {
+        9.0e5
+    }
 }
 
 /// elements.ice_channels: L R C [LFE] Ls Rs [Lb Rb] [Tfl Tfr] [Tbl Tbr]
@@ -759,7 +775,11 @@ fn element_of_cm(cm: i64, version: i32) -> i32 {
         _ => {}
     }
     if (5..=10).contains(&cm) {
-        return if version == 2 { ELEMENT_PAIR } else { ELEMENT_7X };
+        return if version == 2 {
+            ELEMENT_PAIR
+        } else {
+            ELEMENT_7X
+        };
     }
     if (11..=14).contains(&cm) {
         return ELEMENT_ICE;
@@ -876,7 +896,11 @@ fn np_frame_stats(x: &[f64], sq: &mut [f64]) -> (f64, f64) {
 }
 
 fn mix_db(x: f64) -> f64 {
-    if x.is_infinite() && x < 0.0 { 0.0 } else { 10f64.powf(x / 20.0) }
+    if x.is_infinite() && x < 0.0 {
+        0.0
+    } else {
+        10f64.powf(x / 20.0)
+    }
 }
 
 /// mix.pan_gains over the element's loudspeakers (slot mask)
@@ -907,7 +931,11 @@ fn pan_gains(angle: f64, mask: u32, g: &mut [f64; NOUT]) {
     for i in 0..n {
         let x = if a >= az[i] { a } else { a + 360.0 };
         if az[i] <= x && x <= az[i + 1] {
-            let t = if az[i + 1] > az[i] { (x - az[i]) / (az[i + 1] - az[i]) } else { 0.0 };
+            let t = if az[i + 1] > az[i] {
+                (x - az[i]) / (az[i + 1] - az[i])
+            } else {
+                0.0
+            };
             g[sp[i]] = 1.0 - t;
             g[sp[i + 1]] += t;
             return;
@@ -1110,7 +1138,11 @@ impl Decoder {
                     ice_slots(cm, 1, 3, &mut slot)
                 }
             } else {
-                element_slots(c.element, if c.ch_mode != 0 { c.ch_mode } else { 6 }, &mut slot)
+                element_slots(
+                    c.element,
+                    if c.ch_mode != 0 { c.ch_mode } else { 6 },
+                    &mut slot,
+                )
             } as i32;
             if c.channels != n && !(c.channels == 2 && n > 2 && c.element != ELEMENT_MONO) {
                 return None;
@@ -1123,7 +1155,11 @@ impl Decoder {
             return None;
         }
         let n_la = c.lookahead;
-        let g = if n_la - 2 < G_WARM as i32 { n_la - 2 } else { G_WARM as i32 };
+        let g = if n_la - 2 < G_WARM as i32 {
+            n_la - 2
+        } else {
+            G_WARM as i32
+        };
         let l = n_la - 2 - g;
         let rec_cap = (l + 2) as usize;
         let ring_cap = (g + 3) as usize;
@@ -1216,7 +1252,12 @@ impl Decoder {
             has_raw: false,
             n_in: 0,
             n_parsed: 0,
-            recs: (0..rec_cap).map(|_| Rec { i: RecInfo::default(), win: vec![0.0; NCH * FRAME] }).collect(),
+            recs: (0..rec_cap)
+                .map(|_| Rec {
+                    i: RecInfo::default(),
+                    win: vec![0.0; NCH * FRAME],
+                })
+                .collect(),
             rec_cap,
             rec_first: 0,
             rec_n: 0,
@@ -1226,16 +1267,22 @@ impl Decoder {
             core_prev: vec![vec![0.0; FRAME]; NCH],
             core_tail: vec![vec![0.0; HF_DELAY]; NCH],
             prev_info: RecInfo::default(),
-            pair: (0..NPAIR).map(|_| AspxPair::new(DEFAULT_FRAME as i32)).collect(),
+            pair: (0..NPAIR)
+                .map(|_| AspxPair::new(DEFAULT_FRAME as i32))
+                .collect(),
             pair_active: [false; NPAIR],
             syn_tab: [AspxTab::default(); NPAIR],
             has_syn_tab: [false; NPAIR],
             pair_start: [0; NPAIR],
             path_on: [false; NPAIR],
             finished: false,
-            hf: (0..NPAIR).map(|_| [vec![0.0; FRAME], vec![0.0; FRAME]]).collect(),
+            hf: (0..NPAIR)
+                .map(|_| [vec![0.0; FRAME], vec![0.0; FRAME]])
+                .collect(),
             reorder: vec![vec![0.0; FRAME]; NOUT],
-            dcore: (0..NPAIR).map(|_| [vec![0.0; FRAME], vec![0.0; FRAME]]).collect(),
+            dcore: (0..NPAIR)
+                .map(|_| [vec![0.0; FRAME], vec![0.0; FRAME]])
+                .collect(),
             ring: (0..ring_cap).map(|_| OutF::new()).collect(),
             ring_cap,
             ring_n: 0,
@@ -1270,10 +1317,18 @@ impl Decoder {
         if c.element != ELEMENT_AUTO {
             d.set_element(c.element);
         } else {
-            d.n_ch = if c.channels != 0 { c.channels as usize } else { 2 };
+            d.n_ch = if c.channels != 0 {
+                c.channels as usize
+            } else {
+                2
+            };
         }
         if d.element == 0 {
-            d.n_lay = if c.layout != 0 { render::layout_channels(c.layout) } else { d.n_ch };
+            d.n_lay = if c.layout != 0 {
+                render::layout_channels(c.layout)
+            } else {
+                d.n_ch
+            };
         }
         d.stream_reset();
         Some(d)
@@ -1310,7 +1365,10 @@ impl Decoder {
 
     /// The reasons counted so far, in code order: (name, count).
     pub fn reasons(&self) -> Vec<(&'static str, i64)> {
-        (1..e::COUNT).filter(|&c| self.reasons[c as usize] != 0).map(|c| (reason_name(c), self.reasons[c as usize])).collect()
+        (1..e::COUNT)
+            .filter(|&c| self.reasons[c as usize] != 0)
+            .map(|c| (reason_name(c), self.reasons[c as usize]))
+            .collect()
     }
 
     /// the render ids of the decoded output channels
@@ -1330,7 +1388,9 @@ impl Decoder {
                 CH_TBR => RN_TBR,
                 CH_X1 | CH_X2 => {
                     let r = sl == CH_X2;
-                    if self.element == ELEMENT_ICE || (self.element == ELEMENT_7X && self.ch_mode >= 9) {
+                    if self.element == ELEMENT_ICE
+                        || (self.element == ELEMENT_7X && self.ch_mode >= 9)
+                    {
                         if r { RN_TFR } else { RN_TFL }
                     } else if self.element == ELEMENT_7X && self.ch_mode >= 7 {
                         if r { RN_RW } else { RN_LW }
@@ -1349,7 +1409,11 @@ impl Decoder {
         if self.cfg.layout != 0 {
             return self.cfg.layout;
         }
-        if self.cfg.channels == 2 { LAYOUT_2_0 } else { LAYOUT_5_1 }
+        if self.cfg.channels == 2 {
+            LAYOUT_2_0
+        } else {
+            LAYOUT_5_1
+        }
     }
 
     /// decoder.ObjectRenderer._matrix: the downmix objects (states st, or None) to the layout -> m (n_lay x n_ch)
@@ -1380,13 +1444,24 @@ impl Decoder {
             }
             for j in 0..n {
                 let k = if j < nl { slot_obj[j] } else { -1 };
-                ty[j] = if k >= 0 { ai.types[k as usize] } else { OBJ_DYN };
+                ty[j] = if k >= 0 {
+                    ai.types[k as usize]
+                } else {
+                    OBJ_DYN
+                };
                 match st {
                     Some(st) if k >= 0 => ss[j] = st[k as usize],
                     _ => ss[j] = Obj::default(),
                 }
             }
-            obj_matrix_ex(&ty[..n], st.map(|_| &ss[..n]), lay, bed_of(ai.obj_bed), ai.isf_cfg, m);
+            obj_matrix_ex(
+                &ty[..n],
+                st.map(|_| &ss[..n]),
+                lay,
+                bed_of(ai.obj_bed),
+                ai.isf_cfg,
+                m,
+            );
             return;
         }
         if !self.ajoc_known || ai.static_dmx != 0 {
@@ -1403,7 +1478,11 @@ impl Decoder {
         for j in 0..n {
             let k = slot_obj[j] as usize;
             ty[j] = if lfe != 0 {
-                if k == 0 { RN_LFE as i8 } else { ai.dmx_type[k - 1] }
+                if k == 0 {
+                    RN_LFE as i8
+                } else {
+                    ai.dmx_type[k - 1]
+                }
             } else {
                 ai.dmx_type[k]
             };
@@ -1443,7 +1522,11 @@ impl Decoder {
         let mut m = [0.0f64; NOUT * NOUT];
         while i < i1 {
             if self.or_k < self.or_n {
-                let mm = if ((i1 - i) as i32) < self.or_n - self.or_k { (i1 - i) as i32 } else { self.or_n - self.or_k };
+                let mm = if ((i1 - i) as i32) < self.or_n - self.or_k {
+                    (i1 - i) as i32
+                } else {
+                    self.or_n - self.or_k
+                };
                 for j in 0..mm as usize {
                     let t = self.or_k as f64 / self.or_n as f64;
                     for q in 0..nm {
@@ -1529,7 +1612,11 @@ impl Decoder {
         render::render_matrix_dmx(
             &ids[..n],
             self.cfg.layout,
-            if self.cdmx_held.present { Some(&self.cdmx_held) } else { None },
+            if self.cdmx_held.present {
+                Some(&self.cdmx_held)
+            } else {
+                None
+            },
             self.cfg.stereo_dmx,
             &mut self.rmat,
         );
@@ -1554,10 +1641,18 @@ impl Decoder {
         let mut n: usize;
         self.element = element;
         if element == ELEMENT_7X && self.ch_mode == 0 {
-            self.ch_mode = if self.cfg.ch_mode != 0 { self.cfg.ch_mode } else { 6 };
+            self.ch_mode = if self.cfg.ch_mode != 0 {
+                self.cfg.ch_mode
+            } else {
+                6
+            };
         }
         if element == ELEMENT_ICE && self.ch_mode == 0 {
-            self.ch_mode = if self.cfg.ch_mode != 0 { self.cfg.ch_mode } else { 12 };
+            self.ch_mode = if self.cfg.ch_mode != 0 {
+                self.cfg.ch_mode
+            } else {
+                12
+            };
         }
         if element == ELEMENT_AJOC {
             const SL: [&[usize]; 8] = [
@@ -1578,8 +1673,14 @@ impl Decoder {
                 *n += 1;
             };
             if self.ajoc_known && ai.kind == 2 {
-                const OB: [&[usize]; 6] =
-                    [&[], &[CH_C], &[CH_L, CH_R], &[CH_L, CH_R, CH_C], &[], &[CH_L, CH_R, CH_C, CH_LS, CH_RS]];
+                const OB: [&[usize]; 6] = [
+                    &[],
+                    &[CH_C],
+                    &[CH_L, CH_R],
+                    &[CH_L, CH_R, CH_C],
+                    &[],
+                    &[CH_L, CH_R, CH_C, CH_LS, CH_RS],
+                ];
                 if ai.lfe != 0 {
                     put(CH_LFE, &mut n);
                 }
@@ -1622,7 +1723,13 @@ impl Decoder {
                 self.ice_top = 3;
             }
             n = ice_slots(self.ch_mode, self.ice_back4, self.ice_top, &mut slot);
-            self.el_mask = (1 << CH_L) | (1 << CH_R) | (1 << CH_C) | (1 << CH_LS) | (1 << CH_RS) | (1 << CH_X1) | (1 << CH_X2);
+            self.el_mask = (1 << CH_L)
+                | (1 << CH_R)
+                | (1 << CH_C)
+                | (1 << CH_LS)
+                | (1 << CH_RS)
+                | (1 << CH_X1)
+                | (1 << CH_X2);
             if self.ch_mode == 12 || self.ch_mode == 14 {
                 self.el_mask |= 1 << CH_LFE;
             }
@@ -1642,12 +1749,20 @@ impl Decoder {
         for i in 0..NOUT {
             self.out_ch[i] = if i < n { slot[i] } else { i };
         }
-        self.n_lay = if self.cfg.layout != 0 { render::layout_channels(self.cfg.layout) } else { n };
+        self.n_lay = if self.cfg.layout != 0 {
+            render::layout_channels(self.cfg.layout)
+        } else {
+            n
+        };
         if element == ELEMENT_AJOC {
             self.n_lay = render::layout_channels(self.ajoc_layout());
         }
         self.ajoc_full = false;
-        if element == ELEMENT_AJOC && self.ajoc_known && !self.cfg.ajoc_core && self.ajoc_info.kind == 1 {
+        if element == ELEMENT_AJOC
+            && self.ajoc_known
+            && !self.cfg.ajoc_core
+            && self.ajoc_info.kind == 1
+        {
             self.ajoc_full = true;
             if self.ajx.is_none() {
                 self.ajx = Some(Box::new(AjocFull::new(&self.ajoc_info, self.ajoc_layout())));
@@ -1657,7 +1772,9 @@ impl Decoder {
             lay_slots(lay, &mut self.out_ch);
         }
         if element == ELEMENT_AJOC && self.ajf.is_empty() {
-            self.ajf = (0..self.rec_cap + 2).map(|_| AjocFrame::default()).collect();
+            self.ajf = (0..self.rec_cap + 2)
+                .map(|_| AjocFrame::default())
+                .collect();
         }
         self.render_update();
         self.pair_ch = [[CH_L, CH_R], [CH_LS, CH_RS], [CH_C, CH_C], [CH_X1, CH_X2]];
@@ -1698,7 +1815,9 @@ impl Decoder {
                     for k in 0..NCH {
                         r.i.nwin[k] = 1;
                         r.i.wlen[k][0] = fl;
-                        r.win[k * FRAME..(k + 1) * FRAME].iter_mut().for_each(|v| *v = 0.0);
+                        r.win[k * FRAME..(k + 1) * FRAME]
+                            .iter_mut()
+                            .for_each(|v| *v = 0.0);
                     }
                 }
             }
@@ -1814,7 +1933,9 @@ impl Decoder {
         for k in 0..NCH {
             r.i.nwin[k] = 1;
             r.i.wlen[k][0] = fl as i32;
-            r.win[k * FRAME..k * FRAME + fl].iter_mut().for_each(|v| *v = 0.0);
+            r.win[k * FRAME..k * FRAME + fl]
+                .iter_mut()
+                .for_each(|v| *v = 0.0);
         }
         af_kinds(&mut r.i, GRP_CONCEALED);
         r.i.has_obj = false;
@@ -1867,7 +1988,11 @@ impl Decoder {
                 )?;
             }
             if pd.acpl3 || pd.n_acpl1 != 0 {
-                if if pd.acpl3 { !self.has_pcfg } else { !self.has_pcfg1 } {
+                if if pd.acpl3 {
+                    !self.has_pcfg
+                } else {
+                    !self.has_pcfg1
+                } {
                     return Ok(None);
                 }
                 b.eof_code = e::ACPL_PARSE;
@@ -1888,13 +2013,18 @@ impl Decoder {
     fn late_closure(&mut self) {
         let pend = std::mem::take(&mut self.pend);
         let mut ver = vec![-1i8; pend.len()];
-        let fresh = |x: &[i32; 4]| AspxState { xover: *x, ..Default::default() };
+        let fresh = |x: &[i32; 4]| AspxState {
+            xover: *x,
+            ..Default::default()
+        };
         let mut st = fresh(&self.fstate.xover);
         let (mut n_ver, mut n_ok) = (0i32, 0i32);
         for i in 0..pend.len() {
             ver[i] = -1;
             st.missing = false;
-            let Some(ok) = self.late_one(&pend[i], &mut st) else { continue };
+            let Some(ok) = self.late_one(&pend[i], &mut st) else {
+                continue;
+            };
             if !st.missing {
                 ver[i] = ok as i8;
                 n_ver += 1;
@@ -1909,7 +2039,9 @@ impl Decoder {
                 if ver[i] != 0 {
                     continue;
                 }
-                let Some(s) = self.rec_slot(pend[i].index) else { continue };
+                let Some(s) = self.rec_slot(pend[i].index) else {
+                    continue;
+                };
                 if self.recs[s].i.code != 0 {
                     continue;
                 }
@@ -1929,7 +2061,10 @@ impl Decoder {
         if self.element == ELEMENT_AJOC {
             self.obj_bak = self.obj.clone();
         }
-        let mut pv = ParseVars { resume: -1, seq: -1 };
+        let mut pv = ParseVars {
+            resume: -1,
+            seq: -1,
+        };
         let res = self.parse_body(data, nx, has_next, s, &mut pv);
         let Err(code) = res else { return };
         // fail
@@ -1955,14 +2090,22 @@ impl Decoder {
     }
 
     fn parse_body(
-        &mut self, data: Option<&[u8]>, nx: Option<&[u8]>, has_next: bool, s: usize, pv: &mut ParseVars,
+        &mut self,
+        data: Option<&[u8]>,
+        nx: Option<&[u8]>,
+        has_next: bool,
+        s: usize,
+        pv: &mut ParseVars,
     ) -> Result<(), u8> {
         let mut changed: u8 = 0;
-        let Some(data) = data.filter(|d| d.len() >= MIN_FRAME_BYTES && d.len() <= MAX_FRAME_BYTES) else {
+        let Some(data) = data.filter(|d| d.len() >= MIN_FRAME_BYTES && d.len() <= MAX_FRAME_BYTES)
+        else {
             return Err(e::MP4_SIZE);
         };
         let len = data.len();
-        let Some(t) = toc_try(Some(data)) else { return Err(e::TOC_PARSE) };
+        let Some(t) = toc_try(Some(data)) else {
+            return Err(e::TOC_PARSE);
+        };
         self.recs[s].i.seq = t.sequence_counter;
         self.recs[s].i.iframe = t.b_iframe_global != 0;
         if frame_len_base(t.fs_index, t.frame_rate_index) == 0 || t.rate_multi != 0 {
@@ -1971,7 +2114,9 @@ impl Decoder {
         if !self.rate_known {
             if has_next {
                 match toc_try(nx) {
-                    Some(tn) if tn.fs_index == t.fs_index && tn.frame_rate_index == t.frame_rate_index => {}
+                    Some(tn)
+                        if tn.fs_index == t.fs_index
+                            && tn.frame_rate_index == t.frame_rate_index => {}
                     _ => return Err(e::TOC_RATE),
                 }
             }
@@ -2005,13 +2150,18 @@ impl Decoder {
         if brk && seq != 0 && has_next {
             let nxt = peek_counter(nx);
             let prev = self.seq_prev;
-            if nxt >= 0 && !seq_continues(nxt, seq) && (seq_continues(nxt, prev) || nxt == seq_next(seq_next(prev))) {
+            if nxt >= 0
+                && !seq_continues(nxt, seq)
+                && (seq_continues(nxt, prev) || nxt == seq_next(seq_next(prev)))
+            {
                 pv.resume = seq_prev_of(nxt);
                 return Err(e::SEQ_OUTLIER);
             }
         }
         // the audio substream of the chosen presentation
-        let Some(cs) = chosen_sub(&self.cfg, &t) else { return Err(e::TOC_PRESENTATION) };
+        let Some(cs) = chosen_sub(&self.cfg, &t) else {
+            return Err(e::TOC_PRESENTATION);
+        };
         let mut o = t.toc_bytes.wrapping_add(t.payload_base as usize);
         for i in 0..cs.index.max(0) as usize {
             o = o.wrapping_add(t.sizes[i] as usize);
@@ -2052,7 +2202,16 @@ impl Decoder {
                     if ai.kind == 2 {
                         asf::parse_objs(&mut b, bk, ifr, ai.n_objects, ai.lfe != 0, el)?;
                     } else {
-                        asf::parse_ajoc(&mut b, bk, ifr, ai.lfe != 0, ai.static_dmx != 0, ai.n_dmx, ai.n_umx, el)?;
+                        asf::parse_ajoc(
+                            &mut b,
+                            bk,
+                            ifr,
+                            ai.lfe != 0,
+                            ai.static_dmx != 0,
+                            ai.n_dmx,
+                            ai.n_umx,
+                            el,
+                        )?;
                     }
                 }
                 _ => asf::parse_5x(&mut b, bk, ifr, el)?,
@@ -2081,9 +2240,20 @@ impl Decoder {
         af_kinds(&mut self.recs[s].i, GRP_NONE);
         if let (Some(cfg), true) = (cfg.as_ref(), has_aspx) {
             let e_ = &*self.el;
-            let pc = if e_.has_acpl_cfg { Some(e_.acpl_cfg) } else if self.has_pcfg { Some(self.pcfg) } else { None };
-            let pc1 =
-                if e_.has_acpl_cfg { Some(e_.acpl1_cfg) } else if self.has_pcfg1 { Some(self.pcfg1) } else { None };
+            let pc = if e_.has_acpl_cfg {
+                Some(e_.acpl_cfg)
+            } else if self.has_pcfg {
+                Some(self.pcfg)
+            } else {
+                None
+            };
+            let pc1 = if e_.has_acpl_cfg {
+                Some(e_.acpl1_cfg)
+            } else if self.has_pcfg1 {
+                Some(self.pcfg1)
+            } else {
+                None
+            };
             let r = &mut self.recs[s].i;
             b.p = e_.bits_end;
             b.eof_code = e::ASPX_PARSE;
@@ -2112,7 +2282,13 @@ impl Decoder {
             end = b.p;
             if let (true, Some(pc)) = (acpl3, pc.as_ref()) {
                 b.eof_code = e::ACPL_PARSE;
-                aspx::acpl_data_2ch(&mut b, &self.abk, pc, Some(&mut self.aq), Some(&mut r.af[0].acpl))?;
+                aspx::acpl_data_2ch(
+                    &mut b,
+                    &self.abk,
+                    pc,
+                    Some(&mut self.aq),
+                    Some(&mut r.af[0].acpl),
+                )?;
                 end = b.p;
             }
             if let (true, Some(pc1)) = (acpl1 != 0, pc1.as_ref()) {
@@ -2123,7 +2299,13 @@ impl Decoder {
                     } else {
                         0
                     };
-                    aspx::acpl_data_1ch(&mut b, &self.abk, pc1, Some(&mut self.aq1[i]), Some(&mut r.af[pg].acpl1[i & 1]))?;
+                    aspx::acpl_data_1ch(
+                        &mut b,
+                        &self.abk,
+                        pc1,
+                        Some(&mut self.aq1[i]),
+                        Some(&mut r.af[pg].acpl1[i & 1]),
+                    )?;
                     r.af[pg].acpl1_kind = GRP_DATA;
                 }
                 end = b.p;
@@ -2168,7 +2350,14 @@ impl Decoder {
                 return Err(e::INTERNAL);
             }
             let slot = (self.recs[s].i.index % ajf_cap as i64) as usize;
-            ajoc_tail(&mut b, &self.ajoc_huff, &self.ajoc_info, ifr, &mut self.obj, &mut self.ajf[slot])?;
+            ajoc_tail(
+                &mut b,
+                &self.ajoc_huff,
+                &self.ajoc_info,
+                ifr,
+                &mut self.obj,
+                &mut self.ajf[slot],
+            )?;
             end = b.p;
             self.recs[s].i.has_obj = true;
         } else if self.el.tail == 1 {
@@ -2199,7 +2388,8 @@ impl Decoder {
         let need = need_mask(&self.el, mask) & !silent;
         for k in 0..NCH {
             if need & (1 << k) != 0 && self.el.has_ch[k] {
-                self.spec_n[k] = packed_spectrum(&self.el.fr[k], &self.el.ch[k], &mut self.spec[k])?;
+                self.spec_n[k] =
+                    packed_spectrum(&self.el.fr[k], &self.el.ch[k], &mut self.spec[k])?;
             }
         }
         // spectral noise fill: one generator per frame, reset from sequence_counter
@@ -2210,7 +2400,13 @@ impl Decoder {
             for i in 0..e_.n_order {
                 let k = e_.order[i];
                 if need & (1 << k) != 0 && e_.has_ch[k] {
-                    noise_fill(&e_.fr[k], &e_.ch[k], Some(&mut self.spec[k]), self.spec_n[k] as i32, &mut rng)?;
+                    noise_fill(
+                        &e_.fr[k],
+                        &e_.ch[k],
+                        Some(&mut self.spec[k]),
+                        self.spec_n[k] as i32,
+                        &mut rng,
+                    )?;
                 } else {
                     noise_fill(&e_.fr[k], &e_.ch[k], None, 0, &mut rng)?;
                 }
@@ -2305,7 +2501,9 @@ impl Decoder {
                     self.spec[k][sn..n].iter_mut().for_each(|v| *v = 0.0);
                     self.spec_n[k] = n;
                 }
-                let mut tr: Vec<Vec<f64>> = (0..nk).map(|j| std::mem::take(&mut self.spec[e_.steps[i].key[j]])).collect();
+                let mut tr: Vec<Vec<f64>> = (0..nk)
+                    .map(|j| std::mem::take(&mut self.spec[e_.steps[i].key[j]]))
+                    .collect();
                 matrix(
                     &mut tr,
                     n,
@@ -2330,11 +2528,19 @@ impl Decoder {
                 if silent & (1 << k) != 0 {
                     r.i.nwin[k] = 1;
                     r.i.wlen[k][0] = fl;
-                    r.win[k * FRAME..k * FRAME + fl as usize].iter_mut().for_each(|v| *v = 0.0);
+                    r.win[k * FRAME..k * FRAME + fl as usize]
+                        .iter_mut()
+                        .for_each(|v| *v = 0.0);
                     continue;
                 }
                 let fr = &e_.fr[k];
-                ungroup(&self.spec[k], self.spec_n[k], fr, &mut r.win[k * FRAME..(k + 1) * FRAME], &mut r.i.wlen[k]);
+                ungroup(
+                    &self.spec[k],
+                    self.spec_n[k],
+                    fr,
+                    &mut r.win[k * FRAME..(k + 1) * FRAME],
+                    &mut r.i.wlen[k],
+                );
                 r.i.nwin[k] = fr.num_windows;
                 let sum: i32 = r.i.wlen[k][..fr.num_windows.max(0) as usize].iter().sum();
                 if sum != fl {
@@ -2379,7 +2585,12 @@ impl Decoder {
             } else {
                 CM[self.element as usize]
             };
-            let bks = [&self.de_hcb[0], &self.de_hcb[1], &self.de_hcb[2], &self.de_hcb[3]];
+            let bks = [
+                &self.de_hcb[0],
+                &self.de_hcb[1],
+                &self.de_hcb[2],
+                &self.de_hcb[3],
+            ];
             let pos = self.el.audio_start + 8 * self.el.audio_size;
             self.recs[s].i.de = de_metadata(sub, pos, cm, ifr, &mut self.de_state, &bks);
         }
@@ -2402,11 +2613,17 @@ impl Decoder {
     fn read_meta(&mut self, t: &Toc, data: &[u8], sub: &[u8], ifr: bool, s: usize) {
         let pi = choose_pres(&self.cfg, t);
         let cs = chosen_sub(&self.cfg, t);
-        let pp = if pi >= 0 && (pi as usize) < t.n_pres() { Some(&t.pres[pi as usize]) } else { None };
+        let pp = if pi >= 0 && (pi as usize) < t.n_pres() {
+            Some(&t.pres[pi as usize])
+        } else {
+            None
+        };
         self.recs[s].i.meta.valid = false;
         self.v0 = pp.is_some_and(|p| p.v0 != 0);
         self.sus0 = cs.is_some_and(|c| c.kind == 0 && c.sus_ver == 0);
-        let (Some(pp), Some(cs)) = (pp, cs) else { return };
+        let (Some(pp), Some(cs)) = (pp, cs) else {
+            return;
+        };
         let fl = self.fl;
         if pp.v0 != 0 {
             const CM: [i32; 8] = [4, 4, 1, 0, 2, 3, 6, 12];
@@ -2422,7 +2639,9 @@ impl Decoder {
                 }
             }
             // identity of substreams by their position in the TOC (the C compares pointers)
-            let same = |a: Option<usize>, x: &TocSub| a.is_some_and(|j| ss[j].0.index == x.index && ss[j].0.kind == x.kind);
+            let same = |a: Option<usize>, x: &TocSub| {
+                a.is_some_and(|j| ss[j].0.index == x.index && ss[j].0.kind == x.kind)
+            };
             let dn = if as_.is_some() {
                 as_
             } else if (pp.config == 0 || pp.config == 3) && ds_.is_some() {
@@ -2473,7 +2692,10 @@ impl Decoder {
                 Some((m, _)) => self.recs[s].i.meta = m,
                 None => self.recs[s].i.meta.valid = false,
             }
-        } else if pp.pres_substream >= 0 && pp.pres_substream < t.n_substreams && pp.pres_substream < t.n_sizes as i64 {
+        } else if pp.pres_substream >= 0
+            && pp.pres_substream < t.n_substreams
+            && pp.pres_substream < t.n_sizes as i64
+        {
             let len = data.len();
             let mut po = t.toc_bytes.wrapping_add(t.payload_base as usize);
             for i in 0..pp.pres_substream as usize {
@@ -2524,7 +2746,12 @@ impl Decoder {
             } else {
                 -1
             };
-            pm[4] = (pm[0] == 4 || pm[0] == 6 || pm[0] == 8 || pm[0] == 10 || pm[0] == 12 || pm[0] == 14) as i32;
+            pm[4] = (pm[0] == 4
+                || pm[0] == 6
+                || pm[0] == 8
+                || pm[0] == 10
+                || pm[0] == 12
+                || pm[0] == 14) as i32;
             let have_pm = pm[0] >= 0;
             let r = pres_metadata(
                 &data[po..po + pl],
@@ -2553,8 +2780,13 @@ impl Decoder {
         let raw = std::mem::take(&mut self.raw);
         let data = if self.raw_null { None } else { Some(&raw[..]) };
         if self.element == 0 {
-            let tt = data.filter(|d| !d.is_empty() && d.len() <= MAX_FRAME_BYTES).and_then(|d| toc_try(Some(d)));
-            let el = tt.as_ref().map(|t| element_of_toc(&self.cfg, t)).unwrap_or(ELEMENT_AUTO);
+            let tt = data
+                .filter(|d| !d.is_empty() && d.len() <= MAX_FRAME_BYTES)
+                .and_then(|d| toc_try(Some(d)));
+            let el = tt
+                .as_ref()
+                .map(|t| element_of_toc(&self.cfg, t))
+                .unwrap_or(ELEMENT_AUTO);
             if let Some(tt) = tt.as_ref() {
                 if (el == ELEMENT_7X || el == ELEMENT_ICE) && self.cfg.ch_mode == 0 {
                     self.ch_mode = ch_mode_of_toc(&self.cfg, tt);
@@ -2677,7 +2909,11 @@ impl Decoder {
                     bad_any = true;
                 }
                 let pr = &self.pair[p];
-                let y: &[Vec<f64>; 2] = if pr.de_on == 1 && !bad { &pr.deout } else { &self.hf[p] };
+                let y: &[Vec<f64>; 2] = if pr.de_on == 1 && !bad {
+                    &pr.deout
+                } else {
+                    &self.hf[p]
+                };
                 o.pcm[self.pair_ch[p][0]].copy_from_slice(&y[0][..FRAME]);
                 o.pcm[self.pair_ch[p][1]].copy_from_slice(&y[1][..FRAME]);
                 if p == 0 && pr.acpl_on != 0 {
@@ -2740,10 +2976,18 @@ impl Decoder {
             let pos: Vec<usize> = ajx.in_pos().to_vec();
             let n_in = ajx.n_in();
             let nts = self.pair[0].nts.max(0) as usize;
-            let nd = if self.ajoc_info.n_dmx < 8 { self.ajoc_info.n_dmx.max(0) as usize } else { 7 };
+            let nd = if self.ajoc_info.n_dmx < 8 {
+                self.ajoc_info.n_dmx.max(0) as usize
+            } else {
+                7
+            };
             let mut got = [false; AJOC_ND];
             for i in 0..n_in {
-                let sl = if self.ajoc_info.static_dmx != 0 { S5[pos[i]] } else { SL[nd][pos[i]] };
+                let sl = if self.ajoc_info.static_dmx != 0 {
+                    S5[pos[i]]
+                } else {
+                    SL[nd][pos[i]]
+                };
                 for p in 0..NPAIR {
                     let h = if self.pair_ch[p][1] == sl {
                         1
@@ -2774,7 +3018,11 @@ impl Decoder {
                 }
             }
             let o = &mut self.ring[oi];
-            let fr = if o.has_obj { Some(&self.ajf[(ri.index % ajf_cap as i64) as usize]) } else { None };
+            let fr = if o.has_obj {
+                Some(&self.ajf[(ri.index % ajf_cap as i64) as usize])
+            } else {
+                None
+            };
             let lfe: Vec<f64> = o.pcm[CH_LFE].clone();
             ajx.frame(
                 &self.qmf,
@@ -2783,7 +3031,11 @@ impl Decoder {
                 nts,
                 self.pair[0].tso.max(0) as usize,
                 fr,
-                if self.ajoc_info.lfe != 0 { Some(&lfe[..]) } else { None },
+                if self.ajoc_info.lfe != 0 {
+                    Some(&lfe[..])
+                } else {
+                    None
+                },
                 &mut self.ajout,
             );
             for c in 0..self.n_lay {
@@ -2878,7 +3130,11 @@ impl Decoder {
                 if f.kind == GRP_CONCEALED {
                     f.has_tab = self.has_cfg;
                     if self.has_cfg {
-                        f.tab = if self.has_syn_tab[p] { self.syn_tab[p] } else { self.tab };
+                        f.tab = if self.has_syn_tab[p] {
+                            self.syn_tab[p]
+                        } else {
+                            self.tab
+                        };
                     }
                 } else if f.kind == GRP_DATA {
                     self.syn_tab[p] = f.tab;
@@ -2895,7 +3151,8 @@ impl Decoder {
                 if p == 0 && self.acpl1 == ACPL1_PAIR {
                     pr.acpl_on = 2;
                 }
-                if p == 0 && self.acpl1 == ACPL1_5X && self.n_ch == 6 && self.element == ELEMENT_5X {
+                if p == 0 && self.acpl1 == ACPL1_5X && self.n_ch == 6 && self.element == ELEMENT_5X
+                {
                     pr.acpl_on = 3;
                 }
                 if (p == 1 || p == 3) && self.acpl1 == ACPL1_ICE && self.n_ch > 2 {
@@ -2975,7 +3232,11 @@ impl Decoder {
 
     fn sustained(&self, f: usize, rf: f64) -> bool {
         let o = self.ring_at(f);
-        let thr = if rf > o.pk / G_SPREAD { rf } else { o.pk / G_SPREAD };
+        let thr = if rf > o.pk / G_SPREAD {
+            rf
+        } else {
+            o.pk / G_SPREAD
+        };
         if f + G_L >= self.ring_n {
             return false;
         }
@@ -3090,8 +3351,11 @@ impl Decoder {
             if !gd.muted && gd.has_last {
                 for c in 0..nch {
                     for i in 0..G_RAMP {
-                        let down =
-                            if i == G_RAMP - 1 { 0.0 } else { i as f64 * (-1.0 / (G_RAMP - 1) as f64) + 1.0 };
+                        let down = if i == G_RAMP - 1 {
+                            0.0
+                        } else {
+                            i as f64 * (-1.0 / (G_RAMP - 1) as f64) + 1.0
+                        };
                         o.pcm[c][i] = gd.last[c] * down;
                     }
                 }
@@ -3108,7 +3372,11 @@ impl Decoder {
                 gd.muted = false;
             }
             if ook && !near {
-                rise = if opk < G_UP * gd.rf { opk } else { G_UP * gd.rf };
+                rise = if opk < G_UP * gd.rf {
+                    opk
+                } else {
+                    G_UP * gd.rf
+                };
             }
             if ook && !near && have && opk > 0.0 {
                 // the stream's level against its truepk: a median tracker
@@ -3166,7 +3434,11 @@ impl Decoder {
         let mut o = std::mem::replace(&mut self.cur, OutF::empty());
         let mut code = o.code;
         if code == 0 && fired {
-            code = if o.tp_fired { e::GUARD_TRUEPK } else { e::GUARD_LEVEL };
+            code = if o.tp_fired {
+                e::GUARD_TRUEPK
+            } else {
+                e::GUARD_LEVEL
+            };
         } else if code == 0 && o.aspx_flag {
             code = e::ASPX_LEVEL;
         }
@@ -3186,7 +3458,11 @@ impl Decoder {
             out.status = Status::Concealed;
             out.reason = Some(reason_name(code));
             self.st.n_concealed += 1;
-            self.reasons[if code > 0 && code < e::COUNT { code } else { e::INTERNAL } as usize] += 1;
+            self.reasons[if code > 0 && code < e::COUNT {
+                code
+            } else {
+                e::INTERNAL
+            } as usize] += 1;
             if code == e::GUARD_LEVEL || code == e::GUARD_TRUEPK {
                 self.st.n_guard += 1;
             } else if code == e::ASPX_LEVEL {
@@ -3218,7 +3494,11 @@ impl Decoder {
                 (up, dn) = rate_ratio(self.fs, self.fri);
             }
             self.rsf = RsFilter::new_ratio(up, dn);
-            self.out_rate = if self.rate_known && self.fs == 0 { 44100 } else { 48000 };
+            self.out_rate = if self.rate_known && self.fs == 0 {
+                44100
+            } else {
+                48000
+            };
             self.rs_up = up;
             self.rs_down = dn;
             self.rs_fixed = true;
@@ -3235,7 +3515,10 @@ impl Decoder {
                 };
                 let rate = self.out_rate as f64 * self.rs_down as f64 / self.rs_up as f64;
                 let lev = if objk {
-                    let sl: Vec<i32> = self.lay_slot[..self.n_lay].iter().map(|&x| x as i32).collect();
+                    let sl: Vec<i32> = self.lay_slot[..self.n_lay]
+                        .iter()
+                        .map(|&x| x as i32)
+                        .collect();
                     Leveler::new(self.n_lay, &sl, false, self.cfg.target_level, drc, rate)
                 } else {
                     let sl: Vec<i32> = self.out_ch[..self.n_ch].iter().map(|&x| x as i32).collect();
@@ -3258,7 +3541,8 @@ impl Decoder {
                 l.frame(md.as_ref(), &mut pp, n);
             }
         }
-        if self.element == ELEMENT_AJOC && !self.ajoc_full && !(self.objmix && !self.kid.is_empty()) {
+        if self.element == ELEMENT_AJOC && !self.ajoc_full && !(self.objmix && !self.kid.is_empty())
+        {
             // ObjectRenderer (core decoding): the frame's downmix objects' block updates
             self.obj_render_frame(&o, &mut tmp);
             for c in 0..self.n_lay {
@@ -3282,8 +3566,16 @@ impl Decoder {
             if self.is_dmx {
                 const LC: [usize; 8] = [0, 0, LC_5X, LC_5X2, LC_5X4, LC_7X, LC_7X2, LC_7X4];
                 let lk = if self.cfg.layout == LAYOUT_2_0 {
-                    let held = if self.cdmx_held.present { Some(&self.cdmx_held) } else { None };
-                    if render::stereo_method(self.cfg.stereo_dmx, held) == 0 { LC_LORO } else { LC_LTRT }
+                    let held = if self.cdmx_held.present {
+                        Some(&self.cdmx_held)
+                    } else {
+                        None
+                    };
+                    if render::stereo_method(self.cfg.stereo_dmx, held) == 0 {
+                        LC_LORO
+                    } else {
+                        LC_LTRT
+                    }
                 } else {
                     LC[self.cfg.layout as usize]
                 };
@@ -3295,7 +3587,11 @@ impl Decoder {
             for c in 0..self.n_lay {
                 tmp[c].iter_mut().for_each(|v| *v = 0.0);
                 for j in 0..nc {
-                    let g = if lg == 1.0 { self.rmat[c * nc + j] } else { self.rmat[c * nc + j] * lg };
+                    let g = if lg == 1.0 {
+                        self.rmat[c * nc + j]
+                    } else {
+                        self.rmat[c * nc + j] * lg
+                    };
                     for i in 0..o.n {
                         tmp[c][i] += o.pcm[j][i] * g;
                     }
@@ -3316,7 +3612,8 @@ impl Decoder {
                 out.pcm[k].extend_from_slice(&o.pcm[k][..o.n]);
             }
             out.n_samples = o.n;
-            out.sample_rate = (self.out_rate as f64 * self.rs_down as f64 / self.rs_up as f64 + 0.5).floor() as i32;
+            out.sample_rate = (self.out_rate as f64 * self.rs_down as f64 / self.rs_up as f64 + 0.5)
+                .floor() as i32;
         } else if let Some(f) = self.rsf.as_ref() {
             out.sample_rate = self.out_rate;
             let mut nout = 0;
@@ -3432,7 +3729,11 @@ impl Decoder {
         let mut obj_lay;
         {
             let m = &s[kmain].0;
-            obj_lay = if self.cfg.layout != 0 { self.cfg.layout } else { LAYOUT_5_1 };
+            obj_lay = if self.cfg.layout != 0 {
+                self.cfg.layout
+            } else {
+                LAYOUT_5_1
+            };
             if m.kind == 0 {
                 let el = element_of_cm(m.channel_mode, version);
                 if el == ELEMENT_PAIR {
@@ -3446,7 +3747,11 @@ impl Decoder {
                     && m.centre != 0
                     && m.top == 3
                 {
-                    obj_lay = if m.back4 != 0 { LAYOUT_7_1_4 } else { LAYOUT_5_1_4 };
+                    obj_lay = if m.back4 != 0 {
+                        LAYOUT_7_1_4
+                    } else {
+                        LAYOUT_5_1_4
+                    };
                 }
             } else {
                 self.cfg.ajoc_core = true;
@@ -3456,11 +3761,7 @@ impl Decoder {
             }
         }
         for k in 0..n {
-            let slot = if k == kmain {
-                0
-            } else {
-                self.kid.len() + 1
-            };
+            let slot = if k == kmain { 0 } else { self.kid.len() + 1 };
             self.mix_type[slot] = toc::substream_type(&t, pi, s[k].1);
             for (i, g) in order.iter().enumerate() {
                 if *g == s[k].1 {
@@ -3470,21 +3771,39 @@ impl Decoder {
             if slot > 0 {
                 let sk = &s[k].0;
                 let mut c = self.cfg.clone();
-                c.element = if sk.kind != 0 { ELEMENT_AJOC } else { element_of_cm(sk.channel_mode, version) };
-                c.ch_mode = if c.element == ELEMENT_7X || c.element == ELEMENT_ICE { sk.channel_mode as i32 } else { 0 };
-                c.present = if c.element == ELEMENT_ICE {
-                    16 | (if sk.back4 != 0 { 1 } else { 0 }) | (if sk.centre != 0 { 2 } else { 0 }) | (sk.top << 2)
+                c.element = if sk.kind != 0 {
+                    ELEMENT_AJOC
+                } else {
+                    element_of_cm(sk.channel_mode, version)
+                };
+                c.ch_mode = if c.element == ELEMENT_7X || c.element == ELEMENT_ICE {
+                    sk.channel_mode as i32
                 } else {
                     0
                 };
-                c.layout = if c.element == ELEMENT_AJOC { obj_lay } else { 0 };
+                c.present = if c.element == ELEMENT_ICE {
+                    16 | (if sk.back4 != 0 { 1 } else { 0 })
+                        | (if sk.centre != 0 { 2 } else { 0 })
+                        | (sk.top << 2)
+                } else {
+                    0
+                };
+                c.layout = if c.element == ELEMENT_AJOC {
+                    obj_lay
+                } else {
+                    0
+                };
                 c.ajoc_core = true;
                 c.channels = 0;
                 c.internal_rate = true;
                 c.loudness = false;
                 c.substream = k as i32;
                 c.no_mix = true;
-                let kd = if c.element == ELEMENT_AUTO { None } else { Decoder::new(&c) };
+                let kd = if c.element == ELEMENT_AUTO {
+                    None
+                } else {
+                    Decoder::new(&c)
+                };
                 let Some(mut kd) = kd else {
                     // not decodable: the main substream only
                     self.kid.clear();
@@ -3513,7 +3832,11 @@ impl Decoder {
         let mut conc = 0usize;
         let m = o.meta;
         let nd = if self.objmix { self.n_lay } else { self.n_ch };
-        let dslot: [usize; NOUT] = if self.objmix { self.lay_slot } else { self.out_ch };
+        let dslot: [usize; NOUT] = if self.objmix {
+            self.lay_slot
+        } else {
+            self.out_ch
+        };
         let mut dmask = 0u32;
         for c in 0..nd {
             dmask |= 1 << dslot[c];
@@ -3560,11 +3883,15 @@ impl Decoder {
             }
             if n_src == 1
                 && src_slot[0] == CH_C
-                && ((self.mix_type[s] == 2 && self.mix_has_assoc && self.mix_has_sc[3]) || dmask & (1 << CH_C) == 0)
+                && ((self.mix_type[s] == 2 && self.mix_has_assoc && self.mix_has_sc[3])
+                    || dmask & (1 << CH_C) == 0)
             {
                 let mut pg = [0.0f64; NOUT];
-                let ang =
-                    if self.mix_type[s] == 2 && self.mix_has_assoc && self.mix_has_sc[3] { self.mix_sc[3] } else { 0.0 };
+                let ang = if self.mix_type[s] == 2 && self.mix_has_assoc && self.mix_has_sc[3] {
+                    self.mix_sc[3]
+                } else {
+                    0.0
+                };
                 pan_gains(ang, dmask, &mut pg);
                 for c in 0..nd {
                     gm[c][0] = pg[dslot[c]];
@@ -3586,7 +3913,11 @@ impl Decoder {
                     }
                 }
                 if self.mix_type[s] == 2 {
-                    let ga = mix_db(if self.cfg.assoc_gain < 0.0 { self.cfg.assoc_gain } else { 0.0 });
+                    let ga = mix_db(if self.cfg.assoc_gain < 0.0 {
+                        self.cfg.assoc_gain
+                    } else {
+                        0.0
+                    });
                     for c in 0..nd {
                         for j in 0..n_src {
                             gm[c][j] *= ga;
@@ -3603,7 +3934,10 @@ impl Decoder {
                     let g = mix_db(self.mix_sc[i]);
                     for c in 0..nd {
                         let sl = dslot[c];
-                        if i == 0 || (i == 2 && (sl == CH_L || sl == CH_R)) || (i == 1 && sl == CH_C) {
+                        if i == 0
+                            || (i == 2 && (sl == CH_L || sl == CH_R))
+                            || (i == 1 && sl == CH_C)
+                        {
                             for j in 0..n_src {
                                 gm[c][j] *= g;
                             }
@@ -3621,7 +3955,10 @@ impl Decoder {
             let src: Vec<&[f64]> = if s == 0 {
                 o.pcm[..n_src].iter().map(|v| &v[..]).collect()
             } else {
-                self.kid_out[s - 1].pcm[..n_src].iter().map(|v| &v[..]).collect()
+                self.kid_out[s - 1].pcm[..n_src]
+                    .iter()
+                    .map(|v| &v[..])
+                    .collect()
             };
             // a changed matrix crossfades over the frame
             let mut same = self.mix_gn[s] == n_src;
@@ -3648,7 +3985,11 @@ impl Decoder {
             } else {
                 for c in 0..nd {
                     for j in 0..n_src {
-                        let p = if j < self.mix_gn[s] { self.mix_gprev[s][c][j] } else { 0.0 };
+                        let p = if j < self.mix_gn[s] {
+                            self.mix_gprev[s][c][j]
+                        } else {
+                            0.0
+                        };
                         if gm[c][j] == 0.0 && p == 0.0 {
                             continue;
                         }
@@ -3706,7 +4047,12 @@ fn frame_peak(pcm: &[Vec<f64>], n_ch: usize, fl: usize) -> f64 {
 
 /// core_for_bursts for one frame of one pair: the burst guard and the aspx.level check -> (aspx.level, plays core)
 fn bursts(
-    fl: usize, element: i32, hot_left: &mut i32, n_burst: &mut i64, y: &mut [Vec<f64>; 2], dc: &[Vec<f64>; 2],
+    fl: usize,
+    element: i32,
+    hot_left: &mut i32,
+    n_burst: &mut i64,
+    y: &mut [Vec<f64>; 2],
+    dc: &[Vec<f64>; 2],
     sq: &mut [f64],
 ) -> (bool, bool) {
     let limit = 2.0 * full_scale();

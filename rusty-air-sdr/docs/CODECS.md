@@ -288,6 +288,28 @@ band extension is not decoded, so the sound stops at the core's bandwidth; the r
   two fixes to the C that the reference was patched with too; `tools/dra/README.md` has the method and every
   deliberate difference from the C.
 
+## TV sound (AC-4), built in
+
+Dolby AC-4 (ETSI TS 103 190-1 / -2) is the sound of ATSC 3.0 and of some DVB services. The app decodes it itself, with
+no plug-in: `crates/rusty-air-sdr-ac4` is a Rust port of libac4dec (github.com/Felbs/ac4-decoder @ ca7733f,
+Apache-2.0, written from the ETSI documents), with the same arithmetic in the same order. The C++ OnAir still loads
+libac4dec or an FFmpeg with AC-4 as an add-on (legacy/docs/CODECS.md).
+
+- **Where it plays**: DVB (stream type 0x06 with the AC-4 descriptor, sync frames in PES) in every TV mode, and ATSC 3.0,
+  whose remux now sends the MP4 AC-4 track as DVB AC-4 instead of dropping it. Output is stereo (the stream's own
+  downmix coefficients, else Lo/Ro), loudness normalised to -24 dB with the stream's DRC, 0.4 s behind the input (the
+  decoder looks 12 frames ahead).
+- **Damaged frames**: a sync frame whose CRC fails, a frame that breaks a bitstream rule (the table of contents, the
+  `audio_size` closure and others) or a gap in the sequence counter is concealed the decoder's way: its spectrum is
+  zeroed, so the previous frame fades out through its window. A frame much louder than the programme is muted with
+  short ramps (level guard). Lost frames still take their time, so picture and sound stay in step.
+- **Checked against the C**: the f64 output equals libac4dec's bit for bit, with the same status and reason per frame,
+  on real streams (shaka-packager, androidx/media), on 234 synthetic streams from libac4dec's test suite, on damaged
+  frames, in debug and release builds and with two rustc versions. `crates/rusty-air-sdr-ac4/tests/c_reference.rs`
+  pins the C's output hashes; `tools/c_pcm.c` and `examples/ac4_pcm.rs` are the comparison pair.
+- Patents and trademarks: see `crates/rusty-air-sdr-ac4/NOTICE` (AC-4 is a patented, licensed technology; the
+  Apache-2.0 patent grant covers only the contributors' own claims).
+
 ## Check that it works
 
 ```

@@ -43,17 +43,50 @@ pub mod e {
 }
 
 const REASONS: [&str; e::COUNT as usize] = [
-    "none", "toc.parse", "toc.seq_range", "toc.sizes", "toc.version", "toc.rate", "toc.shape", "mp4.size",
-    "audio_size.overrun", "audio_size.closure", "element.mode", "element.parse", "asf.sect_cb", "asf.sect_len",
-    "asf.max_sfb", "asf.quant", "asf.sf_range", "asf.level", "decoder.internal", "element.unknown", "seq.outlier",
-    "aspx.config", "aspx.parse", "aspx.num_env", "aspx.borders", "acpl.parse", "audio_size.late", "guard.level",
-    "aspx.level", "toc.presentation", "toc.unsupported_rate", "asf.transf_length", "asf.chel_matsel", "asf.add_ch",
+    "none",
+    "toc.parse",
+    "toc.seq_range",
+    "toc.sizes",
+    "toc.version",
+    "toc.rate",
+    "toc.shape",
+    "mp4.size",
+    "audio_size.overrun",
+    "audio_size.closure",
+    "element.mode",
+    "element.parse",
+    "asf.sect_cb",
+    "asf.sect_len",
+    "asf.max_sfb",
+    "asf.quant",
+    "asf.sf_range",
+    "asf.level",
+    "decoder.internal",
+    "element.unknown",
+    "seq.outlier",
+    "aspx.config",
+    "aspx.parse",
+    "aspx.num_env",
+    "aspx.borders",
+    "acpl.parse",
+    "audio_size.late",
+    "guard.level",
+    "aspx.level",
+    "toc.presentation",
+    "toc.unsupported_rate",
+    "asf.transf_length",
+    "asf.chel_matsel",
+    "asf.add_ch",
     "guard.truepk",
 ];
 
 /// The reason string of a code.
 pub fn reason_name(code: u8) -> &'static str {
-    if code == 0 || code >= e::COUNT { "decoder.internal" } else { REASONS[code as usize] }
+    if code == 0 || code >= e::COUNT {
+        "decoder.internal"
+    } else {
+        REASONS[code as usize]
+    }
 }
 
 pub type R<T> = Result<T, u8>;
@@ -69,7 +102,12 @@ pub struct Bits<'a> {
 
 impl<'a> Bits<'a> {
     pub fn new(d: &'a [u8], eof_code: u8) -> Bits<'a> {
-        Bits { d, nbits: d.len() * 8, p: 0, eof_code }
+        Bits {
+            d,
+            nbits: d.len() * 8,
+            p: 0,
+            eof_code,
+        }
     }
 
     /// u(n), 0 <= n <= 32.

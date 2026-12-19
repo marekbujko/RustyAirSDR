@@ -6,8 +6,8 @@ use crate::acpl::{Decorr, Slot, decorr_run, zslots};
 use crate::aspx_render::{QmfTables, qmf_synth};
 use crate::oamd::{AJOC_ND as ND, AJOC_NU as NU, AjocFrame, Obj, ajoc_input_order};
 use crate::render::{
-    RN_C, RN_L, RN_LB, RN_LFE, RN_LS, RN_N, RN_R, RN_RB, RN_RS, RN_TBL, RN_TBR, RN_TFL, RN_TFR, bed_position,
-    layout_channels, layout_ids, obj_gains, render_matrix,
+    RN_C, RN_L, RN_LB, RN_LFE, RN_LS, RN_N, RN_R, RN_RB, RN_RS, RN_TBL, RN_TBR, RN_TFL, RN_TFR,
+    bed_position, layout_channels, layout_ids, obj_gains, render_matrix,
 };
 use crate::tables::AC4T_ISF;
 use crate::toc::{OBJ_DYN, OBJ_ISF, TocSub, obj_isf_i};
@@ -17,15 +17,31 @@ const NSB: usize = 64;
 const NGEV: usize = 64;
 const CYCLE: [usize; ND] = [0, 2, 1, 0, 2, 1, 0];
 const NBANDS: [u8; 8] = [23, 15, 12, 9, 7, 5, 3, 1];
-const T28_SB: [usize; 24] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 16, 18, 20, 23, 26, 30, 35, 41, 48, 64];
+const T28_SB: [usize; 24] = [
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 16, 18, 20, 23, 26, 30, 35, 41, 48, 64,
+];
 const T28: [[u8; 23]; 8] = [
-    [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22],
-    [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13, 13, 14, 14, 14],
-    [0, 1, 2, 3, 4, 4, 5, 5, 6, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 10, 11, 11, 11],
-    [0, 1, 2, 3, 3, 4, 4, 5, 5, 6, 6, 6, 6, 7, 7, 7, 7, 8, 8, 8, 8, 8, 8],
-    [0, 1, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6],
-    [0, 1, 1, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4],
-    [0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2],
+    [
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22,
+    ],
+    [
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13, 13, 14, 14, 14,
+    ],
+    [
+        0, 1, 2, 3, 4, 4, 5, 5, 6, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 10, 11, 11, 11,
+    ],
+    [
+        0, 1, 2, 3, 3, 4, 4, 5, 5, 6, 6, 6, 6, 7, 7, 7, 7, 8, 8, 8, 8, 8, 8,
+    ],
+    [
+        0, 1, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6,
+    ],
+    [
+        0, 1, 1, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4,
+    ],
+    [
+        0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
+    ],
     [0; 23],
 ];
 
@@ -58,7 +74,11 @@ fn ix3(a: usize, b: usize, sb: usize) -> usize {
 
 impl Targets {
     fn new() -> Targets {
-        Targets { dry: vec![0.0; NU * ND * NSB], wet: vec![0.0; NU * ND * NSB], pre: vec![0.0; ND * ND * NSB] }
+        Targets {
+            dry: vec![0.0; NU * ND * NSB],
+            wet: vec![0.0; NU * ND * NSB],
+            pre: vec![0.0; ND * ND * NSB],
+        }
     }
     fn clear(&mut self) {
         self.dry.fill(0.0);
@@ -67,7 +87,9 @@ impl Targets {
     }
 }
 
-const BED_FULL: [i32; 12] = [RN_L, RN_R, RN_C, RN_LFE, RN_LS, RN_RS, RN_LB, RN_RB, RN_TFL, RN_TFR, RN_TBL, RN_TBR];
+const BED_FULL: [i32; 12] = [
+    RN_L, RN_R, RN_C, RN_LFE, RN_LS, RN_RS, RN_LB, RN_RB, RN_TFL, RN_TFR, RN_TBL, RN_TBR,
+];
 
 /// objrender.bed_of: the bed (render id mask) of the bed channels in have (a mask).
 pub fn bed_of(have: u32) -> u32 {
@@ -86,7 +108,12 @@ pub fn bed_of(have: u32) -> u32 {
             return (1 << RN_L) | (1 << RN_R);
         }
         if one == RN_LS || one == RN_RS {
-            return (1 << RN_L) | (1 << RN_R) | (1 << RN_C) | (1 << RN_LFE) | (1 << RN_LS) | (1 << RN_RS);
+            return (1 << RN_L)
+                | (1 << RN_R)
+                | (1 << RN_C)
+                | (1 << RN_LFE)
+                | (1 << RN_LS)
+                | (1 << RN_RS);
         }
         m = 0;
         for &c in &BED_FULL {
@@ -107,7 +134,14 @@ pub fn bed_mask_types(types: &[i8]) -> u32 {
 }
 
 /// objrender.matrix with the bed given and the ISF configuration -> m (layout channels x n, row-major).
-pub fn obj_matrix_ex(types: &[i8], st: Option<&[Obj]>, lay: i32, bed: u32, isf_cfg: i32, m: &mut [f64]) {
+pub fn obj_matrix_ex(
+    types: &[i8],
+    st: Option<&[Obj]>,
+    lay: i32,
+    bed: u32,
+    isf_cfg: i32,
+    m: &mut [f64],
+) {
     let n = types.len();
     let no = layout_channels(lay);
     let out = layout_ids(lay);
@@ -135,7 +169,11 @@ pub fn obj_matrix_ex(types: &[i8], st: Option<&[Obj]>, lay: i32, bed: u32, isf_c
                 gdb = f64::NEG_INFINITY;
             }
         }
-        let g = if gdb == f64::NEG_INFINITY { 0.0 } else { 10f64.powf(gdb / 20.0) };
+        let g = if gdb == f64::NEG_INFINITY {
+            0.0
+        } else {
+            10f64.powf(gdb / 20.0)
+        };
         if t == RN_LFE {
             for c in 0..no {
                 if out[c] == RN_LFE {
@@ -237,7 +275,11 @@ fn dq(q: u8, nq: i32, mx: f64) -> f64 {
 impl AjocFull {
     pub fn new(info: &TocSub, lay: i32) -> AjocFull {
         let lfe = if info.lfe != 0 { 1 } else { 0 };
-        let n_umx = if info.n_umx > NU as i64 { NU } else { info.n_umx.max(0) as usize };
+        let n_umx = if info.n_umx > NU as i64 {
+            NU
+        } else {
+            info.n_umx.max(0) as usize
+        };
         let mut in_pos = [0usize; ND];
         let n_in;
         if info.static_dmx != 0 {
@@ -371,7 +413,8 @@ impl AjocFull {
             for de in 0..nd {
                 for ch in 0..n_in {
                     for sb in 0..NSB {
-                        t.pre[ix3(de, ch, sb)] = t.pre[ix3(de, ch, sb)] + t.wet[ix3(o, de, sb)].abs() * t.dry[ix3(o, ch, sb)];
+                        t.pre[ix3(de, ch, sb)] = t.pre[ix3(de, ch, sb)]
+                            + t.wet[ix3(o, de, sb)].abs() * t.dry[ix3(o, ch, sb)];
                     }
                 }
             }
@@ -489,12 +532,23 @@ impl AjocFull {
         let nobj = self.n_umx + self.lfe;
         self.nd = fr.nd.max(0) as usize;
         for d in 0..ND {
-            self.en[d] = if (d as i32) < fr.nd && fr.en[d] != 0 { 1.0 } else { 0.0 };
+            self.en[d] = if (d as i32) < fr.nd && fr.en[d] != 0 {
+                1.0
+            } else {
+                0.0
+            };
         }
         self.n_pend = 0;
         let mut dp = 0;
         while (dp as i32) < fr.ndp && dp < 3 {
-            let mut t = std::mem::replace(&mut self.tg[dp], Targets { dry: Vec::new(), wet: Vec::new(), pre: Vec::new() });
+            let mut t = std::mem::replace(
+                &mut self.tg[dp],
+                Targets {
+                    dry: Vec::new(),
+                    wet: Vec::new(),
+                    pre: Vec::new(),
+                },
+            );
             self.targets(fr, dp, &mut t);
             self.tg[dp] = t;
             self.pend_slot[dp] = slot + fr.start[dp] as i64;
@@ -506,7 +560,12 @@ impl AjocFull {
         while (k as i32) < fr.n_uev && self.n_gev < NGEV {
             let smp = if fr.uev[k][0] < 0 { 0 } else { fr.uev[k][0] };
             let n = self.n_gev;
-            obj_matrix(&self.types, Some(&fr.ublk[k][..nobj]), self.lay, &mut self.gev_m[n]);
+            obj_matrix(
+                &self.types,
+                Some(&fr.ublk[k][..nobj]),
+                self.lay,
+                &mut self.gev_m[n],
+            );
             self.gev_slot[n] = slot + (smp / 64) as i64;
             self.gev_ramp[n] = (fr.uev[k][1] + 63) / 64;
             self.n_gev += 1;
@@ -514,7 +573,14 @@ impl AjocFull {
         }
     }
 
-    fn run(&mut self, xr: &[Option<&[Slot]>; ND], xi: &[Option<&[Slot]>; ND], t0: usize, t1: usize, base: i64) {
+    fn run(
+        &mut self,
+        xr: &[Option<&[Slot]>; ND],
+        xi: &[Option<&[Slot]>; ND],
+        t0: usize,
+        t1: usize,
+        base: i64,
+    ) {
         let n_in = self.n_in;
         let no = self.n_out;
         let lo = self.lfe;
@@ -531,14 +597,24 @@ impl AjocFull {
                     let mut r = 0.0;
                     let mut i = 0.0;
                     for ch in 0..n_in {
-                        let (Some(x), Some(y)) = (xr[ch], xi[ch]) else { continue };
+                        let (Some(x), Some(y)) = (xr[ch], xi[ch]) else {
+                            continue;
+                        };
                         r = r + self.p.pre[ix3(de, ch, sb)] * x[ts][sb];
                         i = i + self.p.pre[ix3(de, ch, sb)] * y[ts][sb];
                     }
                     self.vr[14][sb] = r;
                     self.vi[14][sb] = i;
                 }
-                decorr_run(&mut self.dec[de], CYCLE[de], 1, &mut self.vr, &mut self.vi, &mut self.ur, &mut self.ui);
+                decorr_run(
+                    &mut self.dec[de],
+                    CYCLE[de],
+                    1,
+                    &mut self.vr,
+                    &mut self.vi,
+                    &mut self.ur,
+                    &mut self.ui,
+                );
                 for sb in 0..NSB {
                     self.ur[7][sb] = self.ur[7][sb] * self.en[de];
                     self.ui[7][sb] = self.ui[7][sb] * self.en[de];
@@ -549,7 +625,9 @@ impl AjocFull {
                             let mut r = 0.0;
                             let mut i = 0.0;
                             for ch in 0..n_in {
-                                let (Some(x), Some(y)) = (xr[ch], xi[ch]) else { continue };
+                                let (Some(x), Some(y)) = (xr[ch], xi[ch]) else {
+                                    continue;
+                                };
                                 r = r + x[ts][sb] * self.p.dry[ix3(o, ch, sb)];
                                 i = i + y[ts][sb] * self.p.dry[ix3(o, ch, sb)];
                             }
@@ -558,8 +636,10 @@ impl AjocFull {
                         }
                     }
                     for sb in 0..NSB {
-                        self.zr[o][sb] = self.zr[o][sb] + self.ur[7][sb] * self.p.wet[ix3(o, de, sb)];
-                        self.zi[o][sb] = self.zi[o][sb] + self.ui[7][sb] * self.p.wet[ix3(o, de, sb)];
+                        self.zr[o][sb] =
+                            self.zr[o][sb] + self.ur[7][sb] * self.p.wet[ix3(o, de, sb)];
+                        self.zi[o][sb] =
+                            self.zi[o][sb] + self.ui[7][sb] * self.p.wet[ix3(o, de, sb)];
                     }
                 }
             }
@@ -569,7 +649,9 @@ impl AjocFull {
                         let mut r = 0.0;
                         let mut i = 0.0;
                         for ch in 0..n_in {
-                            let (Some(x), Some(y)) = (xr[ch], xi[ch]) else { continue };
+                            let (Some(x), Some(y)) = (xr[ch], xi[ch]) else {
+                                continue;
+                            };
                             r = r + x[ts][sb] * self.p.dry[ix3(o, ch, sb)];
                             i = i + y[ts][sb] * self.p.dry[ix3(o, ch, sb)];
                         }
@@ -611,8 +693,15 @@ impl AjocFull {
     /// data (None: none or concealed); lfe: the LFE track (577 late) or None -> out[layout channel][nts * 64].
     #[allow(clippy::too_many_arguments)]
     pub fn frame(
-        &mut self, q: &QmfTables, xr: &[Option<&[Slot]>; ND], xi: &[Option<&[Slot]>; ND], nts: usize, tso: usize, fr: Option<&AjocFrame>,
-        lfe: Option<&[f64]>, out: &mut [Vec<f64>],
+        &mut self,
+        q: &QmfTables,
+        xr: &[Option<&[Slot]>; ND],
+        xi: &[Option<&[Slot]>; ND],
+        nts: usize,
+        tso: usize,
+        fr: Option<&AjocFrame>,
+        lfe: Option<&[f64]>,
+        out: &mut [Vec<f64>],
     ) {
         let base = self.slot;
         self.run(xr, xi, 0, tso, base);
@@ -647,13 +736,20 @@ impl AjocFull {
         self.n_gev = n;
         for c in 0..self.n_out {
             for ts in 0..nts {
-                qmf_synth(q, &mut self.syn[c], &self.yr[c][ts], &self.yi[c][ts], &mut out[c][64 * ts..64 * ts + 64]);
+                qmf_synth(
+                    q,
+                    &mut self.syn[c],
+                    &self.yr[c][ts],
+                    &self.yi[c][ts],
+                    &mut out[c][64 * ts..64 * ts + 64],
+                );
             }
             if self.lfe == 1 {
                 if let Some(l) = lfe {
                     for ts in 0..nts {
                         for i in 0..64 {
-                            out[c][64 * ts + i] = out[c][64 * ts + i] + self.lfe_g[c][ts] * l[64 * ts + i];
+                            out[c][64 * ts + i] =
+                                out[c][64 * ts + i] + self.lfe_g[c][ts] * l[64 * ts + i];
                         }
                     }
                 }

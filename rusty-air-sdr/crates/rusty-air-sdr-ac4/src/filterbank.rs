@@ -8,7 +8,9 @@ use crate::MAX_FRAME;
 use std::f64::consts::PI;
 
 const N_LEN: usize = 15;
-const LENS: [i32; N_LEN] = [2048, 1920, 1536, 1024, 960, 768, 512, 480, 384, 256, 240, 192, 128, 120, 96];
+const LENS: [i32; N_LEN] = [
+    2048, 1920, 1536, 1024, 960, 768, 512, 480, 384, 256, 240, 192, 128, 120, 96,
+];
 
 fn len_index(n: i32) -> Option<usize> {
     LENS.iter().position(|&l| l == n)
@@ -273,7 +275,11 @@ pub struct FbState {
 
 impl Default for FbState {
     fn default() -> Self {
-        FbState { overlap: vec![0.0; MAX_FRAME], n_prev: 0, n_full: 0 }
+        FbState {
+            overlap: vec![0.0; MAX_FRAME],
+            n_prev: 0,
+            n_full: 0,
+        }
     }
 }
 
@@ -286,8 +292,19 @@ impl FbState {
 }
 
 /// One block of n spectral lines -> n output samples. tmp: >= 3 MAX_FRAME.
-pub fn fb_block(t: &FbTables, s: &mut FbState, x: &[f64], n: i32, out: &mut [f64], tmp: &mut [f64]) {
-    let nf = if s.n_full != 0 { s.n_full } else { crate::DEFAULT_FRAME as i32 };
+pub fn fb_block(
+    t: &FbTables,
+    s: &mut FbState,
+    x: &[f64],
+    n: i32,
+    out: &mut [f64],
+    tmp: &mut [f64],
+) {
+    let nf = if s.n_full != 0 {
+        s.n_full
+    } else {
+        crate::DEFAULT_FRAME as i32
+    };
     let i = len_index(n);
     let Some(i) = i.filter(|_| n <= nf) else {
         for v in out.iter_mut().take(n.max(0) as usize) {

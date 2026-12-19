@@ -20,10 +20,13 @@ struct Tabs {
 fn tabs() -> &'static Tabs {
     static T: OnceLock<Tabs> = OnceLock::new();
     T.get_or_init(|| {
-        let pow43 = (0..8192).map(|i| std::hint::black_box(i as f64).powf(std::hint::black_box(4.0 / 3.0))).collect();
+        let pow43 = (0..8192)
+            .map(|i| std::hint::black_box(i as f64).powf(std::hint::black_box(4.0 / 3.0)))
+            .collect();
         let mut sf_gain = [0.0; 256];
         for (i, g) in sf_gain.iter_mut().enumerate() {
-            *g = std::hint::black_box(2.0f64).powf(std::hint::black_box(0.25 * (i as i32 - SF_OFFSET) as f64));
+            *g = std::hint::black_box(2.0f64)
+                .powf(std::hint::black_box(0.25 * (i as i32 - SF_OFFSET) as f64));
         }
         Tabs { pow43, sf_gain }
     })
@@ -55,7 +58,11 @@ pub fn packed_spectrum(f: &Framing, ch: &Chan, spec: &mut [f64]) -> R<usize> {
                     spec[k] = 0.0;
                     continue;
                 }
-                let mut v = if q > 0 { t.pow43[q as usize] } else { -t.pow43[(-q) as usize] };
+                let mut v = if q > 0 {
+                    t.pow43[q as usize]
+                } else {
+                    -t.pow43[(-q) as usize]
+                };
                 v *= gain;
                 if !(v.abs() <= MAX_SPECTRAL_LINE) {
                     return Err(e::LEVEL);
@@ -120,7 +127,13 @@ fn band_level(spec: &[f64], lo: usize, hi: usize) -> Option<f64> {
 }
 
 /// Spectral noise fill of channel ch's packed spectrum (n lines); spec None only advances the generator.
-pub fn noise_fill(f: &Framing, ch: &Chan, mut spec: Option<&mut [f64]>, n: i32, r: &mut SnfRng) -> R<()> {
+pub fn noise_fill(
+    f: &Framing,
+    ch: &Chan,
+    mut spec: Option<&mut [f64]>,
+    n: i32,
+    r: &mut SnfRng,
+) -> R<()> {
     let mut prev = -1000.0;
     if !ch.has_snf {
         return Ok(());
@@ -207,7 +220,11 @@ fn sap_alpha_q(st: &Stereo, f: &Framing, out: &mut [[i32; MAX_SFB]; MAX_WIN]) {
                 q[sfb] = q[sfb - 1];
             } else {
                 let delta = st.dpcm[g][sfb] as i32 - 60;
-                let code_delta = if g == 0 || m as i32 != max_sfb_prev { 0 } else { st.delta_code_time };
+                let code_delta = if g == 0 || m as i32 != max_sfb_prev {
+                    0
+                } else {
+                    st.delta_code_time
+                };
                 q[sfb] = if code_delta != 0 {
                     prev_q[sfb] + delta
                 } else if sfb == 0 {
@@ -286,7 +303,9 @@ pub fn ungroup(packed: &[f64], n: usize, f: &Framing, win_buf: &mut [f64], lens:
         lens[w] = f.glen[f.w2g[w] as usize];
         off[w + 1] = off[w] + lens[w] as usize;
     }
-    win_buf[..off[f.num_windows as usize]].iter_mut().for_each(|v| *v = 0.0);
+    win_buf[..off[f.num_windows as usize]]
+        .iter_mut()
+        .for_each(|v| *v = 0.0);
     let mut k = 0usize;
     let mut win = 0usize;
     for g in 0..f.num_groups as usize {
@@ -394,7 +413,14 @@ pub fn matrix(tr: &mut [Vec<f64>], n: usize, kind: i32, matsel: i32, st: &[Stere
 }
 
 /// The stereo operation per window (after ungrouping; f the framing the chparam_info was read with).
-pub fn unmix_windows(wa: &mut [f64], wb: &mut [f64], lens: &[i32], nwin: usize, st: &Stereo, f: &Framing) {
+pub fn unmix_windows(
+    wa: &mut [f64],
+    wb: &mut [f64],
+    lens: &[i32],
+    nwin: usize,
+    st: &Stereo,
+    f: &Framing,
+) {
     let mut alpha = [[0i32; MAX_SFB]; MAX_WIN];
     if st.sap_mode <= 0 {
         return;

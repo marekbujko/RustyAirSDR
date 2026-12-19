@@ -117,6 +117,10 @@ SOFTWARE.
 
 Copyright (c) 2021 maliwen2015 (ffmpeg_cavs_dra). The Rust app compiles in a port (rusty-air-sdr/modes/hdr/src/cdr/dra) whose files keep this notice; the MIT licence text is in LICENSES/MIT.txt. The C++ app does not include it: the user fetches the source from that repository. See the open points above.
 
+### ac4-decoder / libac4dec (Apache-2.0)
+
+Copyright 2026 Felbs (https://github.com/Felbs/ac4-decoder). The Rust app compiles in a port of its C decoder (rusty-air-sdr/crates/rusty-air-sdr-ac4), released under the Apache License, Version 2.0 (LICENSES/Apache-2.0.txt). Its NOTICE file, carried in full in rusty-air-sdr/crates/rusty-air-sdr-ac4/NOTICE, says in short: AC-4 (ETSI TS 103 190-1 and -2) is a patented technology licensed by its owner, and implementing, distributing or using it may need patent licences from third parties that the Apache-2.0 patent grant does not give; "Dolby" and "AC-4" are trademarks of Dolby Laboratories, "ATSC 3.0" and "NextGen TV" of the Advanced Television Systems Committee, "ETSI" of ETSI, used only to say which format is decoded; the project is not affiliated with or endorsed by any of them and makes no conformance claim. The C++ app does not include it: the user installs libac4dec.
+
 ### miniaudio (public domain or MIT-0)
 
 Copyright 2026 David Reid. No attribution is required; it is given here anyway.
