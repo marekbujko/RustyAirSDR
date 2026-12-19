@@ -3,8 +3,9 @@
 
 //! The plots of the Sweep tab: the traces over MHz (max-hold red, average
 //! white, min-hold green, current blue, floor yellow) with a dot on each
-//! channel and an orange line at the step now, and under them the coverage
-//! of the pass. Click: tune (to the nearest channel near the click),
+//! channel and an orange line at the step now, each line named in the
+//! corner, and under them the coverage of the pass (white: this pass, grey:
+//! only an earlier one), named too. Click: tune (to the nearest channel near the click),
 //! wheel: zoom, drag: pan, Ctrl+drag: pick a range, double-click: the
 //! whole range.
 
@@ -30,6 +31,29 @@ const FLOOR_COLOR: Color32 = Color32::from_rgb(200, 180, 60);
 const STEP_COLOR: Color32 = Color32::from_rgb(255, 150, 50);
 const BG: Color32 = Color32::from_rgb(20, 20, 22);
 const GRID: Color32 = Color32::from_rgb(48, 48, 52);
+
+/// What the mouse does on the trace plot (its tooltip).
+const MOUSE_HINT: &str = "click: tune, wheel: zoom, drag: pan, Ctrl+drag: pick a range, double-click: whole range";
+
+/// The name of a trace in the legend, by its colour.
+fn trace_name(c: Color32) -> &'static str {
+    match c {
+        MAX_COLOR => "max-hold",
+        AVG_COLOR => "average",
+        MIN_COLOR => "min-hold",
+        CUR_COLOR => "current",
+        _ => "floor",
+    }
+}
+
+/// Coloured names at the top right of `area`, right to left in the order given.
+fn legend<'a>(p: &egui::Painter, area: Rect, font: &FontId, items: impl Iterator<Item = (&'a str, Color32)>) {
+    let mut x = area.right() - 6.0;
+    for (name, color) in items {
+        let r = p.text(pos2(x, area.top() + 2.0), Align2::RIGHT_TOP, name, font.clone(), color);
+        x = r.left() - 12.0;
+    }
+}
 
 /// Margins of the plot area: left (the dB labels) and bottom (MHz).
 const LEFT: f32 = 44.0;
@@ -85,10 +109,11 @@ impl FastPanel {
     }
 
     pub(super) fn plots_ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("click: tune   wheel: zoom   drag: pan   Ctrl+drag: pick a range   double-click: whole range").weak());
-            if let Some((a, b)) = self.view.pick {
+        // the mouse hints are in the tooltip of the plot and in the help (?)
+        if let Some((a, b)) = self.view.pick {
+            ui.horizontal(|ui| {
                 let (lo, hi) = (a.min(b), a.max(b));
+                ui.label(format!("picked {lo:.4}-{hi:.4} MHz"));
                 if ui.small_button("Scan selection").clicked() {
                     self.saved.profile.bands = format!("{lo:.4}-{hi:.4}");
                     self.view.pick = None;
@@ -98,8 +123,8 @@ impl FastPanel {
                 if ui.small_button("Clear selection").clicked() {
                     self.view.pick = None;
                 }
-            }
-        });
+            });
+        }
         let Some(t) = self.snap.traces.clone().filter(|t| t.bins() > 1) else {
             ui.label(egui::RichText::new("The traces fill in as the scan goes through the bands.").weak());
             return;
@@ -167,6 +192,8 @@ impl FastPanel {
                 p.add(Shape::line(run, Stroke::new(1.0, *color)));
             }
         }
+        // named over the lines: max-hold first, as the lines are drawn in reverse
+        legend(&p, area, &font, show.iter().rev().filter(|x| x.0).map(|x| (trace_name(x.2), x.2)));
         // the channels
         for c in self.snap.channels.iter().filter(|c| !s.reliable_only || c.reliable()) {
             let f = c.hit.freq_hz / 1e6;
@@ -203,7 +230,7 @@ impl FastPanel {
         let ctrl = ui.input(|i| i.modifiers.ctrl || i.modifiers.command);
         if let Some(pos) = resp.hover_pos() {
             let f = mhz_at(pos.x);
-            resp.clone().on_hover_text_at_pointer(format!("{f:.4} MHz"));
+            resp.clone().on_hover_text_at_pointer(format!("{f:.4} MHz\n{MOUSE_HINT}"));
             let wheel = ui.input(|i| i.smooth_scroll_delta.y);
             if wheel != 0.0 {
                 let k = (-f64::from(wheel) / 200.0).exp();
@@ -278,24 +305,27 @@ fn grid(p: &egui::Painter, area: Rect, lo: f64, hi: f64, label_axis: bool) {
     }
 }
 
-/// The coverage of the pass: 1 looked at in this pass, 0.5 in an earlier one.
+/// The coverage of the pass: white where this pass has looked, grey where
+/// only an earlier pass has, black where no pass has yet. The plot is named
+/// at its top left and the two shades at its top right.
 fn draw_coverage(ui: &Ui, t: &Traces, rect: Rect, area: Rect, lo: f64, hi: f64) {
     let p = ui.painter_at(rect);
     p.rect_filled(area, 0.0, BG);
     grid(&p, area, lo, hi, true);
     let font = FontId::proportional(12.0);
     let text = ui.visuals().text_color();
-    for (v, label) in [(0.0f32, "0.0"), (0.5, "0.5"), (1.0, "1.0")] {
-        let y = area.bottom() - v * area.height();
-        p.text(pos2(area.left() - 4.0, y), Align2::RIGHT_CENTER, label, font.clone(), text);
-    }
+    let (this_pass, earlier) = (Color32::from_gray(235), Color32::from_gray(110));
+    // the bars fill the lower part, so the names above them stay readable
+    let bars = Rect::from_min_max(pos2(area.left(), area.top() + 16.0), area.max);
     let cols = area.width().max(1.0) as usize;
     let v = columns(t, &t.coverage, lo, hi, cols);
     for (i, c) in v.iter().enumerate() {
         if *c > 0.0 {
             let x = area.left() + i as f32 + 0.5;
-            let color = if *c >= 1.0 { Color32::from_gray(235) } else { Color32::from_gray(110) };
-            p.line_segment([pos2(x, area.bottom()), pos2(x, area.bottom() - c.min(1.0) * area.height())], Stroke::new(1.0, color));
+            let color = if *c >= 1.0 { this_pass } else { earlier };
+            p.line_segment([pos2(x, bars.bottom()), pos2(x, bars.bottom() - c.min(1.0) * bars.height())], Stroke::new(1.0, color));
         }
     }
+    p.text(area.left_top() + vec2(4.0, 2.0), Align2::LEFT_TOP, "Coverage", font.clone(), text);
+    legend(&p, area, &font, [("earlier pass", earlier), ("this pass", this_pass)].into_iter());
 }
