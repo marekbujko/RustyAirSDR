@@ -58,3 +58,40 @@ fn simple_and_advanced_change_the_settings_shown() {
     h.run();
     assert!(h.state().0.s.simple && !has(&h, &last));
 }
+
+#[test]
+fn the_tabs_are_those_the_mode_fills() {
+    use rusty_air_sdr_core::{ModeId, TableOut};
+    let mut h = harness(0);
+    let fm = ModeId("fm");
+    h.state_mut().0.s.mode = fm;
+    h.state_mut().0.tab = Tab::Calls;
+    h.run();
+    // FM broadcast: no calls, no pictures, no tables yet; a hidden tab gives way to Decodes
+    for t in ["Settings", "Receiver", "Decodes"] {
+        assert!(has(&h, t), "{t}");
+    }
+    for t in ["Calls", "Text", "Images", "Tables"] {
+        assert!(!has(&h, t), "{t}");
+    }
+    assert_eq!(h.state().0.tab, Tab::Decodes);
+    // a table of the mode brings the Tables tab, which stays when the table goes
+    let snap = Arc::make_mut(&mut h.state_mut().0.snap);
+    snap.mode = Some(fm);
+    snap.tables = Arc::new(vec![Arc::new(TableOut { key: "rds".into(), title: "RDS".into(), columns: vec!["PI".into()], rows: vec![] })]);
+    h.run();
+    assert!(has(&h, "Tables (1)"));
+    Arc::make_mut(&mut h.state_mut().0.snap).tables = Arc::new(vec![]);
+    h.run();
+    assert!(has(&h, "Tables"));
+    // a voice mode has Calls from the start, a weather satellite Images
+    h.state_mut().0.s.mode = ModeId("dmr");
+    Arc::make_mut(&mut h.state_mut().0.snap).mode = Some(ModeId("dmr"));
+    h.run();
+    assert!(has(&h, "Calls") && !has(&h, "Tables"));
+    let wx = rusty_air_sdr_modes::registry::all().iter().find(|d| d.info.group.starts_with("Weather Sats")).unwrap().info.id;
+    h.state_mut().0.s.mode = wx;
+    Arc::make_mut(&mut h.state_mut().0.snap).mode = Some(wx);
+    h.run();
+    assert!(has(&h, "Images") && !has(&h, "Calls"));
+}

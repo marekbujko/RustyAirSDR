@@ -28,6 +28,9 @@ mod switch_tests;
 #[path = "mobile_width_tests.rs"]
 mod width_tests;
 
+#[path = "mobile_tabs_tests.rs"]
+mod right_tabs;
+
 const PHONE: egui::Vec2 = vec2(390.0, 800.0);
 
 fn new_app() -> RustyAirSdrApp {

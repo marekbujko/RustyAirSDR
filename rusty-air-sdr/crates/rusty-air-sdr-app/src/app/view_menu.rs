@@ -39,6 +39,8 @@ pub(super) struct Extras {
     pub id_mark: Option<(f64, f64)>,
     /// The sweep of the Scan page while it retunes the radio.
     pub sweep: Option<crate::panels::SweepState>,
+    /// The tabs of the right panel that each mode has shown (`right_tabs`).
+    pub right_tabs: super::right::right_tabs::SeenOutputs,
 }
 
 /// A command that a menu, a key or the command palette can run.
