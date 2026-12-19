@@ -92,8 +92,10 @@ fn saved_kiwisdr_servers_are_on_the_radio_tab() {
     assert_eq!(h.state().0.s.source.device_args, "host=b.example.org:8073");
 }
 
+/// The phone has one Sound output place, the Radio tab under Listen: the list and Find devices are finger
+/// sized and inside the screen; the More tab has none. The Record buttons there are finger sized too.
 #[test]
-fn the_more_tab_picks_the_sound_output() {
+fn the_radio_tab_picks_the_sound_output() {
     let mut h = harness(new_app(), PHONE);
     let dev = |id: &str, name: &str, default| rusty_air_sdr_engine::OutputDevice { id: id.into(), name: name.into(), host: "WASAPI".into(), default };
     crate::widgets::sound_output::set_devices(
@@ -101,23 +103,37 @@ fn the_more_tab_picks_the_sound_output() {
         vec![dev("wasapi:spk", "Speakers", true), dev("wasapi:vac1", "Line 1 (Virtual Audio Cable)", false), dev("wasapi:vac2", "Line 2 (Virtual Audio Cable)", false)],
     );
     h.run();
-    h.get_by_label("More").click();
-    h.run();
     fn combo<'a>(h: &'a Harness<'static, State>) -> egui_kittest::Node<'a> {
         h.get_by(|n| n.role() == egui::accesskit::Role::ComboBox && n.value().is_some_and(|v| v == crate::widgets::sound_output::DEFAULT_TEXT))
     }
-    // below the Layout button: scrolled to on a short screen
+    let sound_lists = |h: &Harness<'static, State>| {
+        h.query_all_by(|n| n.role() == egui::accesskit::Role::ComboBox && n.value().is_some_and(|v| v == crate::widgets::sound_output::DEFAULT_TEXT)).count()
+    };
+    h.get_by_label("Radio").click();
+    h.run();
     combo(&h).scroll_to_me();
     h.run();
     let rect = combo(&h).rect();
     assert!(rect.height() >= 44.0, "a finger needs 44 points: {rect:?}");
-    assert!(rect.width() > PHONE.x * 0.7, "the list spans the screen: {rect:?}");
-    assert!(h.get_by_label("Find devices").rect().height() >= 44.0);
+    assert!(rect.width() > PHONE.x * 0.7 && rect.right() <= PHONE.x + 0.5, "the list spans the screen: {rect:?}");
+    let find = h.get_by_label("Find devices").rect();
+    assert!(find.height() >= 44.0 && find.right() <= PHONE.x + 0.5, "Find devices: inside the screen, finger sized: {find:?}");
+    for l in ["Library", "Open folder", "Recorder…", "Record IQ", "Record audio"] {
+        h.get_by_label(l).scroll_to_me();
+        h.run();
+        let r = h.get_by_label(l).rect();
+        assert!(r.height() >= 44.0 && r.right() <= PHONE.x + 0.5, "{l}: inside the screen, finger sized: {r:?}");
+    }
+    combo(&h).scroll_to_me();
+    h.run();
     combo(&h).click();
     h.run();
     h.get_by_label("Line 2 (Virtual Audio Cable)").click();
     h.run();
     assert_eq!(h.state().0.s.audio_device, "wasapi:vac2");
+    h.get_by_label("More").click();
+    h.run();
+    assert_eq!(sound_lists(&h), 0, "the More tab has no second Sound output list");
 }
 
 /// The Signal identifier as a phone sheet: its capture buttons are on the screen, finger sized, and off

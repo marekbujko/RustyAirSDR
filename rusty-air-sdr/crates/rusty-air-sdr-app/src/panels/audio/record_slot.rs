@@ -114,14 +114,15 @@ impl RecorderPanel {
                 ui.colored_label(egui::Color32::LIGHT_RED, e);
             }
         }
-        ui.horizontal(|ui| {
-            if ui.small_button("Library").on_hover_text("The recordings in the recordings folder: open one as the source").clicked() {
+        ui.horizontal_wrapped(|ui| {
+            use crate::widgets::phone_bar::small_button;
+            if small_button(ui, "Library").on_hover_text("The recordings in the recordings folder: open one as the source").clicked() {
                 cx.open_panel(LIBRARY_PANEL);
             }
-            if ui.small_button("Open folder").on_hover_text(format!("Open the recordings folder: {}", self.s.dir)).clicked() {
+            if small_button(ui, "Open folder").on_hover_text(format!("Open the recordings folder: {}", self.s.dir)).clicked() {
                 crate::widgets::codecs::reveal(ui.ctx(), Path::new(&self.s.dir));
             }
-            if ui.small_button("Recorder…").on_hover_text("Folder, names and the other recorder settings").clicked() {
+            if small_button(ui, "Recorder…").on_hover_text("Folder, names and the other recorder settings").clicked() {
                 cx.open_panel("audio_recorder");
             }
         });
