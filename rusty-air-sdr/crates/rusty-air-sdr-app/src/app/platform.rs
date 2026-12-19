@@ -57,7 +57,7 @@ impl RustyAirSdrApp {
             let id = p.id().to_owned();
             let mut open = self.open_set().contains(&id);
             // a panel on the page of the workspace tab has no window too
-            if !open || self.background || self.page_panels.contains(&p.id()) || self.is_docked(p.id()) {
+            if !open || !p.in_menu() || self.background || self.page_panels.contains(&p.id()) || self.is_docked(p.id()) {
                 continue;
             }
             // with docking on, the window has a handle that docks it

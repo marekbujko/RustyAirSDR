@@ -146,9 +146,6 @@ impl RustyAirSdrApp {
             {
                 self.s.muted = !hear;
             }
-            if ui.button("Outputs…").on_hover_text("Audio output device and clean-up").clicked() {
-                self.open_panel("audio_output");
-            }
             if ui.button("Voice…").on_hover_text("Voice monitor, clips and transcripts").clicked() {
                 self.open_panel("audio_voice");
             }
@@ -157,6 +154,15 @@ impl RustyAirSdrApp {
             ui.weak("Sound output");
             crate::widgets::sound_output::picker(ui, &mut self.s.audio_device, Some(170.0), "side");
             crate::widgets::sound_output::find_button(ui, None);
+        });
+        // the copy on a second output (a cable while the speakers play);
+        // finger sized on the phone, whose Radio tab is this panel
+        ui.scope(|ui| {
+            if self.mobile.on {
+                ui.spacing_mut().interact_size.y = crate::widgets::phone_bar::TOUCH_H;
+                ui.spacing_mut().button_padding.y = 12.0;
+            }
+            self.panel_slot(ui, Slot::SoundOutput);
         });
     }
 

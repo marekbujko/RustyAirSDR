@@ -194,6 +194,7 @@ fn cfg(mode: ModeId, offset: Hz, unpaced: bool) -> EngineConfig {
         fft_size: 1024,
         spectrum_fps: 25.0,
         audio: false,
+        audio_device: String::new(),
         unpaced,
     }
 }

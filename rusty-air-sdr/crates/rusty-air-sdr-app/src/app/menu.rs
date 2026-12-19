@@ -108,13 +108,13 @@ impl RustyAirSdrApp {
             });
             tour::mark(ui.ctx(), tour::Anchor::View, view.response.rect);
             for g in PanelGroup::ALL {
-                if !self.panels.iter().any(|p| p.group() == g) {
+                if !self.panels.iter().any(|p| p.group() == g && p.in_menu()) {
                     continue;
                 }
                 ui.menu_button(g.name(), |ui| {
                     // the phone's sheets or the desktop's windows (`open_set`)
                     let set = if self.mobile.on { &mut self.mobile.sheets } else { &mut self.s.open_panels };
-                    for p in self.panels.iter().filter(|p| p.group() == g) {
+                    for p in self.panels.iter().filter(|p| p.group() == g && p.in_menu()) {
                         let id = p.id().to_owned();
                         let mut open = set.contains(&id);
                         if ui.checkbox(&mut open, p.title()).changed() {

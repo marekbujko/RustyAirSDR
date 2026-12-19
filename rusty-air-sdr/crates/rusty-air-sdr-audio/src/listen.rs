@@ -153,8 +153,23 @@ impl Listener {
 
     /// Opens `device` ("" = the default) and starts. Stops first if running.
     pub fn start(&mut self, device: &str) -> Result<(), String> {
+        self.start_on(device, false)
+    }
+
+    /// As [`Listener::start`]; with `exact`, a `device` that is not there
+    /// is an error, not the default output. Waits for the device (at most
+    /// 5 s): call it off the UI thread.
+    pub fn start_on(&mut self, device: &str, exact: bool) -> Result<(), String> {
         self.stop();
-        let out = AudioOutput::open(device, self.ctl.clone(), 0.5)?;
+        let out = AudioOutput::open_on(device, exact, self.ctl.clone(), 0.5)?;
+        self.run_on(out)
+    }
+
+    /// Starts on an output opened before (on another thread: opening a
+    /// device can take seconds), with this listener's [`Listener::ctl`].
+    /// Stops first if running.
+    pub fn run_on(&mut self, out: AudioOutput) -> Result<(), String> {
+        self.stop();
         {
             let mut s = self.sh.stats.lock().unwrap_or_else(|e| e.into_inner());
             *s = ListenStats {

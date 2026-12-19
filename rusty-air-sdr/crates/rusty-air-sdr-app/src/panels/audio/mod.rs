@@ -10,10 +10,8 @@ use egui::Ui;
 use rusty_air_sdr_audio::timefmt::Utc;
 use rusty_air_sdr_audio::{
     AudioFormat, AudioProfile, AudioRecOptions, AudioRecorder, CleanupSettings, IqRecOptions, IqRecorder,
-    IqTapPoint, Listener, OutputDevice, TimeMachine, audio_file_name, iq_file_name, mp3_available,
-    output_devices,
+    IqTapPoint, Listener, TimeMachine, audio_file_name, iq_file_name, mp3_available,
 };
-use rusty_air_sdr_engine::Command;
 use rusty_air_sdr_source::IqFormat;
 use rusty_air_sdr_voice::clips::{Clip, ClipHistory, ClipPolicy, ClipRing, now_unix};
 use rusty_air_sdr_voice::codec::{CODEC_NOTICE, CODECS, CodecRegistry};
@@ -36,6 +34,7 @@ mod output_rec;
 mod rec_library;
 mod rec_notes;
 mod record_slot;
+mod sound_copy;
 mod stt_hub;
 mod stt_panel;
 mod stt_settings;
@@ -47,6 +46,7 @@ mod voice_panel;
 use codec_keys::*;
 use output_rec::*;
 use rec_library::*;
+use sound_copy::*;
 use time_machine::*;
 use voice_panel::*;
 

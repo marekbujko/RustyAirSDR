@@ -107,6 +107,9 @@ pub enum Slot {
     Presets,
     /// The Tuner section of the left panel: the known frequencies of the mode.
     KnownFrequencies,
+    /// Under the Sound output picker (Listen section, the phone's More
+    /// tab): the copy of the sound on a second output.
+    SoundOutput,
 }
 
 /// A window of a platform package.
@@ -117,6 +120,12 @@ pub trait Panel {
     /// The window title and the menu entry.
     fn title(&self) -> &str;
     fn group(&self) -> PanelGroup;
+    /// False: no menu entry, no window and no palette entry; the panel
+    /// only draws its slots (for example the copy of the sound, under the
+    /// Sound output picker).
+    fn in_menu(&self) -> bool {
+        true
+    }
     /// The size of the window when it first opens.
     fn window_size(&self) -> [f32; 2] {
         [420.0, 320.0]

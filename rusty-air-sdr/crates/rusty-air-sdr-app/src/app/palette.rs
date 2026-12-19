@@ -67,7 +67,7 @@ impl RustyAirSdrApp {
     pub(super) fn palette_items(&self) -> Vec<Item> {
         let mut v: Vec<Item> = Cmd::ALL.iter().map(|c| Item { kind: "Command", name: c.name().to_owned(), action: Action::Cmd(*c) }).collect();
         v.extend(Workspace::ALL.iter().map(|w| Item { kind: "Tab", name: w.name().to_owned(), action: Action::Workspace(*w) }));
-        v.extend(self.panels.iter().map(|p| Item { kind: "Window", name: p.title().to_owned(), action: Action::Panel(p.id().to_owned()) }));
+        v.extend(self.panels.iter().filter(|p| p.in_menu()).map(|p| Item { kind: "Window", name: p.title().to_owned(), action: Action::Panel(p.id().to_owned()) }));
         v.extend(rusty_air_sdr_modes::registry::all().iter().map(|d| Item { kind: "Mode", name: d.info.name.to_owned(), action: Action::Mode(d.info.id) }));
         v
     }

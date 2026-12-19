@@ -120,6 +120,41 @@ fn the_more_tab_picks_the_sound_output() {
     assert_eq!(h.state().0.s.audio_device, "wasapi:vac2");
 }
 
+/// Review B2: the copy of the sound on a second output (the old Audio output window) sits under the
+/// Sound output list of the phone's Radio tab, finger sized and on the screen, with no window of its own.
+#[test]
+fn the_radio_tab_plays_a_copy_on_a_second_output() {
+    let mut h = harness(new_app(), PHONE);
+    let dev = |id: &str, name: &str, default| rusty_air_sdr_engine::OutputDevice { id: id.into(), name: name.into(), host: "WASAPI".into(), default };
+    crate::widgets::sound_output::set_devices(&h.ctx, vec![dev("wasapi:spk", "Speakers", true), dev("wasapi:vac1", "Line 1 (Virtual Audio Cable)", false)]);
+    h.run();
+    h.get_by_label("Radio").click();
+    h.run();
+    let label = "Also play a copy on a second output";
+    h.get_by_label(label).scroll_to_me();
+    h.run();
+    let r = h.get_by_label(label).rect();
+    assert!(r.right() <= PHONE.x + 0.5 && r.height() >= 32.0, "inside the screen, finger sized: {r:?}");
+    h.get_by_label(label).click();
+    h.run();
+    // the copy's list: the second "System default" (the first is the main sound output)
+    fn is_default(n: &egui_kittest::kittest::AccessKitNode<'_>) -> bool {
+        n.role() == egui::accesskit::Role::ComboBox && n.value().is_some_and(|v| v == crate::widgets::sound_output::DEFAULT_TEXT)
+    }
+    assert_eq!(h.query_all_by(is_default).count(), 2, "the main list and the copy's");
+    let r = h.query_all_by(is_default).nth(1).expect("the copy's list").rect();
+    assert!(r.height() >= 44.0 && r.right() <= PHONE.x + 0.5, "finger sized, on the screen: {r:?}");
+    h.query_all_by(is_default).nth(1).expect("the copy's list").click();
+    h.run();
+    h.get_by_label("Line 1 (Virtual Audio Cable)").click();
+    h.run();
+    let saved = h.state().0.panels.iter().find(|p| p.id() == "audio_output").and_then(|p| p.save()).expect("the copy panel");
+    assert!(saved.contains("wasapi:vac1") && saved.contains("\"on\":true"), "{saved}");
+    // the main sound output did not change, and the copy has no menu entry or window
+    assert_eq!(h.state().0.s.audio_device, "");
+    assert!(h.state().0.panels.iter().all(|p| p.id() != "audio_output" || !p.in_menu()));
+}
+
 /// The Signal identifier as a phone sheet: its capture buttons are on the screen, finger sized, and off
 /// while nothing runs (they need live samples), with the reason in text and not only on hover.
 #[test]

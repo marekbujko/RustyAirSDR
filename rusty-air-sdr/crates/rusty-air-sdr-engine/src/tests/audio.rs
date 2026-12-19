@@ -123,3 +123,32 @@ fn another_sound_output_reopens_the_device_on_it() {
     std::thread::sleep(Duration::from_millis(200));
     assert_eq!(*opened.lock().unwrap(), vec![String::new(), "wasapi:vac-line-2".to_owned()]);
 }
+
+#[test]
+fn the_chosen_sound_output_opens_first() {
+    // review B2: no moment of sound on the speakers before the cable
+    let mut src = tone_src(10e3);
+    src.realtime = true;
+    let (mut f, _) = factories(src, 0, None);
+    let opened = Arc::new(Mutex::new(Vec::<String>::new()));
+    let o2 = opened.clone();
+    f.open_audio = Box::new(move |dev, _ctl| {
+        o2.lock().unwrap().push(dev.to_owned());
+        let (out, r) = AudioOut::for_test(48_000, 24_000);
+        std::mem::forget(r);
+        Ok(out)
+    });
+    let mut c = cfg(ModeId("fm"), 0.0, false);
+    c.audio = true;
+    c.audio_device = "wasapi:vac-line-1".into();
+    let e = Engine::spawn_with(c, true, f);
+    let t0 = Instant::now();
+    while opened.lock().unwrap().is_empty() {
+        assert!(t0.elapsed() < Duration::from_secs(5));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // the app sends the same output again after the start: no reopen
+    assert!(e.send(Command::SetAudioDevice("wasapi:vac-line-1".into())));
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(*opened.lock().unwrap(), vec!["wasapi:vac-line-1".to_owned()]);
+}
