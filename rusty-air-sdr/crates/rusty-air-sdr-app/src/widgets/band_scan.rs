@@ -11,13 +11,15 @@
 //! statuses and decodes.
 
 use rusty_air_sdr_core::{Decode, RxStatus};
+use serde::{Deserialize, Serialize};
 
 #[path = "band_scan_bands.rs"]
 mod bands;
 pub use bands::{ScanBand, bands_for, locale_country, supports};
 
 /// A service of a multiplex.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Service {
     pub name: String,
     /// The DAB SId (hex) or the DVB service id; what the mode's "service" setting takes.
@@ -27,7 +29,8 @@ pub struct Service {
 }
 
 /// A channel where the receiver found a multiplex.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Found {
     pub label: String,
     pub hz: f64,
@@ -54,7 +57,8 @@ pub enum Action {
 
 /// What a scan's results belong to: the mode, the radio and the band it scanned. The list and its Play / Tune
 /// buttons are shown only while the app is on the same three.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Scope {
     pub mode: String,
     /// The radio ([`source_key`] of the app).
@@ -136,7 +140,16 @@ struct Visit {
     found: Found,
 }
 
-/// The state of the Band scan tab (not saved).
+/// The last scan's results, kept in the settings so that a restart keeps
+/// the multiplex list.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedScan {
+    pub scope: Scope,
+    pub found: Vec<Found>,
+}
+
+/// The state of the Band scan tab (the results are saved: [`SavedScan`]).
 #[derive(Debug, Default)]
 pub struct BandScan {
     /// The band picked in the list (index into `bands`).
@@ -157,6 +170,16 @@ pub struct BandScan {
 }
 
 impl BandScan {
+    /// The results to save.
+    pub fn saved(&self) -> SavedScan {
+        SavedScan { scope: self.scope.clone(), found: self.found.clone() }
+    }
+
+    /// The results of a scan before the app started.
+    pub fn restore(&mut self, saved: SavedScan) {
+        (self.scope, self.found) = (saved.scope, saved.found);
+    }
+
     /// The bands of `mode` (read from the band plans once per mode).
     pub fn bands(&mut self, mode: &str) -> &[ScanBand] {
         if self.bands_mode != mode {
@@ -391,8 +414,10 @@ fn take_decode(f: &mut Found, d: &Decode) -> bool {
         .strip_prefix("Ensemble ")
         .or_else(|| d.summary.strip_prefix("Signal: "))
     {
+        // compared as stored (trimmed): a padded label repeated is nothing new
+        let name = name.trim();
         let new = f.name != name;
-        f.name = name.trim().to_owned();
+        f.name = name.to_owned();
         return new;
     }
     let Some(rest) = d.summary.strip_prefix("Service ") else {

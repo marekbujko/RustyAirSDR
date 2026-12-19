@@ -56,6 +56,16 @@ impl Default for WfLook {
     }
 }
 
+/// The listed speed nearest to `r` (a hand-edited value between two
+/// would light no speed button); 0, not a number or below: every frame.
+fn listed_rate(r: f32) -> f32 {
+    if !(r.is_finite() && r > 0.0) {
+        return 0.0;
+    }
+    let off = |v: f32| (v.ln() - r.ln()).abs();
+    ROW_RATES[1..].iter().copied().min_by(|a, b| off(*a).total_cmp(&off(*b))).unwrap_or(0.0)
+}
+
 impl WfLook {
     /// The values in their ranges (a hand-edited settings file).
     pub fn sane(self) -> WfLook {
@@ -66,7 +76,7 @@ impl WfLook {
             below_db: fix(self.below_db, BELOW_DB, d.below_db),
             smooth_s: fix(self.smooth_s, (0.0, MAX_SMOOTH_S), d.smooth_s),
             per_row: self.per_row,
-            row_rate: if self.row_rate.is_finite() { self.row_rate.clamp(0.0, ROW_RATES[1]) } else { 0.0 },
+            row_rate: listed_rate(self.row_rate),
             combine: self.combine,
         }
     }
@@ -211,6 +221,12 @@ mod tests {
         assert_eq!(l.range(-100.0), (-103.0, -63.0));
         let bad = WfLook { span_db: f32::NAN, below_db: 99.0, smooth_s: -1.0, per_row: false, row_rate: 99.0, ..WfLook::default() }.sane();
         assert_eq!(bad, WfLook { span_db: 40.0, below_db: BELOW_DB.1, smooth_s: 0.0, per_row: false, row_rate: 10.0, ..WfLook::default() });
+        // a speed between two listed ones becomes the nearer, so a button is lit
+        assert_eq!(listed_rate(3.0), 2.0);
+        assert_eq!(listed_rate(0.3), 0.2);
+        assert_eq!(listed_rate(0.01), 1.0 / 30.0);
+        assert_eq!(listed_rate(-1.0), 0.0);
+        assert!(ROW_RATES.iter().all(|&r| listed_rate(r) == r));
         // per row only with automatic levels
         assert_eq!(l.levels(true, (-100.0, -60.0)), WfLevels::PerRow { below: 3.0, span: 40.0 });
         assert_eq!(l.levels(false, (-100.0, -60.0)), WfLevels::Fixed(-100.0, -60.0));

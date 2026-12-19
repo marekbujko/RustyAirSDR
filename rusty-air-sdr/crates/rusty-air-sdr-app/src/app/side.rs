@@ -53,7 +53,8 @@ impl RustyAirSdrApp {
         if let Some(e) = &snap.error {
             t.push_str(&format!("error: {e}\n"));
         }
-        t
+        // a server's password in the source arguments stays out of a bug report
+        crate::settings_servers::hide_secrets(&t)
     }
 
     pub(super) fn left_panel(&mut self, ui: &mut Ui) {

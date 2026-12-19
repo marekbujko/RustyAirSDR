@@ -156,7 +156,11 @@ impl BandScan {
                                         ui,
                                         &format!("Play {}", s.name),
                                         !running && !s.id.is_empty(),
-                                        "Stop the scan first",
+                                        if running {
+                                            "Stop the scan first"
+                                        } else {
+                                            "No service id was heard in the scan: Tune to the multiplex and pick the service there"
+                                        },
                                     );
                                     if r.clicked() {
                                         act = Some(UiAction::Play(f.hz, s.id.clone()));

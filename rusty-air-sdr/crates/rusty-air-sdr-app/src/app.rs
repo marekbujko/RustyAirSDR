@@ -33,6 +33,7 @@ mod rx_page;
 mod settings_window;
 mod side;
 pub(crate) mod simtx;
+mod sent;
 mod status;
 mod tour_ui;
 mod view_menu;
@@ -51,9 +52,12 @@ use crate::widgets::source::SourceUi;
 use crate::widgets::{spectrum::{Band, SpectrumView}, toolbar::ToolbarText};
 use crate::widgets::waterfall::Waterfall;
 use right::Tab;
+use sent::Sent;
 use egui::{Panel, Ui};
-use rusty_air_sdr_core::{Decode, Hz, ModeId, SourceKind, Station, TextOut};
-use rusty_air_sdr_engine::{CleanupBank, Snapshot};
+use rusty_air_sdr_core::{Decode, Hz, TextOut};
+#[cfg(test)]
+use rusty_air_sdr_core::ModeId;
+use rusty_air_sdr_engine::Snapshot;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -78,37 +82,6 @@ pub struct Options {
     pub size: Option<(f32, f32)>,
     /// The zoom of the spectrum (a screenshot of a zoomed view).
     pub zoom: Option<f32>,
-}
-
-/// What the engine was last told, so a setting is sent once per change (`None` = not sent yet).
-#[derive(Debug, Default, Clone)]
-struct Sent {
-    source: Option<SourceKind>,
-    mode: Option<ModeId>,
-    center: Option<Hz>,
-    offset: Option<Hz>,
-    gain: Option<Option<f32>>,
-    /// The gain stages as the engine has them (`Command::SetGainStage`).
-    stages: std::collections::BTreeMap<String, f32>,
-    volume: Option<f32>,
-    muted: Option<bool>,
-    audio_device: Option<String>,
-    fft: Option<usize>,
-    /// The part of the band on the screen (`Command::SetSpectrumView`).
-    view: Option<Option<(f64, f64)>>,
-    station: Option<Station>,
-    dc_mode: Option<rusty_air_sdr_engine::DcMode>,
-    station_search: Option<bool>,
-    /// The saved settings of the mode, as the engine has them.
-    params: Option<std::collections::BTreeMap<String, String>>,
-    iq_correction: Option<bool>,
-    bias_tee: Option<bool>,
-    rf_amp: Option<bool>,
-    ppm: Option<f64>,
-    cleanup: Option<CleanupBank>,
-    radio: Option<rusty_air_sdr_core::RadioSettings>,
-    rate: Option<Option<f64>>,
-    second: Option<Option<rusty_air_sdr_engine::SecondSpec>>,
 }
 
 /// Least time between two device commands that a slider sends (gain, ppm):
@@ -343,6 +316,7 @@ impl RustyAirSdrApp {
         // each receiver has its own list of calls, so its own desk for the call recorder
         if let Some(desk) = app.calls.desk.clone() { app.panels.iter_mut().for_each(|p| p.share_calls(&desk)); }
         app.dock.load(&app.s.dock.tree);
+        app.extras.band_scan.restore(app.s.band_scan.clone());
         app.tour_auto_start(&opts, fresh);
         if let Some(st) = storage
             && app.shot.is_none()
@@ -470,6 +444,8 @@ impl eframe::App for RustyAirSdrApp {
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         if self.shot.is_none() {
+            // the Band scan's list is kept for the next run
+            self.s.band_scan = self.extras.band_scan.saved();
             eframe::set_value(storage, &rx_key(STORAGE_KEY, self.rx_id), &self.s);
             for p in &self.panels {
                 if let Some(text) = p.save() {
