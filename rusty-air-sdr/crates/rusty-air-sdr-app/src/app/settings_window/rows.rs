@@ -4,7 +4,7 @@
 //! The rows of the Settings window: one row for each setting.
 
 use super::{Category, Row};
-use crate::colormap::ColorMap;
+use crate::widgets::display_settings::{self as ds, Place};
 use crate::settings::{Settings, Theme};
 
 fn never(_: &Settings, _: &Settings) -> bool {
@@ -93,26 +93,16 @@ pub fn rows() -> Vec<Row> {
         Row {
             cat: Category::Spectrum,
             label: "FFT size",
-            keys: "fft resolution bins rbw",
+            keys: "fft resolution bins rbw cpu processor automatic",
             differs: |s, d| s.fft_size != d.fft_size || s.prefs.fft_auto != d.prefs.fft_auto,
-            ui: |ui, s| {
-                crate::prefs::fft_choice(ui, "set-fft", &mut s.fft_size, &mut s.prefs);
-            },
+            ui: |ui, s| ds::fft_size(ui, Place::Row, s),
         },
         Row {
             cat: Category::Spectrum,
             label: "Waterfall colours",
             keys: "colormap palette",
             differs: |s, d| s.colormap != d.colormap,
-            ui: |ui, s| {
-                egui::ComboBox::from_id_salt("set-cmap")
-                    .selected_text(s.colormap.name())
-                    .show_ui(ui, |ui| {
-                        for m in ColorMap::ALL {
-                            ui.selectable_value(&mut s.colormap, m, m.name());
-                        }
-                    });
-            },
+            ui: |ui, s| ds::colours(ui, Place::Row, s),
         },
         Row {
             cat: Category::Spectrum,
@@ -120,70 +110,64 @@ pub fn rows() -> Vec<Row> {
             keys: "auto range noise floor",
             differs: |s, d| s.auto_range != d.auto_range,
             ui: |ui, s| {
-                crate::widgets::named_checkbox(ui, &mut s.auto_range, "Automatic levels");
+                ds::auto_levels(ui, Place::Row, s);
             },
         },
         Row {
             cat: Category::Spectrum,
             label: "Spectrum levels (dB)",
-            keys: "min max range",
+            keys: "min max range reference",
             differs: |s, d| s.spec_min_db != d.spec_min_db || s.spec_max_db != d.spec_max_db,
-            ui: |ui, s| {
-                ui.add_enabled_ui(!s.auto_range, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.add(
-                            egui::DragValue::new(&mut s.spec_min_db)
-                                .range(-200.0..=0.0)
-                                .suffix(" dB"),
-                        );
-                        ui.add(
-                            egui::DragValue::new(&mut s.spec_max_db)
-                                .range(-200.0..=20.0)
-                                .suffix(" dB"),
-                        );
-                    });
-                });
-            },
+            ui: |ui, s| ds::levels(ui, s.auto_range, &mut s.spec_min_db, &mut s.spec_max_db),
         },
         Row {
             cat: Category::Spectrum,
             label: "Waterfall levels (dB)",
             keys: "min max range",
             differs: |s, d| s.wf_min_db != d.wf_min_db || s.wf_max_db != d.wf_max_db,
-            ui: |ui, s| {
-                ui.add_enabled_ui(!s.auto_range, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.add(
-                            egui::DragValue::new(&mut s.wf_min_db)
-                                .range(-200.0..=0.0)
-                                .suffix(" dB"),
-                        );
-                        ui.add(
-                            egui::DragValue::new(&mut s.wf_max_db)
-                                .range(-200.0..=20.0)
-                                .suffix(" dB"),
-                        );
-                    });
-                });
-            },
+            ui: |ui, s| ds::levels(ui, s.auto_range, &mut s.wf_min_db, &mut s.wf_max_db),
+        },
+        Row {
+            cat: Category::Spectrum,
+            label: "Noise floor",
+            keys: "weak signal level lift brightness satellite",
+            differs: |s, d| s.waterfall.below_db != d.waterfall.below_db,
+            ui: |ui, s| ds::noise_floor(ui, Place::Row, s),
         },
         Row {
             cat: Category::Spectrum,
             label: "Spectrum averaging",
             keys: "flicker smoothing average trace line calm fast rsp",
             differs: |s, d| s.spec_avg_s != d.spec_avg_s,
-            ui: |ui, s| {
-                ui.vertical(|ui| crate::widgets::spectrum_avg::controls(ui, &mut s.spec_avg_s));
-            },
+            ui: |ui, s| ds::averaging(ui, Place::Row, s),
         },
         Row {
             cat: Category::Spectrum,
-            label: "Noise floor, waterfall contrast, smoothing and speed",
-            keys: "weak signal noise floor level satellite brightness filter average speed slow lines rows per second scroll",
-            differs: |s, d| s.waterfall != d.waterfall,
-            ui: |ui, s| {
-                ui.vertical(|ui| s.waterfall.controls(ui, s.auto_range));
-            },
+            label: "Waterfall contrast",
+            keys: "weak signal colours span",
+            differs: |s, d| s.waterfall.span_db != d.waterfall.span_db,
+            ui: |ui, s| ds::contrast(ui, Place::Row, s),
+        },
+        Row {
+            cat: Category::Spectrum,
+            label: "Levels per row",
+            keys: "waterfall gain change floor",
+            differs: |s, d| s.waterfall.per_row != d.waterfall.per_row,
+            ui: |ui, s| ds::per_row(ui, Place::Row, s),
+        },
+        Row {
+            cat: Category::Spectrum,
+            label: "Waterfall smoothing",
+            keys: "weak signal filter average rows",
+            differs: |s, d| s.waterfall.smooth_s != d.waterfall.smooth_s,
+            ui: |ui, s| ds::smoothing(ui, Place::Row, s),
+        },
+        Row {
+            cat: Category::Spectrum,
+            label: "Waterfall speed",
+            keys: "slow lines rows per second scroll peaks average",
+            differs: |s, d| s.waterfall.row_rate != d.waterfall.row_rate || s.waterfall.combine != d.waterfall.combine,
+            ui: |ui, s| ds::speed(ui, Place::Row, s),
         },
         Row {
             cat: Category::Spectrum,
@@ -191,16 +175,25 @@ pub fn rows() -> Vec<Row> {
             keys: "max hold trace",
             differs: |s, d| s.peak_hold != d.peak_hold,
             ui: |ui, s| {
-                crate::widgets::named_checkbox(ui, &mut s.peak_hold, "Peak hold");
+                ds::peak_hold(ui, Place::Row, s);
             },
         },
         Row {
             cat: Category::Spectrum,
             label: "Labels on the spectrum",
-            keys: "channel label",
+            keys: "channel label bookmark",
             differs: |s, d| s.show_labels != d.show_labels,
             ui: |ui, s| {
-                crate::widgets::named_checkbox(ui, &mut s.show_labels, "Labels on the spectrum");
+                ds::labels(ui, Place::Row, s);
+            },
+        },
+        Row {
+            cat: Category::Spectrum,
+            label: "Mark faint signals",
+            keys: "weak faint cfar blue average",
+            differs: |s, d| s.faint_marks != d.faint_marks,
+            ui: |ui, s| {
+                ds::faint_marks(ui, Place::Row, s);
             },
         },
         Row {
@@ -215,14 +208,9 @@ pub fn rows() -> Vec<Row> {
         Row {
             cat: Category::Radio,
             label: "Gain",
-            keys: "gain db lna",
-            differs: |s, d| s.gain_db != d.gain_db,
-            ui: |ui, s| {
-                ui.add_enabled(
-                    !s.gain_auto,
-                    egui::Slider::new(&mut s.gain_db, 0.0..=50.0).suffix(" dB"),
-                );
-            },
+            keys: "gain db lna mixer vga stages",
+            differs: |s, d| s.gain_db != d.gain_db || s.stage_gains != d.stage_gains,
+            ui: crate::widgets::gain_stages::settings_row,
         },
         Row {
             cat: Category::Radio,

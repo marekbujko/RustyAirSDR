@@ -6,8 +6,6 @@
 //! Help links, "Clear all", and the keys of these commands.
 
 use super::RustyAirSdrApp;
-use crate::colormap::ColorMap;
-use crate::settings::FFT_SIZES;
 use super::palette::PaletteUi;
 use egui::{Key, KeyboardShortcut, Modifiers, RichText, Ui, ViewportCommand};
 
@@ -271,41 +269,12 @@ impl RustyAirSdrApp {
 }
 
 impl RustyAirSdrApp {
-    /// The spectrum and waterfall options: View menu and the left "Display" section.
+    /// The spectrum and waterfall in the View menu: the way to their one
+    /// place, Settings > Spectrum and waterfall.
     pub(super) fn display_items(&mut self, ui: &mut Ui) {
-        ui.checkbox(&mut self.s.peak_hold, "Peak hold");
-        if ui.button("Reset peak hold").clicked() {
-            self.spectrum.reset_peak();
+        if ui.button("Spectrum and waterfall…").on_hover_text("FFT size, colours, levels, averaging, waterfall speed: Settings > Spectrum and waterfall").clicked() {
+            ui.close();
+            self.open_display_settings();
         }
-        ui.separator();
-        ui.menu_button("FFT size", |ui| {
-            let p = &mut self.s.prefs;
-            if ui.radio(p.fft_auto, "Automatic").clicked() {
-                p.fft_auto = true;
-            }
-            for n in FFT_SIZES {
-                if ui.radio(!p.fft_auto && self.s.fft_size == n, n.to_string()).clicked() {
-                    (self.s.fft_size, p.fft_auto) = (n, false);
-                }
-            }
-        });
-        ui.menu_button("Waterfall colours", |ui| {
-            for m in ColorMap::ALL {
-                ui.radio_value(&mut self.s.colormap, m, m.name());
-            }
-        });
-        ui.checkbox(&mut self.s.auto_range, "Automatic levels");
-        ui.add_enabled_ui(!self.s.auto_range, |ui| {
-            egui::Grid::new("level-grid").num_columns(3).show(ui, |ui| {
-                let name_lbl = ui.label("Spectrum");
-                ui.add(egui::DragValue::new(&mut self.s.spec_min_db).range(-200.0..=0.0).suffix(" dB")).labelled_by(name_lbl.id);
-                ui.add(egui::DragValue::new(&mut self.s.spec_max_db).range(-200.0..=20.0).suffix(" dB"));
-                ui.end_row();
-                let name_lbl = ui.label("Waterfall");
-                ui.add(egui::DragValue::new(&mut self.s.wf_min_db).range(-200.0..=0.0).suffix(" dB")).labelled_by(name_lbl.id);
-                ui.add(egui::DragValue::new(&mut self.s.wf_max_db).range(-200.0..=20.0).suffix(" dB"));
-                ui.end_row();
-            });
-        });
     }
 }

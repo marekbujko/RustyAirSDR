@@ -68,7 +68,7 @@ pub(super) const LESSONS: &[Lesson] = &[
         name: "6. More receivers and slow computers",
         steps: &[
             "The row at the bottom shows the receivers. \"+\" adds a receiver with its own radio and mode. The speaker selects the receiver that you hear.",
-            "On a slow computer: View > Power and system > Low power, a lower sample rate (Tuner > RATE) and a smaller FFT size.",
+            "On a slow computer: View > Power and system > Low power, a lower sample rate (Tuner > RATE) and a smaller FFT size (Settings > Spectrum and waterfall).",
             "File > Workspaces saves all the settings under a name, for example one workspace for each antenna or task.",
             "Ctrl+K opens the command palette: type some letters of a command, a window or a mode.",
         ],

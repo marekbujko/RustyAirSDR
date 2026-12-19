@@ -9,9 +9,7 @@
 
 use super::RustyAirSdrApp;
 use super::central::Axis;
-use crate::colormap::ColorMap;
 use crate::panels::IdentifyAsk;
-use crate::settings::FFT_SIZES;
 use crate::widgets::spectrum::Band;
 use egui::Ui;
 
@@ -130,44 +128,42 @@ impl RustyAirSdrApp {
     }
 
     /// The button of the settings of the picture, with its pop-up. The
-    /// phone layout names it otherwise: its Spectrum tab is "Spectrum".
+    /// phone layout names it otherwise: its Spectrum tab is "Spectrum". The
+    /// pop-up keeps what is changed while looking at a signal; the rest is
+    /// in Settings > Spectrum and waterfall (its last button), and the
+    /// levels, auto and the noise floor are in the slider strip.
     pub(super) fn spectrum_settings_button(&mut self, ui: &mut Ui, label: &str) {
+        use crate::widgets::display_settings::{self as ds, Place::Popup};
         let button = ui.button(label).on_hover_text("The settings of the spectrum and the waterfall");
         egui::Popup::from_toggle_button_response(&button).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
             ui.set_min_width(190.0);
-            ui.checkbox(&mut self.s.peak_hold, "Peak hold").on_hover_text("Keep the highest level of each frequency as a second line");
-            if ui.add_enabled(self.s.peak_hold, egui::Button::new("Reset peak hold")).clicked() {
-                self.spectrum.reset_peak();
-            }
-            ui.checkbox(&mut self.s.auto_range, "Automatic levels").on_hover_text("The levels follow the noise floor (also the auto button under the Min slider)");
-            ui.checkbox(&mut self.s.show_labels, "Labels");
-            ui.checkbox(&mut self.s.faint_marks, "Mark faint signals").on_hover_text(crate::widgets::faint_marks::SWITCH_HELP);
-            ui.separator();
-            crate::widgets::spectrum_avg::controls(ui, &mut self.s.spec_avg_s);
-            self.s.waterfall.controls(ui, self.s.auto_range);
-            ui.separator();
-            // Lists in the pop-up, not combo boxes: egui keeps one pop-up
-            // open, so a combo box here closed this pop-up.
             ui.set_max_width(260.0);
-            ui.label("FFT size").on_hover_text("More bins: a finer picture and more processor time");
             ui.horizontal_wrapped(|ui| {
-                let p = &mut self.s.prefs;
-                if ui.selectable_label(p.fft_auto, "Automatic").on_hover_text("The engine selects the size from the sample rate").clicked() {
-                    p.fft_auto = true;
-                }
-                for n in FFT_SIZES {
-                    if ui.selectable_label(!p.fft_auto && self.s.fft_size == n, n.to_string()).clicked() {
-                        (self.s.fft_size, p.fft_auto) = (n, false);
-                    }
+                ds::peak_hold(ui, Popup, &mut self.s);
+                if ui.add_enabled(self.s.peak_hold, egui::Button::new("Reset peak hold")).clicked() {
+                    self.spectrum.reset_peak();
                 }
             });
-            ui.label("Colours");
-            ui.horizontal_wrapped(|ui| {
-                for m in ColorMap::ALL {
-                    ui.selectable_value(&mut self.s.colormap, m, m.name());
-                }
-            });
+            ds::labels(ui, Popup, &mut self.s);
+            ui.separator();
+            ds::averaging(ui, Popup, &mut self.s);
+            ds::contrast(ui, Popup, &mut self.s);
+            ds::speed(ui, Popup, &mut self.s);
+            ds::colours(ui, Popup, &mut self.s);
+            ui.separator();
+            if ui.button("All display settings…").on_hover_text("FFT size, levels, noise floor, smoothing, faint signals: Settings > Spectrum and waterfall").clicked() {
+                ui.close();
+                self.open_display_settings();
+            }
         });
+    }
+
+    /// The Settings window at its Spectrum and waterfall page: the one
+    /// place of every display setting.
+    pub(super) fn open_display_settings(&mut self) {
+        let w = &mut self.settings_window;
+        (w.open, w.cat) = (true, super::settings_window::Category::Spectrum);
+        w.search.clear();
     }
 
     /// A click on the plot while the Identify tool is on: identify the

@@ -16,6 +16,8 @@ use egui_kittest::kittest::Queryable;
 mod sheets;
 #[path = "mobile_floor_tests.rs"]
 mod floor;
+#[path = "mobile_display_tests.rs"]
+mod display;
 
 #[path = "mobile_panorama_tests.rs"]
 mod panorama;
@@ -405,63 +407,6 @@ fn follow_calls_on_the_phone_for_p25_and_nxdn() {
         assert!(h.state().0.s.follow_calls && !h.state().0.s.whole_span, "{mode}");
         assert!(h.query_by_label("Follow calls: on").is_some(), "{mode}");
     }
-}
-
-#[test]
-fn the_waterfall_contrast_controls_are_in_the_display_pop_up() {
-    let mut h = harness(new_app(), PHONE);
-    h.run();
-    h.get_by_label("Display").click();
-    h.run();
-    for label in ["Spectrum averaging", "Noise floor", "Waterfall contrast", "Waterfall smoothing", "Waterfall speed", "1 / s"] {
-        let n = h.get_by_label(label);
-        n.scroll_to_me();
-        let r = n.rect();
-        assert!(r.left() >= 0.0 && r.right() <= PHONE.x + 0.5, "{label}: inside the screen: {r:?}");
-    }
-    let s = &h.state().0.s;
-    assert!(s.auto_range && s.waterfall == crate::widgets::waterfall_look::WfLook::default());
-    // a slower waterfall: one row a second, then what each row holds
-    h.get_by_label("1 / s").click();
-    h.run();
-    h.get_by_label("Average").click();
-    h.run();
-    let w = h.state().0.s.waterfall;
-    assert!(w.row_rate == 1.0 && w.combine == crate::widgets::waterfall_rate::RowCombine::Mean);
-}
-
-#[test]
-fn the_levels_per_row_switch_is_in_the_display_pop_up() {
-    let mut h = harness(new_app(), PHONE);
-    h.run();
-    assert!(h.state().0.s.waterfall.per_row, "on by default");
-    h.get_by_label("Display").click();
-    h.run();
-    let n = h.get_by_label("Levels per row");
-    n.scroll_to_me();
-    let r = n.rect();
-    assert!(r.left() >= 0.0 && r.right() <= PHONE.x + 0.5, "inside the screen: {r:?}");
-    assert!(r.height() >= 14.0, "big enough to tap: {r:?}");
-    n.click();
-    h.run();
-    assert!(!h.state().0.s.waterfall.per_row);
-}
-
-#[test]
-fn the_faint_signal_switch_is_in_the_display_pop_up() {
-    let mut h = harness(new_app(), PHONE);
-    h.run();
-    assert!(h.state().0.s.faint_marks, "on by default");
-    h.get_by_label("Display").click();
-    h.run();
-    let n = h.get_by_label("Mark faint signals");
-    n.scroll_to_me();
-    let r = n.rect();
-    assert!(r.left() >= 0.0 && r.right() <= PHONE.x + 0.5, "inside the screen: {r:?}");
-    assert!(r.height() >= 14.0, "big enough to tap: {r:?}");
-    n.click();
-    h.run();
-    assert!(!h.state().0.s.faint_marks);
 }
 
 /// finger sized and inside the screen, a scan tunes the radio to the first channel, and a found service plays from a tap.

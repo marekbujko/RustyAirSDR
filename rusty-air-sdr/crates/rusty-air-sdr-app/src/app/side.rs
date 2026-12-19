@@ -12,6 +12,7 @@ use super::tour_ui::mark_section;
 use crate::tour::Anchor;
 use crate::format::{format_rate, parse_freq_mhz};
 use crate::panels::Slot;
+use crate::widgets::gain_stages;
 use crate::widgets::mode_picker::{mode_tree, tune_toggle};
 use crate::widgets::source::source_section;
 use egui::{CollapsingHeader, RichText, Ui};
@@ -100,7 +101,6 @@ impl RustyAirSdrApp {
             let r = CollapsingHeader::new(RichText::new("Tuner").strong()).default_open(true).show(ui, |ui| self.tuner_part(ui));
             self.more.scroll_once("tuner", &r.header_response);
             mark_section(ui, Anchor::Tuning, &r);
-            CollapsingHeader::new(RichText::new("Display").strong()).default_open(false).show(ui, |ui| self.display_items(ui));
             let r = CollapsingHeader::new(RichText::new("Mode").strong()).default_open(true).show(ui, |ui| {
                 tune_toggle(ui, &mut self.s.mode_tunes);
                 if mode_tree(ui, &mut self.s.mode, &mut self.mode_search) {
@@ -186,52 +186,13 @@ impl RustyAirSdrApp {
                 .on_hover_text("Off: the gain below. Radio AGC: the radio sets its own gain.");
             ui.end_row();
             if !self.snap.gain_stages.is_empty() {
-                self.gain_stage_rows(ui);
+                gain_stages::stage_rows(ui, &mut self.s, &self.snap.gain_stages);
                 return;
             }
             ui.weak("Gain");
-            ui.add_enabled(!self.s.gain_auto, egui::Slider::new(&mut self.s.gain_db, 0.0..=50.0).suffix(" dB").step_by(0.5))
-                .on_hover_text(match self.snap.gain {
-                    Some(g) if !self.s.gain_auto && (g - self.s.gain_db).abs() > 0.25 => format!("Gain of the radio. The radio has {g:.1} dB now."),
-                    _ => "Gain of the radio (sent at most 5 times per second while you drag)".to_owned(),
-                })
-                .on_disabled_hover_text("Set Auto gain to Off to set the gain");
+            gain_stages::gain_slider(ui, &mut self.s, self.snap.gain);
             ui.end_row();
         });
-    }
-
-    /// One slider for each gain stage of the open radio (LNA, mixer, VGA
-    /// ...) in the place of the one Gain slider. With automatic gain they
-    /// show what the radio has. The first change by hand keeps the other
-    /// stages where they are.
-    fn gain_stage_rows(&mut self, ui: &mut Ui) {
-        let stages = self.snap.gain_stages.clone();
-        let mut changed = None;
-        for st in &stages {
-            let mut v = match self.s.stage_gains.get(&st.key) {
-                Some(&v) if !self.s.gain_auto => st.snap(v),
-                _ => st.value,
-            };
-            ui.weak(&st.label);
-            let unit = if st.unit.is_empty() { String::new() } else { format!(" {}", st.unit) };
-            let slider = egui::Slider::new(&mut v, st.min..=st.max).step_by(f64::from(st.step)).suffix(unit);
-            let hover = if st.unit.is_empty() {
-                format!("{} of the radio, in the steps of its chip ({} is the most gain)", st.label, st.max)
-            } else {
-                format!("{} of the radio, in steps of {} {}", st.label, st.step, st.unit)
-            };
-            let r = ui.add_enabled(!self.s.gain_auto, slider).on_hover_text(hover).on_disabled_hover_text("Set Auto gain to Off to set this stage");
-            if r.changed() {
-                changed = Some((st.key.clone(), v));
-            }
-            ui.end_row();
-        }
-        if let Some((key, v)) = changed {
-            for st in &stages {
-                self.s.stage_gains.entry(st.key.clone()).or_insert(st.value);
-            }
-            self.s.stage_gains.insert(key, v);
-        }
     }
 
     fn corrections_part(&mut self, ui: &mut Ui) {
@@ -286,14 +247,6 @@ impl RustyAirSdrApp {
     fn radio_part(&mut self, ui: &mut Ui) {
         self.radio_settings_part(ui);
         ui.separator();
-        ui.horizontal(|ui| {
-            ui.weak("FFT size");
-            egui::ComboBox::from_id_salt("side-fft").selected_text(self.s.fft_size.to_string()).show_ui(ui, |ui| {
-                for n in crate::settings::FFT_SIZES {
-                    ui.selectable_value(&mut self.s.fft_size, n, n.to_string());
-                }
-            });
-        });
         if ui.button("Rig control…").on_hover_text("A CAT radio next to the receiver").clicked() {
             self.open_panel("sdr_rig");
         }

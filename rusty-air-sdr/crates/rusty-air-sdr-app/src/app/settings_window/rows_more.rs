@@ -205,14 +205,8 @@ pub fn rows() -> Vec<Row> {
             cat: Category::Performance,
             label: "FFT size of the spectrum",
             keys: "cpu fft bins",
-            differs: |s, d| s.fft_size != d.fft_size,
-            ui: |ui, s| {
-                egui::ComboBox::from_id_salt("perf-fft").selected_text(s.fft_size.to_string()).show_ui(ui, |ui| {
-                    for n in crate::settings::FFT_SIZES {
-                        ui.selectable_value(&mut s.fft_size, n, n.to_string());
-                    }
-                });
-            },
+            differs: |s, d| s.fft_size != d.fft_size || s.prefs.fft_auto != d.prefs.fft_auto,
+            ui: |ui, s| crate::widgets::display_settings::fft_size(ui, crate::widgets::display_settings::Place::Row, s),
         },
         Row {
             cat: Category::Privacy,
