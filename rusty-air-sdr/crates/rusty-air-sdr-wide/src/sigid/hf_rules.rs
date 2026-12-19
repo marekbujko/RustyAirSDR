@@ -75,7 +75,10 @@ pub(super) fn hf_rules(f: &Features, k: &Known) -> Vec<(f64, f64, String)> {
     let sp = spacings(k);
     let rows_tones = if mfsk_row(k) { k.tones.max(3) } else { k.tones };
     if f.keyed {
-        if KEYED.contains(&k.name) {
+        if k.name == "CW" && f.duty > 0.8 {
+            // mostly on: second pulses, a beacon, not Morse
+            out.push((12.0, 25.0, "one tone, mostly on".into()));
+        } else if KEYED.contains(&k.name) {
             out.push((25.0, 25.0, "one tone keyed on and off".into()));
         } else {
             out.push((
@@ -117,6 +120,8 @@ pub(super) fn hf_rules(f: &Features, k: &Known) -> Vec<(f64, f64, String)> {
             } else if k.tones >= 2 && n > k.tones as usize + 2 {
                 out.push((-10.0, 10.0, format!("{n} tones used, it has {}", k.tones)));
             }
+        } else if k.module == Mod::Fsk4 && n == 4 {
+            out.push((8.0, 30.0, format!("4 tones {d:.2} Hz apart, a 4FSK")));
         } else {
             out.push((
                 -10.0,
@@ -173,7 +178,7 @@ pub(super) fn hf_speech(w: &Work, f: &mut Features) -> bool {
         || f.keyed
         || f.obw_hz < 300.0
         || f.obw_hz > 3800.0
-        || matches!(f.module, Mod::Mfsk | Mod::Fsk2)
+        || matches!(f.module, Mod::Mfsk | Mod::Fsk2 | Mod::Bpsk | Mod::Qpsk)
     {
         return false;
     }

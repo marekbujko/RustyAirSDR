@@ -45,6 +45,11 @@ impl ToneGrid {
     }
 }
 
+/// From this symbol rate a PSK or MSK signal is not looked at for tones
+/// (Inmarsat-C at 1200 Bd read as 2FSK), Bd.
+pub(super) const FAST_PSK: f64 = 300.0;
+/// The same on HF (MSK144 at 2 kBd read as 2FSK), Bd.
+pub(super) const FAST_PSK_HF: f64 = 1000.0;
 /// The widest signal looked at, Hz.
 pub(super) const TONE_MAX_WIDTH: f64 = 4000.0;
 /// The share of the energy in one tone from which the frame holds one tone.
@@ -261,6 +266,8 @@ pub(super) fn hf_tones(f: &mut Features, g: &ToneGrid) {
             }
         }
         // speech has a comb of harmonics too, but a frame holds several
+        // a 4FSK that the discriminator found already (ARDOP) stays one
+        4 if f.module == Mod::Fsk4 => {}
         n if n >= 3 && g.concentration >= 0.55 => {
             f.module = Mod::Mfsk;
             f.fsk_levels = 0;

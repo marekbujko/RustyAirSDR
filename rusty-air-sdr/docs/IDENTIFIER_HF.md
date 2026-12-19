@@ -84,6 +84,11 @@ Top-1 right, of 156 runs (tuned / click / all):
 | before (main at 2026-12-17) | 17 / 17 / 7 | 22 / 23 / 10 |
 | now | 69 / 66 / 66 | 76 / 74 / 63 |
 
+The survey of every mode's test signal (`cargo test --release -p
+rusty-air-sdr-wide --lib sigid -- --ignored survey --nocapture`): main top1
+130, top3 146 of 407; now 138 and 156. One mode dropped: ARDOP (4FSK, now
+read as 4 tones and third, behind Olivia / Contestia).
+
 Per signal at 192 kS/s, tuned / click / all, before -> now:
 
 | signal | runs | before | now |

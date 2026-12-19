@@ -431,13 +431,19 @@ pub(super) fn identify_impl(x: &[Complex32], fs: f64, o: &Options) -> IdResult {
             Mod::Fm
         };
     }
+    f.rf_hz = o.rf_hz + f.centre_hz;
     // ---- the tones of a narrow signal (CW, RTTY, the MFSK modes)
+    // (not a fast PSK or MSK signal: its symbols are not tones; on HF the
+    // symbol rate of RTTY can read a few hundred Bd)
+    let hf = f.rf_hz > 0.0 && f.rf_hz < HF_TOP;
+    let fast = f.sym_rate >= if hf { FAST_PSK_HF } else { FAST_PSK }
+        && matches!(f.module, Mod::Bpsk | Mod::Qpsk | Mod::Gmsk);
     if sig_w <= TONE_MAX_WIDTH
+        && !fast
         && let Some(g) = tone_grid(&w, sig_w, f.capture_sec)
     {
         hf_tones(f, &g);
     }
-    f.rf_hz = o.rf_hz + f.centre_hz;
     // ---- frame syncs
     let mut pocsag_hits = None;
     let mut ais_hits = None;

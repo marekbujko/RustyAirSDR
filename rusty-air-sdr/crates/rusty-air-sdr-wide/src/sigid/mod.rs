@@ -54,7 +54,7 @@ use psd::{find_line, kmeans, lin, median, power_spec, psd, quantile, rate_line};
 use score::{calibrate, score};
 pub use signal::{identify_all, identify_at, identify_region, identify_signal};
 use text::{headline, summary};
-use tones::{TONE_MAX_WIDTH, corr, fsk_partner, hf_tones, levels, tone_grid};
+use tones::{FAST_PSK, FAST_PSK_HF, TONE_MAX_WIDTH, corr, fsk_partner, hf_tones, levels, tone_grid};
 pub use text::{hz_text, rate_text, to_text};
 pub use verify::{MAX_TRIES, identify_verified, verify};
 

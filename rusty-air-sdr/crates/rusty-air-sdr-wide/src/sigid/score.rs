@@ -51,7 +51,10 @@ pub(super) fn score(
         };
         let mn = f.module.name();
         let accepted = (k.mods >> f.module as u32) & 1 == 1;
-        if f.module == k.module || (f.module == Mod::Mfsk && mfsk_row(k)) {
+        if f.module == k.module
+            || (f.module == Mod::Mfsk && mfsk_row(k))
+            || (f.module == Mod::Mfsk && f.tones == 4 && k.module == Mod::Fsk4)
+        {
             rule(&mut c, 35.0, 35.0, format!("modulation {mn} fits"));
         } else if accepted {
             rule(
