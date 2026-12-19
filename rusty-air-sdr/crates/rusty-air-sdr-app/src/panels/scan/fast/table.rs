@@ -5,14 +5,16 @@
 //! the frequency, with Tune, Save, Lock, Prio and x.
 
 use super::FastPanel;
+use super::hitmode::Source;
 use super::controls::AMBER;
+use super::extras::Naming;
 use crate::panels::PanelCtx;
 use egui::{Color32, RichText, Ui};
 use rusty_air_sdr_scan::fastscan::{ChannelInfo, FastScanCmd};
 
 /// The headers of the list.
-pub(in crate::panels::scan) const HEADERS: [&str; 12] =
-    ["MHz", "Type", "Seen", "BW kHz", "Peak dBFS", "SNR dB", "Best", "First seen", "Last seen", "Hits", "State", ""];
+pub(in crate::panels::scan) const HEADERS: [&str; 13] =
+    ["MHz", "Type", "Mode", "Seen", "BW kHz", "Peak dBFS", "SNR dB", "Best", "First seen", "Last seen", "Hits", "State", ""];
 
 /// Unix seconds as "HH:MM:SS" UTC.
 fn hms(t: f64) -> String {
@@ -28,20 +30,9 @@ pub(in crate::panels::scan) fn rows(channels: &[ChannelInfo], reliable_only: boo
     v
 }
 
-/// The mode that Tune selects (an id or a name of the registry). FM
-/// broadcast is only for its band; a digital channel gets the automatic
-/// digital voice mode; the airband gets AM; all others get narrow FM.
-pub(super) fn tune_mode(hz: f64, hint: &str) -> &'static str {
-    let h = hint.to_ascii_lowercase();
-    if (64e6..=108e6).contains(&hz) && !h.contains("nfm") {
-        "fm"
-    } else if h.starts_with("am") || (h.is_empty() && rusty_air_sdr_scan::fastscan::guess_mode(hz) == "am") {
-        "am"
-    } else if h.contains("digital") && !h.contains("wide") {
-        "Digital voice (auto)"
-    } else {
-        "nfm"
-    }
+/// The phone layout (the windows are sheets there).
+pub(super) fn phone(ui: &Ui) -> bool {
+    crate::widgets::sheet::area(ui.ctx()).is_some()
 }
 
 /// What a button of a row asks for.
@@ -51,6 +42,7 @@ enum Act {
     Lock,
     Prio,
     Remove,
+    Name,
 }
 
 impl FastPanel {
@@ -76,8 +68,24 @@ impl FastPanel {
         if let Some(f) = unlock {
             self.command(FastScanCmd::Unlock(f));
         }
+        let (waiting, dropped) = (self.extras.waiting(), self.extras.dropped);
+        if waiting > 0 || dropped > 0 {
+            let mut t = format!("Naming signals: {waiting} waiting");
+            if dropped > 0 {
+                t.push_str(&format!(", {dropped} dropped (queue full): \"Name\" tries again"));
+            }
+            ui.label(RichText::new(t).weak());
+        }
+        // touch-sized "Name" on the phone
+        let touch_h = if phone(ui) { crate::widgets::phone_bar::TOUCH_H } else { 0.0 };
+        let can_name = self.snap.running && self.saved.identify;
         let mut act: Option<(Act, usize)> = None;
-        egui::ScrollArea::both().id_salt("fs-table").auto_shrink([false, false]).show(ui, |ui| {
+        let mut area = egui::ScrollArea::both().id_salt("fs-table").auto_shrink([false, false]);
+        if phone(ui) {
+            // inside the scrolling page: a list of its own height, about six rows
+            area = area.min_scrolled_height(320.0).max_height(320.0);
+        }
+        area.show(ui, |ui| {
             egui::Grid::new("fs-channels").striped(true).num_columns(HEADERS.len()).spacing([14.0, 3.0]).show(ui, |ui| {
                 for h in HEADERS {
                     ui.label(RichText::new(h).strong());
@@ -90,16 +98,50 @@ impl FastPanel {
                         self.selected = Some(h.id);
                         act = Some((Act::Tune, i));
                     }
-                    let label = self.extras.label_at(h.freq_hz);
-                    let ty = match label.filter(|l| !l.name.is_empty()) {
+                    let naming = self.extras.naming(h.id);
+                    let label = self.extras.label(h.id);
+                    let mut ty = match label.filter(|l| !l.name.is_empty()) {
                         Some(l) => format!("{}: {}", c.type_text(), l.name),
                         None if label.is_some() => format!("Unknown ({})", c.type_text()),
                         None => c.type_text().to_string(),
                     };
-                    let r = if c.reliable() { ui.label(ty) } else { ui.label(RichText::new(ty).color(AMBER)) };
-                    if let Some(l) = label {
-                        r.on_hover_text(&l.headline);
+                    match naming {
+                        Some(Naming::Waiting) => ty.push_str(" (naming...)"),
+                        Some(Naming::Again) => ty.push_str(" (to name)"),
+                        Some(Naming::Missed(_)) => ty.push_str(" (not named)"),
+                        _ => {}
                     }
+                    // "Name" sits beside the type, so the phone shows it without scrolling sideways
+                    ui.horizontal(|ui| {
+                        let r = if c.reliable() && !matches!(naming, Some(Naming::Missed(_))) { ui.label(ty) } else { ui.label(RichText::new(ty).color(AMBER)) };
+                        match naming {
+                            Some(Naming::Done(l)) => {
+                                r.on_hover_text(&l.headline);
+                            }
+                            Some(Naming::Missed(why)) => {
+                                r.on_hover_text(why);
+                            }
+                            _ => {}
+                        }
+                        if can_name && h.active && matches!(naming, Some(Naming::Done(_) | Naming::Missed(_))) {
+                            let b = egui::Button::new("Name").small().min_size(egui::vec2(0.0, touch_h));
+                            if ui.add(b).on_hover_text("Name the signal again: the sweep stays on it the next time it is on the air").clicked() {
+                                act = Some((Act::Name, i));
+                            }
+                        }
+                    });
+                    // the one mode of Tune, Save, the hunt list and the log, and where it comes from
+                    let m = self.mode_at(Some(h.id), h.freq_hz, &c.hint);
+                    let name = rusty_air_sdr_modes::registry::lookup(m.id).map_or(m.id, |d| d.info.name);
+                    let text = match m.source {
+                        Source::Memory => format!("{name} (memory)"),
+                        Source::Identified => format!("{name} (identified)"),
+                        Source::Guess => format!("{name} (guess)"),
+                    };
+                    ui.label(text).on_hover_text(format!(
+                        "{}\nTune, Save, the hunt list and the Log tab all use this mode. Store a memory on this frequency to choose another.",
+                        m.why
+                    ));
                     ui.label(format!("{} sweeps, {:.0}%", c.sweeps, c.presence * 100.0));
                     ui.label(format!("{:.1}", h.bw_hz / 1e3));
                     ui.label(format!("{:.1}", h.peak_db));
@@ -117,7 +159,7 @@ impl FastPanel {
                         if ui.small_button("Tune").clicked() {
                             act = Some((Act::Tune, i));
                         }
-                        if ui.small_button("Save").on_hover_text("Add to the memories (group Fast scan) with the guessed mode").clicked() {
+                        if ui.small_button("Save").on_hover_text("Add to the memories (group Fast scan) in the mode of the Mode column").clicked() {
                             act = Some((Act::Save, i));
                         }
                         if ui.small_button("Lock").on_hover_text("Lockout: ignore this frequency from now on").clicked() {
@@ -130,6 +172,7 @@ impl FastPanel {
                         if ui.small_button("x").on_hover_text("Remove the row (it comes back if the signal does)").clicked() {
                             act = Some((Act::Remove, i));
                         }
+
                     });
                     ui.end_row();
                 }
@@ -141,8 +184,8 @@ impl FastPanel {
         let Some((a, i)) = act else { return };
         let h = rows[i].hit;
         match a {
-            Act::Tune => self.tune(cx, h.freq_hz, &rows[i].hint),
-            Act::Save => self.save_hit(cx, &h),
+            Act::Tune => self.tune(cx, h.freq_hz, &rows[i].hint, Some(h.id)),
+            Act::Save => self.save_hit(cx, &h, &rows[i].hint),
             Act::Lock => self.command(FastScanCmd::Lock(h.id)),
             Act::Prio if h.priority => {
                 let f = self.snap.priority.iter().copied().min_by(|a, b| (a - h.freq_hz).abs().total_cmp(&(b - h.freq_hz).abs())).unwrap_or(h.freq_hz);
@@ -150,6 +193,10 @@ impl FastPanel {
             }
             Act::Prio => self.command(FastScanCmd::Prio(h.id)),
             Act::Remove => self.command(FastScanCmd::Remove(h.id)),
+            Act::Name => {
+                self.extras.again(h.id);
+                self.command(FastScanCmd::Identify(h.id));
+            }
         }
     }
 }

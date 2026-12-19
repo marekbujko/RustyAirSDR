@@ -20,6 +20,12 @@ mod floor;
 #[path = "mobile_panorama_tests.rs"]
 mod panorama;
 
+#[path = "mobile_scan_tests.rs"]
+mod scan;
+
+#[path = "mobile_switch_tests.rs"]
+mod switch_tests;
+
 const PHONE: egui::Vec2 = vec2(390.0, 800.0);
 
 fn new_app() -> RustyAirSdrApp {
