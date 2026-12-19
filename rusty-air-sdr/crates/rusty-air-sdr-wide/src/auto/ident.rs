@@ -58,6 +58,7 @@ pub(super) fn start(
                 rf_hz: abs_hz,
                 lo_hz: 0.0,
                 hi_hz: 0.0,
+                whole: false,
             };
             let _ = tx.send(sigid::identify_verified(&buf, rate, &o, sigid::MAX_TRIES));
         });

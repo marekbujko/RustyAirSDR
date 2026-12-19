@@ -110,7 +110,9 @@ impl Panel for Identifier {
         }
         let running = snap.running;
         let center = engine_center(snap);
-        let mode_width = registry::info(cx.mode).map_or(25e3, |i| i.bandwidth.abs().max(1e3));
+        let info = registry::info(cx.mode);
+        let mode_width = info.map_or(25e3, |i| i.bandwidth.abs().max(1e3));
+        let mode_band = info.map_or(0.0, |i| i.band_center);
         ui.horizontal_wrapped(|ui| {
             let button = |ui: &mut Ui, text: &str, tip: &str| {
                 ui.add_enabled(running, egui::Button::new(text))
@@ -132,10 +134,11 @@ impl Panel for Identifier {
                 "Tuned channel",
                 "The signal the main receiver is tuned to, whatever mode is set",
             ) {
-                // the offset is from the centre of the engine's samples
+                // the offset is from the centre of the engine's samples; the
+                // channel of USB is above it, of LSB below
                 self.ask(
                     Job::At {
-                        hz: snap.offset,
+                        hz: snap.offset + mode_band,
                         width_hz: mode_width,
                     },
                     center,
