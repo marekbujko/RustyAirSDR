@@ -265,7 +265,7 @@ impl RustyAirSdrApp {
             for (ws, text, tip) in [
                 (Workspace::Tx, "Transmit", "Transmit"),
                 (Workspace::Ham, "Ham", "Amateur radio: operate, logbook, awards, spots"),
-                (Workspace::Scan, "Scan", "Sweep a frequency range, hunt a channel list, the hit log"),
+                (Workspace::Scan, "Scan", "Sweep a frequency range, a panorama wider than the radio, hunt a channel list, the hit log"),
             ] {
                 if big(ui, text, tip) {
                     self.s.workspace = ws;
@@ -323,14 +323,14 @@ impl RustyAirSdrApp {
 
     /// The header of the spectrum in the phone layout: the centre, the
     /// tuning step buttons, the zoom buttons and the width of the view, and
-    /// under them the switches of the desktop header (Scan, Identify, Pick,
+    /// under them the switches of the desktop header (Identify all, Identify, Pick,
     /// the settings of the picture with Labels, Whole span, Follow calls),
     /// wrapped to the width of the screen.
     pub(super) fn phone_spectrum_header(&mut self, ui: &mut Ui, band: Band, vis: Band) {
         self.phone_header_steps(ui, band, vis);
         ui.horizontal_wrapped(|ui| {
             // finger-sized buttons: 34 points high, as the buttons of the row above
-            ui.spacing_mut().button_padding = vec2(10.0, 8.0);
+            ui.spacing_mut().button_padding = vec2(8.0, 8.0);
             ui.spacing_mut().interact_size.y = PHONE_HEADER_H;
             // Labels is in Display (a row less, so the spectrum keeps its height)
             self.scan_identify_buttons(ui);

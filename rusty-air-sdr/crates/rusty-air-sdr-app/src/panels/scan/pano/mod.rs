@@ -222,7 +222,7 @@ impl PanoPanel {
 
     pub(super) fn start(&mut self, cx: &mut PanelCtx<'_>, whole: bool) {
         if self.sh.get().sweeping {
-            self.msg = "The Sweep tab is scanning: stop it first (both would retune the radio).".into();
+            self.msg = "The Sweep range tab is sweeping: stop it first (both would retune the radio).".into();
             return;
         }
         let s = self.start_of(cx.source, cx.mode, cx.snapshot.sample_rate, whole);
@@ -341,7 +341,7 @@ impl Panel for PanoPanel {
             if self.sh.get().sweeping {
                 // the Sweep started while the receiver came up
                 self.pending_start = None;
-                self.msg = "The Sweep tab is scanning: stop it first (both would retune the radio).".into();
+                self.msg = "The Sweep range tab is sweeping: stop it first (both would retune the radio).".into();
             } else if cx.snapshot.running && self.handle.is_some() {
                 if let (Some((s, _)), Some(h)) = (self.pending_start.take(), &self.handle)
                     && !h.start(s)

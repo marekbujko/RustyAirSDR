@@ -32,7 +32,7 @@ impl RustyAirSdrApp {
             &mut self.s.whole_span,
             text,
             "Decode every signal in the span in this mode, not only the tuned one (the Wide search window shows the list). \
-             Identify all (every carrier in the mode found) goes off: one or the other.",
+             Monitor all signals (every carrier found, identified and decoded) goes off: one or the other.",
         ) {
             if !self.s.whole_span && !follows_grants_only(self.s.mode) {
                 // Follow calls needs the receivers of Whole span (a control channel's grants do not)
@@ -85,7 +85,7 @@ impl RustyAirSdrApp {
         self.s.mode.0 == "dmr" || is_trunk_mode(self.s.mode.0)
     }
 
-    /// "Identify all signals": every carrier is identified and decoded in
+    /// "Monitor all signals continuously": every carrier is identified and decoded in
     /// the mode found. Whole span (every carrier decoded in this mode) would
     /// give each carrier this mode before it is identified, so it goes off:
     /// the user chooses one or the other.
@@ -98,7 +98,7 @@ impl RustyAirSdrApp {
         }
     }
 
-    /// Whole span went on: it decodes every carrier in this mode, so Identify all stops.
+    /// Whole span went on: it decodes every carrier in this mode, so Monitor all stops.
     fn whole_span_wins(&mut self) {
         if self.s.whole_span && self.search_on {
             self.identify_all = Some(false);

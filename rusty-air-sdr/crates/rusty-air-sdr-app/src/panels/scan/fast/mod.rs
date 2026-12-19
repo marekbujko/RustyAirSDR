@@ -155,7 +155,7 @@ impl FastPanel {
         match self.active() {
             Some(h) => {
                 if !h.send(c) {
-                    self.msg = "The scan is busy: try again.".into();
+                    self.msg = "The sweep is busy: try again.".into();
                 }
             }
             None => self.msg = "The engine is not running: start it first.".into(),
@@ -181,7 +181,7 @@ impl FastPanel {
             return;
         }
         if self.sh.get().panorama {
-            self.msg = "The Panorama tab is scanning: stop it first (both would retune the radio).".into();
+            self.msg = "The Panorama tab is running: stop it first (both would retune the radio).".into();
             return;
         }
         self.msg.clear();
@@ -250,7 +250,7 @@ impl FastPanel {
         }
     }
 
-    /// Put a channel in the memories (group "Fast scan"), in the mode that Tune uses.
+    /// Put a channel in the memories (group "Sweep"), in the mode that Tune uses.
     pub(super) fn save_hit(&mut self, cx: &mut PanelCtx<'_>, h: &Hit, hint: &str) {
         let m = self.mode_at(Some(h.id), h.freq_hz, hint);
         let name = rusty_air_sdr_modes::registry::lookup(m.id).map_or(m.id, |d| d.info.name);
@@ -259,10 +259,10 @@ impl FastPanel {
             freq_hz: h.freq_hz,
             mode: m.id.into(),
             name: format!("{name} {:.4}", h.freq_hz / 1e6),
-            group: "Fast scan".into(),
+            group: "Sweep".into(),
             bandwidth_hz: h.bw_hz,
         });
-        self.msg = format!("{:.4} MHz goes to the memories (group Fast scan) as {name}.", h.freq_hz / 1e6);
+        self.msg = format!("{:.4} MHz goes to the memories (group Sweep) as {name}.", h.freq_hz / 1e6);
     }
 
     pub(super) fn command(&mut self, c: FastScanCmd) {
@@ -349,7 +349,7 @@ impl Panel for FastPanel {
         "scan_fastscan"
     }
     fn title(&self) -> &str {
-        "Fast scan"
+        "Sweep range"
     }
     fn group(&self) -> PanelGroup {
         PanelGroup::Scan

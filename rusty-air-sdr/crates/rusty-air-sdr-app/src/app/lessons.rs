@@ -58,10 +58,10 @@ pub(super) const LESSONS: &[Lesson] = &[
     Lesson {
         name: "5. Scan",
         steps: &[
-            "The Scan tab looks for signals in a frequency range. In Sweep range, type the ranges in MHz (for example 430-440) and push \"Start sweep\".",
-            "Each signal that it finds gets a row. \"Tune\" stops the scan and tunes the receiver to the row, in a mode that fits.",
-            "\"Save\" puts a row in the memories. \"Lock\" tells the scan to ignore a frequency.",
-            "Hunt stops on each active frequency of a list, so that you hear it.",
+            "The Scan page looks for signals. In Sweep range (the radio steps over a range), type the ranges in MHz (for example 430-440) and push \"Start sweep\".",
+            "Each signal that it finds gets a row. \"Tune\" stops the sweep and tunes the receiver to the row, in a mode that fits.",
+            "\"Save\" puts a row in the memories. \"Lock\" tells the sweep to ignore a frequency.",
+            "Hunt stops on each active frequency of a list, so that you hear it. Panorama shows a range wider than the radio as one spectrum. Band scan (DAB and DVB, in the right panel) steps through the broadcast channels. Identify all, above the spectrum, names every signal of the capture.",
         ],
     },
     Lesson {

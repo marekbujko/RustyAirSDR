@@ -118,7 +118,7 @@ pub fn workspace_tabs(ui: &mut Ui, s: &mut Settings) -> bool {
                 Workspace::Rx => "Receive: the radio, the spectrum, the waterfall and the decodes",
                 Workspace::Tx => "Transmit",
                 Workspace::Ham => "Amateur radio: operate, logbook, awards, spots",
-                Workspace::Scan => "Scan: sweep a frequency range, hunt a channel list, the hit log",
+                Workspace::Scan => "Scan: sweep a frequency range, a panorama wider than the radio, hunt a channel list, the hit log",
             };
             if icon_button(ui, icon, w.name(), true, sel, vec2(92.0, 34.0), None).on_hover_text(tip).clicked() && !sel {
                 s.workspace = w;

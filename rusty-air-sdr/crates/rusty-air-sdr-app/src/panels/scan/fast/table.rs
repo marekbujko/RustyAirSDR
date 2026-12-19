@@ -349,7 +349,7 @@ fn row_buttons(ui: &mut Ui, priority: bool, small: bool) -> Option<Act> {
         }
     };
     b("Tune", "Stop the sweep and tune the receiver here to listen", Act::Tune);
-    b("Save", "Add to the memories (group Fast scan) in the mode of the Mode column", Act::Save);
+    b("Save", "Add to the memories (group Sweep) in the mode of the Mode column", Act::Save);
     b("Lock", "Lockout: ignore this frequency from now on", Act::Lock);
     b(if priority { "Prio *" } else { "Prio" }, "Priority: its step is visited more often", Act::Prio);
     b(if small { "x" } else { "Remove" }, "Remove the row (it comes back if the signal does)", Act::Remove);

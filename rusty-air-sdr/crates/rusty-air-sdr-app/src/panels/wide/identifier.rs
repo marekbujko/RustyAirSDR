@@ -118,7 +118,7 @@ impl Identifier {
             }
             IdentifyAsk::Scan => self.run(
                 Job::All { max_n: 12 },
-                format!("Scanning the signals of the capture around {} MHz", mhz(c)),
+                format!("Identifying all signals of the capture around {} MHz", mhz(c)),
                 c,
                 Some(c),
             ),
@@ -145,8 +145,8 @@ impl Identifier {
         ui.horizontal_wrapped(|ui| {
             let mut ask = None;
             if ui
-                .add_enabled(run, egui::Button::new("Scan signals"))
-                .on_hover_text("Every signal of the capture once, each with its name and how sure (the Scan button beside the spectrum)")
+                .add_enabled(run, egui::Button::new("Identify all signals"))
+                .on_hover_text("Every signal of the capture once, each with its name and how sure (the Identify all button beside the spectrum)")
                 .on_disabled_hover_text(STOPPED)
                 .clicked()
             {
@@ -209,7 +209,7 @@ impl Identifier {
             .map_or(0.0, |a| a.at.elapsed().as_secs_f64());
         match self.cap.state() {
             CaptureState::Idle => {
-                ui.label("Scan lists every signal of the capture; Identify names the tuned one. Pick (beside the spectrum) names the signal you click.");
+                ui.label("Identify all lists every signal of the capture; Identify names the tuned one. Pick (beside the spectrum) names the signal you click.");
                 if !cx.snapshot.running {
                     ui.weak(STOPPED);
                 }

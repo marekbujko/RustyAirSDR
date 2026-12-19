@@ -187,7 +187,7 @@ impl RustyAirSdrApp {
                 let n = self.extras.band_scan.results(mode.0, &source).map_or(0, <[_]>::len);
                 let running = if self.extras.band_scan.running() { " *" } else { "" };
                 ui.selectable_value(&mut self.tab, Tab::BandScan, format!("Band scan{}{running}", count(n)))
-                    .on_hover_text("Scan the channels of the band for multiplexes");
+                    .on_hover_text("Band scan: step through the channels of the band to find the multiplexes");
             }
             let tabs = [
                 (Tab::Params, format!("Settings{}", count(snap.params.len()))),
@@ -233,7 +233,7 @@ impl RustyAirSdrApp {
             Tab::Params => {
                 if scan
                     && ui
-                        .add(egui::Button::new("Scan the band for multiplexes…").min_size(egui::vec2(0.0, if self.mobile.on { 44.0 } else { 0.0 })))
+                        .add(egui::Button::new("Band scan: find multiplexes…").min_size(egui::vec2(0.0, if self.mobile.on { 44.0 } else { 0.0 })))
                         .on_hover_text("Open the Band scan tab")
                         .clicked()
                 {

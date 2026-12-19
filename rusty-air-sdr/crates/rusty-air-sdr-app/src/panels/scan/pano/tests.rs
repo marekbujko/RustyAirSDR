@@ -132,7 +132,7 @@ fn the_sweep_and_the_panorama_do_not_run_together() {
     h.run();
     h.get_by_label("Start panorama").click();
     h.run();
-    assert!(h.query_by_label_contains("Sweep tab is scanning").is_some());
+    assert!(h.query_by_label_contains("Sweep range tab is sweeping").is_some());
     assert!(!sh.get().panorama);
     // the Sweep gone, the panorama starts the receiver and waits for it
     sh.get().sweeping = false;
@@ -176,6 +176,6 @@ fn the_sweep_waits_for_the_panorama() {
     h.run();
     h.get_by_label("Start sweep").click();
     h.run();
-    assert!(h.query_by_label_contains("Panorama tab is scanning").is_some());
+    assert!(h.query_by_label_contains("Panorama tab is running").is_some());
     assert!(!sh.get().sweeping);
 }

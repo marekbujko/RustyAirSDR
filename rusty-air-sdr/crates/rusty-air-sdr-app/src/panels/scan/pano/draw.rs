@@ -131,7 +131,7 @@ impl PanoPanel {
             }
             if self.view.is_some()
                 && ui
-                    .add(egui::Button::new("Scan this view").min_size(vec2(0.0, size.y)))
+                    .add(egui::Button::new("Panorama of this view").min_size(vec2(0.0, size.y)))
                     .on_hover_text("Start again on the part on the screen only: faster passes, and finer bins with Automatic resolution")
                     .clicked()
             {

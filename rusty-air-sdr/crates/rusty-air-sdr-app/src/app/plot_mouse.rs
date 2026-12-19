@@ -158,7 +158,7 @@ impl RustyAirSdrApp {
             self.ask_identify(crate::panels::IdentifyAsk::Region(lo, hi));
             ui.close();
         }
-        if ui.button("Scan visible signals").on_hover_text("Find every signal of the capture once and name each one (the Signal identifier window)").clicked() {
+        if ui.button("Identify all signals").on_hover_text("Find every signal of the capture once and name each one (the Signal identifier window)").clicked() {
             self.ask_identify(crate::panels::IdentifyAsk::Scan);
             ui.close();
         }

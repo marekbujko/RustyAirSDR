@@ -89,7 +89,7 @@ impl FastPanel {
             ui.label(egui::RichText::new("click: tune   wheel: zoom   drag: pan   Ctrl+drag: pick a range   double-click: whole range").weak());
             if let Some((a, b)) = self.view.pick {
                 let (lo, hi) = (a.min(b), a.max(b));
-                if ui.small_button("Scan selection").clicked() {
+                if ui.small_button("Sweep selection").clicked() {
                     self.saved.profile.bands = format!("{lo:.4}-{hi:.4}");
                     self.view.pick = None;
                     let s = self.start_of(cx, false);
@@ -101,7 +101,7 @@ impl FastPanel {
             }
         });
         let Some(t) = self.snap.traces.clone().filter(|t| t.bins() > 1) else {
-            ui.label(egui::RichText::new("The traces fill in as the scan goes through the bands.").weak());
+            ui.label(egui::RichText::new("The traces fill in as the sweep goes through the bands.").weak());
             return;
         };
         let h = (ui.available_height() * 0.42).clamp(160.0, 320.0);

@@ -104,7 +104,7 @@ impl PanoPanel {
         if phone {
             ui.spacing_mut().interact_size.y = TOUCH_H;
         }
-        ui.label(RichText::new("Scan (applies at the next start)").strong());
+        ui.label(RichText::new("Hopping (applies at the next start)").strong());
         ui.add_enabled_ui(!run, |ui| {
             ui.horizontal_wrapped(|ui| {
                 let res = |k: f64| if k > 0.0 { format!("{k} kHz") } else { "Automatic".to_owned() };

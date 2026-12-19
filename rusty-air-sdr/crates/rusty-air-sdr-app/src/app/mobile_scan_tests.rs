@@ -9,28 +9,28 @@ use crate::settings::{SourceType, Workspace};
 use egui_kittest::kittest::{NodeT, Queryable};
 use std::time::{Duration, Instant};
 
-/// Scan and Identify beside the spectrum on the phone: finger sized, on the screen, off while the receiver is stopped
+/// Identify all and Identify beside the spectrum on the phone: finger sized, on the screen, off while the receiver is stopped
 /// (they look at the samples that come in), and a tap asks the Signal identifier, whose sheet opens.
 #[test]
 fn scan_and_identify_on_the_phone_spectrum() {
     let mut h = harness(new_app(), PHONE);
     h.run();
-    for label in ["Scan", "Identify"] {
+    for label in ["Identify all", "Identify"] {
         let n = h.get_by_label(label);
         assert!(n.accesskit_node().is_disabled(), "{label} is off while stopped");
         let r = n.rect();
         assert!(r.right() <= PHONE.x + 0.5 && r.height() >= 34.0, "{label}: {r:?}");
     }
-    // as if the receiver ran: Scan asks for every signal of the capture and opens the identifier's sheet
+    // as if the receiver ran: Identify all asks for every signal of the capture and opens the identifier's sheet
     let snap = std::sync::Arc::make_mut(&mut h.state_mut().0.snap);
     snap.running = true;
     snap.center = 100e6;
     h.run();
-    h.get_by_label("Scan").click();
+    h.get_by_label("Identify all").click();
     h.step();
     assert!(h.state().0.open_set().contains("wide_identify"));
     h.run();
-    assert!(h.query_by_label_contains("Scanning the signals of the capture").is_some());
+    assert!(h.query_by_label_contains("Identifying all signals of the capture").is_some());
 }
 
 /// Sweep range on the phone (More > Scan): the buttons, the range and the preset are stacked and inside the screen,
@@ -158,4 +158,19 @@ fn sweep_names_signals_and_name_again_on_the_phone() {
     // asked again: no second "Name" until the sweep has named it once more
     assert!(h.query_by_label("Name").is_none(), "{:?}", labels(&h));
     h.state_mut().0.engine.shutdown();
+}
+
+/// One meaning per word on the phone: the spectrum header says "Identify all" (no bare "Scan" button; "Scan" is
+/// only the page), and the Scan page's Hunt tab is titled Hunt, not "Scanner".
+#[test]
+fn scan_words_on_the_phone() {
+    let mut h = harness(new_app(), PHONE);
+    h.run();
+    let all = h.get_by_label("Identify all").rect();
+    assert!(all.right() <= PHONE.x + 0.5 && all.height() >= 34.0, "Identify all: {all:?}");
+    assert!(h.query_by_label("Scan").is_none(), "no button called Scan beside the spectrum");
+    h.state_mut().0.s.workspace = Workspace::Scan;
+    h.state_mut().0.s.scan_tab = "Hunt".into();
+    h.run();
+    assert!(h.query_by_label_contains("Scanner").is_none());
 }
