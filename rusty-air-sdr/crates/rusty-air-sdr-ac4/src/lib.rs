@@ -13,6 +13,7 @@ pub mod aspx;
 pub mod aspx_render;
 pub mod bits;
 pub mod de;
+pub mod decoder;
 pub mod filterbank;
 pub mod loudness;
 pub mod oamd;

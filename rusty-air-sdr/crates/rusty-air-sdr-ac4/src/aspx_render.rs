@@ -1596,6 +1596,11 @@ impl AspxPair {
     }
 
     /// Analyse core frame j of the residuals (None = silent) before push of frame j.
+    /// The QMF slot q (of the ring) channel h last synthesised: (re, im).
+    pub(crate) fn qslot(&self, h: usize, q: usize) -> (&Slot, &Slot) {
+        (&self.qre[h][q], &self.qim[h][q])
+    }
+
     pub fn residual(&mut self, q: &QmfTables, res: [Option<&[f64]>; 2]) {
         let s0 = self.n_in * self.nts as i64;
         for c in 0..2 {
