@@ -135,7 +135,7 @@ pub fn toolbar(ui: &mut Ui, s: &mut Settings, st: &ToolbarState<'_>, text: &mut 
     let mut out = ToolbarOut::default();
     let mut wrapped = false;
     // one id for the tail on either row: its measured width decides the wrap
-    let id = ui.id().with("toolbar-tail");
+    let id = ui.scope_id().with("toolbar-tail");
     ui.add_space(4.0);
     ui.horizontal(|ui| {
         // Start / Stop, like the play button of the C++ app.
