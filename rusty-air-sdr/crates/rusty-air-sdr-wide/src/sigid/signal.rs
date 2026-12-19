@@ -15,6 +15,7 @@
 //! centre or a harmonic of its reference clock, is named as such and not as
 //! "Meteor scatter / VOR / ILS".
 
+use super::zoom::{ZOOM_MAX_WIDTH, ZOOM_MIN_RATE, zoom_at};
 use super::*;
 
 /// The reference clocks of common radios, Hz, and who uses them.
@@ -56,6 +57,7 @@ pub fn identify_region(x: &[Complex32], fs: f64, rf_hz: f64, lo_hz: f64, hi_hz: 
             rf_hz: rf_hz + c,
             lo_hz: lo_hz - c,
             hi_hz: hi_hz - c,
+            whole: false,
         };
         let mut r = identify_verified(&y, out, &o, MAX_TRIES);
         // from the span's centre again (the centre spike is found there)
@@ -67,6 +69,7 @@ pub fn identify_region(x: &[Complex32], fs: f64, rf_hz: f64, lo_hz: f64, hi_hz: 
         rf_hz,
         lo_hz,
         hi_hz,
+        whole: false,
     };
     let mut r = identify_verified(x, fs, &o, MAX_TRIES);
     explain_carrier(&mut r, fs);
@@ -84,6 +87,13 @@ pub fn identify_signal(x: &[Complex32], fs: f64, rf_hz: f64, reg: &Region) -> Id
 /// width of a mode or of a hit is not the signal's (a 25 kHz carrier
 /// under a 12.5 kHz mode is measured whole): the signal's own edges are
 /// looked up, `width_hz` is used only when nothing stands out there.
+///
+/// A narrow channel (an SSB or CW receiver, a click on an HF signal) is
+/// first brought to a narrow rate around `hz` and its signals looked up in
+/// bins of a few Hz ([`ZOOM_MAX_WIDTH`]). In the bins of the whole span
+/// (586 Hz at 2.4 MS/s) the signals of a busy HF band run together: a
+/// CW signal in a 200 kHz span came out as one 197 kHz "OFDM" region
+/// with a dozen others, and the strongest of them was named.
 pub fn identify_at(
     x: &[Complex32],
     fs: f64,
@@ -91,6 +101,10 @@ pub fn identify_at(
     hz: f64,
     width_hz: f64,
 ) -> (Region, IdResult) {
+    let zr = (4.0 * width_hz).max(ZOOM_MIN_RATE);
+    if width_hz <= ZOOM_MAX_WIDTH && zr <= 0.5 * fs {
+        return zoom_at(x, fs, rf_hz, hz, width_hz, zr);
+    }
     let reg = region_at(x, fs, hz, width_hz.max(fs / 4096.0 * 8.0));
     let r = identify_signal(x, fs, rf_hz, &reg);
     (reg, r)
@@ -105,21 +119,34 @@ pub fn identify_all(
     max_n: usize,
     keep: impl Fn(&Region) -> bool,
 ) -> Vec<(Region, IdResult)> {
-    find_regions(x, fs, max_n, 8.0)
-        .into_iter()
-        .filter(|r| keep(r))
-        .map(|reg| {
-            let r = identify_signal(x, fs, rf_hz, &reg);
-            (reg, r)
-        })
-        .collect()
+    let hf = rf_hz > 0.0 && rf_hz < HF_TOP;
+    let mut out: Vec<(Region, IdResult)> = Vec::new();
+    for reg in regions_of_span(x, fs, rf_hz, max_n, 8.0) {
+        if !keep(&reg) {
+            continue;
+        }
+        if hf && reg.bw_hz <= ZOOM_MAX_WIDTH {
+            // as "Tuned channel" on it: in fine bins, the two tones of
+            // an FSK pair as one signal (each tone was named apart)
+            let w = (1.3 * reg.bw_hz).max(300.0);
+            let (r, id) = identify_at(x, fs, rf_hz, reg.centre_hz, w);
+            let same = |q: &Region| (q.lo_hz - r.lo_hz).abs() < 0.2 * r.bw_hz && (q.hi_hz - r.hi_hz).abs() < 0.2 * r.bw_hz;
+            if !out.iter().any(|(q, _)| same(q)) {
+                out.push((r, id));
+            }
+            continue;
+        }
+        let id = identify_signal(x, fs, rf_hz, &reg);
+        out.push((reg, id));
+    }
+    out
 }
 
 /// A narrow plain carrier that the radio makes itself goes on top, with
 /// why: at the very centre it is the DC offset, on n x a common reference
 /// clock it is a harmonic of the clock. The candidates of the table stay
 /// below it.
-fn explain_carrier(r: &mut IdResult, fs: f64) {
+pub(super) fn explain_carrier(r: &mut IdResult, fs: f64) {
     let f = &r.f;
     // a spur with some phase noise on it is not always measured as a plain
     // carrier (a HackRF's 410, 430, 450, 470 MHz read "GMSK / MSK, 469 Hz

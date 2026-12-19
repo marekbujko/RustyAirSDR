@@ -26,7 +26,9 @@ pub(super) fn identify_impl(x: &[Complex32], fs: f64, o: &Options) -> IdResult {
         fs / 4096.0
     };
     let sp = psd(x, fs, want);
-    let (lo, hi) = if region {
+    let (lo, hi) = if region && o.whole {
+        (o.lo_hz, o.hi_hz)
+    } else if region {
         // a picked region far wider than the signal in it (a click with a
         // wide mode tuned): measure the signal, not the noise beside it,
         // which made a 25 kHz TETRA carrier "132 kHz wide"
@@ -251,7 +253,7 @@ pub(super) fn identify_impl(x: &[Complex32], fs: f64, o: &Options) -> IdResult {
     } else if sig_w < carrier_w && f.carrier_db > 15.0 {
         f.module = Mod::Carrier;
     } else if f.env_kurt > 1.6 {
-        if f.env_kurt < 3.5 && ofdm_test(&w, f) {
+        if f.env_kurt < 3.5 && sig_w >= OFDM_MIN_WIDTH && ofdm_test(&w, f) {
             f.module = Mod::Ofdm;
         } else if f.env_kurt < 2.2 && f.carrier_db < 10.0 && f.line_db[1].max(f.line_db[2]) > 20.0 {
             // a PSK with a small roll-off: the x^n analysis below
@@ -419,6 +421,12 @@ pub(super) fn identify_impl(x: &[Complex32], fs: f64, o: &Options) -> IdResult {
             Mod::Fm
         };
     }
+    // ---- the tones of a narrow signal (CW, RTTY, the MFSK modes)
+    if sig_w <= TONE_MAX_WIDTH
+        && let Some(g) = tone_grid(&w, sig_w, f.capture_sec)
+    {
+        hf_tones(f, &g);
+    }
     f.rf_hz = o.rf_hz + f.centre_hz;
     // ---- frame syncs
     let mut pocsag_hits = None;
@@ -468,3 +476,46 @@ pub(super) fn identify_impl(x: &[Complex32], fs: f64, o: &Options) -> IdResult {
     res.headline = headline(&res);
     res
 }
+
+/// The class of a narrow signal from its tone grid, where the grid is
+/// clear: a keyed carrier, FSK with a shift wider than its rate, or MFSK.
+/// The width of such a signal is the span of its tones: the skirts of a
+/// hard-keyed CW signal or the clicks of FSK made it hundreds of Hz.
+fn hf_tones(f: &mut Features, g: &tones::ToneGrid) {
+    f.tones = g.tones;
+    f.tone_hz = g.spacing_hz;
+    f.tone_baud = g.baud;
+    match g.tones {
+        // two tones with pauses: two CW stations, or one with its clicks
+        1 | 2 if f.duty < 0.9
+            && f.bursts >= 2
+            && f.burst_ms >= 20.0
+            && !matches!(f.module, Mod::Bpsk | Mod::Qpsk) =>
+        {
+            f.module = Mod::Carrier;
+            f.keyed = true;
+            f.sym_rate = 0.0;
+            // the keying sidebands of a hard-keyed transmitter are not its width
+            f.obw_hz = f.obw_hz.min(g.width_hz.max(10.0) + 60.0);
+        }
+        2 if f.duty >= 0.9 => {
+            f.module = Mod::Fsk2;
+            f.fsk_levels = 2;
+            f.dev_hz = [-0.5 * g.spacing_hz, 0.5 * g.spacing_hz, 0.0, 0.0];
+            if !(f.sym_rate > 0.0 && f.sym_rate < g.spacing_hz) {
+                f.sym_rate = 0.0;
+            }
+        }
+        n if n >= 3 => {
+            f.module = Mod::Mfsk;
+            f.fsk_levels = 0;
+            f.sym_rate = g.baud;
+            f.obw_hz = f.obw_hz.min(g.width_hz + g.baud);
+        }
+        _ => {}
+    }
+}
+
+/// The narrowest OFDM signal of the table (FreeDV, 1.1 kHz): a narrower one
+/// is not looked at as OFDM (an FT8 signal read "OFDM, Tu 6.5 ms").
+const OFDM_MIN_WIDTH: f64 = 800.0;

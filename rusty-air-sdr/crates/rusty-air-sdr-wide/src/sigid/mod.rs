@@ -30,25 +30,31 @@ use std::f64::consts::PI;
 mod afsk;
 mod features;
 mod gsm;
+mod hf_rules;
 mod identify;
 mod psd;
 mod score;
 mod signal;
 mod text;
+mod tones;
 mod verify;
+mod zoom;
 
 use afsk::{afsk_spacing, afsk_test};
 use features::{
-    count_word, fsk_test, gate, ofdm_test, pi4_test, power_lines, related, smooth, snap,
+    HF_TOP, count_word, fsk_test, gate, ofdm_test, pi4_test, power_lines, regions_of_span, related,
+    smooth, snap,
 };
 pub use features::{find_regions, identify, region_at};
 use gsm::{GSM_RATE, gsm_test};
+use hf_rules::{hf_rules, mfsk_row};
 use identify::identify_impl;
 pub use psd::capture_seconds;
 use psd::{find_line, kmeans, lin, median, power_spec, psd, quantile, rate_line};
 use score::{calibrate, score};
 pub use signal::{identify_all, identify_at, identify_region, identify_signal};
 use text::{headline, summary};
+use tones::{TONE_MAX_WIDTH, corr, fsk_partner, levels, tone_grid};
 pub use text::{hz_text, rate_text, to_text};
 pub use verify::{MAX_TRIES, identify_verified, verify};
 
@@ -72,6 +78,8 @@ pub enum Mod {
     Ofdm,
     Chirp,
     Pulse,
+    /// One tone at a time out of three or more (FT8, Olivia, MFSK16).
+    Mfsk,
 }
 
 /// What was measured.
@@ -124,6 +132,13 @@ pub struct Features {
     /// and one slot later (0 ..= 1; 0: it does not repeat like GSM).
     pub gsm_frame: f64,
     pub gsm_slot: f64,
+    /// The tone grid of a narrow signal ([`tones`]): tones used (0: not one
+    /// tone at a time), their spacing, Hz, and symbols per second.
+    pub tones: usize,
+    pub tone_hz: f64,
+    pub tone_baud: f64,
+    /// One tone keyed on and off (CW).
+    pub keyed: bool,
 }
 
 /// One candidate.
@@ -181,6 +196,9 @@ pub struct Options {
     /// The region from the samples' centre; lo == hi: the strongest signal.
     pub lo_hz: f64,
     pub hi_hz: f64,
+    /// The region is one signal: measure all of it (the two tones of an FSK
+    /// pair far apart), not only the strongest signal inside.
+    pub whole: bool,
 }
 
 /// A signal in a span, as the spectrum shows it (Hz from the samples' centre).

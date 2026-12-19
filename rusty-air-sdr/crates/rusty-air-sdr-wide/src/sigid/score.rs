@@ -51,7 +51,7 @@ pub(super) fn score(
         };
         let mn = f.module.name();
         let accepted = (k.mods >> f.module as u32) & 1 == 1;
-        if f.module == k.module {
+        if f.module == k.module || (f.module == Mod::Mfsk && mfsk_row(k)) {
             rule(&mut c, 35.0, 35.0, format!("modulation {mn} fits"));
         } else if accepted {
             rule(
@@ -374,6 +374,9 @@ pub(super) fn score(
                 12.0,
                 format!("{rf:.3} MHz is the mode's usual frequency"),
             );
+        }
+        for (got, best, why) in hf_rules(f, k) {
+            rule(&mut c, got, best, why);
         }
         let hits = match k.sync {
             Sync::Pocsag => pocsag_hits,
