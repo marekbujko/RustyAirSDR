@@ -266,11 +266,11 @@ fn band_scan_results_survive_a_restart_on_the_phone() {
     h.run();
     h.get_by_label("Settings").click();
     h.run();
-    h.get_by_label("Scan the band for multiplexes…").click();
+    h.get_by_label("Band scan: find multiplexes…").click();
     h.run();
-    h.get_by_label("Scan band").click();
+    h.get_by_label("Start band scan").click();
     h.run();
-    h.get_by_label("Stop scan").click();
+    h.get_by_label("Stop band scan").click();
     h.run();
     let svc = crate::widgets::band_scan::Service { name: "Radio 4".into(), id: "C224".into(), info: "DAB+".into() };
     let found = crate::widgets::band_scan::Found { label: "12C".into(), hz: 227.36e6, name: "BBC".into(), services: vec![svc], ..Default::default() };
@@ -291,7 +291,7 @@ fn band_scan_results_survive_a_restart_on_the_phone() {
     h.run();
     h.get_by_label("Settings").click();
     h.run();
-    h.get_by_label("Scan the band for multiplexes…").click();
+    h.get_by_label("Band scan: find multiplexes…").click();
     h.run();
     let p = h.get_by_label("Play Radio 4").rect();
     assert!(p.height() >= 44.0 && p.right() <= PHONE.x + 0.5, "finger sized, inside the screen: {p:?}");

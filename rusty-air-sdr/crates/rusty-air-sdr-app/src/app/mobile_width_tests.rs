@@ -30,7 +30,7 @@ fn a_1024_window_reaches_every_control_of_the_bars() {
     let size = vec2(1024.0, 700.0);
     let h = dmr_window(size);
     assert!(!h.state().0.mobile.on);
-    for label in ["Settings", "Mute", "Memory", "Labels", "Scan", "Identify", "Pick", "Spectrum", "Whole span", "Follow calls", "Panorama"] {
+    for label in ["Settings", "Mute", "Memory", "Labels", "Identify all", "Identify", "Pick", "Spectrum", "Whole span", "Follow calls", "Full view"] {
         inside(&h, label, size);
     }
     // the status bar: the readings wrap beside the clock, none under it
