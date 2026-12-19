@@ -26,6 +26,9 @@ mod scan;
 #[path = "mobile_switch_tests.rs"]
 mod switch_tests;
 
+#[path = "mobile_tabs_tests.rs"]
+mod right_tabs;
+
 const PHONE: egui::Vec2 = vec2(390.0, 800.0);
 
 fn new_app() -> RustyAirSdrApp {
