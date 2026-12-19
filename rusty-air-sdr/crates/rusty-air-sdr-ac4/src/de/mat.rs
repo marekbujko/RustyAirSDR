@@ -1,51 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Felbs (libac4dec); Rust port 2026 OnAir contributors.
-//! Dialogue enhancement: the audio substream's metadata() up to its DE data (TS 103 190-2 6.2.7) and de_method 0
-//! in the QMF domain (TS 103 190-1 5.7.8). Port of libac4dec `de.c`.
 
-use crate::bits::{Bits, Huff, R, e};
-
-pub const DE_NONE: i32 = 0;
-pub const DE_DATA: i32 = 1;
-pub const DE_HOLD: i32 = 2;
-
-#[derive(Clone, Copy, Default, Debug)]
-pub struct DeEntry {
-    pub kind: i32,
-    pub method: i32,
-    pub max_gain: i32,
-    pub channel_config: i32,
-    pub ms: i32,
-    pub par: [[i32; 8]; 3],
-    pub n_mix: i32,
-    pub mix: [i32; 2],
-}
-
-#[derive(Clone, Copy, Default, Debug)]
-pub struct DeState {
-    pub has_cfg: bool,
-    pub method: i32,
-    pub max_gain: i32,
-    pub channel_config: i32,
-    pub has_prev: bool,
-    pub prev: [[i32; 8]; 3],
-    pub n_mix: i32,
-    pub mix: [i32; 2],
-}
-
-#[derive(Clone, Copy)]
-pub struct DeMat {
-    pub on: bool,
-    pub has: [bool; 3],
-    pub g: [[f64; 64]; 3],
-    pub ms: bool,
-    pub msa: i32,
-    pub msb: i32,
-    pub msg: [f64; 64],
-    pub nx: usize,
-    pub xch: [i32; 3],
-    pub h: [[[f64; 64]; 3]; 3],
-}
+#[allow(unused_imports)]
+use super::*;
 
 impl Default for DeMat {
     fn default() -> Self {
@@ -64,15 +21,7 @@ impl Default for DeMat {
     }
 }
 
-const DE_NR: [i32; 8] = [0, 1, 1, 2, 1, 2, 2, 3];
-const DE_OFF: [i32; 4] = [0, 31, 30, 60];
-const PAR_CI: [f64; 32] = [
-    0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.5, 1.75, 2.0, 2.5,
-    3.0, 3.5, 4.0, 4.5, 5.0, 5.5, 6.0, 6.5, 7.0, 7.5, 8.0, 8.5, 9.0,
-];
-const BAND_FIRST: [usize; 8] = [0, 1, 2, 4, 7, 11, 17, 27];
-
-fn sub_loudness(b: &mut Bits) -> R<()> {
+pub(super) fn sub_loudness(b: &mut Bits) -> R<()> {
     b.bit()?;
     if b.flag()? {
         b.u(11)?;
@@ -111,7 +60,7 @@ fn sub_loudness(b: &mut Bits) -> R<()> {
     Ok(())
 }
 
-fn basic_metadata(b: &mut Bits, cm: i32) -> R<()> {
+pub(super) fn basic_metadata(b: &mut Bits, cm: i32) -> R<()> {
     if b.flag()? {
         if b.flag()? {
             b.u(8)?;
@@ -150,14 +99,14 @@ fn basic_metadata(b: &mut Bits, cm: i32) -> R<()> {
     Ok(())
 }
 
-fn two_level(b: &mut Bits) -> R<()> {
+pub(super) fn two_level(b: &mut Bits) -> R<()> {
     if b.flag()? {
         b.bit()?;
     }
     Ok(())
 }
 
-fn extended_metadata(b: &mut Bits, cm: i32) -> R<()> {
+pub(super) fn extended_metadata(b: &mut Bits, cm: i32) -> R<()> {
     if b.flag()? {
         if b.flag()? {
             b.u(2)?;
@@ -200,11 +149,11 @@ fn extended_metadata(b: &mut Bits, cm: i32) -> R<()> {
     Ok(())
 }
 
-fn diff(b: &mut Bits, books: &[&Huff; 4], k: usize) -> R<i32> {
+pub(super) fn diff(b: &mut Bits, books: &[&Huff; 4], k: usize) -> R<i32> {
     Ok(books[k].decode(b)? - DE_OFF[k])
 }
 
-fn de_data(
+pub(super) fn de_data(
     b: &mut Bits,
     iframe: bool,
     st: &mut DeState,
@@ -341,13 +290,7 @@ pub fn de_metadata(
     }
 }
 
-const MIX_COEF: [f64; 32] = [
-    0.0, 6.32e-3, 1e-2, 1.79e-2, 3.16e-2, 5.65e-2, 7.87e-2, 0.111, 0.156, 0.218, 0.303, 0.37,
-    0.448, 0.533, 0.577, 0.622, 0.7071, 0.783, 0.846, 0.894, 0.929, 0.953, 0.976, 0.9877, 0.9938,
-    0.9969, 0.9984, 0.9995, 0.99984, 0.99995, 0.99998, 1.0,
-];
-
-fn cross(e: &DeEntry, chans: &[i32], g: f64, m: &mut DeMat) {
+pub(super) fn cross(e: &DeEntry, chans: &[i32], g: f64, m: &mut DeMat) {
     let n = chans.len();
     let mut r = [0.0f64; 3];
     let mut p = [[0.0f64; 64]; 3];
@@ -441,7 +384,7 @@ pub fn de_frame(e: &DeEntry, level: f64) -> DeMat {
     m
 }
 
-fn full(m: &DeMat, k: i32, sb: usize) -> (f64, f64) {
+pub(super) fn full(m: &DeMat, k: i32, sb: usize) -> (f64, f64) {
     if m.ms && (k == m.msa || k == m.msb) {
         ((m.msg[sb] + 1.0) / 2.0, (m.msg[sb] - 1.0) / 2.0)
     } else {
@@ -456,7 +399,7 @@ fn full(m: &DeMat, k: i32, sb: usize) -> (f64, f64) {
     }
 }
 
-fn mat_el(m: &DeMat, ch: &[i32], i: usize, j: usize, sb: usize) -> f64 {
+pub(super) fn mat_el(m: &DeMat, ch: &[i32], i: usize, j: usize, sb: usize) -> f64 {
     let k = ch[i];
     let l = ch[j];
     if m.nx > 0 {
@@ -481,74 +424,4 @@ fn mat_el(m: &DeMat, ch: &[i32], i: usize, j: usize, sb: usize) -> f64 {
         return full(m, k, sb).1;
     }
     0.0
-}
-
-/// de.apply on one QMF slot of the channels ch (0 L, 1 R, 2 C) at frame position off, from prev to cur.
-pub fn de_apply(
-    prev: &DeMat,
-    cur: &DeMat,
-    ch: &[i32],
-    re: &mut [[f64; 64]],
-    im: &mut [[f64; 64]],
-    off: i32,
-    nts: i32,
-) {
-    let n = ch.len();
-    if !cur.on && !prev.on {
-        return;
-    }
-    let w = (off as f64 + 0.5) / nts as f64;
-    let mut tr = [[0.0f64; 64]; 3];
-    let mut ti = [[0.0f64; 64]; 3];
-    tr[..n].copy_from_slice(&re[..n]);
-    ti[..n].copy_from_slice(&im[..n]);
-    if cur.nx > 0 || prev.nx > 0 {
-        for i in 0..n {
-            for sb in 0..64 {
-                let mut h = (1.0 - w) * mat_el(prev, ch, i, i, sb) + w * mat_el(cur, ch, i, i, sb);
-                let mut yr = h * tr[i][sb];
-                let mut yi = h * ti[i][sb];
-                for j in 0..n {
-                    if j == i {
-                        continue;
-                    }
-                    h = (1.0 - w) * mat_el(prev, ch, i, j, sb) + w * mat_el(cur, ch, i, j, sb);
-                    yr = yr + h * tr[j][sb];
-                    yi = yi + h * ti[j][sb];
-                }
-                re[i][sb] = yr;
-                im[i][sb] = yi;
-            }
-        }
-        return;
-    }
-    let pm = if cur.ms { cur } else { prev };
-    let mut partner = [-1i32; 3];
-    for i in 0..n {
-        let mut other = -1;
-        if pm.ms && (ch[i] == pm.msa || ch[i] == pm.msb) {
-            other = if ch[i] == pm.msa { pm.msb } else { pm.msa };
-        }
-        for j in 0..n {
-            if other >= 0 && ch[j] == other {
-                partner[i] = j as i32;
-            }
-        }
-    }
-    for i in 0..n {
-        for sb in 0..64 {
-            let (o0, c0) = full(prev, ch[i], sb);
-            let (o1, c1) = full(cur, ch[i], sb);
-            let own = (1.0 - w) * o0 + w * o1;
-            let mut yr = own * tr[i][sb];
-            let mut yi = own * ti[i][sb];
-            if partner[i] >= 0 {
-                let cr = (1.0 - w) * c0 + w * c1;
-                yr = yr + cr * tr[partner[i] as usize][sb];
-                yi = yi + cr * ti[partner[i] as usize][sb];
-            }
-            re[i][sb] = yr;
-            im[i][sb] = yi;
-        }
-    }
 }

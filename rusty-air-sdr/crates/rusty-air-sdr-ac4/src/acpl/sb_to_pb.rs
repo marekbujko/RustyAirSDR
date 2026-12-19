@@ -1,44 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Felbs (libac4dec); Rust port 2026 OnAir contributors.
-//! A-CPL, advanced coupling: the 5.1 upmix of 5_X_codec_mode ASPX_ACPL_3 and the 1ch modules of ASPX_ACPL_1 / _2,
-//! TS 103 190-1 5.7.7 (dequantisation 5.7.7.7, Tables 203-208; parameter bands Table 197; interpolation
-//! Pseudocodes 109-110; decorrelators Pseudocode 111, Tables 198-201; transient ducker Pseudocodes 112-114;
-//! the upmix Pseudocodes 118-119). Port of libac4dec `acpl.c`, same arithmetic in the same order.
 
-use crate::aspx::{ACPL_NB, Acpl1Frame, AcplFrame, GRP_CONCEALED, GRP_DATA, GRP_NONE, MAX_NTS};
-use crate::bits::np_sum;
+#[allow(unused_imports)]
+use super::*;
 
-pub const NQ: usize = 19;
-const NSB: usize = 64;
-const HIST: usize = 14;
-const MAXL: usize = 7;
-
-pub type Slot = [f64; 64];
-
-/// Table 197
-const GROUPS: [[usize; 2]; 15] = [
-    [0, 0],
-    [1, 1],
-    [2, 2],
-    [3, 3],
-    [4, 4],
-    [5, 5],
-    [6, 6],
-    [7, 7],
-    [8, 8],
-    [9, 10],
-    [11, 13],
-    [14, 17],
-    [18, 22],
-    [23, 34],
-    [35, 63],
-];
-const PB15: [usize; 15] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
-const PB12: [usize; 15] = [0, 1, 2, 3, 4, 4, 5, 5, 6, 6, 7, 8, 9, 10, 11];
-const PB9: [usize; 15] = [0, 1, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8];
-const PB7: [usize; 15] = [0, 1, 2, 2, 3, 3, 3, 3, 4, 4, 4, 5, 5, 6, 6];
-
-fn sb_to_pb(nb: i32) -> [usize; NSB] {
+pub(super) fn sb_to_pb(nb: i32) -> [usize; NSB] {
     let t = match nb {
         15 => &PB15,
         12 => &PB12,
@@ -64,107 +30,7 @@ pub fn sb_to_pb_one(num_param_bands: i32, sb: i32) -> i32 {
     }
 }
 
-const ALPHA_FINE: [f64; 33] = [
-    -2.0, -1.809375, -1.6375, -1.484375, -1.35, -1.234375, -1.1375, -1.059375, -1.0, -0.940625,
-    -0.8625, -0.765625, -0.65, -0.515625, -0.3625, -0.190625, 0.0, 0.190625, 0.3625, 0.515625,
-    0.65, 0.765625, 0.8625, 0.940625, 1.0, 1.059375, 1.1375, 1.234375, 1.35, 1.484375, 1.6375,
-    1.809375, 2.0,
-];
-const IBETA_FINE: [usize; 33] = [
-    0, 1, 2, 3, 4, 5, 6, 7, 8, 7, 6, 5, 4, 3, 2, 1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 7, 6, 5, 4, 3, 2, 1,
-    0,
-];
-const ALPHA_COARSE: [f64; 17] = [
-    -2.0, -1.6375, -1.35, -1.1375, -1.0, -0.8625, -0.65, -0.3625, 0.0, 0.3625, 0.65, 0.8625, 1.0,
-    1.1375, 1.35, 1.6375, 2.0,
-];
-const IBETA_COARSE: [usize; 17] = [0, 1, 2, 3, 4, 3, 2, 1, 0, 1, 2, 3, 4, 3, 2, 1, 0];
-const BETA_FINE: [[f64; 9]; 9] = [
-    [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-    [
-        0.2375, 0.2035449, 0.1729297, 0.1456543, 0.1217188, 0.101123, 0.0838672, 0.0699512,
-        0.059375,
-    ],
-    [
-        0.55, 0.4713672, 0.4004688, 0.3373047, 0.281875, 0.2341797, 0.1942188, 0.1619922, 0.1375,
-    ],
-    [
-        0.9375, 0.8034668, 0.6826172, 0.5749512, 0.4804688, 0.3991699, 0.3310547, 0.276123,
-        0.234375,
-    ],
-    [
-        1.4, 1.199844, 1.019375, 0.8585938, 0.7175, 0.5960938, 0.494375, 0.4123438, 0.35,
-    ],
-    [
-        1.9375, 1.660498, 1.410742, 1.1882319, 0.9929688, 0.8249512, 0.6841797, 0.5706543, 0.484375,
-    ],
-    [
-        2.55, 2.18543, 1.856719, 1.563867, 1.306875, 1.085742, 0.9004688, 0.7510547, 0.6375,
-    ],
-    [
-        3.2375, 2.7746389, 2.357305, 1.985498, 1.659219, 1.378467, 1.143242, 0.9535449, 0.809375,
-    ],
-    [
-        4.0, 3.4281249, 2.9124999, 2.453125, 2.05, 1.703125, 1.4125, 1.178125, 1.0,
-    ],
-];
-const BETA_COARSE: [[f64; 5]; 5] = [
-    [0.0, 0.0, 0.0, 0.0, 0.0],
-    [0.55, 0.4004688, 0.281875, 0.1942188, 0.1375],
-    [1.4, 1.019375, 0.7175, 0.494375, 0.35],
-    [2.55, 1.856719, 1.306875, 0.9004688, 0.6375],
-    [4.0, 2.9124999, 2.05, 1.4125, 1.0],
-];
-
-const Q_LO: [[i32; 2]; 4] = [[0, 0], [0, 0], [0, 0], [-20, -10]];
-const Q_HI: [[i32; 2]; 4] = [[32, 16], [8, 4], [16, 8], [20, 10]];
-
-/// Tables 198-201: [lo, hi, delay, L] per region
-const REG: [[usize; 4]; 3] = [[0, 7, 7, 7], [7, 23, 10, 4], [23, 64, 12, 2]];
-const COEF: [[[f64; 7]; 3]; 3] = [
-    [
-        [0.5306, -0.4533, -0.6248, 0.0424, 0.4237, 0.4311, 0.1688],
-        [0.5561, -0.3039, -0.5024, -0.1850, 0.0, 0.0, 0.0],
-        [0.5773, 0.3321, 0.0, 0.0, 0.0, 0.0, 0.0],
-    ],
-    [
-        [-0.4178, 0.1082, -0.2368, -0.1014, -0.1052, -0.3528, 0.4665],
-        [0.0425, 0.3235, -0.1556, 0.4958, 0.0, 0.0, 0.0],
-        [0.2327, -0.3901, 0.0, 0.0, 0.0, 0.0, 0.0],
-    ],
-    [
-        [0.4007, 0.4747, 0.2611, -0.1211, -0.4248, -0.2989, -0.1932],
-        [-0.4361, 0.0345, 0.5215, -0.4178, 0.0, 0.0, 0.0],
-        [-0.6057, 0.3804, 0.0, 0.0, 0.0, 0.0, 0.0],
-    ],
-];
-
-const DUCK_ALPHA: f64 = 0.76592833836465;
-const DUCK_ALPHA_SMOOTH: f64 = 0.25;
-const DUCK_GAMMA: f64 = 1.5;
-const DUCK_EPSILON: f64 = 1.0e-9;
-
-const G1: usize = 0;
-const G2: usize = 1;
-const G3: usize = 2;
-const G4: usize = 3;
-const G5: usize = 4;
-const G6: usize = 5;
-const A1: usize = 6;
-const A2: usize = 7;
-const B1: usize = 8;
-const B2: usize = 9;
-const B3: usize = 10;
-const G1A1: usize = 11;
-const G2A1: usize = 12;
-const G3A2: usize = 13;
-const G4A2: usize = 14;
-const B3A1: usize = 15;
-const B3A2: usize = 16;
-const G135: usize = 17;
-const G246: usize = 18;
-
-fn clampi(v: i32, lo: i32, hi: i32) -> i32 {
+pub(super) fn clampi(v: i32, lo: i32, hi: i32) -> i32 {
     if v < lo {
         lo
     } else if v > hi {
@@ -176,18 +42,6 @@ fn clampi(v: i32, lo: i32, hi: i32) -> i32 {
 
 pub(crate) fn zslots(n: usize) -> Vec<Slot> {
     vec![[0.0; 64]; n]
-}
-
-/// One decorrelator with its ducker (the A-JOC tool's seven, and the A-CPL state's three).
-#[derive(Clone)]
-pub struct Decorr {
-    pub xr: Vec<Slot>,
-    pub xi: Vec<Slot>,
-    pub yr: Vec<Slot>,
-    pub yi: Vec<Slot>,
-    pub peak: [f64; 15],
-    pub smooth: [f64; 15],
-    pub spd: [f64; 15],
 }
 
 impl Decorr {
@@ -210,15 +64,6 @@ impl Default for Decorr {
     }
 }
 
-/// The tool's state between frames (acpl.new_state).
-#[derive(Clone)]
-pub struct AcplState {
-    pub warm: bool,
-    pub qb: [i32; 2],
-    pub prev: Vec<Slot>,
-    pub d: [Decorr; 3],
-}
-
 impl AcplState {
     pub fn new() -> AcplState {
         AcplState {
@@ -237,20 +82,6 @@ impl Default for AcplState {
     fn default() -> Self {
         Self::new()
     }
-}
-
-/// Scratch space (no state); the gather / scatter buffers xr/xi (2) and zr/zi (5).
-pub struct AcplWork {
-    pub ip: Vec<Vec<Slot>>,
-    pub sets: Vec<[Slot; 2]>,
-    pub vr: Vec<Vec<Slot>>,
-    pub vi: Vec<Vec<Slot>>,
-    pub ur: Vec<Vec<Slot>>,
-    pub ui: Vec<Vec<Slot>>,
-    pub xr: Vec<Vec<Slot>>,
-    pub xi: Vec<Vec<Slot>>,
-    pub zr: Vec<Vec<Slot>>,
-    pub zi: Vec<Vec<Slot>>,
 }
 
 impl AcplWork {
@@ -277,7 +108,7 @@ impl Default for AcplWork {
     }
 }
 
-fn band_values(f: &AcplFrame, ps: usize, qv: &mut [[f64; ACPL_NB]; NQ]) {
+pub(super) fn band_values(f: &AcplFrame, ps: usize, qv: &mut [[f64; ACPL_NB]; NQ]) {
     let qm0 = if f.cfg.quant_mode_0 != 0 { 1 } else { 0 };
     let qm1 = if f.cfg.quant_mode_1 != 0 { 1 } else { 0 };
     let nb = f.cfg.num_param_bands as usize;
@@ -316,7 +147,7 @@ fn band_values(f: &AcplFrame, ps: usize, qv: &mut [[f64; ACPL_NB]; NQ]) {
 
 /// Pseudocode 109 for one quantity, every subband.
 #[allow(clippy::too_many_arguments)]
-fn interpolate(
+pub(super) fn interpolate(
     prev: &Slot,
     sets: &[Slot; 2],
     n_sets: i32,
@@ -355,7 +186,7 @@ fn interpolate(
 }
 
 #[inline]
-fn abs2(re: f64, im: f64) -> f64 {
+pub(super) fn abs2(re: f64, im: f64) -> f64 {
     let h = re.hypot(im);
     h * h
 }
@@ -600,7 +431,12 @@ pub fn acpl_run(s: &mut AcplState, w: &mut AcplWork, f: Option<&AcplFrame>, n: u
     }
 }
 
-fn band_values_1ch(f: &Acpl1Frame, ps: usize, a: &mut [f64; ACPL_NB], be: &mut [f64; ACPL_NB]) {
+pub(super) fn band_values_1ch(
+    f: &Acpl1Frame,
+    ps: usize,
+    a: &mut [f64; ACPL_NB],
+    be: &mut [f64; ACPL_NB],
+) {
     let qm = if f.cfg.quant_mode != 0 { 1 } else { 0 };
     for b in 0..f.cfg.num_param_bands.max(0) as usize {
         let qa = clampi(f.q[0][ps][b], Q_LO[0][qm], Q_HI[0][qm]) as usize;
@@ -611,146 +447,6 @@ fn band_values_1ch(f: &Acpl1Frame, ps: usize, a: &mut [f64; ACPL_NB], be: &mut [
         } else {
             a[b] = ALPHA_FINE[qa];
             be[b] = BETA_FINE[qb][IBETA_FINE[qa]];
-        }
-    }
-}
-
-/// acpl.render_1ch for one frame of n slots and nm (1 or 2) modules. Module m's core channel is w.xr / w.xi[m],
-/// its residual w.zr / w.zi[m] (has_res false: none); z0 goes to w.zr / w.zi[2 + m], z1 to z1r / z1i[m].
-#[allow(clippy::too_many_arguments)]
-pub fn acpl1_run(
-    s: &mut AcplState,
-    w: &mut AcplWork,
-    frames: Option<&[Acpl1Frame; 2]>,
-    kind: i32,
-    nm: usize,
-    n: usize,
-    nts: i32,
-    split: bool,
-    dec: i32,
-    has_res: bool,
-    z1r: &mut [Vec<Slot>],
-    z1i: &mut [Vec<Slot>],
-) {
-    if kind == GRP_NONE || (kind == GRP_CONCEALED && !s.warm) {
-        s.clear();
-        for m in 0..nm {
-            for t in 0..n {
-                for sb in 0..NSB {
-                    let ar = w.xr[m][t][sb];
-                    let ai = w.xi[m][t][sb];
-                    let br = if has_res { w.zr[m][t][sb] } else { 0.0 };
-                    let bi = if has_res { w.zi[m][t][sb] } else { 0.0 };
-                    if split {
-                        w.zr[2 + m][t][sb] = ar + br;
-                        w.zi[2 + m][t][sb] = ai + bi;
-                        z1r[m][t][sb] = ar - br;
-                        z1i[m][t][sb] = ai - bi;
-                    } else {
-                        w.zr[2 + m][t][sb] = ar;
-                        w.zi[2 + m][t][sb] = ai;
-                        z1r[m][t][sb] = 0.0;
-                        z1i[m][t][sb] = 0.0;
-                    }
-                }
-            }
-        }
-        return;
-    }
-    if n == 0 {
-        return;
-    }
-    for m in 0..nm {
-        let mut interp = 0;
-        let mut n_sets = 1;
-        let mut tsl = [0i32; 2];
-        if kind == GRP_DATA {
-            let f = &frames.unwrap()[m];
-            let map = sb_to_pb(f.cfg.num_param_bands);
-            let mut av = [0.0f64; ACPL_NB];
-            let mut bv = [0.0f64; ACPL_NB];
-            n_sets = f.n_sets;
-            for ps in 0..n_sets as usize {
-                band_values_1ch(f, ps, &mut av, &mut bv);
-                for sb in 0..NSB {
-                    w.sets[2 * m][ps][sb] = av[map[sb]];
-                    w.sets[2 * m + 1][ps][sb] = bv[map[sb]];
-                }
-            }
-            if !s.warm {
-                for k in 0..2 {
-                    s.prev[2 * m + k] = w.sets[2 * m + k][0];
-                }
-            }
-            interp = f.interp;
-            tsl = f.ts;
-        } else {
-            for k in 0..2 {
-                w.sets[2 * m + k][0] = s.prev[2 * m + k];
-            }
-        }
-        for k in 0..2 {
-            interpolate(
-                &s.prev[2 * m + k],
-                &w.sets[2 * m + k],
-                n_sets,
-                interp,
-                &tsl,
-                n,
-                nts,
-                &mut w.ip[2 * m + k],
-            );
-        }
-        if kind == GRP_DATA {
-            for k in 0..2 {
-                s.prev[2 * m + k] = w.sets[2 * m + k][n_sets as usize - 1];
-            }
-            s.qb[m] = frames.unwrap()[m].cfg.qmf_band;
-        }
-    }
-    s.warm = true;
-    for m in 0..nm {
-        for t in 0..n {
-            for sb in 0..NSB {
-                w.vr[m][HIST + t][sb] = 2.0 * w.xr[m][t][sb];
-                w.vi[m][HIST + t][sb] = 2.0 * w.xi[m][t][sb];
-            }
-        }
-        let cd = if dec >= 0 { dec as usize } else { m };
-        decorr_run(
-            &mut s.d[m],
-            cd,
-            n,
-            &mut w.vr[m],
-            &mut w.vi[m],
-            &mut w.ur[m],
-            &mut w.ui[m],
-        );
-    }
-    for m in 0..nm {
-        let qb = s.qb[m];
-        for t in 0..n {
-            for sb in 0..NSB {
-                let xr2 = 2.0 * w.xr[m][t][sb];
-                let xi2 = 2.0 * w.xi[m][t][sb];
-                if (sb as i32) < qb {
-                    let br = if has_res { 2.0 * w.zr[m][t][sb] } else { 0.0 };
-                    let bi = if has_res { 2.0 * w.zi[m][t][sb] } else { 0.0 };
-                    w.zr[2 + m][t][sb] = 0.5 * (xr2 + br);
-                    w.zi[2 + m][t][sb] = 0.5 * (xi2 + bi);
-                    z1r[m][t][sb] = 0.5 * (xr2 - br);
-                    z1i[m][t][sb] = 0.5 * (xi2 - bi);
-                } else {
-                    let a = w.ip[2 * m][t][sb];
-                    let b = w.ip[2 * m + 1][t][sb];
-                    let yr = w.ur[m][MAXL + t][sb];
-                    let yi = w.ui[m][MAXL + t][sb];
-                    w.zr[2 + m][t][sb] = 0.5 * (xr2 * (1.0 + a) + yr * b);
-                    w.zi[2 + m][t][sb] = 0.5 * (xi2 * (1.0 + a) + yi * b);
-                    z1r[m][t][sb] = 0.5 * (xr2 * (1.0 - a) - yr * b);
-                    z1i[m][t][sb] = 0.5 * (xi2 * (1.0 - a) - yi * b);
-                }
-            }
         }
     }
 }

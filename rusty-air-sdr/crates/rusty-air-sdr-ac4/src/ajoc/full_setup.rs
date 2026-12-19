@@ -1,276 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Felbs (libac4dec); Rust port 2026 OnAir contributors.
-//! A-JOC full decoding (TS 103 190-2 5.7) and the object rendering matrix. Port of libac4dec `ajoc.c`.
 
-use crate::acpl::{Decorr, Slot, decorr_run, zslots};
-use crate::aspx_render::{QmfTables, qmf_synth};
-use crate::oamd::{AJOC_ND as ND, AJOC_NU as NU, AjocFrame, Obj, ajoc_input_order};
-use crate::render::{
-    RN_C, RN_L, RN_LB, RN_LFE, RN_LS, RN_N, RN_R, RN_RB, RN_RS, RN_TBL, RN_TBR, RN_TFL, RN_TFR,
-    bed_position, layout_channels, layout_ids, obj_gains, render_matrix,
-};
-use crate::tables::AC4T_ISF;
-use crate::toc::{OBJ_DYN, OBJ_ISF, TocSub, obj_isf_i};
-use crate::{MAX_CHANNELS, aspx::MAX_NTS};
-
-const NSB: usize = 64;
-const NGEV: usize = 64;
-const CYCLE: [usize; ND] = [0, 2, 1, 0, 2, 1, 0];
-const NBANDS: [u8; 8] = [23, 15, 12, 9, 7, 5, 3, 1];
-const T28_SB: [usize; 24] = [
-    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 16, 18, 20, 23, 26, 30, 35, 41, 48, 64,
-];
-const T28: [[u8; 23]; 8] = [
-    [
-        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22,
-    ],
-    [
-        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13, 13, 14, 14, 14,
-    ],
-    [
-        0, 1, 2, 3, 4, 4, 5, 5, 6, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 10, 11, 11, 11,
-    ],
-    [
-        0, 1, 2, 3, 3, 4, 4, 5, 5, 6, 6, 6, 6, 7, 7, 7, 7, 8, 8, 8, 8, 8, 8,
-    ],
-    [
-        0, 1, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6,
-    ],
-    [
-        0, 1, 1, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4,
-    ],
-    [
-        0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
-    ],
-    [0; 23],
-];
-
-fn sb_to_pb(nb: u8) -> [usize; NSB] {
-    let mut code = 0;
-    while code < 7 && NBANDS[code] != nb {
-        code += 1;
-    }
-    let mut map = [0usize; NSB];
-    for r in 0..23 {
-        for sb in T28_SB[r]..T28_SB[r + 1] {
-            map[sb] = T28[code][r] as usize;
-        }
-    }
-    map
-}
-
-/// dry [o][ch][sb], wet [o][de][sb], pre [de][ch][sb], flat.
-#[derive(Clone)]
-struct Targets {
-    dry: Vec<f64>,
-    wet: Vec<f64>,
-    pre: Vec<f64>,
-}
-
-#[inline]
-fn ix3(a: usize, b: usize, sb: usize) -> usize {
-    (a * ND + b) * NSB + sb
-}
-
-impl Targets {
-    fn new() -> Targets {
-        Targets {
-            dry: vec![0.0; NU * ND * NSB],
-            wet: vec![0.0; NU * ND * NSB],
-            pre: vec![0.0; ND * ND * NSB],
-        }
-    }
-    fn clear(&mut self) {
-        self.dry.fill(0.0);
-        self.wet.fill(0.0);
-        self.pre.fill(0.0);
-    }
-}
-
-const BED_FULL: [i32; 12] = [
-    RN_L, RN_R, RN_C, RN_LFE, RN_LS, RN_RS, RN_LB, RN_RB, RN_TFL, RN_TFR, RN_TBL, RN_TBR,
-];
-
-/// objrender.bed_of: the bed (render id mask) of the bed channels in have (a mask).
-pub fn bed_of(have: u32) -> u32 {
-    let mut m = 0u32;
-    let mut n = 0;
-    let mut one = -1;
-    for &c in &BED_FULL {
-        if have & (1u32 << c) != 0 {
-            m |= 1u32 << c;
-            n += 1;
-            one = c;
-        }
-    }
-    if n == 1 && one != RN_C && one != RN_LFE {
-        if one == RN_L || one == RN_R {
-            return (1 << RN_L) | (1 << RN_R);
-        }
-        if one == RN_LS || one == RN_RS {
-            return (1 << RN_L)
-                | (1 << RN_R)
-                | (1 << RN_C)
-                | (1 << RN_LFE)
-                | (1 << RN_LS)
-                | (1 << RN_RS);
-        }
-        m = 0;
-        for &c in &BED_FULL {
-            m |= 1u32 << c;
-        }
-    }
-    m
-}
-
-pub fn bed_mask_types(types: &[i8]) -> u32 {
-    let mut have = 0u32;
-    for &t in types {
-        if t >= 0 && (t as usize) < RN_N {
-            have |= 1u32 << t;
-        }
-    }
-    bed_of(have)
-}
-
-/// objrender.matrix with the bed given and the ISF configuration -> m (layout channels x n, row-major).
-pub fn obj_matrix_ex(
-    types: &[i8],
-    st: Option<&[Obj]>,
-    lay: i32,
-    bed: u32,
-    isf_cfg: i32,
-    m: &mut [f64],
-) {
-    let n = types.len();
-    let no = layout_channels(lay);
-    let out = layout_ids(lay);
-    let mut bid = [0i32; 12];
-    let mut nb = 0;
-    let mut r = [0.0f64; MAX_CHANNELS * 12];
-    for x in m.iter_mut().take(no * n) {
-        *x = 0.0;
-    }
-    for &c in &BED_FULL {
-        if bed & (1u32 << c) != 0 {
-            bid[nb] = c;
-            nb += 1;
-        }
-    }
-    if nb > 0 {
-        render_matrix(&bid[..nb], lay, None, &mut r);
-    }
-    for j in 0..n {
-        let t = types[j] as i32;
-        let s = st.map(|s| &s[j]);
-        let mut gdb = s.map(|s| s.gain).unwrap_or(0.0);
-        if let Some(s) = s {
-            if !s.active {
-                gdb = f64::NEG_INFINITY;
-            }
-        }
-        let g = if gdb == f64::NEG_INFINITY {
-            0.0
-        } else {
-            10f64.powf(gdb / 20.0)
-        };
-        if t == RN_LFE {
-            for c in 0..no {
-                if out[c] == RN_LFE {
-                    m[c * n + j] = g;
-                }
-            }
-        } else if t <= obj_isf_i(0) as i32 {
-            let mm = AC4T_ISF[isf_cfg as usize][lay as usize - 1];
-            let i = (obj_isf_i(0) as i32 - t) as usize;
-            let ns = out.iter().filter(|&&o| o != RN_LFE).count();
-            let mut k = 0;
-            for c in 0..no {
-                if out[c] != RN_LFE {
-                    m[c * n + j] = g * mm[i * ns + k];
-                    k += 1;
-                }
-            }
-        } else if t == OBJ_DYN as i32 || t == OBJ_ISF as i32 {
-            let mut gg = [0.0f64; MAX_CHANNELS];
-            match s {
-                Some(s) => obj_gains(s.x, s.y, s.z, out, &mut gg),
-                None => obj_gains(0.5, 0.0, 0.0, out, &mut gg),
-            }
-            for c in 0..no {
-                m[c * n + j] = g * gg[c];
-            }
-        } else if t >= 0 && (t as usize) < RN_N && bed & (1u32 << t) != 0 {
-            let mut k = 0;
-            while k < nb && bid[k] != t {
-                k += 1;
-            }
-            for c in 0..no {
-                m[c * n + j] = g * r[c * nb + k];
-            }
-        } else {
-            let (x, y, z) = bed_position(t);
-            let mut gg = [0.0f64; MAX_CHANNELS];
-            obj_gains(x, y, z, out, &mut gg);
-            for c in 0..no {
-                m[c * n + j] = g * gg[c];
-            }
-        }
-    }
-}
-
-pub fn obj_matrix(types: &[i8], st: Option<&[Obj]>, lay: i32, m: &mut [f64]) {
-    obj_matrix_ex(types, st, lay, bed_mask_types(types), 0, m);
-}
-
-/// A-JOC full decoding (decoder.AjocFull).
-pub struct AjocFull {
-    n_in: usize,
-    n_umx: usize,
-    lfe: usize,
-    lay: i32,
-    n_out: usize,
-    in_pos: [usize; ND],
-    types: Vec<i8>,
-    slot: i64,
-    p: Targets,
-    dl: Targets,
-    curr: i32,
-    target: i32,
-    warm: bool,
-    nd: usize,
-    en: [f64; ND],
-    n_pend: usize,
-    pend_slot: [i64; 3],
-    pend_ramp: [i32; 3],
-    tg: [Targets; 3],
-    gp: Vec<[f64; NU + 1]>,
-    gd: Vec<[f64; NU + 1]>,
-    g_curr: i32,
-    g_target: i32,
-    g_warm: bool,
-    n_gev: usize,
-    gev_slot: [i64; NGEV],
-    gev_ramp: [i32; NGEV],
-    gev_m: Vec<Vec<f64>>,
-    dec: Vec<Decorr>,
-    syn: Vec<Vec<f64>>,
-    vr: Vec<Slot>,
-    vi: Vec<Slot>,
-    ur: Vec<Slot>,
-    ui: Vec<Slot>,
-    zr: Vec<Slot>,
-    zi: Vec<Slot>,
-    yr: Vec<Vec<Slot>>,
-    yi: Vec<Vec<Slot>>,
-    lfe_g: Vec<[f64; MAX_NTS]>,
-    m: Vec<f64>,
-}
-
-fn dq(q: u8, nq: i32, mx: f64) -> f64 {
-    let mid = (nq - 1) / 2;
-    (q as i32 - mid) as f64 * (mx / mid as f64)
-}
+#[allow(unused_imports)]
+use super::*;
 
 impl AjocFull {
     pub fn new(info: &TocSub, lay: i32) -> AjocFull {
@@ -386,7 +118,7 @@ impl AjocFull {
         self.n_gev = 0;
     }
 
-    fn targets(&self, fr: &AjocFrame, dp: usize, t: &mut Targets) {
+    pub(super) fn targets(&self, fr: &AjocFrame, dp: usize, t: &mut Targets) {
         let n_in = self.n_in;
         let nd = fr.nd.max(0) as usize;
         t.clear();
@@ -421,7 +153,7 @@ impl AjocFull {
         }
     }
 
-    fn p_event(&mut self, k: usize, n: i32) {
+    pub(super) fn p_event(&mut self, k: usize, n: i32) {
         let n_in = self.n_in;
         if !self.warm || n <= 0 {
             self.p = self.tg[k].clone();
@@ -459,7 +191,7 @@ impl AjocFull {
         self.target = n;
     }
 
-    fn p_step(&mut self) {
+    pub(super) fn p_step(&mut self) {
         let n_in = self.n_in;
         if self.curr >= self.target {
             return;
@@ -489,7 +221,7 @@ impl AjocFull {
         self.curr += 1;
     }
 
-    fn g_event(&mut self, k: usize, n: i32) {
+    pub(super) fn g_event(&mut self, k: usize, n: i32) {
         let no = self.n_out;
         let nobj = self.n_umx + self.lfe;
         let m = &self.gev_m[k];
@@ -514,7 +246,7 @@ impl AjocFull {
         self.g_target = n;
     }
 
-    fn g_step(&mut self) {
+    pub(super) fn g_step(&mut self) {
         let no = self.n_out;
         let nobj = self.n_umx + self.lfe;
         if self.g_curr >= self.g_target {
@@ -528,7 +260,7 @@ impl AjocFull {
         self.g_curr += 1;
     }
 
-    fn install(&mut self, slot: i64, fr: &AjocFrame) {
+    pub(super) fn install(&mut self, slot: i64, fr: &AjocFrame) {
         let nobj = self.n_umx + self.lfe;
         self.nd = fr.nd.max(0) as usize;
         for d in 0..ND {
@@ -573,7 +305,7 @@ impl AjocFull {
         }
     }
 
-    fn run(
+    pub(super) fn run(
         &mut self,
         xr: &[Option<&[Slot]>; ND],
         xi: &[Option<&[Slot]>; ND],
@@ -687,74 +419,5 @@ impl AjocFull {
             }
             self.g_step();
         }
-    }
-
-    /// One output frame of nts slots: x re / im per input (None: silent) in A-JOC input order; fr: the frame's
-    /// data (None: none or concealed); lfe: the LFE track (577 late) or None -> out[layout channel][nts * 64].
-    #[allow(clippy::too_many_arguments)]
-    pub fn frame(
-        &mut self,
-        q: &QmfTables,
-        xr: &[Option<&[Slot]>; ND],
-        xi: &[Option<&[Slot]>; ND],
-        nts: usize,
-        tso: usize,
-        fr: Option<&AjocFrame>,
-        lfe: Option<&[f64]>,
-        out: &mut [Vec<f64>],
-    ) {
-        let base = self.slot;
-        self.run(xr, xi, 0, tso, base);
-        if let Some(fr) = fr {
-            self.install(base + tso as i64, fr);
-        }
-        self.run(xr, xi, tso, nts, base);
-        let mut n = 0;
-        for k in 0..self.n_pend {
-            if self.pend_slot[k] >= base + nts as i64 {
-                if n != k {
-                    self.pend_slot[n] = self.pend_slot[k];
-                    self.pend_ramp[n] = self.pend_ramp[k];
-                    self.tg[n] = self.tg[k].clone();
-                }
-                n += 1;
-            }
-        }
-        self.n_pend = n;
-        n = 0;
-        for k in 0..self.n_gev {
-            if self.gev_slot[k] >= base + nts as i64 {
-                if n != k {
-                    self.gev_slot[n] = self.gev_slot[k];
-                    self.gev_ramp[n] = self.gev_ramp[k];
-                    let m = self.gev_m[k].clone();
-                    self.gev_m[n] = m;
-                }
-                n += 1;
-            }
-        }
-        self.n_gev = n;
-        for c in 0..self.n_out {
-            for ts in 0..nts {
-                qmf_synth(
-                    q,
-                    &mut self.syn[c],
-                    &self.yr[c][ts],
-                    &self.yi[c][ts],
-                    &mut out[c][64 * ts..64 * ts + 64],
-                );
-            }
-            if self.lfe == 1 {
-                if let Some(l) = lfe {
-                    for ts in 0..nts {
-                        for i in 0..64 {
-                            out[c][64 * ts + i] =
-                                out[c][64 * ts + i] + self.lfe_g[c][ts] * l[64 * ts + i];
-                        }
-                    }
-                }
-            }
-        }
-        self.slot = base + nts as i64;
     }
 }

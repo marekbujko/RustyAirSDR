@@ -46,7 +46,7 @@ pub mod rates;
 pub mod render;
 pub mod resample;
 pub mod spectra;
-// Generated from the C tables by tools/c_tables_to_rust.py; kept one table row per line.
+// Generated from the C tables by tools/c_tables_to_rust.py (src/tables/, split at the 512-line limit); not reformatted.
 #[rustfmt::skip]
 pub mod tables;
 pub mod toc;
