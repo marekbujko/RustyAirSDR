@@ -20,7 +20,7 @@
 //! that the signal asked for leaves the span. A retune that keeps the
 //! signal in the span starts the collection again at the same frequency.
 
-use crate::sigid::{self, IdResult, Region, Slice};
+use crate::sigid::{self, IdResult, RadioInfo, Region, Slice};
 use rusty_air_sdr_core::{Complex32, Hz};
 use rusty_air_sdr_dsp::Channelizer;
 use rusty_air_sdr_engine::{Tap, TapCtx, TapEvent, TapMask, Tuning};
@@ -264,6 +264,8 @@ struct Plan {
     want_secs: f64,
     capped: bool,
     scratch: Vec<Complex32>,
+    /// The radio, tuned where the block said ([`Capture::set_radio`]).
+    radio: RadioInfo,
 }
 
 /// An identification to run.
@@ -278,6 +280,7 @@ struct Work {
     want_secs: f64,
     cut: Option<Cut>,
     requested_rf: Option<Hz>,
+    radio: RadioInfo,
 }
 
 #[derive(Default)]
@@ -293,6 +296,9 @@ struct Inner {
     busy: usize,
     /// The newest one waiting for a free worker.
     pending: Option<Work>,
+    /// The radio in use ([`Capture::set_radio`]); where it is tuned comes
+    /// from each block's tuning.
+    radio: RadioInfo,
 }
 
 /// The handle (cheap to clone): start a job, read the state.
@@ -339,17 +345,26 @@ impl Capture {
         g.state = CaptureState::Collecting(0.0);
     }
 
+    /// The radio that makes the samples (its model: which clock spurs it
+    /// can show). Not known by default.
+    pub fn set_radio(&self, radio: RadioInfo) {
+        self.lock().radio = RadioInfo {
+            dc_hz: None,
+            ..radio
+        };
+    }
+
     /// Do a job on samples that are already there (a recording, a test),
     /// on this thread; the state is `Done` after it.
     pub fn run_now(&self, job: Job, x: &[Complex32], center: Hz, rate: f64) {
-        let generation = {
+        let (generation, radio) = {
             let mut g = self.lock();
             g.generation += 1;
             g.req = None;
             g.plan = None;
             g.buf = Vec::new();
             g.pending = None;
-            g.generation
+            (g.generation, g.radio)
         };
         let secs = if rate > 0.0 {
             x.len() as f64 / rate
@@ -368,6 +383,7 @@ impl Capture {
                 want_secs: secs,
                 cut: None,
                 requested_rf: job.place().map(|p| center + p),
+                radio,
             },
             x,
         );

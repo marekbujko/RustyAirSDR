@@ -24,6 +24,7 @@ use super::super::{EngineHost, NewMemory, Panel, PanelCtx, PanelGroup};
 use super::shared::Sh;
 use egui::Ui;
 use rusty_air_sdr_core::SourceKind;
+use rusty_air_sdr_wide::sigid::RadioInfo;
 use rusty_air_sdr_scan::fastscan::{
     FastScanCmd, FastScanEvent, FastScanHandle, FastScanSnapshot, FastScanStart, Hit, ParkConfig, ScanProfile, ScanSpeed, radio_for_source,
 };
@@ -182,6 +183,8 @@ impl FastPanel {
         self.msg.clear();
         self.view = plot::View::default();
         self.selected = None;
+        // which clock spurs the radio can show
+        self.extras.radio = cx.source.map(RadioInfo::of_source).unwrap_or_default();
         if self.fw.is_some() {
             self.msg = "The firmware sweep runs: stop it first.".into();
             return;

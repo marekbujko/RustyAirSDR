@@ -31,17 +31,17 @@ pub(super) fn run(w: &Work, x: &[Complex32]) -> CaptureResult {
         match w.job {
             Job::At { hz, width_hz } => {
                 res.found
-                    .push(sigid::identify_at_in(x, out, &s, hz - shift_hz, width_hz));
+                    .push(sigid::identify_at_in(x, out, &s, hz - shift_hz, width_hz, &w.radio));
             }
             Job::One { lo_hz, hi_hz } => {
-                let r = sigid::identify_region_in(x, out, &s, lo_hz - shift_hz, hi_hz - shift_hz);
+                let r = sigid::identify_region_in(x, out, &s, lo_hz - shift_hz, hi_hz - shift_hz, &w.radio);
                 res.found.push((region_of(lo_hz, hi_hz, &r), r));
             }
             Job::All { .. } => {}
         }
         return res;
     }
-    res.found = identify_span(w.job, x, center, rate, w.span);
+    res.found = identify_span(w.job, x, center, rate, w.span, &w.radio);
     res
 }
 
@@ -63,6 +63,7 @@ fn identify_span(
     center: Hz,
     rate: f64,
     span: (Hz, Hz),
+    radio: &RadioInfo,
 ) -> Vec<(Region, IdResult)> {
     let (lo_ok, hi_ok) = span;
     let whole = lo_ok <= -rate / 2.0 && hi_ok >= rate / 2.0;
@@ -72,7 +73,7 @@ fn identify_span(
             if hz < lo_ok || hz > hi_ok {
                 return Vec::new();
             }
-            vec![sigid::identify_at(x, rate, center, hz, width_hz)]
+            vec![sigid::identify_at(x, rate, center, hz, width_hz, radio)]
         }
         Job::One { lo_hz, hi_hz } if !whole => {
             // the strongest (lo == hi): only in the valid part
@@ -91,18 +92,19 @@ fn identify_span(
                     center,
                     rate,
                     (-rate, rate),
+                    radio,
                 );
             }
             Vec::new()
         }
         Job::One { lo_hz, hi_hz } => {
-            let r = sigid::identify_region(x, rate, center, lo_hz, hi_hz);
+            let r = sigid::identify_region(x, rate, center, lo_hz, hi_hz, radio);
             vec![(region_of(lo_hz, hi_hz, &r), r)]
         }
         Job::All { max_n } => {
             let inside = |r: &Region| r.lo_hz >= lo_ok && r.hi_hz <= hi_ok;
             // each signal as "Tuned channel" names it (`sigid::identify_all`)
-            sigid::identify_all(x, rate, center, max_n, inside)
+            sigid::identify_all(x, rate, center, max_n, radio, inside)
         }
     }
 }

@@ -38,7 +38,9 @@ pub(super) fn follow(g: &mut Inner, t: &Tuning) -> bool {
     let job = req.job.moved(rf_ref - center);
     let secs = req.secs;
     match plan(job, secs, center, rate, span) {
-        Ok(p) => {
+        Ok(mut p) => {
+            // the radio is tuned dc_shift below the centre: its spike is there
+            p.radio = g.radio.tuned_at(-t.dc_shift);
             g.plan = Some(p);
             g.buf.clear();
             g.state = CaptureState::Collecting(0.0);
@@ -84,6 +86,7 @@ fn plan(job: Job, secs: f64, center: Hz, rate: f64, span: (Hz, Hz)) -> Result<Pl
         want_secs,
         capped: exact > MAX_SAMPLES as f64,
         scratch: Vec::new(),
+        radio: RadioInfo::default(),
     })
 }
 
@@ -147,6 +150,7 @@ pub(super) fn finish(inner: &Arc<Mutex<Inner>>, g: &mut Inner, cut: Option<Cut>)
         want_secs: p.want_secs,
         cut,
         requested_rf: req.job.place().map(|h| req.rf_ref.unwrap_or(p.center) + h),
+        radio: p.radio,
     };
     g.state = CaptureState::Working;
     if g.busy >= MAX_WORKERS {

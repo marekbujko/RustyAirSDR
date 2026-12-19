@@ -79,6 +79,12 @@ impl Panel for Identifier {
     }
 
     fn tick(&mut self, cx: &mut PanelCtx<'_>) {
+        // the radio in use: only its own clock can make a spur
+        self.cap.set_radio(
+            cx.source
+                .map(sigid::RadioInfo::of_source)
+                .unwrap_or_default(),
+        );
         // a request that gets no samples ends (timed out) even with the window closed
         let _ = self.cap.state();
         // "Identify signal" of the spectrum's right-click menu (radio frequencies)

@@ -19,7 +19,7 @@ use crossbeam_channel::{Receiver, Sender, bounded};
 use rusty_air_sdr_core::{Complex32, ModeId};
 use rusty_air_sdr_scan::fastscan::Capture;
 use rusty_air_sdr_scan::hitlog::hit_file_name;
-use rusty_air_sdr_wide::sigid::{Verdict, identify_at};
+use rusty_air_sdr_wide::sigid::{RadioInfo, Verdict, identify_at};
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 
@@ -57,7 +57,7 @@ pub(in crate::panels::scan) const MAX_WAITING: usize = 3;
 
 /// (scan, hit): the key of a name.
 type Key = (u64, u64);
-type Job = (Key, f64, f64, f64, f64, Vec<Complex32>);
+type Job = (Key, f64, f64, f64, f64, Vec<Complex32>, RadioInfo);
 
 #[derive(Default)]
 pub(in crate::panels::scan) struct Extras {
@@ -75,12 +75,15 @@ pub(in crate::panels::scan) struct Extras {
     pub note: String,
     /// Captures dropped because the queue was full (this scan).
     pub dropped: u64,
+    /// The radio of the scan: which clock spurs it can show (where it is
+    /// tuned inside a capture is left open).
+    pub radio: RadioInfo,
 }
 
 /// Name the signal at `freq_hz` in `x` (centre `centre_hz`, rate `rate_hz`).
-pub(in crate::panels::scan) fn name_signal(freq_hz: f64, bw_hz: f64, centre_hz: f64, rate_hz: f64, x: &[Complex32]) -> Label {
+pub(in crate::panels::scan) fn name_signal(freq_hz: f64, bw_hz: f64, centre_hz: f64, rate_hz: f64, x: &[Complex32], radio: &RadioInfo) -> Label {
     // the signal's own edges and its decoders, as the receiver's identifier
-    let (_, r) = identify_at(x, rate_hz, centre_hz, freq_hz - centre_hz, bw_hz);
+    let (_, r) = identify_at(x, rate_hz, centre_hz, freq_hz - centre_hz, bw_hz, radio);
     let best = r.cands.first().filter(|_| r.verdict != Verdict::Unknown);
     Label {
         freq_hz,
@@ -112,8 +115,8 @@ impl Extras {
             let (tx, rx) = bounded::<Job>(1);
             let (ltx, lrx) = bounded::<(Key, Label)>(64);
             let started = std::thread::Builder::new().name("scan-name-signals".into()).spawn(move || {
-                while let Ok((k, f, bw, c, r, x)) = rx.recv() {
-                    if ltx.send((k, name_signal(f, bw, c, r, &x))).is_err() {
+                while let Ok((k, f, bw, c, r, x, radio)) = rx.recv() {
+                    if ltx.send((k, name_signal(f, bw, c, r, &x, &radio))).is_err() {
                         return;
                     }
                 }
@@ -205,7 +208,7 @@ impl Extras {
                     self.names.insert(hit, Naming::Missed(format!("dropped: {MAX_WAITING} signals were waiting for the identifier")));
                 } else {
                     self.names.insert(hit, Naming::Waiting);
-                    self.backlog.push_back(((session, hit), freq_hz, bw_hz, centre_hz, rate_hz, samples));
+                    self.backlog.push_back(((session, hit), freq_hz, bw_hz, centre_hz, rate_hz, samples, self.radio));
                 }
                 self.pump();
             }
@@ -285,7 +288,7 @@ mod tests {
                 Complex32::new(0.5 * ph.cos() as f32, 0.5 * ph.sin() as f32)
             })
             .collect();
-        let l = name_signal(100.01e6, 5_000.0, 100e6, rate, &x);
+        let l = name_signal(100.01e6, 5_000.0, 100e6, rate, &x, &RadioInfo::default());
         assert_eq!(l.freq_hz, 100.01e6);
         assert!(!l.headline.is_empty());
 
