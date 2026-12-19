@@ -222,10 +222,25 @@ fn source(c: &Case, dir: Option<&str>, secs: f64, start: f64) -> Option<(Vec<Com
     if matches!(c.kind, Gen | Cw) {
         let d = rusty_air_sdr_modes::registry::lookup(c.src)?;
         let fs = d.info.sample_rate;
+        // the slot modes start where the system clock is in their slot:
+        // from the start of the slot, as every run reads the same
+        let slot = match c.src {
+            "ft8" => 15.0,
+            "ft4" => 7.5,
+            "jt65" => 60.0,
+            "wspr" => 120.0,
+            _ => 0.0,
+        };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0.0, |d| d.as_secs_f64());
         let mut g = rusty_air_sdr_modes::registry::generator(d.info.id)?;
-        let mut x = vec![Complex32::default(); (fs * (secs + start)) as usize];
+        let n = (slot * fs) as usize;
+        let mut x = vec![Complex32::default(); n + (fs * (secs + start)) as usize];
         g.generate(&mut x);
-        return Some((x[(fs * start) as usize..].to_vec(), fs));
+        let s0 = if n > 0 { (n - ((now % slot) * fs) as usize % n) % n } else { 0 };
+        let a = s0 + (fs * start) as usize;
+        return Some((x[a..(a + (fs * secs) as usize).min(x.len())].to_vec(), fs));
     }
     let b = std::fs::read(format!("{}/{}.f32", dir?, c.src)).ok()?;
     let a: Vec<f32> = b

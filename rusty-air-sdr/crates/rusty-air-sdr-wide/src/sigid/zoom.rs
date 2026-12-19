@@ -50,12 +50,15 @@ pub(super) fn zoom_at(
         // its carrier and sidebands: in bins of 40 Hz they are one signal
         // again, where its pieces come and go together (a row of FT8 or
         // CW signals side by side is keyed each on its own)
-        let coarse = psd(&z, zr, COARSE_BIN)
-            .span_regions(6.0)
+        let spans = psd(&z, zr, COARSE_BIN).span_regions(6.0);
+        let coarse = joined(spans.clone(), COARSE_GAP)
             .into_iter()
             .filter(|r| r.hi_hz > -half && r.lo_hz < half)
             .filter(|r| r.lo_hz <= reg.centre_hz && r.hi_hz >= reg.centre_hz)
             .max_by(|a, b| a.power_db.total_cmp(&b.power_db));
+        if std::env::var("SIGID_ZOOM").is_ok() {
+            eprintln!("zoom: half {half:.0} fine {:.0}..{:.0} coarse {:?} one {:?}", reg.lo_hz, reg.hi_hz, coarse.map(|c| (c.lo_hz as i64, c.hi_hz as i64)), coarse.map(|c| one_signal(&z, zr, &c, &reg, &regs)));
+        }
         if let Some(c) = coarse
             && c.bw_hz >= (2.0 * reg.bw_hz).max(WIDE_ONE)
             && one_signal(&z, zr, &c, &reg, &regs)
@@ -63,10 +66,53 @@ pub(super) fn zoom_at(
             let rc = name_in(&z, zr, rf_hz, hz, &c, true, fs);
             return (moved(&c, hz), rc);
         }
+        // a voice channel (SSB, AM) tuned by the user: all of it that is
+        // over the noise, where its pieces come and go together
+        if let Some(u) = channel_union(&spans, half)
+            && width_hz >= VOICE_CHANNEL
+            && u.bw_hz >= (3.0 * reg.bw_hz).max(WIDE_ONE)
+            && one_signal(&z, zr, &u, &reg, &regs)
+        {
+            let ru = name_in(&z, zr, rf_hz, hz, &u, true, fs);
+            return (moved(&u, hz), ru);
+        }
     }
     let r = name_in(&z, zr, rf_hz, hz, &reg, partner.is_some(), fs);
     (moved(&reg, hz), r)
 }
+
+/// Regions closer than `gap` Hz as one (the formants of a voice are
+/// hundreds of Hz apart, with little between them in a weak signal).
+fn joined(mut v: Vec<Region>, gap: f64) -> Vec<Region> {
+    v.sort_by(|a, b| a.lo_hz.total_cmp(&b.lo_hz));
+    let mut out: Vec<Region> = Vec::new();
+    for r in v {
+        match out.last_mut() {
+            Some(l) if r.lo_hz - l.hi_hz <= gap => *l = join(l, &r),
+            _ => out.push(r),
+        }
+    }
+    out
+}
+
+/// The regions in the channel `-half..half` as one, cut to the channel.
+fn channel_union(spans: &[Region], half: f64) -> Option<Region> {
+    let mut v = spans.iter().filter(|r| r.hi_hz > -half && r.lo_hz < half);
+    let first = *v.next()?;
+    let mut u = v.fold(first, |a, r| join(&a, r));
+    u.lo_hz = u.lo_hz.max(-half);
+    u.hi_hz = u.hi_hz.min(half);
+    u.bw_hz = u.hi_hz - u.lo_hz;
+    u.centre_hz = 0.5 * (u.lo_hz + u.hi_hz);
+    Some(u)
+}
+
+/// A channel at least this wide is a voice channel (SSB 2.4 to 3 kHz,
+/// AM), Hz.
+const VOICE_CHANNEL: f64 = 1800.0;
+
+/// See [`joined`], Hz.
+const COARSE_GAP: f64 = 250.0;
 
 /// The narrowest wide signal looked for, Hz (AM with speech, SSB voice).
 const WIDE_ONE: f64 = 500.0;
@@ -76,7 +122,7 @@ const WIDE_ONE: f64 = 500.0;
 /// come and go together (the harmonics of a voice).
 fn one_signal(z: &[Complex32], zr: f64, c: &Region, top: &Region, regs: &[Region]) -> bool {
     let mid = 0.5 * (c.lo_hz + c.hi_hz);
-    if top.bw_hz < 80.0
+    if top.bw_hz < 120.0
         && (top.centre_hz - mid).abs() < 0.15 * c.bw_hz
         && top.centre_hz - c.lo_hz > 200.0
         && c.hi_hz - top.centre_hz > 200.0
@@ -94,7 +140,8 @@ fn one_signal(z: &[Complex32], zr: f64, c: &Region, top: &Region, regs: &[Region
     }
     pieces.sort_by(|a, b| b.power_db.total_cmp(&a.power_db));
     pieces.truncate(5);
-    let lv: Vec<Vec<f64>> = pieces.iter().map(|r| levels(z, zr, r)).collect();
+    // syllables, not the 20 ms frames: speech harmonics move with the pitch
+    let lv: Vec<Vec<f64>> = pieces.iter().map(|r| smooth(&levels(z, zr, r), 5)).collect();
     let (mut sum, mut n) = (0.0, 0);
     for i in 0..lv.len() {
         for j in i + 1..lv.len() {
@@ -102,7 +149,17 @@ fn one_signal(z: &[Complex32], zr: f64, c: &Region, top: &Region, regs: &[Region
             n += 1;
         }
     }
-    n > 0 && sum / n as f64 >= 0.4
+    if std::env::var("SIGID_ZOOM").is_ok() {
+        eprintln!("  pieces {} corr {:.2} {:?}", pieces.len(), sum / n.max(1) as f64, pieces.iter().map(|r| (r.centre_hz as i64, r.bw_hz as i64)).collect::<Vec<_>>());
+    }
+    n > 0 && sum / n as f64 >= 0.25
+}
+
+/// The moving mean of `x` over `n` values.
+fn smooth(x: &[f64], n: usize) -> Vec<f64> {
+    x.windows(n.min(x.len()).max(1))
+        .map(|w| w.iter().sum::<f64>() / w.len() as f64)
+        .collect()
 }
 
 /// Bins in which a wide HF signal (SSB voice, AM) is one region, Hz.

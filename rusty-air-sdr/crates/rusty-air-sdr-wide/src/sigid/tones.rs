@@ -78,6 +78,9 @@ pub(super) fn tone_grid(w: &Work, sig_w: f64, capture_sec: f64) -> Option<ToneGr
     // more places used (a grid of half or a third of the spacing fits too:
     // the widest is the one)
     let mut mfsk: Option<ToneGrid> = None;
+    // the widest with three or more: a narrow pair on a coarse grid is the
+    // two halves of a GFSK signal (FT8 read "2 tones 27 Hz apart")
+    let mut three: Option<ToneGrid> = None;
     for (d, c, peaks) in &sets {
         let mut sp = 0.8 * d;
         while sp <= 1.25 * d {
@@ -90,6 +93,16 @@ pub(super) fn tone_grid(w: &Work, sig_w: f64, capture_sec: f64) -> Option<ToneGr
                     concentration: *c,
                     // the grid it was found on (for a pair: not its shift)
                     baud: if g.tones == 2 { sp } else { g.baud },
+                    ..g
+                });
+            }
+            if sp <= 0.5 * sig_w
+                && let Some(g) = on_grid(peaks, sp)
+                && g.tones >= 3
+                && three.is_none_or(|m| sp > m.baud * 1.02)
+            {
+                three = Some(ToneGrid {
+                    concentration: *c,
                     ..g
                 });
             }
@@ -111,6 +124,9 @@ pub(super) fn tone_grid(w: &Work, sig_w: f64, capture_sec: f64) -> Option<ToneGr
         }
         if m.spacing_hz >= 60.0 {
             return Some(ToneGrid { baud: 0.0, ..m });
+        }
+        if three.is_some() {
+            return three;
         }
     }
     // one or two tones: the peaks of frames of about 20 ms
@@ -221,6 +237,46 @@ fn on_grid(peaks: &[f64], sp: f64) -> Option<ToneGrid> {
     })
 }
 
+/// The class of a narrow signal from its tone grid, where the grid is
+/// clear: a keyed carrier, FSK with a shift wider than its rate, or MFSK.
+/// The width of such a signal is the span of its tones: the skirts of a
+/// hard-keyed CW signal or the clicks of FSK made it hundreds of Hz.
+pub(super) fn hf_tones(f: &mut Features, g: &ToneGrid) {
+    f.tones = g.tones;
+    f.tone_hz = g.spacing_hz;
+    f.tone_baud = g.baud;
+    match g.tones {
+        // two tones with pauses: two CW stations, or one with its clicks
+        1 | 2 if f.duty < 0.9
+            && f.bursts >= 2
+            && f.burst_ms >= 20.0
+            && !matches!(f.module, Mod::Bpsk | Mod::Qpsk) =>
+        {
+            f.module = Mod::Carrier;
+            f.keyed = true;
+            f.sym_rate = 0.0;
+            // the keying sidebands of a hard-keyed transmitter are not its width
+            f.obw_hz = f.obw_hz.min(g.width_hz.max(10.0) + 60.0);
+        }
+        2 if f.duty >= 0.9 => {
+            f.module = Mod::Fsk2;
+            f.fsk_levels = 2;
+            f.dev_hz = [-0.5 * g.spacing_hz, 0.5 * g.spacing_hz, 0.0, 0.0];
+            if !(f.sym_rate > 0.0 && f.sym_rate < g.spacing_hz) {
+                f.sym_rate = 0.0;
+            }
+        }
+        // speech has a comb of harmonics too, but a frame holds several
+        n if n >= 3 && g.concentration >= 0.55 => {
+            f.module = Mod::Mfsk;
+            f.fsk_levels = 0;
+            f.sym_rate = g.baud;
+            f.obw_hz = f.obw_hz.min(g.width_hz + g.baud);
+        }
+        _ => {}
+    }
+}
+
 /// The frames of one symbol at `rate` Bd: the mean share of the energy in
 /// the strongest tone (net of the noise) over the frames with signal, and
 /// the peak of each frame that holds one tone, Hz.
@@ -311,7 +367,7 @@ pub(super) fn fsk_partner(z: &[Complex32], fs: f64, a: &Region, regs: &[Region])
         })
         .map(|b| {
             let lb = levels(z, fs, b);
-            (corr(&la, &lb), steady_sum(&la, &lb), *b)
+            (corr(&la, &lb), steady_sum(&la, &lb) && flips(&la, &lb), *b)
         })
         .filter(|(c, steady, _)| *c < -0.3 && *steady)
         .min_by(|p, q| p.0.total_cmp(&q.0))
@@ -357,6 +413,16 @@ pub(super) fn corr(x: &[f64], y: &[f64]) -> f64 {
 
 /// Two levels that each come and go while their sum stays: the tones of
 /// one FSK signal (two stations in turn, one slot each, are each steady).
+/// True when the louder of the two changes often, as the keying of FSK
+/// does (at least 5 times a second in frames 10 ms apart), not once, as
+/// two stations of the slot modes do where one slot ends and the next
+/// begins.
+fn flips(a: &[f64], b: &[f64]) -> bool {
+    let up: Vec<bool> = a.iter().zip(b).map(|(p, q)| p > q).collect();
+    let n = up.windows(2).filter(|w| w[0] != w[1]).count();
+    n as f64 >= 0.05 * up.len() as f64
+}
+
 fn steady_sum(a: &[f64], b: &[f64]) -> bool {
     let cv = |v: &[f64]| {
         let n = v.len().max(1) as f64;

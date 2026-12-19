@@ -11,6 +11,10 @@ use super::*;
 /// The rows that are one carrier keyed on and off.
 const KEYED: &[&str] = &["CW", "HF beacons", "Hellschreiber", "Time signals"];
 
+/// The rows that always use all of their tones (Olivia and Contestia have
+/// 4 to 64).
+const FIXED_TONES: &[&str] = &["THOR", "DominoEX", "MFSK"];
+
 /// The usual shifts of 2-tone FSK on HF (RTTY, NAVTEX, SITOR, weather
 /// RTTY), Hz.
 const SHIFTS: &[f64] = &[85.0, 170.0, 200.0, 340.0, 425.0, 450.0, 500.0, 850.0, 1000.0];
@@ -79,8 +83,10 @@ pub(super) fn hf_rules(f: &Features, k: &Known) -> Vec<(f64, f64, String)> {
                 .filter(|&&s| s > 0.0)
                 .map(|s| (d / s - 1.0).abs())
                 .fold(f64::MAX, f64::min);
-            if e < 0.04 {
+            if e < 0.015 {
                 out.push((30.0, 30.0, format!("{n} tones {d:.2} Hz apart match")));
+            } else if e < 0.04 {
+                out.push((24.0, 30.0, format!("{n} tones {d:.2} Hz apart match")));
             } else if e < 0.1 {
                 out.push((12.0, 30.0, format!("tones {d:.2} Hz apart are close")));
             } else {
@@ -88,6 +94,8 @@ pub(super) fn hf_rules(f: &Features, k: &Known) -> Vec<(f64, f64, String)> {
             }
             if k.tones >= 2 && n.abs_diff(k.tones as usize) <= 1 {
                 out.push((8.0, 8.0, format!("{n} tones, as many as it has")));
+            } else if FIXED_TONES.contains(&k.name) && 3 * n < k.tones as usize {
+                out.push((-10.0, 10.0, format!("only {n} tones, it has {}", k.tones)));
             } else if k.tones >= 2 && n > k.tones as usize + 2 {
                 out.push((
                     -10.0,
@@ -131,3 +139,45 @@ pub(super) fn hf_rules(f: &Features, k: &Known) -> Vec<(f64, f64, String)> {
     }
     out
 }
+
+/// A voice on an HF channel (SSB): narrow (only its lower formants may
+/// stand over the noise), not keyed and not one tone at a time, and its
+/// level in blocks of 20 ms comes and goes with the syllables. Its pitch
+/// fooled the OFDM test (a cyclic prefix of 9 ms) and the symbol rate
+/// search: a voice whose class reads OFDM is put back to AM (SSB is AM
+/// without the carrier). True when it is.
+pub(super) fn hf_speech(w: &Work, f: &mut Features) -> bool {
+    if !(f.rf_hz > 0.0 && f.rf_hz < HF_TOP)
+        || f.keyed
+        || f.obw_hz < 300.0
+        || f.obw_hz > 3800.0
+        || matches!(f.module, Mod::Mfsk | Mod::Fsk2)
+    {
+        return false;
+    }
+    let bl = ((0.02 * w.fsd) as usize).max(8);
+    let nb = w.y.len() / bl;
+    if nb < 40 {
+        return false;
+    }
+    let pb: Vec<f64> = w
+        .y
+        .chunks_exact(bl)
+        .map(|b| (b.iter().map(|v| v.norm_sqr() as f64).sum::<f64>() / bl as f64 - w.noise).max(0.0))
+        .collect();
+    let mean = pb.iter().sum::<f64>() / pb.len() as f64;
+    let sd = (pb.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / pb.len() as f64).sqrt();
+    let speech = mean > 0.0 && sd / mean > SPEECH_CV;
+    if std::env::var("SIGID_ZOOM").is_ok() {
+        eprintln!("speech? cv {:.2} obw {:.0} mod {:?}", sd / mean.max(1e-30), f.obw_hz, f.module);
+    }
+    if speech && f.module == Mod::Ofdm {
+        f.module = Mod::Am;
+        f.ofdm_tu_sec = 0.0;
+    }
+    speech
+}
+
+/// How much more a voice's level varies in 20 ms blocks than a digital
+/// signal's (OFDM about 0.15, MFSK and PSK less): the spread over the mean.
+const SPEECH_CV: f64 = 0.55;

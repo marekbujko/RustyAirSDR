@@ -71,6 +71,9 @@ pub(super) fn identify_impl(x: &[Complex32], fs: f64, o: &Options) -> IdResult {
     f.centre_hz = centre;
     f.bw3_hz = bw3;
     f.bw20_hz = bw20;
+    // one signal given whole (AM, a voice, an FSK pair): its width is the
+    // region's, not the 99 % of a carrier that holds most of the power
+    let obw = if region && o.whole { obw.max(0.8 * (hi - lo)) } else { obw };
     f.obw_hz = obw;
     f.snr_db = snr;
     f.power_db = power;
@@ -447,8 +450,8 @@ pub(super) fn identify_impl(x: &[Complex32], fs: f64, o: &Options) -> IdResult {
             ais_hits = Some(count_word(&nr, 0x007E, 16, 1));
         }
     }
-    let mut ssb_ok = false;
-    if f.obw_hz > 1600.0 && f.obw_hz < 3800.0 && f.env_kurt > 2.6 && f.sym_rate <= 0.0 {
+    let mut ssb_ok = hf_speech(&w, f);
+    if !ssb_ok && f.obw_hz > 1600.0 && f.obw_hz < 3800.0 && f.env_kurt > 2.6 && f.sym_rate <= 0.0 {
         let bl = ((0.005 * w.fsd) as usize).max(8);
         let nb = w.y.len() / bl;
         if nb >= 60 {
@@ -475,45 +478,6 @@ pub(super) fn identify_impl(x: &[Complex32], fs: f64, o: &Options) -> IdResult {
     res.summary = summary(&res.f);
     res.headline = headline(&res);
     res
-}
-
-/// The class of a narrow signal from its tone grid, where the grid is
-/// clear: a keyed carrier, FSK with a shift wider than its rate, or MFSK.
-/// The width of such a signal is the span of its tones: the skirts of a
-/// hard-keyed CW signal or the clicks of FSK made it hundreds of Hz.
-fn hf_tones(f: &mut Features, g: &tones::ToneGrid) {
-    f.tones = g.tones;
-    f.tone_hz = g.spacing_hz;
-    f.tone_baud = g.baud;
-    match g.tones {
-        // two tones with pauses: two CW stations, or one with its clicks
-        1 | 2 if f.duty < 0.9
-            && f.bursts >= 2
-            && f.burst_ms >= 20.0
-            && !matches!(f.module, Mod::Bpsk | Mod::Qpsk) =>
-        {
-            f.module = Mod::Carrier;
-            f.keyed = true;
-            f.sym_rate = 0.0;
-            // the keying sidebands of a hard-keyed transmitter are not its width
-            f.obw_hz = f.obw_hz.min(g.width_hz.max(10.0) + 60.0);
-        }
-        2 if f.duty >= 0.9 => {
-            f.module = Mod::Fsk2;
-            f.fsk_levels = 2;
-            f.dev_hz = [-0.5 * g.spacing_hz, 0.5 * g.spacing_hz, 0.0, 0.0];
-            if !(f.sym_rate > 0.0 && f.sym_rate < g.spacing_hz) {
-                f.sym_rate = 0.0;
-            }
-        }
-        n if n >= 3 => {
-            f.module = Mod::Mfsk;
-            f.fsk_levels = 0;
-            f.sym_rate = g.baud;
-            f.obw_hz = f.obw_hz.min(g.width_hz + g.baud);
-        }
-        _ => {}
-    }
 }
 
 /// The narrowest OFDM signal of the table (FreeDV, 1.1 kHz): a narrower one

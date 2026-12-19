@@ -47,14 +47,14 @@ use features::{
 };
 pub use features::{find_regions, identify, region_at};
 use gsm::{GSM_RATE, gsm_test};
-use hf_rules::{hf_rules, mfsk_row};
+use hf_rules::{hf_rules, hf_speech, mfsk_row};
 use identify::identify_impl;
 pub use psd::capture_seconds;
 use psd::{find_line, kmeans, lin, median, power_spec, psd, quantile, rate_line};
 use score::{calibrate, score};
 pub use signal::{identify_all, identify_at, identify_region, identify_signal};
 use text::{headline, summary};
-use tones::{TONE_MAX_WIDTH, corr, fsk_partner, levels, tone_grid};
+use tones::{TONE_MAX_WIDTH, corr, fsk_partner, hf_tones, levels, tone_grid};
 pub use text::{hz_text, rate_text, to_text};
 pub use verify::{MAX_TRIES, identify_verified, verify};
 
