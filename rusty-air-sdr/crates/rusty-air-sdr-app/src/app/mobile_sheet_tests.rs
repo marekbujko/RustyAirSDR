@@ -220,3 +220,63 @@ fn cdr_sound_settings_on_the_phone() {
     let s = &h.state().0.s;
     assert_eq!(s.params.get("cdr").and_then(|p| p.get("digital")).map(String::as_str), Some("false"));
 }
+
+/// The Band scan's list outlives the app: saved with the settings, back on the phone's Band scan page.
+#[test]
+fn band_scan_results_survive_a_restart_on_the_phone() {
+    #[derive(Default)]
+    struct Mem(std::collections::HashMap<String, String>);
+    impl eframe::Storage for Mem {
+        fn get_string(&self, key: &str) -> Option<String> {
+            self.0.get(key).cloned()
+        }
+        fn set_string(&mut self, key: &str, value: String) {
+            self.0.insert(key.to_owned(), value);
+        }
+        fn remove_string(&mut self, key: &str) {
+            self.0.remove(key);
+        }
+        fn flush(&mut self) {}
+    }
+    let dab = |app: &mut RustyAirSdrApp| {
+        app.s.mode = ModeId("dab");
+        app.s.source.kind = crate::settings::SourceType::RtlUsb;
+        app.snap = Arc::new(Snapshot { running: true, mode: Some(ModeId("dab")), ..Snapshot::default() });
+    };
+    let mut h = harness(new_app(), PHONE);
+    dab(&mut h.state_mut().0);
+    h.run();
+    h.get_by_label("Decodes").click();
+    h.run();
+    h.get_by_label("Settings").click();
+    h.run();
+    h.get_by_label("Scan the band for multiplexes…").click();
+    h.run();
+    h.get_by_label("Scan band").click();
+    h.run();
+    h.get_by_label("Stop scan").click();
+    h.run();
+    let svc = crate::widgets::band_scan::Service { name: "Radio 4".into(), id: "C224".into(), info: "DAB+".into() };
+    let found = crate::widgets::band_scan::Found { label: "12C".into(), hz: 227.36e6, name: "BBC".into(), services: vec![svc], ..Default::default() };
+    h.state_mut().0.extras.band_scan.found.push(found);
+    let mut mem = Mem::default();
+    eframe::App::save(&mut h.state_mut().0, &mut mem);
+    let text = mem.0.values().find(|v| v.contains("Radio 4")).expect("the list is in the saved settings").clone();
+    let saved: crate::settings::Settings = ron::from_str(&text).unwrap();
+
+    // the next run
+    let mut app = new_app();
+    app.s = saved;
+    app.extras.band_scan.restore(app.s.band_scan.clone());
+    dab(&mut app);
+    let mut h = harness(app, PHONE);
+    h.run();
+    h.get_by_label("Decodes").click();
+    h.run();
+    h.get_by_label("Settings").click();
+    h.run();
+    h.get_by_label("Scan the band for multiplexes…").click();
+    h.run();
+    let p = h.get_by_label("Play Radio 4").rect();
+    assert!(p.height() >= 44.0 && p.right() <= PHONE.x + 0.5, "finger sized, inside the screen: {p:?}");
+}

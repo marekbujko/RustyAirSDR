@@ -45,9 +45,22 @@ use app::Options;
 use receivers::Receivers;
 use std::process::ExitCode;
 
-/// Parse the command line. `--screenshot <path.png>`,
-/// `--screenshot-frames <n>`, `--size`, `--zoom`, `--tab`, `--device` and `--sweep` are for
-/// testing and are not in the help text.
+/// The text of `--help`: every option, the testing ones in their own part.
+const USAGE: &str = "usage: rustyairsdr [options]
+  --start                  start receiving at once
+  --device DRIVER[:ARGS]   open this radio (bandsim:signals=401:-30, kiwisdr:host=name:8073 ...)
+  --tab NAME               open a page (scan/sweep, phone/<tab> ...)
+  --show NAME              open a part: radio, tuner, settings, bandscan:<mode>, panel:<panel id>
+  --sweep BANDS            sweep these bands (MHz, 97-99) once the receiver runs
+  --zoom N                 spectrum zoom (1 to 16384)
+  -h, --help               this text
+for tests and screenshots:
+  --screenshot FILE.png    save a picture of the window and quit
+  --screenshot-frames N    frames to draw before the picture (30)
+  --size WIDTHxHEIGHT      window size (390x800: the phone layout)";
+
+/// Parse the command line (the options are in [`USAGE`]). `--help` gives
+/// `Err(USAGE)`.
 fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Options, String> {
     let mut o = Options {
         screenshot_frames: 30,
@@ -81,9 +94,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Options, String>
             "--sweep" => o.sweep = Some(it.next().ok_or("--sweep needs bands")?),
             // open a part for a screenshot: --show radio, tuner or panel:<panel id>
             "--show" => o.show = Some(it.next().ok_or("--show needs a name")?),
-            "-h" | "--help" => {
-                return Err("usage: rustyairsdr [--start]\n  --start  start receiving at once".to_owned());
-            }
+            "-h" | "--help" => return Err(USAGE.to_owned()),
             other => return Err(format!("unknown argument: {other} (try --help)")),
         }
     }
@@ -132,6 +143,11 @@ pub fn run() -> ExitCode {
     applog::init();
     let opts = match parse_args(std::env::args().skip(1)) {
         Ok(o) => o,
+        // the help is an answer, not an error
+        Err(e) if e == USAGE => {
+            println!("{e}");
+            return ExitCode::SUCCESS;
+        }
         Err(e) => {
             eprintln!("{e}");
             return ExitCode::from(2);
@@ -181,5 +197,10 @@ mod tests {
         assert!(parse_args(args(&["--zoom"])).is_err());
         assert!(parse_args(args(&["--screenshot"])).is_err());
         assert!(parse_args(args(&["--bogus"])).is_err());
+        // the help names every option that the parser takes
+        assert_eq!(parse_args(args(&["--help"])).err().as_deref(), Some(USAGE));
+        for opt in ["--start", "--device", "--tab", "--show", "--sweep", "--zoom", "--screenshot", "--screenshot-frames", "--size"] {
+            assert!(USAGE.contains(&format!("  {opt} ")), "{opt}");
+        }
     }
 }

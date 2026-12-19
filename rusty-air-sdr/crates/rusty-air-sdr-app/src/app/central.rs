@@ -405,7 +405,7 @@ impl RustyAirSdrApp {
             painter.line_segment([pos2(x, rect.top()), pos2(x, rect.bottom())], Stroke::new(1.0, marker));
         }
         paint_center_arrow(&painter, rect, axis.x(band.center));
-        paint_scales(&painter, rect, self.s.colormap, out.wf_levels, rows_per_sec(look.row_rate, fps), ui.ctx().pixels_per_point());
+        paint_scales(&painter, rect, self.s.colormap, out.wf_levels, rows_per_sec(look.row_rate, fps), ui.ctx().pixels_per_point(), self.waterfall.rows_since_speed_change());
         if !snap.running {
             let msg = match (self.engine.is_ok(), self.engine.error()) {
                 (false, Some(_)) => "No engine. Press Start to try again.",

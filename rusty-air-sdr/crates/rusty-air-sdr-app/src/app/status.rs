@@ -41,8 +41,22 @@ impl CpuMeter {
         self.last = Some((now, cpu));
     }
 
+    /// Percent of one core (343: three and a half cores busy).
     pub fn percent(&self) -> Option<f32> {
         self.percent
+    }
+}
+
+/// The status bar's CPU text: the share of all `cores` (so 100 % is the
+/// whole computer, not one core) and its hover with the one-core figure.
+pub fn cpu_text(percent_of_one_core: Option<f32>, cores: usize) -> (String, String) {
+    let cores = cores.max(1);
+    match percent_of_one_core {
+        Some(p) => (
+            format!("{:.0}%", p / cores as f32),
+            format!("CPU use of RustyAirSDR: {:.0}% of all {cores} cores ({p:.0}% of one core)", p / cores as f32),
+        ),
+        None => ("--".to_owned(), format!("CPU use of RustyAirSDR, as a share of all {cores} cores")),
     }
 }
 
@@ -120,11 +134,11 @@ impl RustyAirSdrApp {
             ui.weak(format_rate(snap.sample_rate));
             ui.separator();
             ui.weak("cpu");
-            match self.cpu.percent() {
-                Some(p) => ui.monospace(format!("{p:.0}%")),
-                None => ui.monospace("--"),
-            }
-            .on_hover_text("CPU use of RustyAirSDR (100% = one core)");
+            // read once: on Linux it reads the cgroup files
+            static CORES: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+            let cores = *CORES.get_or_init(|| std::thread::available_parallelism().map_or(1, |n| n.get()));
+            let (text, hover) = cpu_text(self.cpu.percent(), cores);
+            ui.monospace(text).on_hover_text(hover);
             ui.separator();
             let st = &snap.status;
             if snap.running {
@@ -184,6 +198,14 @@ mod tests {
         assert_eq!(parse_stat_cpu(line), Some(3.0));
         assert_eq!(parse_stat_cpu("garbage"), None);
         assert_eq!(parse_stat_cpu("1 (x) S 1 2"), None);
+    }
+
+    #[test]
+    fn cpu_is_a_share_of_all_cores() {
+        assert_eq!(cpu_text(Some(343.0), 8).0, "43%");
+        assert!(cpu_text(Some(343.0), 8).1.contains("343% of one core"));
+        assert_eq!(cpu_text(Some(50.0), 0).0, "50%");
+        assert_eq!(cpu_text(None, 4).0, "--");
     }
 
     #[test]

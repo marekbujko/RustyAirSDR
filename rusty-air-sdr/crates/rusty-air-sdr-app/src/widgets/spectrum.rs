@@ -272,10 +272,17 @@ impl SpectrumView {
 
     pub fn ui(&mut self, ui: &mut Ui, p: &SpectrumParams<'_>) -> SpectrumOut {
         let new = self.last_seq != Some(p.seq);
+        // engine frames since the last one drawn: a slow screen (Low power,
+        // a busy PC) skips some, and the average must still take its seconds
+        let steps = match self.last_seq {
+            _ if !new => 0,
+            Some(last) if p.seq > last => (p.seq - last).min(1000) as u32,
+            _ => 1,
+        };
         self.last_seq = Some(p.seq);
         // the finer spectrum when it covers the view
         let trace = Trace::pick(p.spectrum, p.detail, p.band, p.view);
-        let src = self.avg.trace(trace.db, trace.span, p.band.center, new, p.avg_s, p.fps);
+        let src = self.avg.trace(trace.db, trace.span, p.band.center, steps, p.avg_s, p.fps);
         if p.peak_hold && !self.peak.is_empty() && self.peak_of != (trace.fft, trace.span) {
             carry_peak(&mut self.peak, self.peak_of, &trace);
         }

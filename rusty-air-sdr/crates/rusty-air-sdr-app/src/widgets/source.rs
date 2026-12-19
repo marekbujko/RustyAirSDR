@@ -270,10 +270,14 @@ fn radio_list(ui: &mut Ui, s: &mut Settings, lists: &DeviceLists) {
     }
     let mut pick = |ui: &mut Ui, (key, name, _): (&str, &str, &str)| {
         let on = f.kind == SourceType::Device && f.device_driver == key;
-        if ui.selectable_label(on, name).clicked() && !on {
-            // a network radio opens at the server used last (a starred one first)
-            let last = f.servers.iter().find(|v| v.driver == key).map(|v| v.args.clone()).unwrap_or_default();
-            (f.kind, f.device_driver, f.device_args) = (SourceType::Device, key.to_owned(), last);
+        // a network radio opens at the server used last (starred or not)
+        let saved = f.servers.iter().find(|v| v.driver == key).map(|v| v.args.clone());
+        let mut item = ui.selectable_label(on, name);
+        if let Some(server) = saved.as_deref().filter(|_| is_network(key)) {
+            item = item.on_hover_text(format!("Connects over the network to {server}, the server used last. Pick another below."));
+        }
+        if item.clicked() && !on {
+            (f.kind, f.device_driver, f.device_args) = (SourceType::Device, key.to_owned(), saved.unwrap_or_default());
         }
     };
     // the Android app has no SimTX (rusty_air_sdr_sdr::ANDROID_LEFT_OUT)
