@@ -112,7 +112,7 @@ pub const TOURS: &[Tour] = &[
                 "The top shows the spectrum, and the waterfall scrolls its history below. Click a signal to tune to it.",
             ),
             step(Anchor::Tuning, "Sample rate", "The sample rate sets how wide the spectrum is. A wider view shows more signals at once."),
-            step(Anchor::View, "Layout", "View sets the theme, the FFT size and the colours of the waterfall. Docking arranges the spectrum and the panels."),
+            step(Anchor::View, "Layout", "View sets the theme and opens the settings of the spectrum and the waterfall. Docking arranges the spectrum and the panels."),
         ],
     },
     Tour {

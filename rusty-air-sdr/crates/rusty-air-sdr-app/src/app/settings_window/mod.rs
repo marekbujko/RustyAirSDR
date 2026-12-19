@@ -122,6 +122,8 @@ impl RustyAirSdrApp {
             return;
         }
         let mut open = true;
+        // the Gain row draws the stages of the open radio, as the left panel does
+        crate::widgets::gain_stages::store(ctx, &self.snap.gain_stages);
         let rows = rows();
         let defaults = Settings::default();
         let w = &mut self.settings_window;
@@ -229,12 +231,14 @@ pub fn reset_page(s: &mut Settings, cat: Category) {
             s.waterfall = d.waterfall;
             s.peak_hold = d.peak_hold;
             s.show_labels = d.show_labels;
+            (s.spec_avg_s, s.faint_marks) = (d.spec_avg_s, d.faint_marks);
             s.prefs.wheel_zooms = d.prefs.wheel_zooms;
             (s.prefs.hide_grid, s.prefs.floor_line) = (false, false);
         }
         Category::Radio => {
             s.gain_auto = d.gain_auto;
             s.gain_db = d.gain_db;
+            s.stage_gains.clear();
             (s.dc_removal, s.prefs.dc_remove_only) = (d.dc_removal, false);
             s.iq_correction = d.iq_correction;
             s.ppm = d.ppm;

@@ -84,5 +84,5 @@ include it. Install it, then start RustyAirSDR again:
 ## The computer is slow
 
 - View > Power and system > Low power draws the screen less often.
-- Use a lower sample rate (Tuner > RATE) and a smaller FFT size.
+- Use a lower sample rate (Tuner > RATE) and a smaller FFT size (Settings > Spectrum and waterfall).
 - Close the receivers that you do not use (the row at the bottom).

@@ -8,7 +8,6 @@
 //! noise settles into a calm line. The waterfall keeps its own smoothing.
 
 use super::waterfall_look::RowSmoother;
-use egui::Ui;
 
 /// Longest averaging of the trace, in seconds.
 pub const MAX_AVG_S: f32 = 3.0;
@@ -16,17 +15,6 @@ pub const MAX_AVG_S: f32 = 3.0;
 /// The setting in its range (a hand-edited settings file).
 pub fn sane(v: f32) -> f32 {
     if v.is_finite() { v.clamp(0.0, MAX_AVG_S) } else { 0.0 }
-}
-
-/// The slider (the pop-up of the spectrum settings, the Settings window).
-pub fn controls(ui: &mut Ui, avg_s: &mut f32) {
-    ui.label("Spectrum averaging");
-    ui.add(
-        egui::Slider::new(avg_s, 0.0..=MAX_AVG_S)
-            .custom_formatter(|v, _| if v < 0.005 { "off".to_owned() } else { format!("{v:.2} s") })
-            .step_by(0.05),
-    )
-    .on_hover_text("Averages the spectrum line over time, so it stops flickering with a fast radio. More seconds: a calmer line that follows changes more slowly. The waterfall is not changed.");
 }
 
 /// The averaged trace of the spectrum view.
