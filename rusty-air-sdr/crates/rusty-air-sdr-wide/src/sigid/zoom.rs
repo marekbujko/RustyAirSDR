@@ -18,11 +18,15 @@ pub(super) const ZOOM_MIN_RATE: f64 = 24e3;
 pub(super) fn zoom_at(
     x: &[Complex32],
     fs: f64,
-    rf_hz: f64,
+    sl: &Slice,
     hz: f64,
     width_hz: f64,
     zr: f64,
 ) -> (Region, IdResult) {
+    // `x` is a slice of the span: `hz` is from its centre, the region and the
+    // result are given from the span's centre
+    let rf_hz = sl.rf_hz + sl.shift_hz;
+    let to_span = hz + sl.shift_hz;
     let z = baseband(x, fs, hz, zr);
     let half = 0.5 * width_hz;
     let inside = |r: &&Region| r.hi_hz > -half && r.lo_hz < half;
@@ -60,8 +64,8 @@ pub(super) fn zoom_at(
             && c.bw_hz >= (2.0 * reg.bw_hz).max(WIDE_ONE)
             && one_signal(&z, zr, &c, &reg, &regs)
         {
-            let rc = name_in(&z, zr, rf_hz, hz, &c, true, fs);
-            return (moved(&c, hz), rc);
+            let rc = name_in(&z, zr, rf_hz, hz, &c, true, sl);
+            return (moved(&c, to_span), rc);
         }
         // a voice channel (SSB, AM) tuned by the user: all of it that is
         // over the noise, where its pieces come and go together
@@ -71,12 +75,12 @@ pub(super) fn zoom_at(
             && u.bw_hz >= (3.0 * reg.bw_hz).max(WIDE_ONE)
             && one_signal(&z, zr, &u, &reg, &regs)
         {
-            let ru = name_in(&z, zr, rf_hz, hz, &u, true, fs);
-            return (moved(&u, hz), ru);
+            let ru = name_in(&z, zr, rf_hz, hz, &u, true, sl);
+            return (moved(&u, to_span), ru);
         }
     }
-    let r = name_in(&z, zr, rf_hz, hz, &reg, partner.is_some(), fs);
-    (moved(&reg, hz), r)
+    let r = name_in(&z, zr, rf_hz, hz, &reg, partner.is_some(), sl);
+    (moved(&reg, to_span), r)
 }
 
 /// Regions closer than `gap` Hz as one (the formants of a voice are
@@ -185,7 +189,7 @@ fn name_in(
     hz: f64,
     reg: &Region,
     whole: bool,
-    fs: f64,
+    sl: &Slice,
 ) -> IdResult {
     let pad = (reg.bw_hz * 0.15).max(zr / 4096.0 * 2.0);
     let o = Options {
@@ -195,8 +199,9 @@ fn name_in(
         whole,
     };
     let mut r = identify_verified(z, zr, &o, MAX_TRIES);
-    r.f.centre_hz += hz;
-    explain_carrier(&mut r, fs);
+    // from the span's centre (the centre spike is found there)
+    r.f.centre_hz += hz + sl.shift_hz;
+    explain_carrier(&mut r, sl.span_rate);
     r
 }
 
