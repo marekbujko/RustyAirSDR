@@ -16,6 +16,8 @@ rustfft.workspace = true
 num-complex.workspace = true
 png.workspace = true
 jpeg-decoder.workspace = true
+rusty-air-sdr-mode-drm.workspace = true
+rusty_aac = { version = "2.3.0", default-features = false }
 
 [lints]
 workspace = true

@@ -41,6 +41,11 @@ impl L2Decoder {
             let nop = ((h[12] >> 1) & 0x3F) as usize;
             let hef = h[12] >> 7;
             let la = h[13] as usize;
+            let pdu_seq = ((h[8] >> 6) | ((h[9] & 1) << 2)) as usize;
+            let latency = ((h[10] >> 6) | ((h[11] & 1) << 2)) as usize;
+            let pfirst = (h[11] >> 1) & 1 != 0;
+            let plast = (h[11] >> 2) & 1 != 0;
+            let seq0 = ((h[11] >> 3) | ((h[12] & 1) << 5)) as usize;
             offset += 14;
             let lcb = loc_bits(codec, stream);
             let loc_bytes = (lcb * nop + 4) / 8;
@@ -134,6 +139,17 @@ impl L2Decoder {
                     }
                 }
             }
+            // where the packets go in the elastic buffer (nrsc5 frame_process)
+            const E: usize = audio::ELASTIC_LEN;
+            let mut seq = (E + seq0 - pfirst as usize) % E;
+            if stream == 0 {
+                let avg = audio::avg_packets(codec, stream);
+                let mut out = (E + (pdu_seq * avg) % E - latency * 2) % E;
+                if (E + seq - out) % E >= E / 2 {
+                    out = (out + E / 2) % E;
+                }
+                self.audio_align(prog_num, out);
+            }
             // program service data and the opportunistic AAS packets, in an HDLC stream across the PDUs
             let psd_end = start + la + 1;
             if psd_end > offset {
@@ -151,7 +167,7 @@ impl L2Decoder {
                 p.psd_open = open;
             }
             offset = psd_end;
-            for &l in &loc {
+            for (j, &l) in loc.iter().enumerate() {
                 let last = start + l;
                 if last < offset {
                     return;
@@ -165,6 +181,17 @@ impl L2Decoder {
                     p.p.packets_bad += 1;
                 }
                 p.bytes_now[channel] += cnt as u64;
+                if stream == 0 {
+                    let shape = if j == 0 && pfirst {
+                        audio::Shape::HalfBack
+                    } else if j + 1 == loc.len() && plast {
+                        audio::Shape::HalfFront
+                    } else {
+                        audio::Shape::Full
+                    };
+                    self.audio_push(prog_num, seq, &buf[offset..last], shape, !crc_ok);
+                }
+                seq = (seq + 1) % E;
                 offset = last + 1;
             }
         }

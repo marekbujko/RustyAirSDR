@@ -15,6 +15,9 @@ impl HdrReceiver {
             interp: Interp::new(),
             analog: Analog::new(),
             analog_on: true,
+            sound: HdSound::new(0),
+            digital_on: true,
+            digital_playing: false,
             center_hz: 0.0,
             band: 0,
             mirror: false,
@@ -49,6 +52,8 @@ impl HdrReceiver {
             work: Vec::new(),
             mirror_buf: Vec::new(),
             pcm: Vec::new(),
+            analog_buf: Vec::new(),
+            packet_log: None,
         }
     }
 
@@ -103,6 +108,7 @@ impl HdrReceiver {
                 now,
                 last_p1: &mut self.fm_last_p1,
                 bad_p1: &mut self.fm_bad_p1,
+                frames: if self.band == 1 { 2 } else { 0 },
             };
             self.fm.feed(&bb, &mut s);
         }
@@ -112,6 +118,7 @@ impl HdrReceiver {
                 now,
                 last_p1: &mut self.am_last_p1,
                 bad_p1: &mut self.am_bad_p1,
+                frames: if self.band == 2 { 4 } else { 0 },
             };
             self.am.feed(&bb, &mut s);
         }
@@ -145,6 +152,8 @@ impl HdrReceiver {
                 self.band = 0;
                 self.lost_for = 0.0;
                 self.reset_l1();
+                let p = self.sound.program;
+                self.sound.restart(p);
             }
         }
         if self.band == 2
@@ -165,6 +174,7 @@ impl HdrReceiver {
                 now,
                 last_p1: &mut self.m_last_p1,
                 bad_p1: &mut self.m_bad_p1,
+                frames: 0,
             };
             self.am_m.feed(&self.mirror_buf, &mut s);
             self.l2m.events.clear();
@@ -191,10 +201,44 @@ impl HdrReceiver {
                 },
             );
         }
-        if self.analog_on {
+        // the digital sound of the chosen program; the analog host while it does not come
+        for p in std::mem::take(&mut self.l2.audio) {
+            if let Some(log) = self.packet_log.as_mut() {
+                log.push(p.clone());
+            }
+            if self.digital_on {
+                self.sound.packet(&p);
+            }
+        }
+        let digital =
+            self.digital_on && self.sound.started() && self.sound.bad_run() < DIGITAL_GONE;
+        if digital != self.digital_playing {
+            self.digital_playing = digital;
+            Self::say(
+                out,
+                if digital {
+                    format!(
+                        "HD Radio: digital sound of HD{} ({})",
+                        self.sound.program + 1,
+                        self.sound.stats.text()
+                    )
+                } else {
+                    "HD Radio: digital sound lost, playing the analog host".to_string()
+                },
+            );
+        }
+        let dig = self.sound.take();
+        if digital {
+            self.pcm.extend_from_slice(&dig);
+        } else if self.analog_on {
             let am =
                 self.band == 2 || (self.band == 0 && self.center_hz > 0.0 && self.center_hz < 30e6);
-            self.analog.process(&bb, am, &mut self.pcm);
+            self.analog_buf.clear();
+            self.analog.process(&bb, am, &mut self.analog_buf);
+            for &v in &self.analog_buf {
+                self.pcm.push(v);
+                self.pcm.push(v);
+            }
         }
         self.work = bb;
         self.now += dt;

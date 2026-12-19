@@ -371,7 +371,8 @@ Who uses the codec:
 The program makes a new instance for each call (each voice transmission), so a decoder starts with a clean state.
 
 RustyAirSDR does not include, download or ship a patented speech codec, and this repository does not accept one as
-a plugin. The legal note of [`CODECS.md`](CODECS.md) applies to codec plugins too.
+a plugin. The legal note of [`CODECS.md`](CODECS.md) applies to codec plugins too. Broadcast sound (DAB+, TV, DRM, and HD Radio's HDC) is decoded
+inside the app and is not a plugin; see [`CODECS.md`](CODECS.md).
 
 ## 8. Write a signature
 
