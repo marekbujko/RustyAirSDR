@@ -120,6 +120,30 @@ fn the_more_tab_picks_the_sound_output() {
     assert_eq!(h.state().0.s.audio_device, "wasapi:vac2");
 }
 
+/// HD Radio's sound settings (the digital program HD1 to HD8, digital audio on or off, the analog host) are on the phone's Decodes tab,
+/// in its Settings, inside the screen.
+#[test]
+fn hd_radio_sound_settings_on_the_phone() {
+    let mut app = new_app();
+    app.s.mode = ModeId("hd_radio");
+    let def = rusty_air_sdr_modes::registry::lookup("hd_radio").expect("hd_radio");
+    Arc::make_mut(&mut app.snap).params = (def.receiver)().params();
+    app.tab = Tab::Params;
+    app.mobile.tab = PhoneTab::Decodes;
+    let mut h = harness(app, PHONE);
+    h.run();
+    for label in ["Program", "Digital audio (HDC)"] {
+        let nodes: Vec<_> = h.get_all_by_label(label).collect();
+        assert!(!nodes.is_empty(), "{label}");
+        for n in nodes {
+            let r = n.rect();
+            assert!(r.right() <= PHONE.x + 0.5 && r.bottom() <= PHONE.y, "{label}: inside the screen: {r:?}");
+        }
+    }
+    let tallest = h.get_all_by_label("Program").map(|n| n.rect().height()).fold(0.0, f32::max);
+    assert!(tallest >= 30.0, "the program list is finger sized: {tallest}");
+}
+
 #[test]
 fn sweep_exposes_identification_on_a_phone() {
     let mut app = new_app();

@@ -186,6 +186,7 @@ impl AmRx {
     }
 
     pub(super) fn acquire(&mut self, sink: &mut dyn L1Sink) {
+        sink.block();
         let fftcp = SYM_AM as i32;
         let off = (FFT_AM - CP_AM) / 2;
         let mut ang: f32;

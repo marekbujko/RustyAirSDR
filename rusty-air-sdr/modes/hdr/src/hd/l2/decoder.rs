@@ -28,6 +28,8 @@ impl L2Decoder {
             last_psd: -1e9,
             last_data: -1e9,
             events: Vec::new(),
+            elastic: BTreeMap::new(),
+            audio: Vec::new(),
         }
     }
 

@@ -156,9 +156,12 @@ impl HdrReceiver {
     }
 
     pub(super) fn clear(&mut self) {
-        let (analog_on, center) = (self.analog_on, self.center_hz);
+        let (analog_on, digital_on, center) = (self.analog_on, self.digital_on, self.center_hz);
+        let program = self.sound.program;
         *self = Self::new();
         self.analog_on = analog_on;
+        self.digital_on = digital_on;
+        self.sound.restart(program);
         self.center_hz = center;
     }
 }
@@ -195,6 +198,9 @@ pub(super) fn constellation(pts: &[C], range: f32) -> ImageOut {
     }
 }
 
+/// The programs that can be chosen.
+const PROGRAMS: [&str; 8] = ["HD1", "HD2", "HD3", "HD4", "HD5", "HD6", "HD7", "HD8"];
+
 impl Receiver for HdrReceiver {
     fn mode(&self) -> rusty_air_sdr_core::ModeId {
         ID
@@ -214,7 +220,7 @@ impl Receiver for HdrReceiver {
             }
         }
         if !self.pcm.is_empty() {
-            push_audio(out, 48_000, 1, &self.pcm);
+            push_audio(out, 48_000, 2, &self.pcm);
             self.pcm.clear();
         }
     }
@@ -234,11 +240,20 @@ impl Receiver for HdrReceiver {
     }
 
     fn params(&self) -> Vec<Param> {
-        vec![Param::bool(
-            "analog",
-            "Analog audio (the host station)",
-            self.analog_on,
-        )]
+        vec![
+            Param::choice(
+                "program",
+                "Program",
+                &format!("HD{}", self.sound.program + 1),
+                &PROGRAMS,
+            ),
+            Param::bool("digital", "Digital audio (HDC)", self.digital_on),
+            Param::bool(
+                "analog",
+                "Analog audio (the host station, when there is no digital audio)",
+                self.analog_on,
+            ),
+        ]
     }
 
     fn set_param(&mut self, key: &str, value: &str) -> Result<()> {
@@ -246,6 +261,25 @@ impl Receiver for HdrReceiver {
             "analog" => {
                 Param::bool("analog", "", false).kind.check(value)?;
                 self.analog_on = value == "true";
+                Ok(())
+            }
+            "digital" => {
+                Param::bool("digital", "", false).kind.check(value)?;
+                self.digital_on = value == "true";
+                if !self.digital_on {
+                    let p = self.sound.program;
+                    self.sound.restart(p);
+                }
+                Ok(())
+            }
+            "program" => {
+                let i = PROGRAMS
+                    .iter()
+                    .position(|p| *p == value)
+                    .ok_or_else(|| Error::Unsupported(format!("no program \"{value}\"")))?;
+                if i as i32 != self.sound.program {
+                    self.sound.restart(i as i32);
+                }
                 Ok(())
             }
             _ => Err(Error::Unsupported(format!("no setting \"{key}\""))),
