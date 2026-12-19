@@ -57,7 +57,10 @@ fn sweep_range_on_the_phone() {
     }
     assert!(range.top() > start.bottom(), "the range is under the buttons: {range:?} {start:?}");
     // the receiver first: the phone layout's first frames restart the engine, and a sweep sent to the old one is lost
-    h.get_all_by_label("Start").next().unwrap().click_accesskit();
+    // (a fast machine may have it running already: the top button then says Stop)
+    if let Some(start) = h.query_all_by_label("Start").next() {
+        start.click_accesskit();
+    }
     let t0 = Instant::now();
     while t0.elapsed() < Duration::from_secs(3) {
         std::thread::sleep(Duration::from_millis(30));
