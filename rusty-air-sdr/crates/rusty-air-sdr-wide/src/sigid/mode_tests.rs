@@ -114,6 +114,7 @@ fn tetra_off_the_air() {
                 rf_hz: 392.75e6,
                 lo_hz: lo,
                 hi_hz: hi,
+                whole: false,
             };
             let r = identify(&x, fs, &o);
             assert_eq!(
@@ -229,7 +230,7 @@ fn quiet_stereo_broadcast_keeps_its_pilot_below_80_khz() {
             Complex32::from_polar(0.5, phase as f32)
         })
         .collect();
-    let r = identify(&x, fs, &Options { rf_hz: 103.5e6, lo_hz: -90e3, hi_hz: 90e3 });
+    let r = identify(&x, fs, &Options { rf_hz: 103.5e6, lo_hz: -90e3, hi_hz: 90e3, whole: false });
     assert!(r.f.obw_hz < 80e3 && r.f.fm_pilot, "{:?}", r.f);
     assert_eq!(r.cands.first().and_then(|c| c.mode), Some(ModeId("fm")));
 }
