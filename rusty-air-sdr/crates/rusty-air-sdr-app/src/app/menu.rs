@@ -19,7 +19,7 @@ impl RustyAirSdrApp {
         }
         let picked = crate::filedlg::FileDialog::new()
             .set_title("Open IQ file")
-            .add_filter("IQ recordings", &["cu8", "cs8", "cs16", "ci16", "cf32", "iq", "raw", "bin", "wav", "sigmf-meta", "sigmf-data"])
+            .add_filter("IQ recordings", &crate::filedlg::IQ_EXTENSIONS)
             .add_filter("All files", &["*"])
             .pick_file();
         if let Some(p) = picked {
@@ -115,6 +115,11 @@ impl RustyAirSdrApp {
                     // the phone's sheets or the desktop's windows (`open_set`)
                     let set = if self.mobile.on { &mut self.mobile.sheets } else { &mut self.s.open_panels };
                     for p in self.panels.iter().filter(|p| p.group() == g) {
+                        if self.page_panels_last.contains(&p.id()) {
+                            // shown by the page of this tab, where it has no window: a tick would do nothing
+                            ui.add_enabled(false, egui::Checkbox::new(&mut true, p.title())).on_disabled_hover_text("Shown on this page now");
+                            continue;
+                        }
                         let id = p.id().to_owned();
                         let mut open = set.contains(&id);
                         if ui.checkbox(&mut open, p.title()).changed() {

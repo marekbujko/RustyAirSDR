@@ -122,8 +122,7 @@ pub struct RustyAirSdrApp {
     calls: crate::widgets::calls::CallsPanel,
     /// The Aircraft tab (every aviation decode feeds it, whatever the tab).
     aircraft: crate::widgets::aircraft::AircraftPanel,
-    /// The mode the right panel last showed (a new aviation mode opens the
-    /// Aircraft tab).
+    /// The mode the right panel last showed (a new aviation mode opens the Aircraft tab).
     tab_mode: Option<rusty_air_sdr_core::ModeId>,
     receiver: crate::widgets::receiver::ReceiverPanel,
     text: TextPanel,
@@ -157,8 +156,7 @@ pub struct RustyAirSdrApp {
     last_center_send: Option<Instant>,
     /// Pan of the spectrum view: the view centre minus the band centre, Hz.
     view_pan: Hz,
-    /// The offset that the view last followed (a new offset that is not on
-    /// the screen moves the view).
+    /// The offset that the view last followed (a new offset that is not on the screen moves the view).
     followed_offset: Option<Hz>,
     /// Part of a wheel step that a touch pad has made so far.
     wheel_acc: f32,
@@ -188,11 +186,12 @@ pub struct RustyAirSdrApp {
     geom: central::Geom,
     /// Last result of "Save results".
     save_message: Option<(String, bool)>,
-    /// The panels that the page of the workspace tab drew this frame (they
-    /// get no window).
+    /// The panels that the page of the workspace tab drew this frame (they get no window).
     page_panels: Vec<&'static str>,
-    /// Frequencies for the memories: asked for in this frame, and given to
-    /// the panels in this frame (see `panels::PanelCtx::new_memories`).
+    /// `page_panels` of the last frame, for the menus (drawn before the page).
+    page_panels_last: Vec<&'static str>,
+    /// Frequencies for the memories: asked for in this frame, and given to the panels in this frame
+    /// (see `panels::PanelCtx::new_memories`).
     memories_next: Vec<crate::panels::NewMemory>,
     memories_in: Vec<crate::panels::NewMemory>,
     /// The tuned frequency and mode are in the memories (the star).
@@ -299,6 +298,7 @@ impl RustyAirSdrApp {
             geom: central::Geom::default(),
             save_message: None,
             page_panels: Vec::new(),
+            page_panels_last: Vec::new(),
             memories_next: Vec::new(),
             memories_in: Vec::new(),
             starred: false,

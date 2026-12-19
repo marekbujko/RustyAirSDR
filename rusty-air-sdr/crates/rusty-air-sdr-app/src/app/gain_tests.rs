@@ -169,3 +169,21 @@ fn another_iq_file_forgets_the_rate_and_centre_typed_for_the_old_one() {
         Ok(rusty_air_sdr_core::SourceKind::File { path: "/rec/b.sigmf-data".into(), rate: None, center: None, looped: true })
     );
 }
+
+/// Recording library > Open takes the same path as File > Open IQ file: the engine gets the file at once
+/// (it did not before: the file played only after Apply or the next Start).
+#[test]
+fn the_recording_library_open_sends_the_file_like_the_menu() {
+    let mut app = app_with_stages();
+    // an engine that is not started: the source goes to it as soon as it is applied
+    app.spawn_engine(false);
+    let req = crate::panels::Requests { open_file: Some("/rec/lib.cu8".into()), ..Default::default() };
+    app.apply_requests(req);
+    assert_eq!(app.s.source.file_path, "/rec/lib.cu8");
+    assert!(
+        matches!(&app.sent.source, Some(rusty_air_sdr_core::SourceKind::File { path, .. }) if path == "/rec/lib.cu8"),
+        "{:?}",
+        app.sent.source
+    );
+    app.engine.shutdown();
+}

@@ -15,7 +15,6 @@
 //! - `scan_channels` (Channels): the listening set, several receivers on
 //!   the captured band at the same time.
 //! - `scan_radios` (Radios), `scan_lists` (Lists), `scan_log` (Log).
-//! - `scan_sweep`: the older signal sweep with a trace and a signal log.
 //! - `scan_scheduler`: timed jobs that tune the radio.
 //! - `scan_watchlists`: aircraft, ships, APRS stations, frequencies, words.
 //! - `scan_rules`: automation rules ("when this decode comes, do that").
@@ -41,7 +40,6 @@ mod radios;
 mod scanner;
 mod schedule;
 mod shared;
-mod signal_sweep;
 mod watch;
 
 use learn::{RulesPanel, TriggerPanel};
@@ -49,11 +47,9 @@ use watch::WatchPanel;
 use schedule::SchedulerPanel;
 use scanner::ScannerPanel;
 use shared::Sh;
-use signal_sweep::SweepPanel;
 
 use super::{EngineHost, Panel, PanelCtx, PanelGroup};
 use egui::Ui;
-use egui_plot::{Line, Plot, PlotPoints};
 use rusty_air_sdr_core::{Decode, ModeId};
 use rusty_air_sdr_engine::Command;
 use rusty_air_sdr_scan::automation::{self, AutoCmd, AutoRunner, EngineSettings, Rule as AutoRule};
@@ -63,7 +59,6 @@ use rusty_air_sdr_scan::lists::ScanList;
 use rusty_air_sdr_scan::lockout::{LockKind, LockoutBook};
 use rusty_air_sdr_scan::scanner::{ScanCmd, ScanEvent, ScanHandle, ScanSettings, ScannerTap};
 use rusty_air_sdr_scan::sched::{self, HostRequest, Job, RadioState, SchedCmd, SchedRunner, Schedule, Scheduler};
-use rusty_air_sdr_scan::sweep::{self, SweepCmd, SweepConfig, SweepEvent, SweepHandle, SweepTap};
 use rusty_air_sdr_scan::trigger::{self, Compiled, Planner};
 use rusty_air_sdr_scan::util::wall_now;
 use rusty_air_sdr_scan::watchlist::{self, Kind as WatchKind, List as WatchList, Watcher};
@@ -81,7 +76,6 @@ pub fn panels() -> Vec<Box<dyn Panel>> {
         Box::new(lists::ListsPanel::new(sh.clone())),
         Box::new(log::LogPanel::new(sh.clone())),
         Box::new(radios::RadiosPanel::new(sh)),
-        Box::new(SweepPanel::default()),
         Box::new(SchedulerPanel::default()),
         Box::new(WatchPanel::default()),
         Box::new(RulesPanel::default()),

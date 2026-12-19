@@ -42,8 +42,18 @@ pub(super) const SCAN_TABS: &[SubTab] = &[
     ("Log", "Every hit of the sweep and the hunt", Show::Panel("scan_log", None)),
     (
         "Learn",
-        "Watchlists, automation rules and decode triggers",
-        Show::Stack(&[("Watchlists", "scan_watchlists"), ("Automation rules", "scan_rules"), ("Decode triggers", "scan_triggers")]),
+        "Watchlists, automation rules, decode triggers and the scheduler (timed jobs that tune the radio)",
+        Show::Stack(&[
+            ("Watchlists", "scan_watchlists"),
+            ("Automation rules", "scan_rules"),
+            ("Decode triggers", "scan_triggers"),
+            ("Scheduler", "scan_scheduler"),
+        ]),
+    ),
+    (
+        "Trunking",
+        "Trunking follower: follows the calls that a trunked control channel grants (DMR Tier III, P25, NXDN, TETRA, MPT 1327 ...)",
+        Show::Panel("toolbox_trunking", None),
     ),
 ];
 

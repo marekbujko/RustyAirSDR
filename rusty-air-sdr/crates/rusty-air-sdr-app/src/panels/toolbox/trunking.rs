@@ -226,7 +226,8 @@ impl Panel for TrunkingPanel {
     }
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
         let now = self.now();
-        ui.horizontal(|ui| {
+        // wrapped: on a phone the hint goes under the switch
+        ui.horizontal_wrapped(|ui| {
             ui.checkbox(&mut self.s.on, "Follow calls");
             if !is_trunk_mode(cx.mode.0) {
                 ui.weak("Select a control channel mode (P25, DMR, NXDN, TETRA, MPT 1327, EDACS, LTR) and tune to the control channel.");

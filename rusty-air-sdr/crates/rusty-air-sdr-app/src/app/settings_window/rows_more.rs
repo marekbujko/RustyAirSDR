@@ -11,6 +11,11 @@ use crate::settings::Settings;
 pub const CONTROLS: &[(&str, &str)] = &[
     ("Ctrl+K", "Command palette: type a command, a window or a mode"),
     ("F11", "Full screen"),
+    ("F5", "Start or stop the receiver"),
+    ("Ctrl+M", "Mute or unmute"),
+    ("Ctrl+R", "Record audio, or stop the recording"),
+    ("Ctrl+D", "Keep the tuned frequency in the memories (the star), or remove it"),
+    ("Ctrl+I", "Identify the tuned signal (while the receiver runs)"),
     ("Click on the spectrum", "Tune to the frequency"),
     ("Wheel on the spectrum", "Tune by one step (or zoom, see Spectrum and waterfall)"),
     ("Ctrl + wheel on the spectrum", "Zoom at the pointer"),
