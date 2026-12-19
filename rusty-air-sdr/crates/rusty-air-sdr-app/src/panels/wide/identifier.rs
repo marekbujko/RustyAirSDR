@@ -95,11 +95,14 @@ impl Identifier {
                 );
             }
             IdentifyAsk::Tuned => {
-                let width_hz = registry::info(cx.mode).map_or(25e3, |i| i.bandwidth.abs().max(1e3));
-                // the capture is centred on the radio's centre: the offset is the place
+                let info = registry::info(cx.mode);
+                let width_hz = info.map_or(25e3, |i| i.bandwidth.abs().max(1e3));
+                // the capture is centred on the radio's centre: the offset is
+                // the place; the channel of USB is above it, of LSB below
+                let band = info.map_or(0.0, |i| i.band_center);
                 self.run(
                     Job::At {
-                        hz: cx.offset,
+                        hz: cx.offset + band,
                         width_hz,
                     },
                     format!("Identifying the tuned channel, {} MHz", mhz(tuned)),

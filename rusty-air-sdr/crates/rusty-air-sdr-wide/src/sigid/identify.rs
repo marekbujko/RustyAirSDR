@@ -26,7 +26,9 @@ pub(super) fn identify_impl(x: &[Complex32], fs: f64, o: &Options) -> IdResult {
         fs / 4096.0
     };
     let sp = psd(x, fs, want);
-    let (lo, hi) = if region {
+    let (lo, hi) = if region && o.whole {
+        (o.lo_hz, o.hi_hz)
+    } else if region {
         // a picked region far wider than the signal in it (a click with a
         // wide mode tuned): measure the signal, not the noise beside it,
         // which made a 25 kHz TETRA carrier "132 kHz wide"
@@ -69,6 +71,13 @@ pub(super) fn identify_impl(x: &[Complex32], fs: f64, o: &Options) -> IdResult {
     f.centre_hz = centre;
     f.bw3_hz = bw3;
     f.bw20_hz = bw20;
+    // one signal given whole (AM, a voice, an FSK pair): its width is the
+    // region's, not the 99 % of a carrier that holds most of the power
+    let obw = if region && o.whole {
+        obw.max(0.8 * (hi - lo))
+    } else {
+        obw
+    };
     f.obw_hz = obw;
     f.snr_db = snr;
     f.power_db = power;
@@ -254,7 +263,7 @@ pub(super) fn identify_impl(x: &[Complex32], fs: f64, o: &Options) -> IdResult {
     } else if sig_w < carrier_w && f.carrier_db > 15.0 {
         f.module = Mod::Carrier;
     } else if f.env_kurt > 1.6 {
-        if f.env_kurt < 3.5 && ofdm_test(&w, f) {
+        if f.env_kurt < 3.5 && sig_w >= OFDM_MIN_WIDTH && ofdm_test(&w, f) {
             f.module = Mod::Ofdm;
         } else if f.env_kurt < 2.2 && f.carrier_db < 10.0 && f.line_db[1].max(f.line_db[2]) > 20.0 {
             // a PSK with a small roll-off: the x^n analysis below
@@ -423,6 +432,18 @@ pub(super) fn identify_impl(x: &[Complex32], fs: f64, o: &Options) -> IdResult {
         };
     }
     f.rf_hz = o.rf_hz + f.centre_hz;
+    // ---- the tones of a narrow signal (CW, RTTY, the MFSK modes)
+    // (not a fast PSK or MSK signal: its symbols are not tones; on HF the
+    // symbol rate of RTTY can read a few hundred Bd)
+    let hf = f.rf_hz > 0.0 && f.rf_hz < HF_TOP;
+    let fast = f.sym_rate >= if hf { FAST_PSK_HF } else { FAST_PSK }
+        && matches!(f.module, Mod::Bpsk | Mod::Qpsk | Mod::Gmsk);
+    if sig_w <= TONE_MAX_WIDTH
+        && !fast
+        && let Some(g) = tone_grid(&w, sig_w, f.capture_sec)
+    {
+        hf_tones(f, &g);
+    }
     // ---- frame syncs
     let mut pocsag_hits = None;
     let mut ais_hits = None;
@@ -442,8 +463,8 @@ pub(super) fn identify_impl(x: &[Complex32], fs: f64, o: &Options) -> IdResult {
             ais_hits = Some(count_word(&nr, 0x007E, 16, 1));
         }
     }
-    let mut ssb_ok = false;
-    if f.obw_hz > 1600.0 && f.obw_hz < 3800.0 && f.env_kurt > 2.6 && f.sym_rate <= 0.0 {
+    let mut ssb_ok = hf_speech(&w, f);
+    if !ssb_ok && f.obw_hz > 1600.0 && f.obw_hz < 3800.0 && f.env_kurt > 2.6 && f.sym_rate <= 0.0 {
         let bl = ((0.005 * w.fsd) as usize).max(8);
         let nb = w.y.len() / bl;
         if nb >= 60 {
@@ -471,3 +492,7 @@ pub(super) fn identify_impl(x: &[Complex32], fs: f64, o: &Options) -> IdResult {
     res.headline = headline(&res);
     res
 }
+
+/// The narrowest OFDM signal of the table (FreeDV, 1.1 kHz): a narrower one
+/// is not looked at as OFDM (an FT8 signal read "OFDM, Tu 6.5 ms").
+const OFDM_MIN_WIDTH: f64 = 800.0;

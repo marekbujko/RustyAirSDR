@@ -7,15 +7,15 @@ use super::tables::*;
 use std::sync::OnceLock;
 
 /// A spectral codebook: tuple size, signed or not, largest value, codes.
-pub(crate) struct Cb {
-    pub(crate) dim: usize,
-    pub(crate) signed: bool,
-    pub(crate) lav: i32,
-    pub(crate) code: &'static [u16],
-    pub(crate) bits: &'static [u8],
+pub struct Cb {
+    pub dim: usize,
+    pub signed: bool,
+    pub lav: i32,
+    pub code: &'static [u16],
+    pub bits: &'static [u8],
 }
 
-pub(crate) fn cb(c: usize) -> &'static Cb {
+pub fn cb(c: usize) -> &'static Cb {
     static T: [Cb; 12] = [
         Cb {
             dim: 0,
@@ -130,7 +130,7 @@ pub(crate) fn index(c: usize, v: &[i32]) -> usize {
 }
 
 /// A binary prefix tree: node 0 is the root; `child[bit]` < 0 is none; `sym` >= 0 at a leaf.
-pub(crate) struct Tree {
+pub struct Tree {
     nodes: Vec<([i32; 2], i32)>,
 }
 
@@ -153,7 +153,7 @@ impl Tree {
     }
 
     /// The next symbol, reading bits with `next` (`None` when they run out): `Ok(sym)`, `Err(true)` out of bits, `Err(false)` no such code.
-    pub(crate) fn read(&self, mut next: impl FnMut() -> Option<u32>) -> Result<usize, bool> {
+    pub fn read(&self, mut next: impl FnMut() -> Option<u32>) -> Result<usize, bool> {
         let mut cur = 0usize;
         loop {
             let b = next().ok_or(true)? as usize;
@@ -169,7 +169,7 @@ impl Tree {
     }
 }
 
-pub(crate) fn scale_tree() -> &'static Tree {
+pub fn scale_tree() -> &'static Tree {
     static T: OnceLock<Tree> = OnceLock::new();
     T.get_or_init(|| {
         Tree::build(
@@ -181,7 +181,7 @@ pub(crate) fn scale_tree() -> &'static Tree {
     })
 }
 
-pub(crate) fn spec_tree(c: usize) -> &'static Tree {
+pub fn spec_tree(c: usize) -> &'static Tree {
     static T: OnceLock<Vec<Tree>> = OnceLock::new();
     &T.get_or_init(|| {
         (0..12)

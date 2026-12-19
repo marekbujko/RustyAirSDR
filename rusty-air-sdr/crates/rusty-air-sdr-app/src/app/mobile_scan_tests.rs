@@ -85,13 +85,13 @@ fn sweep_range_on_the_phone() {
     for (l, r) in &found {
         assert!(r.height() >= 40.0 && r.right() <= PHONE.x + 0.5, "{l}: {r:?}");
     }
-    let centre_before = h.state().0.s.center;
     let first = found[0].0.clone();
     h.get_by_label(&first).click_accesskit();
     h.step();
     h.step();
     assert!(h.query_by_label("Remove").is_some(), "the detail of the selected row");
-    assert_eq!(h.state().0.s.center, centre_before, "a tap selects, it does not tune");
+    // a tune stops the sweep: the sweep still runs, so the tap only selected
+    assert!(h.query_by_label("Stop sweep").is_some(), "a tap selects, it does not tune");
     let tune = h.get_all_by_label("Tune").next().unwrap();
     assert!(tune.rect().height() >= 34.0, "{:?}", tune.rect());
     tune.click_accesskit();

@@ -41,6 +41,11 @@ pub(super) fn summary(f: &Features) -> String {
     if f.sym_rate > 0.0 {
         s += &format!(", {}", rate_text(f.sym_rate));
     }
+    if f.keyed {
+        s += ", one tone keyed on and off";
+    } else if f.tones >= 2 && f.tone_hz > 0.0 {
+        s += &format!(", {} tones {:.2} Hz apart", f.tones, f.tone_hz);
+    }
     if f.fsk_levels == 4 {
         s += &format!(", +-{:.0} / +-{:.0} Hz", f.dev_hz[2], f.dev_hz[3]);
     } else if f.fsk_levels == 2 {
