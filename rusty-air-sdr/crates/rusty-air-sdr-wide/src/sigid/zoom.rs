@@ -65,7 +65,7 @@ pub(super) fn zoom_at(
             && c.bw_hz >= (2.0 * reg.bw_hz).max(WIDE_ONE)
             && one_signal(&z, zr, &c, &reg, &regs)
         {
-            let rc = name_in(&z, zr, rf_hz, hz, &c, true, sl, radio);
+            let rc = name_in(&z, zr, hz, &c, true, sl, radio);
             return (moved(&c, to_span), rc);
         }
         // a voice channel (SSB, AM) tuned by the user: all of it that is
@@ -76,11 +76,11 @@ pub(super) fn zoom_at(
             && u.bw_hz >= (3.0 * reg.bw_hz).max(WIDE_ONE)
             && one_signal(&z, zr, &u, &reg, &regs)
         {
-            let ru = name_in(&z, zr, rf_hz, hz, &u, true, sl, radio);
+            let ru = name_in(&z, zr, hz, &u, true, sl, radio);
             return (moved(&u, to_span), ru);
         }
     }
-    let r = name_in(&z, zr, rf_hz, hz, &reg, partner.is_some(), sl, radio);
+    let r = name_in(&z, zr, hz, &reg, partner.is_some(), sl, radio);
     (moved(&reg, to_span), r)
 }
 
@@ -186,7 +186,6 @@ const COARSE_BIN: f64 = 40.0;
 fn name_in(
     z: &[Complex32],
     zr: f64,
-    rf_hz: f64,
     hz: f64,
     reg: &Region,
     whole: bool,
@@ -195,7 +194,7 @@ fn name_in(
 ) -> IdResult {
     let pad = (reg.bw_hz * 0.15).max(zr / 4096.0 * 2.0);
     let o = Options {
-        rf_hz: rf_hz + hz,
+        rf_hz: sl.rf_hz + sl.shift_hz + hz,
         lo_hz: reg.lo_hz - pad,
         hi_hz: reg.hi_hz + pad,
         whole,
