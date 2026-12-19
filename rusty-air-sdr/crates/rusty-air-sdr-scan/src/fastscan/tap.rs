@@ -239,7 +239,7 @@ impl FastScanTap {
             cfg.tune_timeout_s = tt.max(0.0);
         }
         if let Some(k) = s.keep_frac {
-            cfg.crop_frac = (1.0 - k.clamp(0.1, 1.0)) / 2.0;
+            cfg.crop_frac = (1.0 - k.clamp(0.3, 0.95)) / 2.0;
         }
         match FastScanner::new(&cfg, &radio) {
             Ok(mut sc) => {

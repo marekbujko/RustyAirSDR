@@ -3,8 +3,9 @@
 
 //! The picture of the Panorama tab: the spectrum of the whole range on
 //! top, the waterfall under it (newest line on top, clock times on the
-//! left), and the zoom buttons. Click: tune there, wheel or pinch: zoom,
-//! drag: pan, double-click: the whole range.
+//! left), the zoom buttons and the marker. Click or tap: put the marker
+//! there (its frequency and level show, Tune here tunes the receiver),
+//! wheel or pinch: zoom, drag: pan.
 
 use super::PanoPanel;
 use super::controls::phone;
@@ -19,6 +20,7 @@ const BG: Color32 = Color32::from_rgb(14, 16, 20);
 const GRID: Color32 = Color32::from_rgb(48, 50, 56);
 const TRACE: Color32 = Color32::from_rgb(120, 220, 150);
 const STEP: Color32 = Color32::from_rgb(255, 150, 50);
+const MARKER: Color32 = Color32::from_rgb(255, 230, 90);
 /// Left margin (dB and clock labels) and the height of the MHz axis.
 const LEFT: f32 = 58.0;
 const AXIS: f32 = 20.0;
@@ -50,10 +52,12 @@ impl PanoPanel {
         let (lo, hi) = self.view.map_or(full, |(a, b)| clamp_view(a, b, full, t.bin_hz * 16.0 / 1e6));
         let phone = phone(ui);
         self.zoom_row(ui, &t, full, (lo, hi), phone);
+        self.marker_row(ui, cx, &t, phone);
         let avail = ui.available_size();
-        let spec_h = (avail.y * 0.32).clamp(110.0, 260.0);
+        // a phone scrolls the page: fixed heights there
+        let spec_h = if phone { 170.0 } else { (avail.y * 0.32).clamp(110.0, 260.0) };
         let (spec, sresp) = ui.allocate_exact_size(vec2(avail.x, spec_h), Sense::click_and_drag());
-        let wf_h = (ui.available_height() - 4.0).max(80.0);
+        let wf_h = if phone { 420.0 } else { (ui.available_height() - 4.0).max(80.0) };
         let (wfr, wresp) = ui.allocate_exact_size(vec2(avail.x, wf_h), Sense::click_and_drag());
         let sarea = Rect::from_min_max(spec.min + vec2(LEFT, 4.0), spec.max - vec2(6.0, AXIS));
         let warea = Rect::from_min_max(wfr.min + vec2(LEFT, 0.0), wfr.max - vec2(6.0, 0.0));
@@ -62,9 +66,50 @@ impl PanoPanel {
         let levels = WfLevels::PerRow { below: self.saved.below_db, span: self.saved.span_db };
         self.wf.paint(ui, warea, ((lo - full.0) / span, (hi - full.0) / span), self.saved.colors, levels);
         self.draw_times(ui, wfr, warea);
-        for (resp, area) in [(&sresp, sarea), (&wresp, warea)] {
-            self.mouse(ui, resp, cx, &t, area, (lo, hi), full);
+        if let Some(m) = self.marker {
+            let x = sarea.left() + ((m / 1e6 - lo) / (hi - lo)) as f32 * sarea.width();
+            if (sarea.left()..=sarea.right()).contains(&x) {
+                let p = ui.painter();
+                let stroke = Stroke::new(1.0, MARKER);
+                p.line_segment([pos2(x, sarea.top()), pos2(x, sarea.bottom())], stroke);
+                p.line_segment([pos2(x, warea.top()), pos2(x, warea.bottom())], stroke);
+            }
         }
+        for (resp, area) in [(&sresp, sarea), (&wresp, warea)] {
+            self.mouse(ui, resp, &t, area, (lo, hi), full);
+        }
+    }
+
+    /// The marker's frequency and level, Tune here and Clear marker; a hint
+    /// when there is no marker.
+    fn marker_row(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>, t: &Traces, phone: bool) {
+        let h = if phone { TOUCH_H } else { 0.0 };
+        ui.horizontal_wrapped(|ui| {
+            let Some(m) = self.marker else {
+                let hint = if phone {
+                    "Tap: mark a frequency. Drag: pan. Pinch: zoom."
+                } else {
+                    "Click: mark a frequency. Drag: pan. Wheel: zoom."
+                };
+                ui.label(egui::RichText::new(hint).weak());
+                return;
+            };
+            let text = match level_at(self.saved.trace_of(t), t, m) {
+                Some(db) => format!("Marker {:.4} MHz, {db:.1} dBFS", m / 1e6),
+                None => format!("Marker {:.4} MHz", m / 1e6),
+            };
+            ui.label(egui::RichText::new(text).color(MARKER));
+            if ui
+                .add(egui::Button::new("Tune here").min_size(vec2(0.0, h)))
+                .on_hover_text("Stop the panorama and tune the receiver to the marker")
+                .clicked()
+            {
+                self.tune(cx, m);
+            }
+            if ui.add(egui::Button::new("Clear marker").min_size(vec2(0.0, h))).clicked() {
+                self.marker = None;
+            }
+        });
     }
 
     /// Zoom out / in, the whole range, and the view's width (fingers have
@@ -83,6 +128,16 @@ impl PanoPanel {
             }
             if ui.add_enabled(self.view.is_some(), egui::Button::new("Whole range").min_size(vec2(0.0, size.y))).clicked() {
                 self.view = None;
+            }
+            if self.view.is_some()
+                && ui
+                    .add(egui::Button::new("Scan this view").min_size(vec2(0.0, size.y)))
+                    .on_hover_text("Start again on the part on the screen only: faster passes, and finer bins with Automatic resolution")
+                    .clicked()
+            {
+                self.stop();
+                self.saved.bands = format!("{lo:.4}-{hi:.4}");
+                self.restart = true;
             }
             ui.label(egui::RichText::new(format!("{:.3}-{:.3} MHz", lo, hi)).weak());
         });
@@ -171,26 +226,14 @@ impl PanoPanel {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn mouse(
-        &mut self,
-        ui: &Ui,
-        resp: &egui::Response,
-        cx: &mut PanelCtx<'_>,
-        t: &Traces,
-        area: Rect,
-        (lo, hi): (f64, f64),
-        full: (f64, f64),
-    ) {
+    fn mouse(&mut self, ui: &Ui, resp: &egui::Response, t: &Traces, area: Rect, (lo, hi): (f64, f64), full: (f64, f64)) {
         let mhz_at = |x: f32| lo + f64::from((x - area.left()) / area.width().max(1.0)) * (hi - lo);
         let min_w = t.bin_hz * 16.0 / 1e6;
         if let Some(pos) = resp.hover_pos() {
             let f = mhz_at(pos.x);
-            let bin = ((f * 1e6 - t.start_hz) / t.bin_hz).round();
-            let level = (bin >= 0.0).then(|| self.saved.trace_of(t).get(bin as usize).copied()).flatten().filter(|v| *v > NO_DB);
-            let tip = match level {
-                Some(db) => format!("{f:.4} MHz, {db:.1} dBFS\nclick: tune here"),
-                None => format!("{f:.4} MHz\nclick: tune here"),
+            let tip = match level_at(self.saved.trace_of(t), t, f * 1e6) {
+                Some(db) => format!("{f:.4} MHz, {db:.1} dBFS"),
+                None => format!("{f:.4} MHz"),
             };
             resp.clone().on_hover_text_at_pointer(tip);
             let (wheel, pinch) = ui.input(|i| (i.smooth_scroll_delta.y, i.zoom_delta()));
@@ -199,23 +242,26 @@ impl PanoPanel {
                 self.view = Some(clamp_view(f - (f - lo) * k, f + (hi - f) * k, full, min_w));
             }
         }
-        if resp.double_clicked() {
-            self.view = None;
-            return;
-        }
         if resp.dragged() {
             let d = f64::from(resp.drag_delta().x / area.width().max(1.0)) * (hi - lo);
             if d != 0.0 {
                 self.view = Some(clamp_view(lo - d, hi - d, full, min_w));
             }
         }
+        // a click only marks: tuning stops the panorama, so that is a button
         if resp.clicked()
             && let Some(p) = resp.interact_pointer_pos()
             && p.x >= area.left()
         {
-            self.tune(cx, mhz_at(p.x) * 1e6);
+            self.marker = Some(mhz_at(p.x) * 1e6);
         }
     }
+}
+
+/// The level of `v` at `hz` (None: outside or not measured yet).
+pub(super) fn level_at(v: &[f32], t: &Traces, hz: f64) -> Option<f32> {
+    let bin = ((hz - t.start_hz) / t.bin_hz).round();
+    (bin >= 0.0).then(|| v.get(bin as usize).copied()).flatten().filter(|x| *x > NO_DB)
 }
 
 impl super::Saved {

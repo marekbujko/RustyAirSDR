@@ -19,9 +19,9 @@ const RESOLUTIONS: [f64; 10] = [0.0, 0.5, 1.0, 2.5, 5.0, 10.0, 25.0, 50.0, 100.0
 const HELP: &[&str] = &[
     "The radio hops over the range step by step; each step is one capture of the radio's sample rate. The steps are put side by side into one spectrum and one waterfall line.",
     "A range narrower than one capture needs no hop: the panorama then shows it at the resolution you pick.",
-    "Click the spectrum or the waterfall to stop the panorama and tune the receiver there. Wheel or pinch: zoom, drag: pan, double-click: the whole range.",
+    "Click or tap the spectrum or the waterfall to put a marker there: its frequency and level show, and Tune here stops the panorama and tunes the receiver to it. Wheel or pinch: zoom, drag: pan, Scan this view: start again on the part on the screen.",
     "Random order fills the whole range at once on every pass; low to high draws a moving edge, but each line is in time order.",
-    "Kept part: the middle of each capture that is used. Less hides the radio's filter edges and its centre spike, but needs more steps.",
+    "Kept part: the middle of each capture that is used. Less keeps only the flattest part of the radio's filter, but needs more steps. The radio's centre spike is smoothed over either way.",
     "The gain and the amplifier stay as the Radio tab sets them.",
 ];
 
@@ -63,11 +63,12 @@ impl PanoPanel {
             }
             if ui
                 .add_enabled(!run, egui::Button::new("Around tuned").min_size(vec2(0.0, h)))
-                .on_hover_text("The range: 5 MHz on each side of the frequency the receiver is on")
+                .on_hover_text("Start on 5 MHz each side of the frequency the receiver is on")
                 .clicked()
             {
                 let c = (cx.center + cx.offset) / 1e6;
                 self.saved.bands = format!("{:.3}-{:.3}", (c - 5.0).max(0.001), c + 5.0);
+                self.start(cx, false);
             }
             let name = ui.label("Range MHz");
             ui.add_enabled(
@@ -83,6 +84,9 @@ impl PanoPanel {
                 }
             });
         });
+        if phone {
+            ui.spacing_mut().interact_size.y = TOUCH_H;
+        }
         egui::CollapsingHeader::new("Options").id_salt("pano-options").show(ui, |ui| self.options_ui(ui, run, phone));
         if !self.msg.is_empty() {
             ui.colored_label(AMBER, &self.msg);
@@ -121,20 +125,23 @@ impl PanoPanel {
                 ui.radio_value(&mut s.random, false, "Low to high");
             });
             line(ui, phone, |ui| {
+                // 25 on the slider is "the radio's own", 30 to 90 % a part of one's own
+                let mut keep = if s.keep_pct > 0.0 { s.keep_pct } else { 25.0 };
                 ui.add(
-                    egui::Slider::new(&mut s.keep_pct, 0.0..=90.0)
+                    egui::Slider::new(&mut keep, 25.0..=90.0)
                         .step_by(5.0)
                         .text("kept part %")
-                        .custom_formatter(|v, _| if v <= 0.0 { "radio".into() } else { format!("{v:.0}") }),
+                        .custom_formatter(|v, _| if v < 30.0 { "radio".into() } else { format!("{v:.0}") }),
                 )
-                .on_hover_text("The middle part of each capture that is used. 0: the radio's own (75-85 %).");
+                .on_hover_text("The middle part of each capture that is used. Leftmost: the radio's own (75-85 %). Over the radio's own shows its filter edges.");
+                s.keep_pct = if keep < 30.0 { 0.0 } else { keep };
                 ui.add(
                     egui::Slider::new(&mut s.dwell_ms, 0.0..=100.0)
                         .text("dwell ms")
-                        .custom_formatter(|v, _| if v <= 0.0 { "short".into() } else { format!("{v:.0}") }),
+                        .custom_formatter(|v, _| if v <= 0.0 { "auto".into() } else { format!("{v:.0}") }),
                 )
                 .on_hover_text(
-                    "Samples per step: longer averages more and shows weaker signals, but a pass takes longer. 0: the radio's shortest.",
+                    "Samples per step: longer averages more and shows weaker signals, but a pass takes longer. Auto: about a quarter second a pass, so small ranges average several FFTs a step.",
                 );
                 ui.add(
                     egui::Slider::new(&mut s.settle_ms, 0.0..=100.0)
@@ -170,12 +177,20 @@ impl PanoPanel {
                 .labelled_by(name.id);
         });
         line(ui, phone, |ui| {
-            ui.add(egui::Slider::new(&mut s.below_db, -20.0..=30.0).text("noise floor dB"))
-                .on_hover_text("How far under the noise floor the colours start: more shows the noise brighter, less hides it.");
+            ui.add(egui::Slider::new(&mut s.below_db, -20.0..=30.0).text("noise brightness dB"))
+                .on_hover_text("Where black sits, in dB under the noise floor of each line: more shows the noise (and weak signals) brighter, less hides it.");
             ui.add(egui::Slider::new(&mut s.span_db, 10.0..=100.0).text("contrast dB"))
                 .on_hover_text("The dB from the darkest to the brightest colour");
-            ui.add(egui::Slider::new(&mut s.line_s, 0.05..=5.0).logarithmic(true).text("s per line"))
-                .on_hover_text("Time between two waterfall lines (a line never repeats a pass with nothing new)");
+            ui.add(
+                egui::Slider::new(&mut s.line_s, 0.0..=5.0)
+                    .logarithmic(true)
+                    .smallest_positive(0.05)
+                    .text("s per line")
+                    .custom_formatter(|v, _| if v <= 0.0 { "auto".into() } else { format!("{v:.2}") }),
+            )
+            .on_hover_text(
+                "Time between two waterfall lines. Auto: a quarter of a pass (0.1 to 5 s). A line never repeats a pass with nothing new.",
+            );
         });
         ui.horizontal_wrapped(|ui| {
             let h = if phone { TOUCH_H } else { 0.0 };
@@ -203,16 +218,14 @@ impl PanoPanel {
             if !self.running() {
                 let span = rusty_air_sdr_scan::fastscan::span_of(&rusty_air_sdr_scan::fastscan::parse_ranges(&self.saved.bands, 6.25))
                     .map_or(0.0, |r| r.width());
-                ui.label(
-                    RichText::new(format!("Stopped. Resolution at the start: {:.2} kHz.", auto_res_khz(self.saved.res_khz, span))).weak(),
-                );
+                ui.label(RichText::new(format!("Stopped. Bins will be {:.2} kHz wide.", auto_res_khz(self.saved.res_khz, span))).weak());
             }
             return;
         };
         let state = match (s.running, s.phase) {
-            (false, _) => "stopped",
-            (true, ScanPhase::WaitingForSource) => "waiting for the radio",
-            (true, _) => "running",
+            (false, _) => "Stopped",
+            (true, ScanPhase::WaitingForSource) => "Waiting for the radio",
+            (true, _) => "Running",
         };
         let pass = if s.stats.pass_s > 0.0 {
             format!("{:.2} s a pass ({:.0} MHz/s)", s.stats.pass_s, s.stats.mhz_per_s)

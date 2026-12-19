@@ -78,7 +78,8 @@ pub(super) struct Saved {
     pub keep_pct: f64,
     /// Steps in a new random order each pass (else low to high).
     pub random: bool,
-    /// Seconds between two waterfall lines.
+    /// Seconds between two waterfall lines (0: a quarter of a pass,
+    /// 0.1 to 5 s).
     pub line_s: f64,
     pub colors: ColorMap,
     /// The colours start this far under the noise floor of a line ...
@@ -97,7 +98,7 @@ impl Default for Saved {
             settle_ms: 0.0,
             keep_pct: 0.0,
             random: true,
-            line_s: 0.1,
+            line_s: 0.0,
             colors: ColorMap::Turbo,
             below_db: 0.0,
             span_db: 40.0,
@@ -108,6 +109,12 @@ impl Default for Saved {
 
 /// Bins across the range when the resolution is automatic.
 const AUTO_BINS: f64 = 4000.0;
+/// The time of a pass that the automatic dwell aims at: long enough for
+/// several FFTs a step on a small range, so its waterfall is not speckle.
+const AUTO_PASS_S: f64 = 0.25;
+/// The longest automatic dwell of a step.
+const AUTO_DWELL_MAX_S: f64 = 0.02;
+
 /// How long a tune waits for the scan to tune back before it goes on.
 const TUNE_WAIT: Duration = Duration::from_millis(1500);
 /// How long a start waits for the receiver to run.
@@ -117,6 +124,22 @@ const START_WAIT: Duration = Duration::from_secs(10);
 /// about [`AUTO_BINS`] bins over the range, 0.5 to 500 kHz.
 pub(super) fn auto_res_khz(res_khz: f64, span_hz: f64) -> f64 {
     if res_khz > 0.0 { res_khz } else { (span_hz / AUTO_BINS / 1e3).clamp(0.5, 500.0) }
+}
+
+/// The automatic dwell (s) of a step: about [`AUTO_PASS_S`] a pass over
+/// `span_hz` with steps of `step_hz` and `settle_s` after each retune,
+/// at most [`AUTO_DWELL_MAX_S`]; 0 when the radio's shortest is enough.
+pub(super) fn auto_dwell_s(span_hz: f64, step_hz: f64, settle_s: f64) -> f64 {
+    if step_hz <= 0.0 || span_hz <= 0.0 {
+        return 0.0;
+    }
+    let hops = (span_hz / step_hz).ceil().max(1.0);
+    (AUTO_PASS_S / hops - settle_s).clamp(0.0, AUTO_DWELL_MAX_S)
+}
+
+/// The automatic line time: a quarter of a pass, 0.1 to 5 s.
+pub(super) fn auto_line_s(line_s: f64, pass_s: f64) -> f64 {
+    if line_s > 0.0 { line_s } else { (pass_s / 4.0).clamp(0.1, 5.0) }
 }
 
 pub(super) struct PanoPanel {
@@ -135,6 +158,11 @@ pub(super) struct PanoPanel {
     wf_range: Option<(f64, usize)>,
     lines: u64,
     pub(super) msg: String,
+    /// The frequency (Hz) that a click or a tap marked: its level shows,
+    /// and Tune here tunes the receiver there.
+    pub(super) marker: Option<f64>,
+    /// Scan this view: start again once the stop is through.
+    pub(super) restart: bool,
     pending_tune: Option<(f64, Instant)>,
     pending_start: Option<(FastScanStart, Instant)>,
 }
@@ -153,6 +181,8 @@ impl PanoPanel {
             wf_range: None,
             lines: 0,
             msg: String::new(),
+            marker: None,
+            restart: false,
             pending_tune: None,
             pending_start: None,
         }
@@ -164,10 +194,14 @@ impl PanoPanel {
 
     /// The scan settings of the panorama: no hit naming or recording, the
     /// resolution from the width of the range, the order and the kept part
-    /// of each capture as set.
-    pub(super) fn start_of(&self, source: Option<&SourceKind>, mode: rusty_air_sdr_core::ModeId, whole: bool) -> FastScanStart {
+    /// of each capture as set. `rate`: the source's sample rate now (0:
+    /// not known, the radio family's).
+    pub(super) fn start_of(&self, source: Option<&SourceKind>, mode: rusty_air_sdr_core::ModeId, rate: f64, whole: bool) -> FastScanStart {
         let fallback = SourceKind::TestSignal(mode);
         let radio = radio_for_source(source.unwrap_or(&fallback));
+        let keep = if self.saved.keep_pct > 0.0 { self.saved.keep_pct / 100.0 } else { radio.usable_frac };
+        let step_hz = if rate > 0.0 { rate } else { radio.rate_hz } * keep;
+        let settle = if self.saved.settle_ms > 0.0 { self.saved.settle_ms / 1e3 } else { radio.settle_s };
         let mut s = if whole {
             FastScanStart::whole_span(radio)
         } else {
@@ -176,9 +210,10 @@ impl PanoPanel {
         let span = rusty_air_sdr_scan::fastscan::span_of(&rusty_air_sdr_scan::fastscan::parse_ranges(&s.profile.bands, 6.25))
             .map_or(0.0, |r| r.width());
         s.profile.step_khz = auto_res_khz(self.saved.res_khz, span);
-        s.profile.dwell_ms = self.saved.dwell_ms.max(0.5);
+        let dwell_ms = if self.saved.dwell_ms > 0.0 { self.saved.dwell_ms } else { auto_dwell_s(span, step_hz, settle) * 1e3 };
+        s.profile.dwell_ms = dwell_ms.max(0.5);
         s.auto_params = false;
-        s.speed = if self.saved.dwell_ms > 0.0 { ScanSpeed::Normal } else { ScanSpeed::Fast };
+        s.speed = if dwell_ms > 0.0 { ScanSpeed::Normal } else { ScanSpeed::Fast };
         s.settle_s = (self.saved.settle_ms > 0.0).then_some(self.saved.settle_ms / 1e3);
         s.keep_frac = (self.saved.keep_pct > 0.0).then_some(self.saved.keep_pct / 100.0);
         s.shuffle = self.saved.random;
@@ -190,7 +225,7 @@ impl PanoPanel {
             self.msg = "The Sweep tab is scanning: stop it first (both would retune the radio).".into();
             return;
         }
-        let s = self.start_of(cx.source, cx.mode, whole);
+        let s = self.start_of(cx.source, cx.mode, cx.snapshot.sample_rate, whole);
         if rusty_air_sdr_scan::fastscan::parse_ranges(&s.profile.bands, 6.25).is_empty() {
             self.msg = "No range: type one in MHz, for example 430-440.".into();
             return;
@@ -200,10 +235,13 @@ impl PanoPanel {
         }
         self.msg.clear();
         self.view = None;
+        self.marker = None;
         self.clear_waterfall();
         match &self.handle {
             Some(h) if cx.snapshot.running => {
-                h.start(s);
+                if !h.start(s) {
+                    self.msg = "The panorama is busy: try again.".into();
+                }
             }
             _ => {
                 cx.start_receiver();
@@ -228,6 +266,7 @@ impl PanoPanel {
     /// Stop the panorama (it tunes back), then tune the receiver to `hz`.
     pub(super) fn tune(&mut self, cx: &mut PanelCtx<'_>, hz: f64) {
         self.msg = format!("Tuned to {:.4} MHz: the RX tab plays it.", hz / 1e6);
+        self.marker = None;
         if self.snap.running {
             self.stop();
             self.pending_tune = Some((hz, Instant::now()));
@@ -247,7 +286,9 @@ impl PanoPanel {
     /// and the scan measured something since the last one.
     fn feed_waterfall(&mut self, now_wall: f64) {
         let Some(t) = self.snap.traces.clone().filter(|t| t.bins() > 1) else { return };
-        if !self.snap.running {
+        // the first line once the first pass is done: before, most of the
+        // range has no value yet
+        if !self.snap.running || (self.snap.pass < 2 && self.snap.stats.pass_s <= 0.0) {
             return;
         }
         let range = (t.start_hz, t.bins());
@@ -256,7 +297,7 @@ impl PanoPanel {
             self.wf_range = Some(range);
         }
         let due = match self.last_line {
-            Some((at, seq)) => seq != t.seq && at.elapsed().as_secs_f64() >= self.saved.line_s.max(0.02),
+            Some((at, seq)) => seq != t.seq && at.elapsed().as_secs_f64() >= auto_line_s(self.saved.line_s, self.snap.stats.pass_s),
             None => true,
         };
         if !due {
@@ -297,14 +338,24 @@ impl Panel for PanoPanel {
         self.sh.get().panorama = self.running();
         self.feed_waterfall(rusty_air_sdr_scan::util::wall_now());
         if let Some((_, since)) = &self.pending_start {
-            if cx.snapshot.running && self.handle.is_some() {
-                if let (Some((s, _)), Some(h)) = (self.pending_start.take(), &self.handle) {
-                    h.start(s);
+            if self.sh.get().sweeping {
+                // the Sweep started while the receiver came up
+                self.pending_start = None;
+                self.msg = "The Sweep tab is scanning: stop it first (both would retune the radio).".into();
+            } else if cx.snapshot.running && self.handle.is_some() {
+                if let (Some((s, _)), Some(h)) = (self.pending_start.take(), &self.handle)
+                    && !h.start(s)
+                {
+                    self.msg = "The panorama is busy: try again.".into();
                 }
             } else if since.elapsed() > START_WAIT {
                 self.pending_start = None;
                 self.msg = "The receiver did not start: check the radio on the RX tab.".into();
             }
+        }
+        if self.restart && !self.snap.running {
+            self.restart = false;
+            self.start(cx, false);
         }
         // a tune waits until the scan has tuned back, so the tune is the last
         if let Some((hz, since)) = self.pending_tune {
@@ -316,8 +367,17 @@ impl Panel for PanoPanel {
         }
     }
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
-        self.controls_ui(ui, cx);
-        self.draw_ui(ui, cx);
+        if controls::phone(ui) {
+            // a phone: the page scrolls, so the options never push the
+            // plots (or themselves) under the bottom tabs
+            egui::ScrollArea::vertical().id_salt("pano-phone").auto_shrink([false, false]).show(ui, |ui| {
+                self.controls_ui(ui, cx);
+                self.draw_ui(ui, cx);
+            });
+        } else {
+            self.controls_ui(ui, cx);
+            self.draw_ui(ui, cx);
+        }
     }
     fn save(&self) -> Option<String> {
         serde_json::to_string(&self.saved).ok()

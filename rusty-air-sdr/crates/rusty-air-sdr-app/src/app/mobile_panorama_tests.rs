@@ -24,8 +24,24 @@ fn panorama_fits_a_phone_with_finger_sized_controls() {
     }
     let r = h.get_by_label("Clear").rect();
     assert!(r.height() >= 44.0, "finger sized: {r:?}");
+    // the page scrolls: the last option comes up over the bottom tabs
+    let tabs = h.get_by_label("Spectrum").rect().top();
+    for _ in 0..10 {
+        if h.get_by_label("Save CSV…").rect().bottom() <= tabs {
+            break;
+        }
+        h.event(Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0.0, -200.0),
+            phase: TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: Default::default(),
+        });
+        h.run();
+    }
+    assert!(h.get_by_label("Save CSV…").rect().bottom() <= tabs, "Save CSV reachable above the tabs");
     // the sliders' labels are inside the screen too
-    for label in ["noise floor dB", "contrast dB", "kept part %"] {
+    for label in ["noise brightness dB", "contrast dB", "kept part %"] {
         for n in h.get_all_by_label_contains(label) {
             assert!(n.rect().right() <= PHONE.x + 0.5, "{label}: {:?}", n.rect());
         }

@@ -325,8 +325,10 @@ impl Panel for FastPanel {
         self.take_events();
         self.poll_fw(cx);
         {
+            // a start that waits for the receiver counts: the Panorama must not start then
+            let running = self.running();
             let mut sh = self.sh.get();
-            sh.sweeping = self.snap.running;
+            sh.sweeping = running;
             if !self.snap.radio.is_empty() {
                 sh.sweep_radio = self.snap.radio.clone();
             }
