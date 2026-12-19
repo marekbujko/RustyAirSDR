@@ -228,7 +228,9 @@ impl Qualifier {
         };
         let inside: Vec<&Hit> = hits
             .iter()
-            .filter(|x| x.freq_hz >= h.lo_hz - bin_hz && x.freq_hz <= h.hi_hz + bin_hz)
+            // the same span as the detector's: a hit on the border of two
+            // steps is looked at (and seen) by one of them only
+            .filter(|x| x.freq_hz >= h.lo_hz - bin_hz * 0.5 && x.freq_hz < h.hi_hz + bin_hz * 0.5)
             .collect();
         for x in &inside {
             let s = self.st.entry(x.id).or_default();

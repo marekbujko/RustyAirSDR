@@ -78,3 +78,5 @@ mod tests_park;
 mod tests_width;
 #[cfg(test)]
 mod tests_qualify;
+#[cfg(test)]
+mod tests_edges;
