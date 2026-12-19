@@ -16,7 +16,7 @@
 mod controls;
 mod extras;
 mod fw;
-mod plot;
+pub(super) mod plot;
 mod table;
 
 use super::super::{EngineHost, NewMemory, Panel, PanelCtx, PanelGroup};
@@ -169,6 +169,10 @@ impl FastPanel {
     pub(super) fn start(&mut self, cx: &mut PanelCtx<'_>, s: FastScanStart) {
         if rusty_air_sdr_scan::fastscan::parse_ranges(&s.profile.bands, 12.5).is_empty() {
             self.msg = "No band: type ranges in MHz, for example 118-137.".into();
+            return;
+        }
+        if self.sh.get().panorama {
+            self.msg = "The Panorama tab is scanning: stop it first (both would retune the radio).".into();
             return;
         }
         self.msg.clear();
