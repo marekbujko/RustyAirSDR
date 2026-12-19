@@ -51,6 +51,18 @@ pub(crate) fn set_notice(text: String) {
 
 /// The files of `dir` whose extension is in `extensions` (lower case, no
 /// dot; empty = all files), newest first, at most `max`.
+/// The file names of IQ recordings that File > Open IQ file and the phone's file list offer.
+pub const IQ_EXTENSIONS: [&str; 11] = ["cu8", "cs8", "cs16", "ci16", "cf32", "iq", "raw", "bin", "wav", "sigmf-meta", "sigmf-data"];
+
+/// The IQ recordings in `dir` (`list_files` with `IQ_EXTENSIONS`), without the data file of a
+/// SigMF pair: that one is listed by its `.sigmf-meta`.
+pub fn list_iq_files(dir: &Path, max: usize) -> Vec<PathBuf> {
+    let mut v = list_files(dir, &IQ_EXTENSIONS, usize::MAX);
+    v.retain(|p| !(p.extension().is_some_and(|x| x.eq_ignore_ascii_case("sigmf-data")) && p.with_extension("sigmf-meta").exists()));
+    v.truncate(max);
+    v
+}
+
 pub fn list_files(dir: &Path, extensions: &[&str], max: usize) -> Vec<PathBuf> {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return Vec::new();

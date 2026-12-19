@@ -13,7 +13,7 @@ use egui::{RichText, Ui};
 mod phone;
 mod rows;
 mod rows_decoding;
-mod rows_more;
+pub(in crate::app) mod rows_more;
 
 /// Every row of the window.
 pub fn rows() -> Vec<Row> {

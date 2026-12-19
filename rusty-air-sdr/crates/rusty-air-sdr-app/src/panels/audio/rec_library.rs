@@ -188,7 +188,7 @@ impl Panel for LibraryPanel {
                     save |= e.lost_focus();
                     ui.horizontal(|ui| {
                         if r.iq {
-                            if ui.small_button("Open").on_hover_text("Makes this recording the IQ file source (press Start to play it)").clicked() {
+                            if ui.small_button("Open").on_hover_text("Makes this recording the IQ file source, as File > Open IQ file").clicked() {
                                 open = Some(r.path.clone());
                             }
                         } else {

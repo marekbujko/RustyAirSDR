@@ -26,8 +26,6 @@ use crate::widgets::toolbar::ToolbarState;
 use egui::{Panel, RichText, Ui, vec2};
 use std::sync::Arc;
 
-/// The recordings that the file list of the phone layout shows.
-pub(super) const IQ_EXTENSIONS: [&str; 10] = ["cu8", "cs8", "cs16", "ci16", "cf32", "iq", "raw", "bin", "wav", "sigmf-meta"];
 /// Most files in the list.
 const MAX_FILES: usize = 200;
 
@@ -376,8 +374,8 @@ impl RustyAirSdrApp {
     /// Opens the file list of the phone layout on `dir` (Android: the files folder of the app),
     /// with the IQ recordings of the app (its `Recordings` folder) first.
     pub(super) fn open_file_list(&mut self, dir: std::path::PathBuf) {
-        let mut files = crate::filedlg::list_files(&dir.join("Recordings"), &IQ_EXTENSIONS, MAX_FILES);
-        files.extend(crate::filedlg::list_files(&dir, &IQ_EXTENSIONS, MAX_FILES.saturating_sub(files.len())));
+        let mut files = crate::filedlg::list_iq_files(&dir.join("Recordings"), MAX_FILES);
+        files.extend(crate::filedlg::list_iq_files(&dir, MAX_FILES.saturating_sub(files.len())));
         self.mobile.files = Some((dir, files));
     }
 

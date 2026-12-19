@@ -86,7 +86,7 @@ impl RustyAirSdrApp {
             }
         }
         self.panels = panels;
-        self.page_panels.clear();
+        self.page_panels_last = std::mem::take(&mut self.page_panels);
         self.memories_in = std::mem::take(&mut self.memories_next);
         // the decodes go to the panels once
         self.frame_decodes.clear();
@@ -229,8 +229,9 @@ impl RustyAirSdrApp {
             self.starred = b;
         }
         if let Some(p) = req.open_file {
-            // rate and centre come from the file (SigMF, WAV header or name)
-            self.s.source.choose_file(p);
+            // the same path as File > Open IQ file: rate and centre come from the
+            // file (SigMF, WAV header or name) and the engine gets the file now
+            self.use_file(std::path::Path::new(&p));
         }
         if req.start && !self.snap.running {
             self.start();

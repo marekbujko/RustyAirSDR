@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 //! The recorder does the IQ requests of other panels
-//! (`Requests::record_iq`, see `panels::iq_request`).
+//! (`Requests::record_iq`, see `panels::iq_request`) and the Record key.
 
 use super::*;
 
@@ -13,6 +13,13 @@ impl RecorderPanel {
             Some(true) if !self.iq.active() => self.start_iq(cx),
             Some(false) if self.iq.active() => self.iq.stop(),
             _ => {}
+        }
+        if crate::panels::iq_request::take_audio_toggle() {
+            if self.audio.active() {
+                self.stop_audio();
+            } else {
+                self.start_audio(cx.mode.0, cx.center + cx.offset, &cx.snapshot.cleanup.settings);
+            }
         }
     }
 }

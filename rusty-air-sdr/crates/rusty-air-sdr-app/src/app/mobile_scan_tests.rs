@@ -159,3 +159,24 @@ fn sweep_names_signals_and_name_again_on_the_phone() {
     assert!(h.query_by_label("Name").is_none(), "{:?}", labels(&h));
     h.state_mut().0.engine.shutdown();
 }
+
+/// The Trunking follower (sub-tab "Trunking") and the Scheduler (under Learn) are on the Scan page, no longer only
+/// items of the Scan menu: on the phone the tabs wrap inside the screen, and a tap shows the panel on the page, with
+/// no sheet over it.
+#[test]
+fn scheduler_and_trunking_follower_are_scan_tabs_on_the_phone() {
+    let mut app = new_app();
+    app.s.workspace = Workspace::Scan;
+    let mut h = harness(app, PHONE);
+    h.run();
+    for (tab, panel) in [("Learn", "scan_scheduler"), ("Trunking", "toolbox_trunking")] {
+        let r = h.get_by_label(tab).rect();
+        assert!(r.left() >= 0.0 && r.right() <= PHONE.x + 0.5, "{tab} inside the screen: {r:?}");
+        h.get_by_label(tab).click();
+        h.run();
+        assert_eq!(h.state().0.s.scan_tab, tab);
+        // on the page (the Scan menu greys its tick then: a tick there would do nothing), not a sheet over it
+        assert!(h.state().0.page_panels_last.contains(&panel), "{panel} is on the page");
+        assert!(!h.state().0.open_set().contains(panel), "no sheet over the page");
+    }
+}

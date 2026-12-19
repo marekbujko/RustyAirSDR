@@ -16,6 +16,11 @@ pub(super) const TEXT_SIZES: &[(&str, f32)] = &[("Small", 0.85), ("Normal", 1.0)
 
 const KEY_FULL_SCREEN: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::F11);
 const KEY_PALETTE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::K);
+const KEY_START_STOP: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::F5);
+const KEY_MUTE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::M);
+const KEY_RECORD: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::R);
+const KEY_BOOKMARK: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::D);
+const KEY_IDENTIFY: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::I);
 
 /// State of these commands that is not saved.
 #[derive(Default)]
@@ -54,12 +59,15 @@ pub(super) enum Cmd {
     LeftPanel,
     RightPanel,
     Mute,
+    Record,
+    Bookmark,
+    Identify,
     About,
     Quit,
 }
 
 impl Cmd {
-    pub const ALL: [Cmd; 12] = [
+    pub const ALL: [Cmd; 15] = [
         Cmd::StartStop,
         Cmd::OpenFile,
         Cmd::Settings,
@@ -70,6 +78,9 @@ impl Cmd {
         Cmd::LeftPanel,
         Cmd::RightPanel,
         Cmd::Mute,
+        Cmd::Record,
+        Cmd::Bookmark,
+        Cmd::Identify,
         Cmd::About,
         Cmd::Quit,
     ];
@@ -86,8 +97,24 @@ impl Cmd {
             Cmd::LeftPanel => "Show or hide the left panel",
             Cmd::RightPanel => "Show or hide the right panel",
             Cmd::Mute => "Mute or unmute",
+            Cmd::Record => "Record audio or stop the recording",
+            Cmd::Bookmark => "Keep this frequency (memory star)",
+            Cmd::Identify => "Identify the tuned signal",
             Cmd::About => "About RustyAirSDR",
             Cmd::Quit => "Quit",
+        }
+    }
+
+    /// The key of the command, if it has one (Settings > Keyboard and mouse lists them).
+    pub fn key(self) -> Option<KeyboardShortcut> {
+        match self {
+            Cmd::StartStop => Some(KEY_START_STOP),
+            Cmd::FullScreen => Some(KEY_FULL_SCREEN),
+            Cmd::Mute => Some(KEY_MUTE),
+            Cmd::Record => Some(KEY_RECORD),
+            Cmd::Bookmark => Some(KEY_BOOKMARK),
+            Cmd::Identify => Some(KEY_IDENTIFY),
+            _ => None,
         }
     }
 }
@@ -109,6 +136,11 @@ impl RustyAirSdrApp {
             Cmd::LeftPanel => self.s.show_left = !self.s.show_left,
             Cmd::RightPanel => self.s.show_decodes = !self.s.show_decodes,
             Cmd::Mute => self.s.muted = !self.s.muted,
+            Cmd::Record => crate::panels::iq_request::post_audio_toggle(),
+            Cmd::Bookmark => self.toggle_star(),
+            // the identifier needs the samples of a running receiver
+            Cmd::Identify if self.snap.running => self.ask_identify(crate::panels::IdentifyAsk::Tuned),
+            Cmd::Identify => {}
             Cmd::About => self.about_open = true,
             Cmd::Quit => ctx.send_viewport_cmd(ViewportCommand::Close),
         }
@@ -142,8 +174,12 @@ impl RustyAirSdrApp {
         if ctx.input_mut(|i| i.consume_shortcut(&KEY_PALETTE)) {
             self.extras.palette.toggle();
         }
-        if ctx.input_mut(|i| i.consume_shortcut(&KEY_FULL_SCREEN)) {
-            self.run_cmd(ctx, Cmd::FullScreen);
+        for cmd in Cmd::ALL {
+            if let Some(k) = cmd.key()
+                && ctx.input_mut(|i| i.consume_shortcut(&k))
+            {
+                self.run_cmd(ctx, cmd);
+            }
         }
         self.confirm_quit(ctx);
     }
@@ -175,7 +211,7 @@ impl RustyAirSdrApp {
     /// File > Start receiver / Stop receiver.
     pub(super) fn file_start_item(&mut self, ui: &mut Ui) {
         let label = if self.snap.running { "Stop receiver" } else { "Start receiver" };
-        if ui.button(label).clicked() {
+        if ui.add(egui::Button::new(label).shortcut_text(ui.ctx().format_shortcut(&KEY_START_STOP))).clicked() {
             ui.close();
             self.run_cmd(ui.ctx(), Cmd::StartStop);
         }
@@ -252,10 +288,6 @@ impl RustyAirSdrApp {
         if ui.add(egui::Button::new("Command palette…").shortcut_text(ui.ctx().format_shortcut(&KEY_PALETTE))).clicked() {
             ui.close();
             self.extras.palette.toggle();
-        }
-        if ui.button("Voice monitor…").clicked() {
-            ui.close();
-            self.open_panel("audio_voice");
         }
         ui.separator();
         ui.label(RichText::new(rusty_air_sdr_core::FORK_NAME).weak());
