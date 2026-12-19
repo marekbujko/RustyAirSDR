@@ -71,6 +71,9 @@ impl RustyAirSdrApp {
             // the sections of the C++ app: Source (Radio, Record, Listen),
             // Gain (Level, Corrections, Antenna power, Radio settings, Presets)
             let r = CollapsingHeader::new(RichText::new("Source").strong()).default_open(true).show(ui, |ui| {
+                if self.mobile.on {
+                    crate::widgets::phone_bar::touch_sized(ui);
+                }
                 self.source_part(ui);
                 sub_heading(ui, "Record");
                 if !self.panel_slot(ui, Slot::Record) {
@@ -153,6 +156,14 @@ impl RustyAirSdrApp {
                 self.open_panel("audio_voice");
             }
         });
+        if self.mobile.on {
+            // the phone's one place for it: the list and the button each a row, across the page
+            ui.weak("Sound output");
+            let w = ui.available_width();
+            crate::widgets::sound_output::picker(ui, &mut self.s.audio_device, Some(w - 16.0), "side");
+            crate::widgets::sound_output::find_button(ui, Some(egui::vec2(w, crate::widgets::phone_bar::TOUCH_H)));
+            return;
+        }
         ui.horizontal(|ui| {
             ui.weak("Sound output");
             crate::widgets::sound_output::picker(ui, &mut self.s.audio_device, Some(170.0), "side");
