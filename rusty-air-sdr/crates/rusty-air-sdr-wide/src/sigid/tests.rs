@@ -107,6 +107,7 @@ fn ais_test_signal() {
             rf_hz: rf,
             lo_hz: 15e3,
             hi_hz: 35e3,
+            whole: false,
         },
     );
     assert!(r.f.valid, "{}", r.f.why);
@@ -214,6 +215,7 @@ fn bad_input() {
             rf_hz: 1e6,
             lo_hz: 5.0,
             hi_hz: 1.0,
+            whole: false,
         },
     );
     assert_eq!(capture_seconds(48e3), 2.0);
@@ -300,6 +302,7 @@ fn flat_noise_in_the_tuned_channel_is_noise() {
             rf_hz: 429.525e6,
             lo_hz: 100e3,
             hi_hz: 300e3,
+            whole: false,
         },
     );
     assert!(!r.f.valid, "{}", to_text(&r));
@@ -324,6 +327,7 @@ fn flat_noise_in_the_tuned_channel_is_noise() {
             rf_hz: 429.525e6,
             lo_hz: 100e3,
             hi_hz: 300e3,
+            whole: false,
         },
     );
     assert!(r.f.valid, "{}", to_text(&r));
