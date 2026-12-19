@@ -201,4 +201,28 @@ impl NxdnRx {
         }
         any
     }
+
+    /// The SCCH of a Type-D (Icom IDAS) repeater, in the place of the SACCH (layout as DSD-FME `NXDN_decode_scch`): a busy
+    /// repeater message (INFO4) names the call's destination, and repeater 31 ends the call.
+    fn on_scch(&mut self, b: &[u8]) {
+        let sf = bits_i32(&b[0..2]);
+        let rep1 = bits_i32(&b[3..8]);
+        let id = bits_i32(&b[13..24]);
+        let unit = b[24] & 1 != 0;
+        // INFO4 that is no idle / halt / free repeater or site id message
+        if sf != 0 || matches!(id, 2041 | 2044 | 2045 | 2046) || rep1 == 0 {
+            return;
+        }
+        if rep1 == 31 {
+            self.end_call(true);
+            return;
+        }
+        if let Some(c) = &mut self.call
+            && c.dst < 0
+        {
+            c.dst = id;
+            c.call_type = if unit { 4 } else { 1 };
+            self.tell_start();
+        }
+    }
 }

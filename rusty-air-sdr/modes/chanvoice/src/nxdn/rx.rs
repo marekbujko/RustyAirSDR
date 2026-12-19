@@ -139,7 +139,7 @@ impl NxdnRx {
         self.out.push(d);
     }
 
-    fn end_call(&mut self, released: bool) {
+    pub(super) fn end_call(&mut self, released: bool) {
         self.voice.end_call();
         if let Some(c) = self.call.take() {
             let dur = self.now() - c.start_s;
@@ -174,7 +174,7 @@ impl NxdnRx {
 
     /// The start of the call, at once, when an address of it is known (the trunking follower learns the channel of a grant
     /// from it; the Calls tab shows the call while it is on the air). The call's decode with its length comes when it ends.
-    fn tell_start(&mut self) {
+    pub(super) fn tell_start(&mut self) {
         let Some(c) = self
             .call
             .as_mut()
@@ -205,30 +205,6 @@ impl NxdnRx {
         // the receiver tells the end of the call (release, another call or the signal lost)
         .field("voice", "on");
         self.emit(d);
-    }
-
-    /// The SCCH of a Type-D (Icom IDAS) repeater, in the place of the SACCH (layout as DSD-FME `NXDN_decode_scch`): a busy
-    /// repeater message (INFO4) names the call's destination, and repeater 31 ends the call.
-    pub(super) fn on_scch(&mut self, b: &[u8]) {
-        let sf = bits_i32(&b[0..2]);
-        let rep1 = bits_i32(&b[3..8]);
-        let id = bits_i32(&b[13..24]);
-        let unit = b[24] & 1 != 0;
-        // INFO4 that is no idle / halt / free repeater or site id message
-        if sf != 0 || matches!(id, 2041 | 2044 | 2045 | 2046) || rep1 == 0 {
-            return;
-        }
-        if rep1 == 31 {
-            self.end_call(true);
-            return;
-        }
-        if let Some(c) = &mut self.call
-            && c.dst < 0
-        {
-            c.dst = id;
-            c.call_type = if unit { 4 } else { 1 };
-            self.tell_start();
-        }
     }
 
     fn end_data(&mut self) {
