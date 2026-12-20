@@ -316,22 +316,6 @@ impl FastScanTap {
         self.stop(out);
     }
 
-    /// A random shift of the step now inside its [`FastScanner::tune_slack`]
-    /// (0 when it has none), in whole bins.
-    fn jitter_hz(&mut self) -> f64 {
-        let Some(sc) = self.sc.as_ref() else { return 0.0 };
-        let p = sc.plan();
-        let Some((lo, hi)) = sc.tune_slack(p.order[self.pos]) else { return 0.0 };
-        // xorshift64*
-        let x = &mut self.jitter;
-        *x ^= *x >> 12;
-        *x ^= *x << 25;
-        *x ^= *x >> 27;
-        let r = x.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 11;
-        let d = lo + (r % (hi - lo + 1) as u64) as i64;
-        d as f64 * p.bin_hz
-    }
-
     fn hop_centre(&self) -> Option<f64> {
         let p = self.sc.as_ref()?.plan();
         Some(p.hops[p.order[self.pos]].center_hz)
@@ -457,21 +441,6 @@ impl FastScanTap {
         }
     }
 
-    fn send_captures(&self, caps: Vec<Capture>) {
-        for c in caps {
-            let _ = self.ev_tx.try_send(FastScanEvent::Capture(Box::new(c)));
-        }
-    }
-
-    fn send_hits(&self, ev: Vec<HitEvent>) {
-        for e in ev {
-            let _ = self.ev_tx.try_send(match e {
-                HitEvent::Start(h) => FastScanEvent::HitStart(h),
-                HitEvent::End(h) => FastScanEvent::HitEnd(h),
-            });
-        }
-    }
-
     fn poll(&mut self, now: f64, out: &mut Vec<Command>) {
         match self.st {
             St::NeedRate => {
@@ -527,3 +496,6 @@ impl FastScanTap {
         self.last_pub = f64::MIN;
     }
 }
+
+#[path = "tap_more.rs"]
+mod more;

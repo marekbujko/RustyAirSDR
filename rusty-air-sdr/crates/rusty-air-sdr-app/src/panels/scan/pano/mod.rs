@@ -16,6 +16,7 @@
 
 mod controls;
 mod draw;
+mod picture;
 #[cfg(test)]
 mod tests;
 
