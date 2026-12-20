@@ -505,5 +505,7 @@ impl Waterfall {
     }
 }
 
+#[path = "waterfall/history.rs"]
+mod history;
 #[cfg(test)]
 mod tests;

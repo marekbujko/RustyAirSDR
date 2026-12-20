@@ -5,6 +5,15 @@
 
 use super::*;
 
+/// The rect of the first node named `label` that is laid out (a control
+/// labelled by a name has the same label; a node clipped away has no rect).
+use egui_kittest::kittest::NodeT as _;
+
+fn shown(h: &Harness<'_, (RustyAirSdrApp, eframe::Frame)>, label: &str) -> Option<egui::Rect> {
+    let n = h.get_all_by_label(label).find(|n| n.accesskit_node().bounding_box().is_some());
+    n.map(|n| n.rect())
+}
+
 #[test]
 fn panorama_fits_a_phone_with_finger_sized_controls() {
     let mut app = new_app();
@@ -12,38 +21,42 @@ fn panorama_fits_a_phone_with_finger_sized_controls() {
     app.s.scan_tab = "Panorama".into();
     let mut h = harness(app, PHONE);
     h.run();
-    for label in ["Start panorama", "Whole span", "Around tuned"] {
+    for label in ["Start panorama", "Reset", "Around tuned"] {
         let r = h.get_by_label(label).rect();
         assert!(r.height() >= 44.0 && r.left() >= 0.0 && r.right() <= PHONE.x + 0.5 && r.bottom() <= PHONE.y, "{label}: {r:?}");
     }
+    let r = h.get_by_label("Full device range").rect();
+    assert!(r.right() <= PHONE.x + 0.5, "Full device range inside the screen: {r:?}");
+    // the options start folded on a phone
+    assert!(h.query_by_label("Walk strategy").is_none());
     h.get_by_label("Options").click();
     h.run();
-    for label in ["Random order", "Low to high", "Clear", "Save CSV…"] {
-        let r = h.get_by_label(label).rect();
-        assert!(r.left() >= 0.0 && r.right() <= PHONE.x + 0.5, "{label}: inside the screen: {r:?}");
-    }
-    let r = h.get_by_label("Clear").rect();
-    assert!(r.height() >= 44.0, "finger sized: {r:?}");
-    // the page scrolls: the last option comes up over the bottom tabs
     let tabs = h.get_by_label("Spectrum").rect().top();
-    for _ in 0..10 {
-        if h.get_by_label("Save CSV…").rect().bottom() <= tabs {
-            break;
+    // SigDigger's options, each inside the screen and reachable above the bottom tabs
+    for label in ["Sample rate", "Settling time", "Relative BW", "Walk strategy", "Partitioning", "Resolution", "Dwell", "LNB / converter", "Device gains", "Radio AGC", "Export as…", "Palette", "Band plan", "Levels…"] {
+        for _ in 0..12 {
+            // the name (a control labelled by it has the same label)
+            if shown(&h, label).is_some_and(|r| r.bottom() <= tabs) {
+                break;
+            }
+            h.event(Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: vec2(0.0, -120.0),
+                phase: TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+                modifiers: Default::default(),
+            });
+            h.run();
         }
-        h.event(Event::MouseWheel {
-            unit: egui::MouseWheelUnit::Point,
-            delta: vec2(0.0, -200.0),
-            phase: TouchPhase::Move,
-            source: egui::MouseWheelSource::Wheel,
-            modifiers: Default::default(),
-        });
-        h.run();
+        let r = shown(&h, label).unwrap_or_else(|| panic!("{label}: not on the page"));
+        assert!(r.left() >= 0.0 && r.right() <= PHONE.x + 0.5 && r.bottom() <= tabs, "{label}: inside the screen: {r:?}");
     }
-    assert!(h.get_by_label("Save CSV…").rect().bottom() <= tabs, "Save CSV reachable above the tabs");
-    // the sliders' labels are inside the screen too
-    for label in ["noise brightness dB", "contrast dB", "kept part %"] {
-        for n in h.get_all_by_label_contains(label) {
-            assert!(n.rect().right() <= PHONE.x + 0.5, "{label}: {:?}", n.rect());
-        }
+    // the controls of the rows are inside the screen too (sliders with their values)
+    for n in h.get_all_by_role(egui::accesskit::Role::Slider) {
+        assert!(n.rect().right() <= PHONE.x + 0.5, "slider {:?}", n.rect());
+    }
+    for n in h.get_all_by_role(egui::accesskit::Role::ComboBox) {
+        let r = n.rect();
+        assert!(r.right() <= PHONE.x + 0.5 && r.height() >= 44.0, "combo box finger sized and inside: {r:?}");
     }
 }

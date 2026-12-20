@@ -15,14 +15,16 @@ pub enum ColorMap {
     Viridis,
     Inferno,
     Grey,
+    Magma,
 }
 
 impl ColorMap {
-    pub const ALL: [ColorMap; 5] = [
+    pub const ALL: [ColorMap; 6] = [
         ColorMap::Turbo,
         ColorMap::Classic,
         ColorMap::Viridis,
         ColorMap::Inferno,
+        ColorMap::Magma,
         ColorMap::Grey,
     ];
 
@@ -33,6 +35,7 @@ impl ColorMap {
             ColorMap::Viridis => "Viridis",
             ColorMap::Inferno => "Inferno",
             ColorMap::Grey => "Grey",
+            ColorMap::Magma => "Magma",
         }
     }
 
@@ -45,6 +48,7 @@ impl ColorMap {
             ColorMap::Viridis => stops(&VIRIDIS, v),
             ColorMap::Inferno => stops(&INFERNO, v),
             ColorMap::Grey => stops(&GREY, v),
+            ColorMap::Magma => stops(&MAGMA, v),
         }
     }
 
@@ -102,6 +106,18 @@ const INFERNO: [[f32; 3]; 9] = [
     [249., 140., 10.],
     [249., 201., 50.],
     [252., 255., 164.],
+];
+
+const MAGMA: [[f32; 3]; 9] = [
+    [0., 0., 4.],
+    [28., 16., 68.],
+    [79., 18., 123.],
+    [129., 37., 129.],
+    [181., 54., 122.],
+    [229., 80., 100.],
+    [251., 135., 97.],
+    [254., 194., 135.],
+    [252., 253., 191.],
 ];
 
 fn stops(s: &[[f32; 3]], v: f32) -> Color32 {

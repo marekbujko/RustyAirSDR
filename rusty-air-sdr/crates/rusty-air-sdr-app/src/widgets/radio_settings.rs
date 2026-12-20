@@ -154,7 +154,9 @@ fn rtl_part(ui: &mut Ui, radio: &mut RadioSettings, offset_capable: bool) {
     );
 }
 
-fn converter_part(ui: &mut Ui, c: &mut Converter, rf: f64) {
+/// The converter rows (preset, LO, mode, ppm, mirror); also the LNB row
+/// of the Panorama.
+pub(crate) fn converter_part(ui: &mut Ui, c: &mut Converter, rf: f64) {
     let head = ui.label("Converter (up-converter / LNB)");
     let cur = c.find_preset().unwrap_or(&CONVERTER_PRESETS[0]);
     egui::ComboBox::from_id_salt("radio-conv")

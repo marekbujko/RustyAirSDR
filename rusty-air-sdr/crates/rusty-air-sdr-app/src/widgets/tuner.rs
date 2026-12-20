@@ -58,7 +58,7 @@ pub struct TunerUi {
 }
 
 /// Rates offered when the radio does not give its list.
-const COMMON_RATES: [f64; 9] = [0.25e6, 1.024e6, 1.4e6, 1.8e6, 1.92e6, 2.048e6, 2.4e6, 2.56e6, 3.2e6];
+pub(crate) const COMMON_RATES: [f64; 9] = [0.25e6, 1.024e6, 1.4e6, 1.8e6, 1.92e6, 2.048e6, 2.4e6, 2.56e6, 3.2e6];
 
 /// "2.4 Msps", "250 ksps".
 pub fn msps(r: f64) -> String {

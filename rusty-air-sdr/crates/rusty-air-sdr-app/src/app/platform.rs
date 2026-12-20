@@ -252,11 +252,39 @@ impl RustyAirSdrApp {
         if let Some(st) = req.station {
             self.s.station = st;
         }
+        if let Some(c) = req.converter {
+            // the settings follow; sync sends the radio settings
+            self.s.radio.converter = c;
+        }
         for c in req.commands {
-            if let rusty_air_sdr_engine::Command::SetMute(m) = c {
-                // the top bar and the settings follow (sync sends the command)
-                self.s.muted = m;
-                continue;
+            use rusty_air_sdr_engine::Command;
+            // the settings follow and sync sends the command (at most 5 a
+            // second for the device), so the left panel shows what a panel set
+            match c {
+                Command::SetMute(m) => {
+                    self.s.muted = m;
+                    continue;
+                }
+                Command::SetSampleRate(r) => {
+                    self.s.sample_rate = r.filter(|r| r.is_finite() && *r > 0.0);
+                    continue;
+                }
+                Command::SetGainStage { key, value } => {
+                    match value.filter(|v| v.is_finite()) {
+                        Some(v) => {
+                            // the first stage by hand keeps the others where they are
+                            for st in &self.snap.gain_stages {
+                                self.s.stage_gains.entry(st.key.clone()).or_insert(st.value);
+                            }
+                            self.s.stage_gains.insert(key, v);
+                        }
+                        None => {
+                            self.s.stage_gains.remove(&key);
+                        }
+                    }
+                    continue;
+                }
+                _ => {}
             }
             self.send(c);
         }

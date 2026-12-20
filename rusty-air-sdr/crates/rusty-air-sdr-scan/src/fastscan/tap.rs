@@ -57,6 +57,8 @@ pub struct FastScanTap {
     pub(super) snap: FastScanSnapshot,
     pub(super) last_pub: f64,
     park: Park,
+    /// The random state of the continuous partitioning.
+    jitter: u64,
 }
 
 impl FastScanTap {
@@ -90,6 +92,7 @@ impl FastScanTap {
             snap: FastScanSnapshot::default(),
             last_pub: f64::MIN,
             park: Park::default(),
+            jitter: 0x9E37_79B9_7F4A_7C15,
         };
         let h = FastScanHandle {
             cmd: cmd_tx,
@@ -252,6 +255,7 @@ impl FastScanTap {
         match FastScanner::new(&cfg, &radio) {
             Ok(mut sc) => {
                 sc.begin_pass();
+                self.jitter ^= now.to_bits() | 1;
                 if s.shuffle {
                     sc.shuffle_order(now.to_bits());
                 }
@@ -278,7 +282,10 @@ impl FastScanTap {
         };
         self.buf.clear();
         if !self.fixed {
-            let Some(c) = self.hop_centre() else { return };
+            let Some(mut c) = self.hop_centre() else { return };
+            if self.start.as_ref().is_some_and(|s| s.continuous) {
+                c += self.jitter_hz();
+            }
             self.centre = c;
             out.push(Command::SetCenter(c));
             let from = self.tuning.map_or(f64::NAN, |t| t.center);
@@ -434,21 +441,6 @@ impl FastScanTap {
         }
     }
 
-    fn send_captures(&self, caps: Vec<Capture>) {
-        for c in caps {
-            let _ = self.ev_tx.try_send(FastScanEvent::Capture(Box::new(c)));
-        }
-    }
-
-    fn send_hits(&self, ev: Vec<HitEvent>) {
-        for e in ev {
-            let _ = self.ev_tx.try_send(match e {
-                HitEvent::Start(h) => FastScanEvent::HitStart(h),
-                HitEvent::End(h) => FastScanEvent::HitEnd(h),
-            });
-        }
-    }
-
     fn poll(&mut self, now: f64, out: &mut Vec<Command>) {
         match self.st {
             St::NeedRate => {
@@ -504,3 +496,6 @@ impl FastScanTap {
         self.last_pub = f64::MIN;
     }
 }
+
+#[path = "tap_more.rs"]
+mod more;

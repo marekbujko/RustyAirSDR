@@ -16,6 +16,7 @@
 
 mod controls;
 mod draw;
+mod picture;
 #[cfg(test)]
 mod tests;
 
@@ -76,8 +77,17 @@ pub(super) struct Saved {
     pub settle_ms: f64,
     /// The middle part of each capture that is kept, % (0: the radio's).
     pub keep_pct: f64,
-    /// Steps in a new random order each pass (else low to high).
+    /// Walk strategy: steps in a new random order each pass
+    /// ("Stochastic"), else low to high ("Progressive").
     pub random: bool,
+    /// Partitioning: each visit of a step at a new random tuning that
+    /// still holds it ("Continuous"), else always at its centre
+    /// ("Discrete").
+    pub continuous: bool,
+    /// Scan everything the radio can tune, not `bands`.
+    pub full_range: bool,
+    /// The band plan drawn over the spectrum (its id; empty: none).
+    pub bandplan: String,
     /// Seconds between two waterfall lines (0: a quarter of a pass,
     /// 0.1 to 5 s).
     pub line_s: f64,
@@ -98,6 +108,9 @@ impl Default for Saved {
             settle_ms: 0.0,
             keep_pct: 0.0,
             random: true,
+            continuous: true,
+            full_range: false,
+            bandplan: String::new(),
             line_s: 0.0,
             colors: ColorMap::Turbo,
             below_db: 0.0,
@@ -165,6 +178,15 @@ pub(super) struct PanoPanel {
     pub(super) restart: bool,
     pending_tune: Option<(f64, Instant)>,
     pending_start: Option<(FastScanStart, Instant)>,
+    /// The LNB / converter as edited here, and the radio's as last seen.
+    pub(super) conv: rusty_air_sdr_core::Converter,
+    pub(super) conv_seen: Option<rusty_air_sdr_core::Converter>,
+    /// The last gain by hand (for Radio AGC off), and the slider being
+    /// dragged (stage key, "" for the one gain) with its value.
+    pub(super) gain_manual: Option<f32>,
+    pub(super) gain_drag: Option<(String, f32)>,
+    /// The band plans (loaded when first needed).
+    plans: Option<std::rc::Rc<Vec<rusty_air_sdr_store::bandplan::Plan>>>,
 }
 
 impl PanoPanel {
@@ -185,7 +207,48 @@ impl PanoPanel {
             restart: false,
             pending_tune: None,
             pending_start: None,
+            conv: Default::default(),
+            conv_seen: None,
+            gain_manual: None,
+            gain_drag: None,
+            plans: None,
         }
+    }
+
+    /// The built-in band plans and the user's (Data > Band plans).
+    pub(super) fn plans(&mut self) -> std::rc::Rc<Vec<rusty_air_sdr_store::bandplan::Plan>> {
+        self.plans
+            .get_or_insert_with(|| {
+                let dir = rusty_air_sdr_store::default_root().join("bandplans");
+                std::rc::Rc::new(rusty_air_sdr_store::bandplan::Registry::with_user_dir(&dir).plans().to_vec())
+            })
+            .clone()
+    }
+
+    /// Tests: give the band plans in place of the files.
+    #[cfg(test)]
+    pub(super) fn set_plans(&mut self, plans: Vec<rusty_air_sdr_store::bandplan::Plan>) {
+        self.plans = Some(std::rc::Rc::new(plans));
+    }
+
+    /// The waterfall as a picture: one pixel a column of the history, one
+    /// row a line (newest on top), in the colours and levels on the screen.
+    pub(super) fn waterfall_image(&self) -> Option<egui::ColorImage> {
+        let rows = self.times.len();
+        let w = self.wf.width();
+        if rows == 0 || w < 2 {
+            return None;
+        }
+        let levels = crate::widgets::waterfall::WfLevels::PerRow { below: self.saved.below_db, span: self.saved.span_db };
+        let lut: [egui::Color32; 256] = self.saved.colors.lut();
+        let mut px = Vec::with_capacity(rows * w);
+        for row in self.wf.history(rows) {
+            let (lo, hi) = levels.for_row(row);
+            px.extend(row.iter().map(|&db| lut[(crate::colormap::level(db, lo, hi) * 255.0) as usize]));
+        }
+        let h = px.len() / w;
+        px.truncate(h * w);
+        (h > 0).then(|| egui::ColorImage::new([w, h], px))
     }
 
     pub(super) fn running(&self) -> bool {
@@ -217,6 +280,7 @@ impl PanoPanel {
         s.settle_s = (self.saved.settle_ms > 0.0).then_some(self.saved.settle_ms / 1e3);
         s.keep_frac = (self.saved.keep_pct > 0.0).then_some(self.saved.keep_pct / 100.0);
         s.shuffle = self.saved.random;
+        s.continuous = self.saved.continuous;
         s
     }
 
@@ -225,12 +289,14 @@ impl PanoPanel {
             self.msg = "The Sweep range tab is sweeping: stop it first (both would retune the radio).".into();
             return;
         }
+        let whole = whole || self.saved.full_range;
         let s = self.start_of(cx.source, cx.mode, cx.snapshot.sample_rate, whole);
         if rusty_air_sdr_scan::fastscan::parse_ranges(&s.profile.bands, 6.25).is_empty() {
             self.msg = "No range: type one in MHz, for example 430-440.".into();
             return;
         }
         if whole {
+            // the range of the radio shows in the range box
             self.saved.bands = s.profile.bands.clone();
         }
         self.msg.clear();
