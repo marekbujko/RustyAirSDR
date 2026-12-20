@@ -386,6 +386,31 @@ impl FastScanner {
         (j1 - j0 >= 2).then_some((j0 as usize, j1 as usize, base))
     }
 
+    /// How far (in bins, inclusive) the radio may be tuned beside the
+    /// centre of step `hop` while the whole step stays in the good part of
+    /// the capture (see [`Self::hop_window`]): +1 tunes one bin higher. A
+    /// step that keeps the radio's DC spot off its bins keeps it off them.
+    /// None: no room (the step takes the whole good part).
+    pub fn tune_slack(&self, hop: usize) -> Option<(i64, i64)> {
+        let h = self.plan.hops.get(hop)?;
+        let n = self.plan.fft_size as i64;
+        let nb = h.n_bins as i64;
+        let lead = ((h.center_hz - h.lo_hz) / self.plan.bin_hz).round() as i64;
+        let edge = n / 20;
+        // FFT index of the step's bin 0 when tuned `d` bins higher:
+        // n/2 - lead - d, which must be >= edge with the step ending by n - edge
+        let mut lo = nb + edge - n / 2 - lead;
+        let mut hi = n / 2 - lead - edge;
+        // the DC spot sits at bin lead + d of the step
+        const DC_GAP: i64 = 4;
+        if lead >= nb {
+            lo = lo.max(nb + DC_GAP - lead);
+        } else if lead < 0 {
+            hi = hi.min(-DC_GAP - lead);
+        }
+        (hi > lo).then_some((lo, hi))
+    }
+
     /// Stop: every active hit ends.
     pub fn end_all(&mut self) -> Vec<HitEvent> {
         let mut ev = Vec::new();

@@ -57,6 +57,8 @@ pub struct FastScanTap {
     pub(super) snap: FastScanSnapshot,
     pub(super) last_pub: f64,
     park: Park,
+    /// The random state of the continuous partitioning.
+    jitter: u64,
 }
 
 impl FastScanTap {
@@ -90,6 +92,7 @@ impl FastScanTap {
             snap: FastScanSnapshot::default(),
             last_pub: f64::MIN,
             park: Park::default(),
+            jitter: 0x9E37_79B9_7F4A_7C15,
         };
         let h = FastScanHandle {
             cmd: cmd_tx,
@@ -252,6 +255,7 @@ impl FastScanTap {
         match FastScanner::new(&cfg, &radio) {
             Ok(mut sc) => {
                 sc.begin_pass();
+                self.jitter ^= now.to_bits() | 1;
                 if s.shuffle {
                     sc.shuffle_order(now.to_bits());
                 }
@@ -278,7 +282,10 @@ impl FastScanTap {
         };
         self.buf.clear();
         if !self.fixed {
-            let Some(c) = self.hop_centre() else { return };
+            let Some(mut c) = self.hop_centre() else { return };
+            if self.start.as_ref().is_some_and(|s| s.continuous) {
+                c += self.jitter_hz();
+            }
             self.centre = c;
             out.push(Command::SetCenter(c));
             let from = self.tuning.map_or(f64::NAN, |t| t.center);
@@ -307,6 +314,22 @@ impl FastScanTap {
         }
         self.snap.note = "nothing of the range is in the capture of this source".into();
         self.stop(out);
+    }
+
+    /// A random shift of the step now inside its [`FastScanner::tune_slack`]
+    /// (0 when it has none), in whole bins.
+    fn jitter_hz(&mut self) -> f64 {
+        let Some(sc) = self.sc.as_ref() else { return 0.0 };
+        let p = sc.plan();
+        let Some((lo, hi)) = sc.tune_slack(p.order[self.pos]) else { return 0.0 };
+        // xorshift64*
+        let x = &mut self.jitter;
+        *x ^= *x >> 12;
+        *x ^= *x << 25;
+        *x ^= *x >> 27;
+        let r = x.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 11;
+        let d = lo + (r % (hi - lo + 1) as u64) as i64;
+        d as f64 * p.bin_hz
     }
 
     fn hop_centre(&self) -> Option<f64> {

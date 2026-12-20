@@ -269,6 +269,12 @@ impl Waterfall {
         self.ring.width()
     }
 
+    /// The newest `n` rows of the history in dB (newest first), each
+    /// [`Self::width`] columns (a picture of the waterfall to save).
+    pub fn history(&self, n: usize) -> impl Iterator<Item = &[f32]> {
+        (0..n.min(self.ring.height())).map(|age| self.ring.row_by_age(age))
+    }
+
     /// The columns on the screen and the width of the texture (tests).
     #[cfg(test)]
     pub fn shown(&self) -> (Range<usize>, usize) {

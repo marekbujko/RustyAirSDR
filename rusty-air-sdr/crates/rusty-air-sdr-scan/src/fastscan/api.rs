@@ -49,6 +49,13 @@ pub struct FastScanStart {
     /// Visit the steps of each pass in a new random order (a panorama
     /// then fills everywhere at once, not as one moving line).
     pub shuffle: bool,
+    /// Tune each visit of a step to a new random point that still holds
+    /// the whole step in the good part of the capture (SigDigger's
+    /// "continuous" partitioning): the radio's filter edges and its centre
+    /// spike fall on other bins each pass, so they average out of the
+    /// average and the waterfall. False: each step always at its centre
+    /// ("discrete").
+    pub continuous: bool,
 }
 
 impl FastScanStart {
@@ -65,6 +72,7 @@ impl FastScanStart {
             tune_timeout_s: None,
             keep_frac: None,
             shuffle: false,
+            continuous: false,
         }
     }
 

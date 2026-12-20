@@ -142,3 +142,44 @@ fn shuffled_passes_visit_every_step_and_kept_part_sets_the_step() {
     assert!(first.windows(2).any(|w| w[1] < w[0]), "not in frequency order: {first:?}");
     assert!(snap.traces.unwrap().cur.iter().all(|&v| v > NO_DB));
 }
+
+#[test]
+fn tune_slack_keeps_the_step_in_the_capture_and_the_dc_spot_off_a_short_step() {
+    // whole steps at the radio's own kept part: a little room each side
+    let s = scanner("100-120");
+    let (lo, hi) = s.tune_slack(1).expect("room beside a whole step");
+    assert!(lo < 0 && hi > 0, "{lo}..{hi}");
+    for d in [lo, hi] {
+        let c = s.plan().hops[1].center_hz + d as f64 * s.plan().bin_hz;
+        let (j0, j1, _) = s.hop_window(1, c).unwrap();
+        assert_eq!((j0, j1), (0, s.plan().hops[1].n_bins), "the whole step at {d}");
+    }
+    // a range under half a capture: its DC spot stays above the step
+    let s = scanner("100-100.5");
+    let h = s.plan().hops[0];
+    let lead = ((h.center_hz - h.lo_hz) / s.plan().bin_hz).round() as i64;
+    assert!(lead >= h.n_bins as i64, "the plan keeps the spike off a short step");
+    let (lo, _) = s.tune_slack(0).unwrap();
+    assert!(lead + lo >= h.n_bins as i64, "the spike stays off it: {lead} {lo}");
+}
+
+#[test]
+fn continuous_partitioning_moves_the_steps_and_keeps_the_tone_in_place() {
+    let (mut tap, h, t) = tap();
+    let mut r = Radio { centre: 90e6, tones: vec![(105.3e6, 0.05)], n: 0, seed: 7, centres: Vec::new() };
+    let mut s = start("100-110", 3);
+    s.continuous = true;
+    assert!(h.start(s));
+    r.run(&mut tap, &h, &t, 6000);
+    let snap = h.snapshot();
+    assert!(!snap.running && snap.pass == 3);
+    let hops = snap.plan.unwrap().hops;
+    // the same step (in order) lands on other centres in other passes
+    let pass = |k: usize| r.centres[k * hops..(k + 1) * hops].to_vec();
+    let (a, b) = (pass(0), pass(1));
+    assert!(a.iter().zip(&b).any(|(x, y)| (x - y).abs() > 1.0), "{a:?} {b:?}");
+    let tr = snap.traces.unwrap();
+    assert!(tr.cur.iter().all(|&v| v > NO_DB), "every bin measured");
+    let peak = (0..tr.bins()).max_by(|&a, &b| tr.cur[a].total_cmp(&tr.cur[b])).unwrap();
+    assert!((tr.freq_of(peak) - 105.3e6).abs() <= tr.bin_hz * 1.5, "the tone at its frequency: {}", tr.freq_of(peak));
+}

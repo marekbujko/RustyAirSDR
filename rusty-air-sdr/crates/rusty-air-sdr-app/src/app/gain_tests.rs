@@ -187,3 +187,34 @@ fn the_recording_library_open_sends_the_file_like_the_menu() {
     );
     app.engine.shutdown();
 }
+
+/// The Panorama's sample rate, gain stage and LNB become the app's settings, so the left panel and
+/// Settings > Radio show them (and sync sends them, the stages at most 5 times a second).
+#[test]
+fn a_rate_a_stage_and_a_converter_from_a_panel_become_the_settings() {
+    use rusty_air_sdr_engine::Command;
+    let mut app = app_with_stages();
+    app.s.gain_auto = false;
+    let req = crate::panels::Requests {
+        commands: vec![
+            Command::SetSampleRate(Some(3.2e6)),
+            Command::SetGainStage { key: "hackrf.vga".into(), value: Some(30.0) },
+        ],
+        converter: Some(rusty_air_sdr_core::Converter::from_preset("hamitup")),
+        ..Default::default()
+    };
+    app.apply_requests(req);
+    assert_eq!(app.s.sample_rate, Some(3.2e6));
+    assert_eq!(app.s.stage_gains.get("hackrf.vga"), Some(&30.0));
+    assert_eq!(app.s.stage_gains.get("hackrf.lna"), Some(&16.0), "the other stage stays where it is");
+    assert_eq!(app.s.radio.converter.preset, "hamitup");
+    assert!(app.pending_stages().contains(&("hackrf.vga".to_owned(), Some(30.0))), "sync sends it");
+    // Reset: the stage follows the one gain again; Auto rate
+    let req = crate::panels::Requests {
+        commands: vec![Command::SetSampleRate(None), Command::SetGainStage { key: "hackrf.vga".into(), value: None }],
+        ..Default::default()
+    };
+    app.apply_requests(req);
+    assert_eq!(app.s.sample_rate, None);
+    assert!(!app.s.stage_gains.contains_key("hackrf.vga"));
+}

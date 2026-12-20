@@ -230,6 +230,9 @@ pub struct Requests {
     /// The sweep retunes the radio: where it is now and the frequency it
     /// goes back to at Stop (RF Hz). Said each frame while it runs.
     pub sweep: Option<SweepState>,
+    /// A new converter (up-converter / LNB) for the radio settings (the
+    /// Panorama's LNB row): the app keeps it and sends the radio settings.
+    pub converter: Option<rusty_air_sdr_core::Converter>,
 }
 
 /// What the spectrum's Identify and Scan buttons ask the identifier.
@@ -345,7 +348,15 @@ impl PanelCtx<'_> {
         }
     }
 
+    /// Use this converter (up-converter / LNB) from now on, as Settings >
+    /// Radio does: the app's settings keep it.
+    pub fn set_converter(&mut self, c: rusty_air_sdr_core::Converter) {
+        self.requests.converter = Some(c);
+    }
+
     /// Send another command to the engine (a receiver setting, the gain).
+    /// The gain, a gain stage and the sample rate become the app's settings
+    /// too, so its own controls show them.
     /// Use [`PanelCtx::tune`] and [`PanelCtx::set_mode`] for the frequency
     /// and the mode, so the top bar follows. False when too many this frame.
     pub fn send(&mut self, c: Command) -> bool {

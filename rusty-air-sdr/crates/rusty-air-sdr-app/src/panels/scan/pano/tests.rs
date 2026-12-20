@@ -153,7 +153,7 @@ fn a_click_marks_and_tune_here_tunes() {
     assert!(h.query_by_label("Tune here").is_none(), "no marker yet");
     // a click in the middle of the waterfall (430-439.99 MHz over the width)
     let wf = h.get_by_label_contains("Click: mark a frequency").rect();
-    let pos = egui::pos2(58.0 + (1400.0 - 64.0) / 2.0, wf.bottom() + 400.0);
+    let pos = egui::pos2(58.0 + (1400.0 - 64.0) / 2.0, wf.bottom() + 260.0);
     h.hover_at(pos);
     h.event(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() });
     h.event(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() });
@@ -178,4 +178,70 @@ fn the_sweep_waits_for_the_panorama() {
     h.run();
     assert!(h.query_by_label_contains("Panorama tab is running").is_some());
     assert!(!sh.get().sweeping);
+}
+
+#[test]
+fn walk_strategy_and_partitioning_reach_the_scan() {
+    let mut p = panel();
+    p.saved.bands = "410-431".into();
+    let s = p.start_of(Some(&SourceKind::RtlUsb { index: 0 }), ModeId("nfm"), 2.4e6, false);
+    assert!(s.shuffle && s.continuous, "Stochastic and Continuous by default, as SigDigger");
+    p.saved.random = false;
+    p.saved.continuous = false;
+    let s = p.start_of(Some(&SourceKind::RtlUsb { index: 0 }), ModeId("nfm"), 2.4e6, false);
+    assert!(!s.shuffle && !s.continuous, "Progressive and Discrete");
+    // an old save without the new fields loads with their defaults
+    let old: Saved = serde_json::from_str(r#"{"bands":"144-146","random":false}"#).unwrap();
+    assert!(old.continuous && !old.full_range && old.bandplan.is_empty() && !old.random);
+}
+
+#[test]
+fn readouts_show_the_marker_the_width_and_the_frames() {
+    let mut p = panel();
+    assert_eq!(p.readouts(), ("--".to_owned(), "--".to_owned(), 0));
+    p.snap.traces = Some(traces(1, -90.0));
+    p.snap.stats.steps = 237;
+    p.marker = Some(430.5e6);
+    let (sel, bw, frames) = p.readouts();
+    assert_eq!(sel, "430.5000 MHz");
+    assert_eq!(bw, "9.99000 MHz", "the whole range when not zoomed");
+    assert_eq!(frames, 237);
+    p.view = Some((431.0, 432.05));
+    assert_eq!(p.readouts().1, "1.05000 MHz", "the width on the screen");
+}
+
+#[test]
+fn the_waterfall_picture_has_a_row_per_line_newest_on_top() {
+    let mut p = panel();
+    assert!(p.waterfall_image().is_none(), "nothing yet");
+    p.saved.line_s = 0.01;
+    p.snap.running = true;
+    p.snap.pass = 2;
+    p.snap.traces = Some(traces(1, -90.0));
+    p.feed_waterfall(1000.0);
+    std::thread::sleep(Duration::from_millis(20));
+    let mut t = (*traces(2, -90.0)).clone();
+    t.cur[500] = -20.0;
+    p.snap.traces = Some(Arc::new(t));
+    p.feed_waterfall(1000.1);
+    let img = p.waterfall_image().unwrap();
+    assert_eq!([img.width(), img.height()], [p.wf.width(), 2]);
+    let px = img.as_raw().chunks(4).map(|c| egui::Color32::from_rgba_premultiplied(c[0], c[1], c[2], c[3])).collect::<Vec<_>>();
+    let col = 500 * p.wf.width() / 1000;
+    let lum = |c: egui::Color32| u32::from(c.r()) + u32::from(c.g()) + u32::from(c.b());
+    assert!(lum(px[col]) > lum(px[p.wf.width() + col]), "the strong bin in the newest (top) line");
+}
+
+#[test]
+fn the_band_plan_bands_of_the_view() {
+    let plans = rusty_air_sdr_store::bandplan::builtin_plans();
+    let eu = plans.iter().find(|p| p.bands.iter().any(|b| b.service == "fm")).expect("a plan with FM");
+    let fm = eu.bands.iter().find(|b| b.service == "fm").unwrap();
+    let mid = (fm.start_hz + fm.end_hz) / 2.0;
+    let got = super::draw::bands_in(eu, mid - 1e5, mid + 1e5);
+    assert!(got.iter().any(|b| b.name == fm.name), "the FM band in a view inside it");
+    assert!(super::draw::bands_in(eu, 1.0, 2.0).is_empty(), "nothing at 1 Hz");
+    let mut p = panel();
+    p.set_plans(plans.to_vec());
+    assert_eq!(p.plans().len(), plans.len());
 }

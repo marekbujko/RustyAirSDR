@@ -62,6 +62,7 @@ impl PanoPanel {
         let sarea = Rect::from_min_max(spec.min + vec2(LEFT, 4.0), spec.max - vec2(6.0, AXIS));
         let warea = Rect::from_min_max(wfr.min + vec2(LEFT, 0.0), wfr.max - vec2(6.0, 0.0));
         self.draw_spectrum(ui, &t, spec, sarea, lo, hi);
+        self.draw_bandplan(ui, sarea, lo, hi);
         let span = (full.1 - full.0).max(1e-12);
         let levels = WfLevels::PerRow { below: self.saved.below_db, span: self.saved.span_db };
         self.wf.paint(ui, warea, ((lo - full.0) / span, (hi - full.0) / span), self.saved.colors, levels);
@@ -137,6 +138,7 @@ impl PanoPanel {
             {
                 self.stop();
                 self.saved.bands = format!("{lo:.4}-{hi:.4}");
+                self.saved.full_range = false;
                 self.restart = true;
             }
             ui.label(egui::RichText::new(format!("{:.3}-{:.3} MHz", lo, hi)).weak());
@@ -203,6 +205,47 @@ impl PanoPanel {
         }
     }
 
+    /// The bands of the chosen band plan along the top of the spectrum: a
+    /// coloured bar for each (by service) with its name where it fits (the
+    /// mouse's tooltip names the bands under it).
+    fn draw_bandplan(&mut self, ui: &Ui, area: Rect, lo: f64, hi: f64) {
+        if self.saved.bandplan.is_empty() {
+            return;
+        }
+        let plans = self.plans();
+        let Some(plan) = plans.iter().find(|p| p.id == self.saved.bandplan) else { return };
+        let bands = bands_in(plan, lo * 1e6, hi * 1e6);
+        let p = ui.painter_at(area);
+        let font = FontId::proportional(11.0);
+        let xpos = |hz: f64| area.left() + ((hz / 1e6 - lo) / (hi - lo)) as f32 * area.width();
+        // nested bands (a channel band inside an allocation) go one row lower
+        let mut rows: Vec<f32> = Vec::new();
+        for b in bands {
+            let (x0, x1) = (xpos(b.start_hz).max(area.left()), xpos(b.end_hz).min(area.right()));
+            if x1 - x0 < 1.0 {
+                continue;
+            }
+            let row = rows.iter().position(|&end| end <= x0).unwrap_or(rows.len());
+            if row >= 3 {
+                continue;
+            }
+            if row == rows.len() {
+                rows.push(x1);
+            } else {
+                rows[row] = x1;
+            }
+            let y = area.top() + 2.0 + row as f32 * 15.0;
+            let r = Rect::from_min_max(pos2(x0, y), pos2(x1, y + 13.0));
+            let c = service_colour(&b.service);
+            p.rect_filled(r, 2.0, c.gamma_multiply(0.35));
+            p.line_segment([pos2(x0, y), pos2(x0, area.bottom())], Stroke::new(1.0, c.gamma_multiply(0.4)));
+            let galley = p.layout_no_wrap(b.name.clone(), font.clone(), Color32::WHITE);
+            if galley.size().x + 4.0 < r.width() {
+                p.galley(pos2(x0 + 2.0, y), galley, Color32::WHITE);
+            }
+        }
+    }
+
     /// Clock times (UTC) beside the waterfall, about every 90 points.
     fn draw_times(&self, ui: &Ui, rect: Rect, area: Rect) {
         let p = ui.painter_at(rect);
@@ -231,10 +274,18 @@ impl PanoPanel {
         let min_w = t.bin_hz * 16.0 / 1e6;
         if let Some(pos) = resp.hover_pos() {
             let f = mhz_at(pos.x);
-            let tip = match level_at(self.saved.trace_of(t), t, f * 1e6) {
+            let mut tip = match level_at(self.saved.trace_of(t), t, f * 1e6) {
                 Some(db) => format!("{f:.4} MHz, {db:.1} dBFS"),
                 None => format!("{f:.4} MHz"),
             };
+            if !self.saved.bandplan.is_empty() {
+                let plans = self.plans();
+                if let Some(plan) = plans.iter().find(|p| p.id == self.saved.bandplan) {
+                    for b in bands_in(plan, f * 1e6, f * 1e6 + 1.0) {
+                        tip.push_str(&format!("\n{} ({}): {:.4}-{:.4} MHz", b.name, b.service, b.start_hz / 1e6, b.end_hz / 1e6));
+                    }
+                }
+            }
             resp.clone().on_hover_text_at_pointer(tip);
             let (wheel, pinch) = ui.input(|i| (i.smooth_scroll_delta.y, i.zoom_delta()));
             let k = (-f64::from(wheel) / 200.0).exp() / f64::from(pinch);
@@ -255,6 +306,28 @@ impl PanoPanel {
         {
             self.marker = Some(mhz_at(p.x) * 1e6);
         }
+    }
+}
+
+/// The bands of `plan` that touch `lo..hi` (Hz), low to high.
+pub(super) fn bands_in(plan: &rusty_air_sdr_store::bandplan::Plan, lo: f64, hi: f64) -> Vec<&rusty_air_sdr_store::bandplan::Band> {
+    let mut v: Vec<_> = plan.bands.iter().filter(|b| b.end_hz > lo && b.start_hz < hi && b.end_hz > b.start_hz).collect();
+    v.sort_by(|a, b| a.start_hz.total_cmp(&b.start_hz));
+    v
+}
+
+/// The colour of a band plan service.
+fn service_colour(service: &str) -> Color32 {
+    match service {
+        "tv" => Color32::from_rgb(200, 120, 255),
+        "fm" | "am" => Color32::from_rgb(255, 170, 60),
+        "dab" => Color32::from_rgb(255, 120, 160),
+        "air" => Color32::from_rgb(90, 190, 255),
+        "pmr" => Color32::from_rgb(120, 230, 120),
+        "marine" => Color32::from_rgb(60, 220, 220),
+        "ham" => Color32::from_rgb(255, 230, 90),
+        "ism" => Color32::from_rgb(230, 230, 230),
+        _ => Color32::from_rgb(170, 170, 190),
     }
 }
 
