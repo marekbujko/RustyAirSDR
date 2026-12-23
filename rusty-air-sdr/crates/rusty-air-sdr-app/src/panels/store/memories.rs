@@ -300,7 +300,12 @@ impl Panel for MemoriesPanel {
             } else {
                 "No memory matches the search."
             };
-            ui.add(egui::Label::new(egui::RichText::new(text).weak()).wrap());
+            // as wide as what is seen: on a phone the rows above can be wider than the window
+            let seen = ui.clip_rect().right() - ui.cursor().left() - ui.spacing().item_spacing.x;
+            ui.scope(|ui| {
+                ui.set_max_width(seen.clamp(120.0, ui.available_width().max(120.0)));
+                ui.add(egui::Label::new(egui::RichText::new(text).weak()).wrap());
+            });
         }
         egui::ScrollArea::both()
             .id_salt("store-mem-rows")

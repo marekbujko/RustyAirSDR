@@ -96,7 +96,7 @@ impl SaveNote {
         if failed.is_none() && self.damaged.is_none() {
             return;
         }
-        let size = if touch { vec2(72.0, TOUCH_H) } else { vec2(0.0, 0.0) };
+        let size = if touch { vec2(88.0, TOUCH_H) } else { vec2(0.0, 0.0) };
         Panel::top("save-note").show(ui, |ui| {
             // beside the text when there is room (also a phone on its side), else under it
             if ui.available_width() >= 600.0 {
@@ -129,7 +129,12 @@ impl SaveNote {
 
     /// From the right: Close, Try again.
     fn buttons(&mut self, ui: &mut Ui, failed: &Option<String>, retry: bool, size: Vec2) {
-        let button = |ui: &mut Ui, text: &str, tip: &str| ui.add(egui::Button::new(text).min_size(size)).on_hover_text(tip).clicked();
+        let button = |ui: &mut Ui, text: &str, tip: &str| {
+            let b = egui::Button::new(text);
+            // add_sized keeps the word in the middle of a button that is higher than it
+            let r = if size.y > 0.0 { ui.add_sized(size, b) } else { ui.add(b) };
+            r.on_hover_text(tip).clicked()
+        };
         if button(ui, "Close", "Hide this message") {
             self.damaged = None;
             self.closed = failed.clone().unwrap_or_default();
