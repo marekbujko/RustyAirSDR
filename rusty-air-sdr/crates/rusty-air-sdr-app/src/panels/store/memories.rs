@@ -293,13 +293,14 @@ impl Panel for MemoriesPanel {
             view.iter().map(|&i| bank.all()[i].clone()).collect()
         };
         if rows.is_empty() {
-            ui.weak(if self.bank().is_empty() && self.unread() {
+            let text = if self.bank().is_empty() && self.unread() {
                 "The memories file could not be read, so your memories are not shown. They are still in the file."
             } else if self.bank().is_empty() {
                 "No memories yet. Press the star beside the frequency to keep the tuned frequency and mode."
             } else {
                 "No memory matches the search."
-            });
+            };
+            ui.add(egui::Label::new(egui::RichText::new(text).weak()).wrap());
         }
         egui::ScrollArea::both()
             .id_salt("store-mem-rows")

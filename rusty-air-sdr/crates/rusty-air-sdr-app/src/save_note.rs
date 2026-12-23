@@ -5,6 +5,7 @@
 //! the app cannot save its own files or found its settings damaged. It stays
 //! until the save works or the user closes it.
 
+use crate::colors;
 use egui::{Align, Layout, Panel, RichText, Ui, Vec2, vec2};
 use rusty_air_sdr_store::saves::{self, Failure};
 use std::io::ErrorKind;
@@ -99,7 +100,8 @@ impl SaveNote {
         Panel::top("save-note").show(ui, |ui| {
             // beside the text when there is room (also a phone on its side), else under it
             if ui.available_width() >= 600.0 {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                // from the top: centred, the buttons and a long text push each other down
+                ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
                     ui.set_max_height(size.y.max(20.0));
                     self.buttons(ui, &failed, !failures.is_empty(), size);
                     ui.with_layout(Layout::top_down(Align::Min), |ui| self.lines(ui, &failed));
@@ -116,7 +118,9 @@ impl SaveNote {
     }
 
     fn lines(&self, ui: &mut Ui, failed: &Option<String>) {
-        for (t, color) in [(&self.damaged, ui.visuals().warn_fg_color), (failed, ui.visuals().error_fg_color)] {
+        let v = ui.visuals();
+        let (attention, error) = (colors::attention(v), colors::error(v));
+        for (t, color) in [(&self.damaged, attention), (failed, error)] {
             if let Some(t) = t {
                 ui.add(egui::Label::new(RichText::new(t).color(color)).wrap());
             }

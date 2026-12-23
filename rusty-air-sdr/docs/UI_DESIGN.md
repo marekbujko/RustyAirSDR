@@ -328,7 +328,8 @@ Colour has a meaning, and it is never the only sign of it: a word or a shape say
 | Not important | weak text | weak text | Units, hints, stopped |
 
 The light values are different because the dark ones cannot be read on white: green 110, 200, 120 has a contrast
-of about 1.9 to 1 there, and text needs 4.5 to 1. Take these colours from one place in the code, by meaning. Do not
+of about 1.9 to 1 there, and text needs 4.5 to 1. Take these colours from one place in the code
+(`rusty-air-sdr-app/src/colors.rs`), by meaning. Do not
 write `Color32::from_rgb` for a state in a panel. Colours of data (waterfall, traces, map tracks, mode colours) are
 a separate set and may differ.
 

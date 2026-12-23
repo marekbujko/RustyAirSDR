@@ -137,7 +137,11 @@ impl PluginsPanel {
     fn save_state(&mut self) {
         let Some(dir) = &self.user else { return };
         self.note = match self.state.save(dir) {
-            Ok(()) => "Saved. The change has an effect at the next start of the program.".into(),
+            Ok(()) => {
+                // a damaged file is replaced now
+                self.unread = false;
+                "Saved. The change has an effect at the next start of the program.".into()
+            }
             Err(e) => format!("Could not save the plugin state: {e}"),
         };
     }
@@ -248,6 +252,7 @@ impl Panel for PluginsPanel {
             }
             if ui.button("Refresh").clicked() {
                 self.state = State::load(&user);
+                self.unread = State::read(&user).is_err();
                 self.stale = true;
                 crate::notice::show(ui.ctx(), "Read the plugin folder again");
             }
@@ -256,6 +261,9 @@ impl Panel for PluginsPanel {
                 self.set_safe_mode(safe);
             }
         });
+        if self.unread {
+            ui.label("The file state.toml could not be read, so it is not known which plugins are off. Safe mode is on until then: press Refresh to read it again.");
+        }
         if !self.note.is_empty() {
             ui.label(&self.note);
         }

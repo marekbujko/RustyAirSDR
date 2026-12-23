@@ -132,6 +132,8 @@ struct Inner {
     path: Option<PathBuf>,
     /// The file at `path` could not be read: it is not written again as a whole.
     unread: bool,
+    /// Lines for the file that could not be written yet, oldest first.
+    waiting: VecDeque<String>,
 }
 
 /// The list of transcripts, in memory and (when a file is attached) in a
@@ -151,6 +153,7 @@ impl Default for TranscriptStore {
                 ver: 0,
                 path: None,
                 unread: false,
+                waiting: VecDeque::new(),
             }),
         }
     }
@@ -163,7 +166,23 @@ fn now_wall() -> i64 {
 }
 
 impl Inner {
-    fn rewrite(&self) {
+    /// Adds the lines that wait to the file; after an error they stay for the
+    /// next entry.
+    fn append(&mut self) {
+        let Some(path) = &self.path else { return };
+        while let Some(line) = self.waiting.front() {
+            if let Err(e) = append_line(path, line.as_bytes()) {
+                log::warn!("cannot save a transcript: {e}");
+                break;
+            }
+            self.waiting.pop_front();
+        }
+        while self.waiting.len() > self.max {
+            self.waiting.pop_front();
+        }
+    }
+
+    fn rewrite(&mut self) {
         let Some(path) = &self.path else { return };
         if self.unread {
             // the file has entries that are not in the list
@@ -172,6 +191,9 @@ impl Inner {
         let text: String = self.v.iter().map(|e| transcript_to_json(e) + "\n").collect();
         if let Err(e) = write_atomic(path, text.as_bytes()) {
             log::warn!("cannot save the transcripts: {e}");
+        } else {
+            // the list holds them
+            self.waiting.clear();
         }
     }
 }
@@ -198,10 +220,10 @@ impl TranscriptStore {
         e.id = g.next_id;
         g.next_id += 1;
         g.ver += 1;
-        if let Some(p) = &g.path
-            && let Err(e) = append_line(p, transcript_to_json(&e).as_bytes())
-        {
-            log::warn!("cannot save a transcript: {e}");
+        if g.path.is_some() {
+            let line = transcript_to_json(&e);
+            g.waiting.push_back(line);
+            g.append();
         }
         let id = e.id;
         g.v.push_back(e);
@@ -294,6 +316,7 @@ impl TranscriptStore {
         let mut g = self.lock();
         g.path = None;
         g.unread = false;
+        g.waiting.clear();
         if let Some(d) = path.parent() {
             let _ = std::fs::create_dir_all(d);
         }

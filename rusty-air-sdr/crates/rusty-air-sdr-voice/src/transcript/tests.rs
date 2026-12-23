@@ -86,14 +86,15 @@ fn a_file_that_cannot_be_read_still_gets_new_entries() {
     let s = TranscriptStore::new();
     s.set_limits(10, 0);
     assert!(s.attach_file(&path).is_err());
+    s.add(entry(now_wall(), "while it is held"));
     // the other program lets it go
     std::fs::remove_dir(&path).unwrap();
     std::fs::write(&path, "older entry\n").unwrap();
-    for i in 0..12 {
+    for i in 0..11 {
         s.add(entry(now_wall() + i, "x"));
     }
     let text = std::fs::read_to_string(&path).unwrap();
-    assert!(text.starts_with("older entry\n") && text.lines().count() == 13, "{text}");
+    assert!(text.starts_with("older entry\n") && text.lines().count() == 13 && text.contains("while it is held"), "{text}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

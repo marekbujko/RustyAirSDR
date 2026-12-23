@@ -14,6 +14,7 @@ mod android_current;
 mod app;
 mod applog;
 mod colormap;
+mod colors;
 mod dock;
 #[cfg(windows)]
 mod cpu_windows;
