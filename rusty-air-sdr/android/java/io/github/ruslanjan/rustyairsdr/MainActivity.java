@@ -44,6 +44,8 @@ public class MainActivity extends NativeActivity {
     private boolean busy;
     /** The answer: null = none yet, "" = the user picked nothing, "!text" = an error, else the paths of the copies, one on each line. */
     private String result;
+    /** See pickCopied(). */
+    private volatile long copied = -1;
 
     /**
      * Android destroys the activity (Back on an older Android, a change of the configuration that the manifest does
@@ -121,6 +123,9 @@ public class MainActivity extends NativeActivity {
                         i.addCategory(Intent.CATEGORY_OPENABLE);
                         i.setType("*/*");
                         i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, pair);
+                        // start in the recordings folder; the picker ignores a folder that is not there
+                        if (pair) i.putExtra(DocumentsContract.EXTRA_INITIAL_URI, DocumentsContract.buildDocumentUri(
+                                "com.android.externalstorage.documents", "primary:Download/RustyAirSDR/Recordings"));
                         startActivityForResult(i, REQUEST_PICK);
                         return;
                     } catch (Exception e) {
@@ -131,6 +136,11 @@ public class MainActivity extends NativeActivity {
             }
         });
         return true;
+    }
+
+    /** The bytes copied of the picked files; -1 while none are being copied. Called from the native thread. */
+    public long pickCopied() {
+        return copied;
     }
 
     /** The answer of the picker, once (see the field "result"); null while there is none. */
@@ -146,6 +156,7 @@ public class MainActivity extends NativeActivity {
         synchronized (lock) {
             result = r;
             busy = false;
+            copied = -1;
         }
     }
 
@@ -168,6 +179,7 @@ public class MainActivity extends NativeActivity {
             answer("!more than two files were picked. Pick one file, or the two files of a SigMF recording");
             return;
         }
+        copied = 0;
         // the copy of a long recording takes time: not on the thread of the user interface
         new Thread(new Runnable() {
             @Override public void run() {
@@ -175,7 +187,7 @@ public class MainActivity extends NativeActivity {
                 try {
                     r = copy(uris);
                 } catch (Exception e) {
-                    r = "!" + e;
+                    r = String.valueOf(e.getMessage()).contains("ENOSPC") ? "!the storage of the phone is full" : "!" + e;
                 }
                 answer(r);
             }
@@ -196,21 +208,25 @@ public class MainActivity extends NativeActivity {
         return name.isEmpty() || name.startsWith(".") ? "file" + name : name;
     }
 
-    /** Copies the documents into the folder "picked" (older copies are deleted first). Returns the paths of the copies. */
+    /**
+     * Copies the documents into a new folder in "picked" and returns the paths of the copies. The copies of earlier
+     * picks stay, because one can be the open recording; the native code deletes them after a good pick.
+     */
     private String copy(List<Uri> uris) throws Exception {
         File base = getExternalFilesDir(null);
         if (base == null) base = getCacheDir();
-        File dir = new File(base, "picked");
-        File[] old = dir.listFiles();
-        if (old != null) for (File f : old) f.delete();
+        File dir = new File(new File(base, "picked"), Long.toString(System.currentTimeMillis()));
         if (!dir.isDirectory() && !dir.mkdirs()) return "!the folder " + dir + " could not be made";
         String r = "!the copy did not end";
         try {
             r = copy(uris, dir);
         } finally {
-            // copies of a pick that failed (the storage is full) only take space
-            File[] part = r.startsWith("!") ? dir.listFiles() : null;
-            if (part != null) for (File f : part) f.delete();
+            if (r.startsWith("!")) {
+                // copies of a pick that failed (the storage is full) only take space
+                File[] part = dir.listFiles();
+                if (part != null) for (File f : part) f.delete();
+                dir.delete();
+            }
         }
         return r;
     }
@@ -228,6 +244,7 @@ public class MainActivity extends NativeActivity {
                         left -= n;
                         if (left < 0) return "!the file is too large";
                         out.write(b, 0, n);
+                        copied = MAX_BYTES - left;
                     }
                 }
             }

@@ -34,11 +34,16 @@ fn pending_slot() -> std::sync::MutexGuard<'static, Option<PickFor>> {
 }
 
 #[cfg(target_os = "android")]
-use crate::android::{pick_file as backend_start, take_picked as backend_take};
+use crate::android::{pick_copied as backend_copied, pick_file as backend_start, take_picked as backend_take};
 
 #[cfg(not(target_os = "android"))]
 fn backend_start(_pair: bool) -> Result<(), String> {
     Err("this system has no file picker of this kind".to_owned())
+}
+
+#[cfg(not(target_os = "android"))]
+fn backend_copied() -> Option<u64> {
+    None
 }
 
 #[cfg(not(target_os = "android"))]
@@ -50,7 +55,7 @@ fn backend_take() -> Option<String> {
 /// left as a notice for the user (`filedlg::take_notice`).
 pub fn start(what: PickFor) -> Result<(), String> {
     let mut slot = pending_slot();
-    let r = if slot.is_some() { Err("a file picker is open already".to_owned()) } else { backend_start(what == PickFor::IqFile) };
+    let r = if slot.is_some() { Err(if backend_copied().is_some() { "the files of the last pick are still being copied" } else { "a file picker is open already" }.to_owned()) } else { backend_start(what == PickFor::IqFile) };
     match &r {
         Ok(()) => *slot = Some(what),
         Err(why) => crate::filedlg::set_notice(format!("The file picker did not open: {why}.")),
@@ -68,6 +73,31 @@ pub fn reset() {
 /// True while a picker is open or its file is being copied.
 pub fn pending() -> bool {
     pending_slot().is_some()
+}
+
+/// The bytes copied of the picked files, while they are being copied.
+pub fn copied() -> Option<u64> {
+    pending().then(backend_copied).flatten()
+}
+
+/// Deletes the copies of a pick that is not used. The copies of one pick are in their own folder.
+pub fn discard(files: &[PathBuf]) {
+    for f in files {
+        let _ = std::fs::remove_file(f);
+    }
+    if let Some(d) = files.first().and_then(|f| f.parent()) {
+        let _ = std::fs::remove_dir(d);
+    }
+}
+
+/// Deletes the copies of all earlier picks, now that `used` is the open recording.
+pub fn discard_others(used: &Path) {
+    let Some(keep) = used.parent() else { return };
+    let Some(all) = keep.parent().filter(|d| d.file_name().is_some_and(|n| n == "picked")) else { return };
+    for p in std::fs::read_dir(all).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p != keep) {
+        // a file: a copy of an older version of the app
+        let _ = if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) };
+    }
 }
 
 /// The answer of the picker, once.
@@ -89,14 +119,14 @@ pub fn parse(text: &str) -> Answer {
 }
 
 /// How to pick a SigMF recording, which is two files.
-pub const PICK_BOTH: &str = "A SigMF recording has two files. Hold the .sigmf-data file until it is marked, tap the .sigmf-meta file, then open both.";
+pub const PICK_BOTH: &str = "A SigMF recording is two files with the same time: a large one and a very small one. Hold one until it is marked, tap the other, then tap Select.";
 
 /// The file to open of the picked `files` of a recording: one file, or the two of a SigMF recording.
 /// Those get one name when the phone gave one of them a number ("a (1).sigmf-meta").
 pub fn recording(files: &[PathBuf]) -> Result<PathBuf, String> {
     let is = |p: &Path, ext: &str| p.extension().is_some_and(|x| x.eq_ignore_ascii_case(ext));
     let (meta, data) = match files {
-        [one] if is(one, "sigmf-meta") => return Err(format!("the .sigmf-meta file alone has no samples. {PICK_BOTH}")),
+        [one] if is(one, "sigmf-meta") => return Err(format!("the small .sigmf-meta file alone has no samples. {PICK_BOTH}")),
         [one] => return Ok(one.clone()),
         [a, b] if is(a, "sigmf-meta") && is(b, "sigmf-data") => (a, b),
         [b, a] if is(a, "sigmf-meta") && is(b, "sigmf-data") => (a, b),
@@ -166,6 +196,31 @@ mod tests {
         std::fs::write(p("a.sigmf-data"), b"iq").unwrap();
         assert_eq!(recording(&[p("a.sigmf-data"), p("a (1).sigmf-meta")]), Ok(p("a (1).sigmf-meta")));
         assert!(p("a (1).sigmf-data").exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn only_a_good_pick_deletes_the_earlier_copies() {
+        let dir = std::env::temp_dir().join(format!("rasdr_picked_{}", std::process::id()));
+        let all = dir.join("picked");
+        let put = |n: &str| {
+            let p = all.join(n);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, b"x").unwrap();
+            p
+        };
+        let (open, bad, old_version) = (put("1/a.cs8"), [put("2/b.wav"), put("2/c.wav")], put("d.cs8"));
+        discard(&bad);
+        assert!(open.exists() && !all.join("2").exists());
+        let new = put("3/e.cs8");
+        discard_others(&new);
+        assert!(new.exists() && !all.join("1").exists() && !old_version.exists());
+        // a recording of another folder deletes nothing
+        let other = dir.join("Recordings/x/f.cs8");
+        std::fs::create_dir_all(other.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(dir.join("Recordings/y")).unwrap();
+        discard_others(&other);
+        assert!(dir.join("Recordings/y").exists() && new.exists());
         let _ = std::fs::remove_dir_all(dir);
     }
 }

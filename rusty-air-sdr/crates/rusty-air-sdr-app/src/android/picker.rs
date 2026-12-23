@@ -20,6 +20,12 @@ pub(crate) fn pick_file(pair: bool) -> Result<(), String> {
     }
 }
 
+/// `activity.pickCopied()`: the bytes copied of the picked files, `None` while none are being copied.
+pub(crate) fn pick_copied() -> Option<u64> {
+    let n = with_env(|env, activity| env.call_method(activity, jni_str!("pickCopied"), jni_sig!("()J"), &[])?.j()).ok()?;
+    u64::try_from(n).ok()
+}
+
 /// `activity.takePicked()`: the answer text, `None` while there is none.
 pub(crate) fn take_picked() -> Option<String> {
     with_env(|env, activity| {

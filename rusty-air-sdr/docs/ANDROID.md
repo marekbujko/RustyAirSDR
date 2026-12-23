@@ -27,7 +27,7 @@ An F-Droid build (no drivers that need closed vendor libraries, no update check)
 | HackRF, Airspy, Airspy HF+, RX888 on USB | The same steps; the source is the radio's driver. |
 | `rtl_tcp` | On the **Radio** tab, set the source to rtl_tcp and type the host and the port. The server can be a computer on the network (`rtl_tcp -a 0.0.0.0`) or a driver app on the phone. |
 | SpyServer, KiwiSDR, OpenWebRX, HPSDR, TCI | The source is the network radio's driver. |
-| IQ recordings | **More > Open IQ file** lists the recordings of the app. For a file from another app or a computer, or from before a reinstall, use **Pick a file on the phone…** there. A SigMF recording is two files: hold the first, tap the second, and open both. |
+| IQ recordings | **More > Open IQ file** lists the recordings of the app. For a file from another app or a computer, or from before a reinstall, use **Pick a file on the phone…** there. A SigMF recording is two files: a large one and a very small one with the same time. Hold one, tap the other, then tap Select. |
 
 A dongle takes its power from the phone. If the phone does not find it, use a USB hub with its own power supply.
 
@@ -56,7 +56,7 @@ Low power** draws the screen 10 times per second.
 
 The file dialogs of the desktop program do not exist on Android. The app has the file picker of the system for two
 tasks: **Open IQ file > Pick a file on the phone…** and **Help > Voice codecs > Import .so or .zip…**. The picked file
-(or the two files of a SigMF recording) is copied into the folder `picked` of the app (an older copy is deleted first), because the program reads files by
+(or the two files of a SigMF recording) is copied into the folder `picked` of the app (the older copies are deleted when a new recording is open), because the program reads files by
 their path.
 
 For all other tasks the app uses the folder `Download/RustyAirSDR` of the phone, which each file manager and a computer

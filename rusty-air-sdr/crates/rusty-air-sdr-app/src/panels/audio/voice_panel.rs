@@ -225,7 +225,7 @@ impl VoicePanel {
         // the clips of an older version have arrived in the folder (Android)
         let moves = crate::filedlg::moves_done();
         if std::mem::replace(&mut self.moves, moves) != moves {
-            self.clips.scan_folder(Path::new(&self.s.clip_dir), "audio_clip_");
+            self.clips.scan_folder(Path::new(&folder_or(&self.s.clip_dir, "Clips")), "audio_clip_");
         }
         folder_row(ui, "Folder:", &mut self.s.clip_dir, &default_dir("Clips"));
         ui.horizontal(|ui| {
@@ -351,7 +351,7 @@ impl Panel for VoicePanel {
         use_shared(&mut self.s.clip_dir);
         self.moves = crate::filedlg::moves_done();
         self.clips
-            .scan_folder(Path::new(&self.s.clip_dir), "audio_clip_");
+            .scan_folder(Path::new(&folder_or(&self.s.clip_dir, "Clips")), "audio_clip_");
         // the clips to keep have moved with their folder
         for pin in self.s.clip_pins.lines().filter(|l| !l.is_empty()) {
             let mut pin = pin.to_owned();
