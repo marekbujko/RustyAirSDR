@@ -89,7 +89,7 @@ fn verdict_color(ui: &Ui, verdict: &str) -> Color32 {
 
 /// "Why: decoding well" and the receiver's numbers. Without a quality table
 /// (a mode that gives none) the lock, level and SNR of the status are shown.
-pub fn quality_ui(ui: &mut Ui, table: Option<&TableOut>, running: bool, status: &RxStatus) {
+pub fn quality_ui(ui: &mut Ui, table: Option<&TableOut>, running: bool, state: RxState, status: &RxStatus) {
     let fallback;
     let (verdict, rows): (&str, &[Vec<String>]) = match table {
         Some(t) if running => (t.title.as_str(), &t.rows),
@@ -101,12 +101,7 @@ pub fn quality_ui(ui: &mut Ui, table: Option<&TableOut>, running: bool, status: 
                 rows.push(vec!["decodes".into(), status.decodes.to_string()]);
             }
             fallback = rows;
-            let v = match (running, status.locked) {
-                (false, _) => RxState::Stopped,
-                (true, false) => RxState::Searching,
-                (true, true) => RxState::Receiving,
-            };
-            (v.word(), &fallback)
+            (state.word(), &fallback)
         }
     };
     ui.horizontal(|ui| {
@@ -132,6 +127,7 @@ pub struct ReceiverCtx<'a> {
     pub channel: Hz,
     pub channel_width: Hz,
     pub running: bool,
+    pub state: RxState,
     pub status: &'a RxStatus,
     pub quality: Option<&'a TableOut>,
 }
@@ -186,11 +182,11 @@ impl ReceiverPanel {
                     ui.monospace(format!("{:.1}", c.level_db));
                     ui.monospace(format!("{:.1}", c.snr_db));
                     ui.monospace(format!("{:.1}", c.width_hz / 1e3));
-                    match (mine, cx.status.locked) {
-                        (true, true) => ui.colored_label(GOOD, "Receiving"),
-                        (true, false) => ui.label("Searching"),
-                        _ => ui.weak("not tuned"),
-                    };
+                    if mine {
+                        cx.state.label(ui);
+                    } else {
+                        ui.weak("not tuned");
+                    }
                     if c.on_air {
                         ui.label("on air");
                     } else {
@@ -203,7 +199,7 @@ impl ReceiverPanel {
         });
         ui.add_space(6.0);
         ui.separator();
-        quality_ui(ui, cx.quality, cx.running, cx.status);
+        quality_ui(ui, cx.quality, cx.running, cx.state, cx.status);
         tune
     }
 }

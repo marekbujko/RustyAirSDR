@@ -169,3 +169,25 @@ fn clear_of_one_mode_keeps_the_table_whole() {
     p.clear_all();
     assert!(p.log.len() == 0 && shown(&mut p).is_empty());
 }
+
+#[test]
+fn a_long_message_goes_on_in_the_second_line() {
+    assert_eq!(split_line("CQ K1ABC FN42", 40), ("CQ K1ABC FN42", ""));
+    assert_eq!(split_line("CQ K1ABC FN42", 10), ("CQ K1ABC", " FN42"));
+    assert_eq!(split_line("ABCDEFGH", 3), ("ABC", "DEFGH"));
+    assert_eq!(split_line("\u{4f60}\u{597d}\u{5417}", 4), ("\u{4f60}\u{597d}", "\u{5417}"));
+}
+
+#[test]
+fn all_modes_off_closes_a_row_of_another_mode() {
+    use egui_kittest::{Harness, kittest::Queryable as _};
+    let mut p = DecodePanel::default();
+    p.log.push(dec(ModeId("ais"), "a ship"));
+    p.log.push(dec(ModeId("pocsag"), "a page"));
+    p.show_mode(ModeId("pocsag"));
+    (p.all_modes, p.selected) = (true, Some(0));
+    let mut h = Harness::new_ui_state(|ui, p: &mut DecodePanel| p.ui(ui, &crate::widgets::empty::Empty::test()), p);
+    h.get_by_label("All modes").click();
+    h.run();
+    assert!(!h.state().all_modes && h.state().selected.is_none());
+}

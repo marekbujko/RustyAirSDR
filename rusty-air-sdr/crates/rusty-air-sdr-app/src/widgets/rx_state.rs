@@ -29,10 +29,11 @@ impl RxState {
     pub fn of(snap: &Snapshot, failed: bool) -> RxState {
         // FM broadcast is locked by the pilot of its stereo: a station in mono is received without it
         let mono = snap.mode.is_some_and(|m| m.0 == "fm") && snap.margin.as_ref().is_some_and(|m| !m.below_noise && m.margin_db >= 0.0);
-        if snap.running && (snap.receiver_status.locked || mono) {
-            RxState::Receiving
-        } else if failed || snap.error.is_some() {
+        // first, because the receiver keeps its last lock when the radio is lost
+        if failed || snap.failed {
             RxState::Error
+        } else if snap.running && (snap.receiver_status.locked || mono) {
+            RxState::Receiving
         } else if snap.finished {
             RxState::EndOfFile
         } else if !snap.running {
@@ -106,9 +107,20 @@ mod tests {
         assert_eq!(RxState::of(&s, false).text(), "Searching, another channel is active");
         s.receiver_status.locked = true;
         assert_eq!(RxState::of(&s, false), RxState::Receiving);
-        // a radio that does not open: the engine runs on and tries again
-        (s.status.locked, s.receiver_status.locked, s.error) = (false, false, Some("no such device".into()));
+        // the radio is unplugged: the last lock stays in the status, the engine tries to open it again
+        (s.failed, s.error) = (true, Some("source: no such device".into()));
         assert_eq!(RxState::of(&s, false), RxState::Error);
+        // no sound card: the receiver works
+        (s.failed, s.error) = (false, Some("audio: no output device".into()));
+        assert_eq!(RxState::of(&s, false), RxState::Receiving);
+        (s.status.locked, s.receiver_status.locked) = (false, false);
+        assert_eq!(RxState::of(&s, false), RxState::Searching);
+        // FM in mono
+        s.mode = Some(rusty_air_sdr_core::ModeId("fm"));
+        s.margin = Some(crate::widgets::margin::tests::m(20.0, false));
+        assert_eq!(RxState::of(&s, false), RxState::Receiving);
+        s.margin = Some(crate::widgets::margin::tests::m(-20.0, true));
+        assert_eq!(RxState::of(&s, false), RxState::Searching);
         (s.error, s.running, s.finished) = (None, false, true);
         assert_eq!(RxState::of(&s, false), RxState::EndOfFile);
         assert_eq!(RxState::of(&s, true), RxState::Error);

@@ -337,6 +337,7 @@ impl Worker {
             faint: self.faint.out(),
             status: self.status.clone(),
             receiver_status: self.status.clone(),
+            failed: self.error.is_some() && self.source.is_none(),
             error: self.error.clone().or_else(|| self.audio_error.clone()),
             dropped: self.shared.dropped.load(Ordering::Relaxed),
             finished: self.finished,

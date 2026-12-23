@@ -276,6 +276,7 @@ impl RustyAirSdrApp {
                     channel: band.center + self.s.offset + 0.5 * (lo + hi),
                     channel_width: hi - lo,
                     running: snap.running,
+                    state: self.rx_state(),
                     status: &snap.receiver_status,
                     quality,
                 };

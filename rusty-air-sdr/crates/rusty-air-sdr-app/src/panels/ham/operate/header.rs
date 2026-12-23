@@ -47,7 +47,8 @@ impl OperatePanel {
                 self.station_ui(ui, cx);
                 self.guard_ui(ui);
             }
-            "guard" => {
+            "guard" => self.guard_ui(ui),
+            "phone guard" => {
                 // the setup window belongs to the station: the phone draws the guard beside it
                 self.guard_ui(ui);
                 return true;

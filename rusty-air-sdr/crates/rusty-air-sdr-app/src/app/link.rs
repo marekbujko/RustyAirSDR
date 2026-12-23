@@ -334,19 +334,24 @@ impl RustyAirSdrApp {
                 self.frame_decodes.extend_from_slice(&d);
                 self.frame_text.extend_from_slice(&t);
             }
+            // at a change of mode, what came in the old one (also from its second receiver) stays with it
+            let (before, d): (Vec<_>, Vec<_>) = d.into_iter().partition(|d| switched && d.mode != mode);
+            self.calls.push(&before);
             // a stop, another mode or another frequency: the calls of before are over
             self.calls.scope(self.snap.running, self.snap.mode, self.snap.center + self.snap.offset);
             self.calls.push(&d);
             self.calls.tick(std::time::SystemTime::now());
             self.calls.publish(std::time::SystemTime::now());
+            self.aircraft.feed(&before);
             self.aircraft.feed(&d);
             self.band_scan_tick(&d);
             self.decode_count += d.len() as u64;
             self.decodes.log.set_cap(self.s.prefs.decode_rows());
-            for d in d {
-                let late = switched && was == Some(d.mode);
-                let heard_in = if late { d.mode } else { mode };
-                self.decodes.log.push_in(d, heard_in);
+            for x in before {
+                self.decodes.log.push_in(x, was.unwrap_or(mode));
+            }
+            for x in d {
+                self.decodes.log.push_in(x, mode);
             }
             if switched {
                 self.text.clear();

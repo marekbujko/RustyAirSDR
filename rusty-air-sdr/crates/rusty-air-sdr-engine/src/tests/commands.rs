@@ -151,6 +151,7 @@ fn source_error_triggers_retry_with_backoff() {
     let e = Engine::spawn_with(c, true, f);
     let s = wait_for(&e, 2.0, |s| s.error.is_some());
     assert!(s.error.as_deref().unwrap_or("").contains("cable pulled"));
+    assert!(s.failed, "the source is gone");
     assert!(s.running);
     assert!(!e.is_idle());
     assert_eq!(counts.opens.load(Ordering::SeqCst), 1);

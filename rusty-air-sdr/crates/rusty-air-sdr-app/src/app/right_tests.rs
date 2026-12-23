@@ -203,7 +203,11 @@ fn every_place_has_the_same_state() {
     h.run_steps(3);
     assert!(!has(&h, "Receiving") && has(&h, "Searching"));
     Arc::make_mut(&mut h.state_mut().0.snap).status.locked = false;
-    Arc::make_mut(&mut h.state_mut().0.snap).error = Some("the radio is busy".into());
+    let snap = Arc::make_mut(&mut h.state_mut().0.snap);
+    // the lock of before stays in the status when the radio is lost
+    (snap.receiver_status.locked, snap.failed, snap.error) = (true, true, Some("the radio is busy".into()));
+    h.run_steps(3);
+    assert!(!has(&h, "Receiving") && has(&h, "Error"), "the Reception tab");
     h.state_mut().0.tab = Tab::Calls;
     h.run_steps(3);
     assert!(!has(&h, "Searching") && has(&h, "Error") && has(&h, "Retry"));

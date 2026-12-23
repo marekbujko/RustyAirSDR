@@ -146,7 +146,7 @@ impl RustyAirSdrApp {
             self.ham_header_ui(ui, tabs[cur].0);
         }
         if ham && self.mobile.on {
-            self.show(ui, Show::Panel("ham_operate", Some("guard")));
+            self.show(ui, Show::Panel("ham_operate", Some("phone guard")));
         }
         // the Sweep and Panorama pages lay out their own plots to the bottom
         if matches!(show, Show::Panel("scan_fastscan" | "scan_panorama", _)) {

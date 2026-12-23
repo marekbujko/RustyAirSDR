@@ -311,7 +311,10 @@ impl DecodePanel {
                 self.open_history = true;
             }
             if others > 0 || self.all_modes {
-                ui.checkbox(&mut self.all_modes, "All modes").on_hover_text(format!("Also show the {others} decodes that came in other modes"));
+                if ui.checkbox(&mut self.all_modes, "All modes").on_hover_text(format!("Also show the {others} decodes that came in other modes")).changed() {
+                    // the picked row may not be in the list any more
+                    self.selected = None;
+                }
             }
         });
         if self.log.dropped > 0 {
@@ -367,7 +370,7 @@ impl DecodePanel {
 }
 
 /// Under this width a row is two lines: the message has the first one to itself.
-const NARROW: f32 = 420.0;
+const NARROW: f32 = 600.0;
 const COL_TIME: f32 = 72.0;
 const COL_MODE: f32 = 100.0;
 
@@ -377,13 +380,13 @@ fn table(ui: &mut Ui, log: &DecodeLog, idx: &VecDeque<u64>, modes: bool, selecte
     let line_h = ui.text_style_height(&TextStyle::Monospace) + 4.0;
     let char_w = ui.painter().layout_no_wrap("0".into(), font.clone(), Color32::WHITE).size().x.max(1.0);
     let two = is_touch(ui) && ui.available_width() < NARROW;
-    let row_h = if two { (2.0 * line_h).max(44.0) } else { line_h };
+    let row_h = if is_touch(ui) { (2.0 * line_h).max(44.0) } else { line_h };
     let (header, text, weak) = (ui.visuals().strong_text_color(), ui.visuals().text_color(), ui.visuals().weak_text_color());
     let dark = ui.visuals().dark_mode;
     let summary_x = COL_TIME + if modes { COL_MODE } else { 0.0 };
 
     if !two {
-        let (hrect, _) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::hover());
+        let (hrect, _) = ui.allocate_exact_size(vec2(ui.available_width(), line_h), Sense::hover());
         let p = ui.painter().clone();
         cell(&p, hrect, 0.0, COL_TIME, "UTC", &font, header);
         if modes {
@@ -421,9 +424,7 @@ fn table(ui: &mut Ui, log: &DecodeLog, idx: &VecDeque<u64>, modes: bool, selecte
             let (first, second) = if two { rect.split_top_bottom_at_fraction(0.5) } else { (rect, rect) };
             // on two lines a long message goes on in the second one, beside the time
             let fits = if two { ((rect.width() - 8.0) / char_w) as usize } else { usize::MAX };
-            let cut = row.decode.summary.char_indices().nth(fits).map(|(i, _)| i);
-            let cut = cut.map(|i| row.decode.summary[..i].rfind(' ').filter(|&s| s > 0).unwrap_or(i));
-            let (message, rest) = row.decode.summary.split_at(cut.unwrap_or(row.decode.summary.len()));
+            let (message, rest) = split_line(&row.decode.summary, fits);
             cell(&p, second, 0.0, COL_TIME, time, &font, weak);
             if two {
                 cell(&p, second, summary_x, rect.width() - summary_x, rest.trim_start(), &font, text);
@@ -439,6 +440,20 @@ fn table(ui: &mut Ui, log: &DecodeLog, idx: &VecDeque<u64>, modes: bool, selecte
         }
     });
     ui.spacing_mut().item_spacing.y = spacing;
+}
+
+/// The start of `t` that fits in `columns`, cut at a space when there is one, and the rest. A Chinese, Japanese or
+/// Korean sign takes two columns.
+fn split_line(t: &str, columns: usize) -> (&str, &str) {
+    let mut used = 0;
+    let cut = t.char_indices().find(|(_, c)| {
+        used += if *c >= '\u{1100}' { 2 } else { 1 };
+        used > columns
+    });
+    match cut {
+        Some((i, _)) => t.split_at(t[..i].rfind(' ').filter(|&s| s > 0).unwrap_or(i)),
+        None => (t, ""),
+    }
 }
 
 fn cell(p: &egui::Painter, row: Rect, x: f32, w: f32, t: &str, font: &FontId, c: Color32) {
