@@ -137,3 +137,22 @@ fn on_a_phone_the_pictures_go_to_the_shared_folder() {
     assert!(!shared.join(gone.file()).exists() && shared.join(old.file()).exists());
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn a_picture_is_kept_in_the_app_when_the_shared_folder_takes_none() {
+    let (mut p, dir) = panel("fallback");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("shared"), b"a file").unwrap();
+    p.shared = Some(dir.join("shared"));
+    p.keep(&picture("a", 40, 40, 1), Keep::New, "fax", 1_796_860_800_000);
+    settle(&mut p);
+    let it = p.index().items[0].clone();
+    assert!(dir.join("images").join(it.file()).is_file() && p.dir().picture(&it).is_file());
+
+    // a file that is gone is said, not read for ever
+    std::fs::remove_file(p.dir().picture(&it)).unwrap();
+    p.worker.send(gallery_io::Job::View { dir: p.dir(), item: it.clone(), max_side: 100 });
+    settle(&mut p);
+    assert_eq!(p.unreadable, Some(it.id));
+    let _ = std::fs::remove_dir_all(dir);
+}

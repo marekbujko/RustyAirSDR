@@ -66,6 +66,8 @@ pub(super) struct GalleryPanel {
     pub(super) selected: Option<String>,
     view: Option<View>,
     view_asked: Option<String>,
+    /// The picture of the viewer whose file could not be read.
+    pub(super) unreadable: Option<String>,
     zoom: f32,
     fit: bool,
     pub(super) undo: Option<(Item, usize, Instant)>,
@@ -89,6 +91,7 @@ impl GalleryPanel {
             selected: None,
             view: None,
             view_asked: None,
+            unreadable: None,
             zoom: 1.0,
             fit: true,
             undo: None,
@@ -170,8 +173,15 @@ impl GalleryPanel {
                 self.save_index();
             }
             Done::KeepFailed(id, why) => {
-                self.index().remove(&id);
+                // a picture that did not grow: its earlier file is still there
+                if self.index().find(&id).is_some_and(|i| i.bytes == 0) {
+                    self.index().remove(&id);
+                }
                 self.status = why;
+            }
+            Done::ViewFailed(id, why) => {
+                log::warn!("{why}");
+                self.unreadable = Some(id);
             }
             Done::Thumb(id, px) => self.new_thumbs.push((id, px)),
             Done::View(id, px) => {
@@ -371,6 +381,7 @@ impl GalleryPanel {
         };
         if self.view.as_ref().is_none_or(|v| v.id != it.id) && self.view_asked.as_deref() != Some(it.id.as_str()) && it.bytes > 0 {
             self.view_asked = Some(it.id.clone());
+            self.unreadable = None;
             let dir = self.dir();
             self.worker.send(Job::View { dir, item: it.clone(), max_side });
         }
@@ -380,7 +391,11 @@ impl GalleryPanel {
         });
         self.tools_ui(ui, &it);
         let Some(tex) = self.view.as_ref().filter(|v| v.id == it.id).and_then(|v| v.tex.clone()) else {
-            ui.weak("Reading the picture …");
+            if self.unreadable.as_ref() == Some(&it.id) {
+                ui.label("The picture file is not there, or the app may not read it. Delete removes the picture from this list.");
+            } else {
+                ui.weak("Reading the picture …");
+            }
             return;
         };
         let size = tex.resolution_vec2();

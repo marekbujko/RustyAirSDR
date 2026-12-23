@@ -51,7 +51,7 @@ pub(super) fn write_png(path: &Path, w: u32, h: u32, rgba: &[u8]) -> Result<u64,
     }
     let err = |e: &dyn std::fmt::Display| format!("cannot write {}: {e}", path.display());
     let tmp = path.with_extension("png.tmp");
-    {
+    let write = || {
         let f = std::fs::File::create(&tmp).map_err(|e| err(&e))?;
         let mut enc = png::Encoder::new(std::io::BufWriter::new(f), w, h);
         enc.set_color(png::ColorType::Rgba);
@@ -59,8 +59,13 @@ pub(super) fn write_png(path: &Path, w: u32, h: u32, rgba: &[u8]) -> Result<u64,
         let mut wr = enc.write_header().map_err(|e| err(&e))?;
         wr.write_image_data(rgba).map_err(|e| err(&e))?;
         wr.finish().map_err(|e| err(&e))?;
+        std::fs::rename(&tmp, path).map_err(|e| err(&e))
+    };
+    if let Err(e) = write() {
+        // a part of a file (the disk is full) only takes space
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
     }
-    std::fs::rename(&tmp, path).map_err(|e| err(&e))?;
     Ok(std::fs::metadata(path).map(|m| m.len()).unwrap_or(0))
 }
 
@@ -138,6 +143,8 @@ pub(super) enum Done {
     KeepFailed(String, String),
     Thumb(String, Pixels),
     View(String, Pixels),
+    /// The picture with this id could not be read.
+    ViewFailed(String, String),
     /// A line for the status text.
     Note(String),
 }
@@ -145,13 +152,14 @@ pub(super) enum Done {
 fn run(job: Job) -> Option<Done> {
     Some(match job {
         Job::Keep { dir, mut item, img } => {
-            for d in [dir.own.as_path(), dir.pictures()] {
-                if let Err(e) = std::fs::create_dir_all(d) {
-                    return Some(Done::KeepFailed(item.id, format!("cannot make {}: {e}", d.display())));
-                }
+            if let Err(e) = std::fs::create_dir_all(&dir.own) {
+                return Some(Done::KeepFailed(item.id, format!("cannot make {}: {e}", dir.own.display())));
             }
+            let _ = std::fs::create_dir_all(dir.pictures());
             let (t, tw, th) = gallery::make_thumb(&img.rgba, img.width, img.height);
-            let wrote = write_png(&dir.picture(&item), img.width, img.height, &img.rgba).and_then(|n| Ok(n + write_png(&dir.thumb(&item), tw, th, &t)?));
+            let write = |p: &Path| write_png(p, img.width, img.height, &img.rgba);
+            // where the shared folder takes no files, the picture is kept in the app
+            let wrote = write(&dir.picture(&item)).or_else(|e| if dir.shared.is_some() { write(&dir.own.join(item.file())) } else { Err(e) }).and_then(|n| Ok(n + write_png(&dir.thumb(&item), tw, th, &t)?));
             match wrote {
                 Ok(n) => {
                     item.bytes = n;
@@ -174,7 +182,7 @@ fn run(job: Job) -> Option<Done> {
         },
         Job::View { dir, item, max_side } => match read_png(&dir.picture(&item)) {
             Ok(px) => Done::View(item.id, px.shrunk(max_side)),
-            Err(e) => Done::Note(e),
+            Err(e) => Done::ViewFailed(item.id, e),
         },
         Job::Delete { dir, items } => {
             for it in items {

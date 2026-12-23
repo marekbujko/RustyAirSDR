@@ -100,11 +100,11 @@ pub fn recording(files: &[PathBuf]) -> Result<PathBuf, String> {
         [one] => return Ok(one.clone()),
         [a, b] if is(a, "sigmf-meta") && is(b, "sigmf-data") => (a, b),
         [b, a] if is(a, "sigmf-meta") && is(b, "sigmf-data") => (a, b),
-        _ => return Err("the picked files are not the two files of one SigMF recording".to_owned()),
+        _ => return Err("the picked files are not the two files of one SigMF recording.".to_owned()),
     };
     if meta.file_stem() != data.file_stem() {
         if plain_stem(meta) != plain_stem(data) {
-            return Err("the picked files are of two recordings".to_owned());
+            return Err("the picked files are of two recordings.".to_owned());
         }
         std::fs::rename(data, meta.with_extension("sigmf-data")).map_err(|e| e.to_string())?;
     }

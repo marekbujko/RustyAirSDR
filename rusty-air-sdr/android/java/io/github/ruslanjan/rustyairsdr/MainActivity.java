@@ -165,7 +165,7 @@ public class MainActivity extends NativeActivity {
             return;
         }
         if (uris.size() > 2) {
-            answer("!pick one recording: one file, or the two files of a SigMF recording");
+            answer("!more than two files were picked. Pick one file, or the two files of a SigMF recording");
             return;
         }
         // the copy of a long recording takes time: not on the thread of the user interface
@@ -204,11 +204,22 @@ public class MainActivity extends NativeActivity {
         File[] old = dir.listFiles();
         if (old != null) for (File f : old) f.delete();
         if (!dir.isDirectory() && !dir.mkdirs()) return "!the folder " + dir + " could not be made";
+        String r = "!the copy did not end";
+        try {
+            r = copy(uris, dir);
+        } finally {
+            // copies of a pick that failed (the storage is full) only take space
+            File[] part = r.startsWith("!") ? dir.listFiles() : null;
+            if (part != null) for (File f : part) f.delete();
+        }
+        return r;
+    }
+
+    private String copy(List<Uri> uris, File dir) throws Exception {
         StringBuilder paths = new StringBuilder();
         long left = MAX_BYTES;
         for (Uri uri : uris) {
             File to = new File(dir, nameOf(uri));
-            boolean whole = false;
             try (InputStream in = getContentResolver().openInputStream(uri)) {
                 if (in == null) return "!the file could not be opened";
                 try (OutputStream out = new FileOutputStream(to)) {
@@ -219,10 +230,6 @@ public class MainActivity extends NativeActivity {
                         out.write(b, 0, n);
                     }
                 }
-                whole = true;
-            } finally {
-                // a part of a file (the storage is full) only takes space
-                if (!whole) to.delete();
             }
             if (paths.length() > 0) paths.append('\n');
             paths.append(to.getAbsolutePath());

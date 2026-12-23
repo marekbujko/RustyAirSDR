@@ -97,6 +97,7 @@ impl RustyAirSdrApp {
         };
         match (what, answer) {
             (_, Ok(files)) if files.is_empty() => {}
+            (PickFor::IqFile, Err(why)) => crate::filedlg::set_notice(format!("The recording was not opened: {why}.")),
             (_, Err(why)) => crate::filedlg::set_notice(format!("The file could not be read: {why}.")),
             (PickFor::IqFile, Ok(files)) => match crate::picker::recording(&files) {
                 Ok(path) => {
@@ -105,7 +106,12 @@ impl RustyAirSdrApp {
                     self.show_phone_tab(PhoneTab::Spectrum);
                 }
                 // the list stays open, to pick again
-                Err(why) => crate::filedlg::set_notice(format!("The recording was not opened: {why}")),
+                Err(why) => {
+                    for copy in &files {
+                        let _ = std::fs::remove_file(copy);
+                    }
+                    crate::filedlg::set_notice(format!("The recording was not opened: {why}"));
+                }
             },
             (PickFor::Codecs, Ok(files)) => {
                 let path = &files[0];
