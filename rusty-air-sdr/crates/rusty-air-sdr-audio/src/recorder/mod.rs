@@ -414,7 +414,7 @@ impl RecWriter {
                 self.files += 1;
                 self.path = p;
             }
-            Err(e) => self.error = format!("cannot write {}: {e}", p.display()),
+            Err(e) => self.error = storage::cannot_create(&p, &e),
         }
     }
 

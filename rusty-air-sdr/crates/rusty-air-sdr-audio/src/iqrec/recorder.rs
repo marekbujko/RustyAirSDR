@@ -310,7 +310,7 @@ impl IqRecorder {
             std::fs::create_dir_all(dir).map_err(|e| format!("cannot create the folder: {e}"))?;
         }
         let writer = IqWriter::create(path, f)
-            .map_err(|e| format!("cannot create {}: {e}", path.display()))?;
+            .map_err(|e| crate::storage::cannot_create(path, &e))?;
         while self.rx.try_recv().is_ok() {}
         let sh = &self.shared;
         sh.queued.store(0, Ordering::Relaxed);

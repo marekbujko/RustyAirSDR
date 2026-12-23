@@ -19,6 +19,11 @@ pub const LATE_ERRORS: bool = cfg!(target_os = "android");
 /// memory of the app: they stay in the file when the app is ended from outside.
 pub const PERIOD: Duration = Duration::from_secs(1);
 
+/// The words for a file that cannot be made. Android gives "Bad address" for a full shared storage.
+pub fn cannot_create(path: &Path, e: &dyn std::fmt::Display) -> String {
+    format!("cannot create {}{}: {e}", path.display(), if LATE_ERRORS { " (storage full?)" } else { "" })
+}
+
 /// The error of a file that was written and closed, if it comes late.
 pub fn check(path: &Path) -> Result<()> {
     if LATE_ERRORS { sync(path) } else { Ok(()) }

@@ -347,7 +347,7 @@ fn save(
     let mut err = String::new();
     let (mut written, mut missing) = (0u64, 0u64);
     match std::fs::File::create(&path) {
-        Err(e) => err = format!("cannot create {}: {e}", path.display()),
+        Err(e) => err = crate::storage::cannot_create(&path, &e),
         Ok(f) => {
             let mut f = std::io::BufWriter::with_capacity(1 << 20, f);
             let mut pos = start;
