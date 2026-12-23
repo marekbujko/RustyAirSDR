@@ -16,6 +16,7 @@ impl RecorderPanel {
     /// the frequency changes or the receiver stops (as in the C++ app).
     pub(super) fn keep_or_stop(&mut self, cx: &PanelCtx<'_>) {
         self.take_record_iq(cx);
+        use_shared(&mut self.s.dir);
         if let Ok(mut d) = self.dir_out.lock()
             && *d != self.s.dir
         {
@@ -113,6 +114,10 @@ impl RecorderPanel {
             if !e.is_empty() {
                 ui.colored_label(egui::Color32::LIGHT_RED, e);
             }
+        }
+        // a touch screen shows no hover text, so the phone app tells the folder here
+        if crate::filedlg::files_dir().is_some() {
+            ui.weak(format!("Saved in {}", self.s.dir));
         }
         ui.horizontal_wrapped(|ui| {
             use crate::widgets::phone_bar::small_button;
