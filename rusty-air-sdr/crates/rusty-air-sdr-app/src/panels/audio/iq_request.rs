@@ -94,4 +94,34 @@ mod tests {
         assert!(!p.iq.active());
         let _ = std::fs::remove_dir_all(dir);
     }
+
+    #[test]
+    fn the_iq_recording_ends_with_the_receiver_but_waits_for_its_start() {
+        let dir = std::env::temp_dir().join(format!("iq-stop-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("folder");
+        let mut p = RecorderPanel::default();
+        let start = |p: &mut RecorderPanel, name: &str| p.iq.start(&dir.join(name), IqRecOptions::default()).expect("starts");
+        start(&mut p, "a.sigmf-data");
+        p.end_iq_with_receiver(false);
+        assert!(p.iq.active(), "asked for before the start");
+        p.end_iq_with_receiver(true);
+        assert!(p.iq.active());
+        p.end_iq_with_receiver(false);
+        assert!(!p.iq.active(), "the receiver stopped");
+        // the next one waits for a start again
+        start(&mut p, "b.sigmf-data");
+        p.end_iq_with_receiver(false);
+        assert!(p.iq.active());
+        p.iq.stop();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_empty_folder_field_shows_the_default_folder() {
+        let mut p = RecorderPanel::default();
+        p.s.dir = " ".into();
+        assert_eq!(p.folder(), default_dir("Recordings"));
+        p.s.dir = "/tmp/x".into();
+        assert_eq!(p.folder(), "/tmp/x");
+    }
 }

@@ -69,6 +69,8 @@ pub(super) struct RecorderPanel {
     pub(super) error: String,
     /// The mode and the frequency the audio recording started in.
     pub(super) started: (String, f64),
+    /// The receiver has run during this IQ recording.
+    pub(super) iq_ran: bool,
     /// The recordings folder, for the Recording library panel.
     pub(super) dir_out: Arc<std::sync::Mutex<String>>,
     /// Saves the captions beside an audio recording (None in tests).
@@ -210,9 +212,7 @@ impl Panel for RecorderPanel {
     }
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
         folder_row(ui, "Folder:", &mut self.s.dir);
-        if !cx.snapshot.running && !self.iq.active() && !self.audio.active() {
-            ui.weak(record_slot::STOPPED);
-        }
+        self.stopped_line(ui, cx.snapshot.running);
         let freq = cx.center + cx.offset;
         let mode = cx.mode.0;
         ui.heading("Audio");

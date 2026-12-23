@@ -39,6 +39,7 @@ impl RecorderPanel {
     /// the frequency changes or the receiver stops (as in the C++ app).
     pub(super) fn keep_or_stop(&mut self, cx: &PanelCtx<'_>) {
         self.take_record_iq(cx);
+        self.end_iq_with_receiver(cx.snapshot.running);
         use_shared(&mut self.s.dir);
         if let Ok(mut d) = self.dir_out.lock()
             && *d != self.s.dir
@@ -60,6 +61,32 @@ impl RecorderPanel {
         if p > 0.0 {
             ui.add(egui::Label::new(egui::RichText::new(pause_text(p)).color(ui.visuals().warn_fg_color)).wrap());
         }
+    }
+
+    /// A stopped receiver gives no more samples: end the IQ recording, so that
+    /// its file and SigMF metadata are complete. A recording that a panel asked
+    /// for just before the start of the receiver waits for that start.
+    pub(super) fn end_iq_with_receiver(&mut self, running: bool) {
+        if !self.iq.active() {
+            self.iq_ran = false;
+        } else if running {
+            self.iq_ran = true;
+        } else if self.iq_ran {
+            self.iq.stop();
+            self.iq_ran = false;
+        }
+    }
+
+    /// Why a record button is grey, as text: a touch screen shows no hover text.
+    pub(super) fn stopped_line(&self, ui: &mut Ui, running: bool) {
+        if !running && !(self.iq.active() && self.audio.active()) {
+            ui.weak(STOPPED);
+        }
+    }
+
+    /// The folder the next recording goes to; an empty field means the default one.
+    pub(super) fn folder(&self) -> String {
+        if self.s.dir.trim().is_empty() { default_dir("Recordings") } else { self.s.dir.clone() }
     }
 
     pub(super) fn record_slot(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
@@ -116,10 +143,7 @@ impl RecorderPanel {
                     .on_hover_text(TIP_FORMAT);
             });
         });
-        // as text too: a touch screen shows no hover text
-        if !running && !self.iq.active() && !self.audio.active() {
-            ui.weak(STOPPED);
-        }
+        self.stopped_line(ui, running);
         ui.horizontal_wrapped(|ui| {
             ui.checkbox(&mut self.s.gated, "Skip silence").on_hover_text("Save only while there is signal");
             ui.add_enabled(self.s.gated, egui::Checkbox::new(&mut self.s.split, "Split")).on_hover_text("One file for each transmission");
@@ -154,15 +178,15 @@ impl RecorderPanel {
         }
         // a touch screen shows no hover text, so the phone app tells the folder here
         if crate::filedlg::files_dir().is_some() {
-            ui.weak(format!("Saved in {}", self.s.dir));
+            ui.weak(format!("Saved in {}", self.folder()));
         }
         ui.horizontal_wrapped(|ui| {
             use crate::widgets::phone_bar::small_button;
             if small_button(ui, "Library").on_hover_text("The recordings in the recordings folder: open one as the source").clicked() {
                 cx.open_panel(LIBRARY_PANEL);
             }
-            if small_button(ui, "Open folder").on_hover_text(format!("Open the recordings folder: {}", self.s.dir)).clicked() {
-                crate::widgets::codecs::reveal(ui.ctx(), Path::new(&self.s.dir));
+            if small_button(ui, "Open folder").on_hover_text(format!("Open the recordings folder: {}", self.folder())).clicked() {
+                crate::widgets::codecs::reveal(ui.ctx(), Path::new(&self.folder()));
             }
             if small_button(ui, "Recorder…").on_hover_text("Folder, names and the other recorder settings").clicked() {
                 cx.open_panel("audio_recorder");
