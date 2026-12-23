@@ -27,7 +27,7 @@ An F-Droid build (no drivers that need closed vendor libraries, no update check)
 | HackRF, Airspy, Airspy HF+, RX888 on USB | The same steps; the source is the radio's driver. |
 | `rtl_tcp` | On the **Radio** tab, set the source to rtl_tcp and type the host and the port. The server can be a computer on the network (`rtl_tcp -a 0.0.0.0`) or a driver app on the phone. |
 | SpyServer, KiwiSDR, OpenWebRX, HPSDR, TCI | The source is the network radio's driver. |
-| IQ recordings | Copy the files to `Android/data/io.github.ruslanjan.rustyairsdr/files` on the phone. **More > Open IQ file** lists them. |
+| IQ recordings | **More > Open IQ file** lists the recordings of the app. For a file from another app or a computer, use **Pick a file on the phone…** there. |
 
 A dongle takes its power from the phone. If the phone does not find it, use a USB hub with its own power supply.
 
@@ -57,9 +57,27 @@ Low power** draws the screen 10 times per second.
 The file dialogs of the desktop program do not exist on Android. The app has the file picker of the system for two
 tasks: **Open IQ file > Pick a file on the phone…** and **Help > Voice codecs > Import .so or .zip…**. The picked file
 is copied into the folder `picked` of the app (an older copy is deleted first), because the program reads files by
-their path. For all other tasks the app uses one folder that needs no permission:
-`Android/data/io.github.ruslanjan.rustyairsdr/files`. "Save" writes there and shows the path; "choose a folder" gives
-that folder; "open" works for IQ recordings (the list of **Open IQ file**). Settings, data and logs are in the internal
+their path.
+
+For all other tasks the app uses the folder `Download/RustyAirSDR` of the phone, which each file manager and a computer
+on USB can open:
+
+- `Recordings`: the IQ and audio recordings, `Recordings/Calls/<date>` (Record each call), `Recordings/Scan` and
+  `Recordings/SSB conversations`; `Clips`: the audio clips.
+- "Save" (exports, pictures, lists) writes into `Download/RustyAirSDR` and shows the path.
+- **Radio > Open folder** opens the recordings in the file manager. If the phone has none for a folder, the app opens the
+  downloads, or copies the path.
+
+Android 11 and later let the app write there without a permission. Android 8 to 10 ask for the storage permission at
+the first recording or save; until it is given, the files go to `Android/data/io.github.ruslanjan.rustyairsdr/files`.
+Android shows an app only the files that it made: the app does not list files that another app put into the folder, or
+its own files from before it was installed again (they stay on the phone, and the file manager shows them). The files
+are not deleted when the app is removed.
+
+At its start the app moves the `Recordings` and `Clips` of older versions from `Android/data/…/files` to the new folder.
+The recordings folder can be changed in **Radio > Recorder…** to another folder in `Download` or `Documents`; where the
+app cannot write, it uses the default folder and says so. "Open" dialogs work for IQ recordings only (the list of
+**Open IQ file**). Settings, data and logs are in the internal
 storage of the app. The log also goes to `logcat` with the tag `RustyAirSDR`.
 
 ## Windows
