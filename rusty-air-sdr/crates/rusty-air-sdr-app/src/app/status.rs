@@ -129,7 +129,7 @@ impl RustyAirSdrApp {
         let snap = &self.snap;
         // a reading moves to the next line whole, not cut in two
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-        crate::widgets::toolbar::state_label(ui, snap.running, snap.receiver_status.locked, snap.status.locked);
+        self.rx_state().label(ui);
         ui.separator();
         let freq = if snap.center > 0.0 { snap.center + self.s.offset } else { self.s.center + self.s.offset };
         ui.monospace(format_freq(freq));
@@ -168,7 +168,7 @@ impl RustyAirSdrApp {
                 Some(s) => format!("SNR {s:.1} dB"),
                 None => "SNR --".to_owned(),
             });
-            crate::widgets::margin::label(ui, snap.margin.as_ref(), self.s.mode);
+            crate::widgets::margin::label(ui, crate::widgets::margin::shown(snap), self.s.mode);
             ui.separator();
         }
         // a receiver that does not count its frames: the decodes it gave since the mode was chosen. A picture or a
@@ -181,10 +181,6 @@ impl RustyAirSdrApp {
             ui.separator();
             ui.colored_label(ui.visuals().warn_fg_color, format!("dropped {}", snap.dropped))
                 .on_hover_text("Blocks or decodes dropped because a consumer was slow");
-        }
-        if snap.finished {
-            ui.separator();
-            ui.weak("end of file");
         }
         let err = self.engine.error().map(str::to_owned).or_else(|| snap.error.clone());
         if let Some(e) = err {

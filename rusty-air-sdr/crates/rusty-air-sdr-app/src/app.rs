@@ -371,10 +371,8 @@ impl RustyAirSdrApp {
         self.decode_count = 0;
         self.spectrum.reset_peak();
         self.text.clear();
-        // the new mode opens on its main tab; a followed call only visits its mode, so the tab stays
-        if !self.s.follow_calls {
-            self.tab = right::right_tabs::main_tab(self.s.mode);
-        }
+        // the new mode opens on its main tab (a followed call is heard by a second receiver: it is no change of mode)
+        self.tab = right::right_tabs::main_tab(self.s.mode);
         if self.s.source.kind == SourceType::TestSignal && self.s.source.test_follows_mode {
             self.s.center = default_frequency(self.s.mode);
             self.s.offset = 0.0;

@@ -139,10 +139,14 @@ impl RustyAirSdrApp {
         }
         let show = tabs[cur].2;
         // the ham header is under the row of tabs, so that the tabs stay where they are; on the phone it scrolls with
-        // the page, which had no room left under it
+        // the page, which had no room left under it, but Halt TX never scrolls away while something is armed or on
+        // the air
         let ham = matches!(self.s.workspace, Workspace::Ham);
         if ham && !self.mobile.on {
             self.ham_header_ui(ui, tabs[cur].0);
+        }
+        if ham && self.mobile.on {
+            self.show(ui, Show::Panel("ham_operate", Some("guard")));
         }
         // the Sweep and Panorama pages lay out their own plots to the bottom
         if matches!(show, Show::Panel("scan_fastscan" | "scan_panorama", _)) {
@@ -158,7 +162,13 @@ impl RustyAirSdrApp {
     }
 
     fn ham_header_ui(&mut self, ui: &mut Ui, tab: &str) {
-        let part = ham_header(tab);
+        let part = match ham_header(tab) {
+            // the guard is above the scrolled page
+            "guard" if self.mobile.on => return,
+            "station" if self.mobile.on => "phone station",
+            "header" if self.mobile.on => "phone header",
+            p => p,
+        };
         self.show(ui, Show::Panel("ham_operate", Some(part)));
         if part != "guard" {
             ui.separator();

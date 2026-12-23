@@ -9,7 +9,7 @@
 
 use super::Tab;
 use crate::app::RustyAirSdrApp;
-use crate::widgets::empty::{Empty, Rx};
+use crate::widgets::empty::Empty;
 use crate::widgets::{aircraft, band_scan};
 use rusty_air_sdr_core::ModeId;
 use rusty_air_sdr_modes::outputs::{self, Outputs};
@@ -117,13 +117,9 @@ impl Tab {
 impl RustyAirSdrApp {
     /// What `tab` of `mode` says while it is empty.
     pub(in crate::app) fn empty_text(&self, tab: Tab, mode: ModeId) -> Empty {
-        let snap = &self.snap;
-        let rx = match (snap.running, snap.receiver_status.locked) {
-            (false, _) => Rx::Stopped,
-            (true, false) => Rx::Searching,
-            (true, true) => Rx::Receiving,
-        };
+        let error = self.engine.error().map(str::to_owned).or_else(|| self.snap.error.clone()).unwrap_or_default();
+        let slots = matches!(mode.0, "ft8" | "ft4" | "ft2" | "wspr" | "jt65" | "jt9" | "q65" | "fst4" | "msk144" | "jt4");
         let mode = registry::name(mode);
-        Empty { what: tab.what(mode), rx, elsewhere: snap.status.locked, mode, channel: self.band().center + self.s.offset, start: Default::default() }
+        Empty { what: tab.what(mode), rx: self.rx_state(), error, slots, mode, channel: self.band().center + self.s.offset, start: Default::default() }
     }
 }

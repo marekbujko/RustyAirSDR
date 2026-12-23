@@ -94,7 +94,8 @@ fn the_tabs_are_those_the_mode_fills() {
         ("noaa_apt", Tab::Images, "Images", "Calls"),
         ("navtex", Tab::Text, "Decodes", "Images"),
         ("cw", Tab::Text, "Tables", "Images"),
-        ("ft8", Tab::Decodes, "Decodes", "Text"),
+        ("ft8", Tab::Decodes, "Text", "Images"),
+        ("sstv", Tab::Images, "Decodes", "Calls"),
         ("ais", Tab::Decodes, "Decodes", "Calls"),
         ("adsb", Tab::Aircraft, "Aircraft", "Images"),
         ("vdl2", Tab::Aircraft, "Tables", "Calls"),
@@ -145,22 +146,6 @@ fn a_data_message_is_no_call() {
     assert_eq!(calls.len(), 1);
 }
 
-/// Trunk following visits the mode of the voice channel: the user's tab comes back with the control channel.
-#[test]
-fn a_followed_call_does_not_move_the_tab() {
-    let mut h = harness(0);
-    in_mode(&mut h, "mpt1327_trunking");
-    assert_eq!(h.state().0.tab, Tab::Calls);
-    let app = &mut h.state_mut().0;
-    app.s.follow_calls = true;
-    app.s.mode = ModeId("nfm");
-    app.mode_changed();
-    Arc::make_mut(&mut app.snap).mode = Some(ModeId("nfm"));
-    h.run();
-    assert!(!has(&h, "Calls"));
-    assert_eq!(h.state().0.tab, Tab::Calls);
-}
-
 /// "Receiving" is said of the channel the user is on: another channel of the span that is locked is not it.
 #[test]
 fn receiving_is_said_of_the_own_channel() {
@@ -173,7 +158,7 @@ fn receiving_is_said_of_the_own_channel() {
             h.run_steps(3);
             let all: Vec<_> = h.query_all_by_label(text).map(|n| n.rect()).collect();
             assert!(!all.is_empty() && all.iter().all(|r| r.right() <= size.x), "{text} at {size:?}: {all:?}");
-            assert!(any == here || size.x < 600.0 || h.query_all_by_label_contains("another channel is active").next().is_some());
+            assert!(any == here || h.query_all_by_label_contains("another channel is active").next().is_some());
         }
     }
 }
@@ -187,4 +172,40 @@ fn a_stopped_mode_does_not_say_it_has_no_settings() {
     Arc::make_mut(&mut h.state_mut().0.snap).running = true;
     h.run_steps(2);
     assert!(has(&h, "This mode has no settings."));
+}
+
+/// A row that was picked in one mode does not stay open beside the list of another.
+#[test]
+fn a_picked_row_goes_with_its_mode() {
+    use rusty_air_sdr_core::Decode;
+    let mut h = harness(0);
+    in_mode(&mut h, "dmr");
+    let app = &mut h.state_mut().0;
+    app.calls.push(&[Decode::new(ModeId("dmr"), "a call").field("kind", "group").field("source", 1).field("destination", 9)]);
+    app.decodes.log.push(Decode::new(ModeId("dmr"), "one"));
+    h.run_steps(2);
+    let app = &mut h.state_mut().0;
+    assert!(app.calls.selected.is_some(), "the desktop picks the first call");
+    (app.decodes.selected, app.calls.phone_details) = (Some(0), true);
+    in_mode(&mut h, "p25");
+    let app = &h.state().0;
+    assert_eq!((app.calls.selected, app.calls.phone_details, app.decodes.selected), (None, false, None));
+}
+
+/// The Reception tab speaks of the tuned channel too, and a source that failed is no "Searching".
+#[test]
+fn every_place_has_the_same_state() {
+    let mut h = harness(0);
+    in_mode(&mut h, "dmr");
+    h.state_mut().0.tab = Tab::Reception;
+    let snap = Arc::make_mut(&mut h.state_mut().0.snap);
+    (snap.running, snap.receiver_status.locked, snap.status.locked) = (true, false, true);
+    h.run_steps(3);
+    assert!(!has(&h, "Receiving") && has(&h, "Searching"));
+    Arc::make_mut(&mut h.state_mut().0.snap).status.locked = false;
+    Arc::make_mut(&mut h.state_mut().0.snap).error = Some("the radio is busy".into());
+    h.state_mut().0.tab = Tab::Calls;
+    h.run_steps(3);
+    assert!(!has(&h, "Searching") && has(&h, "Error") && has(&h, "Retry"));
+    assert!(has(&h, "It cannot receive now. the radio is busy"));
 }

@@ -242,16 +242,6 @@ impl CallsPanel {
         self.calls.len()
     }
 
-    /// The call belongs to the list the tab shows.
-    fn in_view(&self, c: &Call) -> bool {
-        self.all_modes || self.mode.is_none_or(|m| c.heard_in == m)
-    }
-
-    /// How many calls the tab shows without a filter: the number in its name.
-    pub fn count(&self) -> usize {
-        self.calls.iter().filter(|c| self.in_view(c)).count()
-    }
-
     pub fn calls(&self) -> impl Iterator<Item = &Call> {
         self.calls.iter()
     }

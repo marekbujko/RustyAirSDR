@@ -6,6 +6,7 @@
 # Measured with the test signals (test tab_survey of rusty-air-sdr-app), except:
 # - "calls" is set by hand: the voice modes that say who talks to whom;
 # - ft8 ft4 ft2 wspr jt65 jt9 q65 fst4 msk144 jt4 follow the clock, so they decode only in real time;
+# - plugins gives what the loaded plugin gives;
 # - iptv needs a network stream; it gives what the other television modes give.
 3g_ale	decodes text tables
 acars	decodes
@@ -131,10 +132,10 @@ fsk441	decodes
 fsk_analyser	text tables
 fsk_modem	decodes tables
 fsq	decodes text
-fst4	decodes
-ft2	decodes
-ft4	decodes
-ft8	decodes
+fst4	decodes text tables
+ft2	decodes text tables
+ft4	decodes text tables
+ft8	decodes text tables
 futaba_rc_s_fhss	decodes tables
 fy_2_s_vissr	images
 fy_3_ahrpt	decodes images tables
@@ -202,10 +203,10 @@ jove_bursts	text tables
 jpss_hrd_noaa_21	decodes images tables
 jpss_hrd_npp_noaa_20	decodes images tables
 js8call	decodes text tables
-jt4	decodes
-jt65	decodes
+jt4	decodes text tables
+jt65	decodes text tables
 jt6m	decodes text
-jt9	decodes
+jt9	decodes text tables
 kaal	decodes
 kaft	decodes text tables
 kait	decodes images
@@ -258,7 +259,7 @@ moon_echo_eme_test	decodes images tables
 motorola_type_ii	decodes calls tables
 mpt1327_trunking	decodes calls tables
 msg_raw_data	images
-msk144	decodes
+msk144	decodes text tables
 mt63	decodes text
 multitone_paging	decodes tables
 muse	decodes images tables
@@ -303,7 +304,7 @@ pi4	decodes
 piccolo_mk_vi	decodes text
 pilotaware_p3i	decodes tables
 plnoise	text tables
-plugins	-
+plugins	decodes
 pmr446_analog	decodes tables
 pocsag	decodes
 proba_s_band_dump	decodes images tables
@@ -312,7 +313,7 @@ psk31	decodes text tables
 psk_demodulator_experimental	decodes tables
 ptt_log	text tables
 pulsar_folding	decodes images tables
-q65	decodes
+q65	decodes text tables
 qi	decodes tables
 qo_100	decodes tables
 qrss_grabber	text images tables
@@ -408,7 +409,7 @@ winmor	decodes tables
 wireless_m_bus_meters	decodes tables
 wireless_mic_finder	decodes tables
 wisun	decodes tables
-wspr	decodes
+wspr	decodes text tables
 xpa	decodes tables
 xpa2	decodes tables
 yaesu_fusion	decodes calls

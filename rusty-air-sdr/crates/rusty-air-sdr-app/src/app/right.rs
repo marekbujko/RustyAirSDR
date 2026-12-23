@@ -105,10 +105,14 @@ impl RustyAirSdrApp {
             return;
         }
         let mut open = true;
+        let empty = self.empty_text(Tab::Aircraft, self.snap.mode.unwrap_or(self.s.mode));
         let station = self.s.station.position;
         egui::Window::new("Aircraft").open(&mut open).default_size([1000.0, 700.0]).resizable(true).show(ctx, |ui| {
-            self.aircraft.ui(ui, &mut self.s.aircraft, station, true);
+            self.aircraft.ui(ui, &mut self.s.aircraft, station, true, &empty);
         });
+        if empty.start.get() {
+            self.start_again();
+        }
         if std::mem::take(&mut self.aircraft.want_station) {
             self.station_open = true;
         }
@@ -146,7 +150,8 @@ impl RustyAirSdrApp {
             tables: here && !tables.is_empty(),
         };
         let has = self.extras.right_tabs.tabs(mode, now);
-        (self.decodes.mode, self.calls.mode) = (Some(mode), Some(mode));
+        self.decodes.show_mode(mode);
+        self.calls.show_mode(mode);
         let scan = band_scan::supports(mode.0);
         let shown = right_tabs::shown(mode, has);
         // a mode that the app itself changed to (a followed call) may not have the user's tab: that tab comes back
@@ -187,6 +192,9 @@ impl RustyAirSdrApp {
         let empty = self.empty_text(tab, mode);
         match tab {
             Tab::Decodes => {
+                if self.mobile.on {
+                    crate::widgets::phone_bar::touch_sized(ui);
+                }
                 self.decodes.ui(ui, &empty);
                 if std::mem::take(&mut self.decodes.open_history) {
                     self.open_panel("store_history");
@@ -232,10 +240,9 @@ impl RustyAirSdrApp {
                 }
             }
             Tab::Aircraft => {
-                self.aircraft.why_empty = format!("{} {}", empty.what, empty.why());
                 let station = self.s.station.position;
                 self.aircraft.phone = self.mobile.on;
-                self.aircraft.ui(ui, &mut self.s.aircraft, station, false);
+                self.aircraft.ui(ui, &mut self.s.aircraft, station, false, &empty);
                 if std::mem::take(&mut self.aircraft.want_station) {
                     self.station_open = true;
                 }
@@ -257,7 +264,7 @@ impl RustyAirSdrApp {
             }
             Tab::Reception => {
                 if snap.running {
-                    crate::widgets::margin::section(ui, snap.margin.as_ref(), mode);
+                    crate::widgets::margin::section(ui, crate::widgets::margin::shown(&snap), mode);
                 }
                 let band = self.band();
                 let (lo, hi) = self.channel_band();
@@ -269,7 +276,7 @@ impl RustyAirSdrApp {
                     channel: band.center + self.s.offset + 0.5 * (lo + hi),
                     channel_width: hi - lo,
                     running: snap.running,
-                    status: &snap.status,
+                    status: &snap.receiver_status,
                     quality,
                 };
                 if let Some(f) = self.receiver.ui(ui, &cx) {
@@ -278,7 +285,7 @@ impl RustyAirSdrApp {
             }
         }
         if empty.start.get() {
-            self.start();
+            self.start_again();
         }
         // the Calls tab's Listen / Hold picks (and the end of a Listen, which comes on any tab)
         for p in self.calls.take_params() {

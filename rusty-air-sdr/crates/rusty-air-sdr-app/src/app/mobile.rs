@@ -123,8 +123,7 @@ impl RustyAirSdrApp {
         let st = ToolbarState {
             running: snap.running,
             engine_ok: self.engine.is_ok(),
-            status: &snap.status,
-            locked_here: snap.receiver_status.locked,
+            state: self.rx_state(),
             recording: self.recording(),
             adc_peak_db: snap.adc_peak_db,
             listen: self.readout_hz(),
@@ -210,9 +209,7 @@ impl RustyAirSdrApp {
             ui.add_space(2.0);
         });
         if again {
-            // a source that waits to be opened again opens now
-            self.stop();
-            self.start();
+            self.start_again();
         }
         if radio {
             self.show_phone_tab(PhoneTab::Radio);

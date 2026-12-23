@@ -178,6 +178,14 @@ impl RustyAirSdrApp {
         }
     }
 
+    /// Start, also while a source that failed waits to be opened again: it opens now.
+    pub(super) fn start_again(&mut self) {
+        if self.snap.running {
+            self.stop();
+        }
+        self.start();
+    }
+
     pub(super) fn stop(&mut self) {
         self.send(Command::Stop);
     }
@@ -316,8 +324,10 @@ impl RustyAirSdrApp {
                 self.s.source.remember_server(crate::widgets::source::is_network);
             }
             self.keep_channel_in_band();
-            let d = self.engine.take_decodes(DECODES_PER_FRAME);
-            let t = self.engine.take_text(TEXT_PER_FRAME);
+            // at a change of mode the whole backlog: the rest would come as if from the new mode
+            let (max_d, max_t) = if switched { (usize::MAX, usize::MAX) } else { (DECODES_PER_FRAME, TEXT_PER_FRAME) };
+            let d = self.engine.take_decodes(max_d);
+            let t = self.engine.take_text(max_t);
             self.frame_decodes.clear();
             self.frame_text.clear();
             if !self.panels.is_empty() {

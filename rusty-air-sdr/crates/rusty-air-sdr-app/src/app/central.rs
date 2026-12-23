@@ -209,11 +209,7 @@ impl RustyAirSdrApp {
         ui.horizontal(|ui| {
             ui.weak("State");
             let st = &snap.status;
-            let here = snap.receiver_status.locked;
-            let mut text = crate::widgets::toolbar::state_word(snap.running, here).to_owned();
-            if snap.running && st.locked && !here {
-                text = format!("{text}, {}", crate::widgets::toolbar::ELSEWHERE);
-            }
+            let mut text = self.rx_state().text();
             // what the receiver says of the signal; many say only "searching"
             if snap.running && !st.text.is_empty() && !st.text.eq_ignore_ascii_case("searching") {
                 text = format!("{text}: {}", st.text);

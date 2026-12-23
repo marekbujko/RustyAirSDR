@@ -52,8 +52,8 @@ pub fn paint(painter: &Painter, rect: Rect, view: (f64, f64), center: f64, finds
         }
     }
     let faint = shown.iter().filter(|s| s.faint).count();
-    // top left: the channel label is often near the top right
-    painter.text(rect.left_top() + vec2(6.0, 4.0), Align2::LEFT_TOP, note(faint, shown.len(), finds.seconds), font, FAINT_COLOR.gamma_multiply(0.8));
+    // top left, under the line of the channel label
+    painter.text(rect.left_top() + vec2(6.0, 22.0), Align2::LEFT_TOP, note(faint, shown.len(), finds.seconds), font, FAINT_COLOR.gamma_multiply(0.8));
 }
 
 /// "3 faint of 8 signals (10 s)": the corner note.

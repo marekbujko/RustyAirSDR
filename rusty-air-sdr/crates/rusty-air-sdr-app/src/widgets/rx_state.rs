@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
+//! What the receiver does now, in one word that is the same in every place (docs/UI_DESIGN.md, "The state of
+//! reception").
+
+use egui::{Color32, RichText, Ui};
+use rusty_air_sdr_engine::Snapshot;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RxState {
+    Stopped,
+    /// No signal of the mode on the tuned channel.
+    Searching,
+    /// The same, and another channel of the span has one.
+    Elsewhere,
+    Receiving,
+    /// The recording was played to its end.
+    EndOfFile,
+    /// The source, the radio or the engine failed; the engine may still try to open it again.
+    Error,
+}
+
+/// Said beside "Searching" when only another channel of the span is locked.
+pub const ELSEWHERE: &str = "another channel is active";
+
+impl RxState {
+    /// `failed`: the engine itself has an error.
+    pub fn of(snap: &Snapshot, failed: bool) -> RxState {
+        // FM broadcast is locked by the pilot of its stereo: a station in mono is received without it
+        let mono = snap.mode.is_some_and(|m| m.0 == "fm") && snap.margin.as_ref().is_some_and(|m| !m.below_noise && m.margin_db >= 0.0);
+        if snap.running && (snap.receiver_status.locked || mono) {
+            RxState::Receiving
+        } else if failed || snap.error.is_some() {
+            RxState::Error
+        } else if snap.finished {
+            RxState::EndOfFile
+        } else if !snap.running {
+            RxState::Stopped
+        } else if snap.status.locked {
+            RxState::Elsewhere
+        } else {
+            RxState::Searching
+        }
+    }
+
+    pub fn word(self) -> &'static str {
+        match self {
+            RxState::Stopped => "Stopped",
+            RxState::Searching | RxState::Elsewhere => "Searching",
+            RxState::Receiving => "Receiving",
+            RxState::EndOfFile => "End of file",
+            RxState::Error => "Error",
+        }
+    }
+
+    /// The word, with what is beside it, on one line.
+    pub fn text(self) -> String {
+        if self == RxState::Elsewhere { format!("{}, {ELSEWHERE}", self.word()) } else { self.word().to_owned() }
+    }
+
+    /// The word in its colour. What is beside it is under the pointer, and on a finger-sized screen under the word.
+    pub fn label(self, ui: &mut Ui) {
+        match self {
+            RxState::Receiving => {
+                ui.colored_label(Color32::from_rgb(110, 200, 120), self.word());
+            }
+            RxState::Error => {
+                ui.colored_label(ui.visuals().error_fg_color, self.word());
+            }
+            _ => {
+                ui.weak(self.word()).on_hover_text(match self {
+                    RxState::Elsewhere => ELSEWHERE,
+                    RxState::Searching => "No signal of this mode on the channel",
+                    _ => "The receiver does not run",
+                });
+            }
+        }
+    }
+
+    /// The same on the phone, where nothing hovers.
+    pub fn phone_label(self, ui: &mut Ui) {
+        if self == RxState::Elsewhere {
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.weak(self.word());
+                ui.weak(RichText::new(ELSEWHERE).small());
+            });
+        } else {
+            self.label(ui);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_state_comes_from_the_whole_snapshot() {
+        let mut s = Snapshot::default();
+        assert_eq!(RxState::of(&s, false), RxState::Stopped);
+        s.running = true;
+        assert_eq!(RxState::of(&s, false), RxState::Searching);
+        s.status.locked = true;
+        assert_eq!(RxState::of(&s, false).text(), "Searching, another channel is active");
+        s.receiver_status.locked = true;
+        assert_eq!(RxState::of(&s, false), RxState::Receiving);
+        // a radio that does not open: the engine runs on and tries again
+        (s.status.locked, s.receiver_status.locked, s.error) = (false, false, Some("no such device".into()));
+        assert_eq!(RxState::of(&s, false), RxState::Error);
+        (s.error, s.running, s.finished) = (None, false, true);
+        assert_eq!(RxState::of(&s, false), RxState::EndOfFile);
+        assert_eq!(RxState::of(&s, true), RxState::Error);
+    }
+}

@@ -8,6 +8,7 @@ pub mod aircraft;
 pub mod band_scan;
 pub mod calls;
 pub mod receiver;
+pub mod rx_state;
 pub mod cleanup_popup;
 pub mod codecs;
 mod plugins;

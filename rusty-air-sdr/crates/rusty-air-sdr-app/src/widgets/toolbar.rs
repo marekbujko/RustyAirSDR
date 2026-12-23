@@ -7,6 +7,7 @@
 //! volume with mute and the Audio cleanup button. It edits the settings and reports what the app must act
 //! on; it never talks to the engine itself.
 
+use super::rx_state::RxState;
 use crate::tour::{self, Anchor};
 use crate::format::{FREQ_DIGITS, first_significant, format_offset, freq_digits, step_digit};
 use crate::settings::{Settings, TUNE_STEPS, Workspace};
@@ -15,7 +16,7 @@ use crate::widgets::freq_entry;
 use crate::widgets::icons::{Icon, icon_button};
 use crate::widgets::mode_picker::{mode_tree, tune_toggle};
 use egui::{Align2, Color32, CornerRadius, FontId, Id, Rect, RichText, Sense, Ui, pos2, vec2};
-use rusty_air_sdr_core::{Hz, RxStatus};
+use rusty_air_sdr_core::Hz;
 use rusty_air_sdr_engine::CleanupStats;
 use rusty_air_sdr_modes::registry;
 
@@ -45,9 +46,8 @@ pub struct ToolbarOut {
 pub struct ToolbarState<'a> {
     pub running: bool,
     pub engine_ok: bool,
-    pub status: &'a RxStatus,
-    /// The receiver of the tuned channel is locked (`status` also counts the other channels of the span).
-    pub locked_here: bool,
+    /// What the receiver of the tuned channel does.
+    pub state: RxState,
     /// A panel records now (the rec light).
     pub recording: bool,
     /// Peak level of the radio's samples in dBFS (None: no samples).
@@ -199,7 +199,7 @@ pub fn toolbar(ui: &mut Ui, s: &mut Settings, st: &ToolbarState<'_>, text: &mut 
         ui.vertical(|ui| {
             ui.label(RichText::new(registry::name(s.mode)).strong().size(15.0))
                 .on_hover_text(registry::info(s.mode).map_or("", |i| i.blurb));
-            state_label(ui, st.running, st.locked_here, st.status.locked);
+            st.state.label(ui);
         });
         ui.separator();
         recording_and_memory(ui, st.recording, &mut out);
@@ -217,32 +217,6 @@ pub fn toolbar(ui: &mut Ui, s: &mut Settings, st: &ToolbarState<'_>, text: &mut 
     }
     ui.add_space(2.0);
     out
-}
-
-/// The state of the receiver in one word, the same in every place. `here`: the tuned channel is locked (another
-/// channel of the span does not count).
-pub fn state_word(running: bool, here: bool) -> &'static str {
-    match (running, here) {
-        (false, _) => "Stopped",
-        (true, false) => "Searching",
-        (true, true) => "Receiving",
-    }
-}
-
-/// Said beside "Searching" when only another channel of the span is locked.
-pub const ELSEWHERE: &str = "another channel is active";
-
-/// The state in its colour. `any`: a channel of the span is locked.
-pub fn state_label(ui: &mut Ui, running: bool, here: bool, any: bool) {
-    let word = state_word(running, here);
-    if running && here {
-        ui.colored_label(Color32::from_rgb(110, 200, 120), word);
-    } else {
-        let r = ui.weak(word);
-        if running && any {
-            r.on_hover_text(ELSEWHERE);
-        }
-    }
 }
 
 /// A guess of the width of `toolbar_tail` before it was drawn once.

@@ -8,6 +8,7 @@
 
 pub mod carriers;
 
+use super::rx_state::RxState;
 use crate::format::format_freq;
 use carriers::Carriers;
 use egui::{Color32, RichText, Ui};
@@ -100,7 +101,12 @@ pub fn quality_ui(ui: &mut Ui, table: Option<&TableOut>, running: bool, status: 
                 rows.push(vec!["decodes".into(), status.decodes.to_string()]);
             }
             fallback = rows;
-            (super::toolbar::state_word(running, status.locked), &fallback)
+            let v = match (running, status.locked) {
+                (false, _) => RxState::Stopped,
+                (true, false) => RxState::Searching,
+                (true, true) => RxState::Receiving,
+            };
+            (v.word(), &fallback)
         }
     };
     ui.horizontal(|ui| {

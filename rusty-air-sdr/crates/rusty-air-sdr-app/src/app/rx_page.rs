@@ -19,8 +19,7 @@ impl RustyAirSdrApp {
         let st = ToolbarState {
             running: self.snap.running,
             engine_ok: self.engine.is_ok(),
-            status: &self.snap.status,
-            locked_here: self.snap.receiver_status.locked,
+            state: self.rx_state(),
             recording: self.recording(),
             adc_peak_db: self.snap.adc_peak_db,
             listen: self.readout_hz(),
@@ -40,7 +39,8 @@ impl RustyAirSdrApp {
             return;
         }
         // a narrow window: the panels give way before the spectrum does
-        let side_max = ((ui.available_width() - SPECTRUM_MIN) / 2.0).max(PANEL_MIN);
+        let open = if self.s.show_left && self.s.show_decodes { 2.0 } else { 1.0 };
+        let side_max = ((ui.available_width() - SPECTRUM_MIN) / open).max(PANEL_MIN);
         if self.s.show_left {
             Panel::left("left-panel").resizable(true).default_size(330.0).size_range(240.0..=side_max).show(ui, |ui| self.left_panel(ui));
         }
@@ -55,6 +55,11 @@ impl RustyAirSdrApp {
             }
             self.central(ui)
         });
+    }
+
+    /// The state of reception, for every place that shows it.
+    pub(super) fn rx_state(&self) -> crate::widgets::rx_state::RxState {
+        crate::widgets::rx_state::RxState::of(&self.snap, self.engine.error().is_some())
     }
 
     /// Does what the top bar asked for.

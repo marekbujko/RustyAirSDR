@@ -459,17 +459,7 @@ impl Panel for OperatePanel {
         self.step(now_utc(), cx, decodes);
     }
     fn section_ui(&mut self, section: &str, ui: &mut Ui, cx: &mut PanelCtx<'_>) -> bool {
-        match section {
-            "header" => self.header_ui(ui, cx),
-            "station" => {
-                self.station_ui(ui, cx);
-                self.guard_ui(ui);
-            }
-            "guard" => self.guard_ui(ui),
-            _ => return false,
-        }
-        self.wizard_ui(ui, cx);
-        true
+        self.header_section(section, ui, cx)
     }
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
         self.page_ui(ui, cx);

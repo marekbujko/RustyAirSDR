@@ -27,6 +27,37 @@ pub(super) fn licence_name(l: &LicenceClass) -> &'static str {
 }
 
 impl OperatePanel {
+    /// The parts of the header that a tab shows (`ham_header` of the pages).
+    pub(super) fn header_section(&mut self, section: &str, ui: &mut Ui, cx: &mut PanelCtx<'_>) -> bool {
+        match section {
+            "header" => {
+                self.header_ui(ui, cx);
+                self.arm_row(ui);
+                self.toast_ui(ui);
+            }
+            // on the phone the guard is drawn apart, above the page that scrolls
+            "phone header" => {
+                self.header_ui(ui, cx);
+                if !(self.armed || self.busy()) {
+                    self.arm_row(ui);
+                }
+            }
+            "phone station" => self.station_ui(ui, cx),
+            "station" => {
+                self.station_ui(ui, cx);
+                self.guard_ui(ui);
+            }
+            "guard" => {
+                // the setup window belongs to the station: the phone draws the guard beside it
+                self.guard_ui(ui);
+                return true;
+            }
+            _ => return false,
+        }
+        self.wizard_ui(ui, cx);
+        true
+    }
+
     pub(super) fn header_ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
         let dial = cx.center + cx.offset;
         let band = band_name_for(dial);
@@ -60,12 +91,10 @@ impl OperatePanel {
             }
         });
         self.station_ui(ui, cx);
-        self.arm_row(ui);
-        self.toast_ui(ui);
     }
 
     /// What another ham tab just did for this one ("SP5XYZ picked").
-    fn toast_ui(&self, ui: &mut Ui) {
+    pub(super) fn toast_ui(&self, ui: &mut Ui) {
         if let Some((t, at)) = &self.hub.borrow().toast
             && now_utc() - at < 6.0
         {
@@ -120,7 +149,7 @@ impl OperatePanel {
         }
     }
 
-    fn arm_row(&mut self, ui: &mut Ui) {
+    pub(super) fn arm_row(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
             let halt = egui::Button::new(RichText::new("Halt TX").color(Color32::WHITE)).fill(Color32::from_rgb(140, 38, 25));
             if ui.add(halt).on_hover_text("Stops at once: the burst, the QSO and the beacon; disarms (Esc)").clicked() {

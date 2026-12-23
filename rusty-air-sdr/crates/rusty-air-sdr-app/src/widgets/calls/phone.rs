@@ -8,7 +8,7 @@ use super::desk::RowAudio;
 use super::ui::{length_text, start_text, state_color};
 use super::{CallsPanel, ListenCaps, listen::Listen};
 use crate::widgets::empty::Empty;
-use egui::{Align2, Sense, TextStyle, Ui, vec2};
+use egui::{Align2, Rect, Sense, TextStyle, Ui, vec2};
 
 /// Height of the two lines of a call.
 const ROW_H: f32 = 52.0;
@@ -55,18 +55,23 @@ impl CallsPanel {
                 empty.show(ui);
                 return;
             }
-            for id in shown {
-                self.phone_row(ui, id);
+            // only the rows on the screen are drawn: the list can hold thousands
+            let (all, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H * shown.len() as f32), Sense::hover());
+            let clip = ui.clip_rect();
+            let first = ((clip.top() - all.top()) / ROW_H).max(0.0) as usize;
+            for (i, id) in shown.iter().enumerate().skip(first) {
+                let rect = Rect::from_min_size(all.min + vec2(0.0, ROW_H * i as f32), vec2(all.width(), ROW_H));
+                if rect.top() > clip.bottom() {
+                    break;
+                }
+                self.phone_row(ui, *id, rect);
             }
         });
     }
 
     /// "DMR 2145 -> 4601    active" over "12-23 07:43:07, 0:06, playing".
-    fn phone_row(&mut self, ui: &mut Ui, id: u64) {
-        let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
-        if !ui.is_rect_visible(rect) {
-            return;
-        }
+    fn phone_row(&mut self, ui: &mut Ui, id: u64, rect: Rect) {
+        let r = ui.interact(rect, ui.scope_id().with(("call", id)), Sense::click());
         let Some(c) = self.find(id) else { return };
         let mut second = format!("{} UTC, {}", start_text(c.start), length_text(c.length_s()));
         if c.playing && c.active {

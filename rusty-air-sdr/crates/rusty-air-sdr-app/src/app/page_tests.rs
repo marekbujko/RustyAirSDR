@@ -177,3 +177,32 @@ fn the_ham_header_is_there_where_it_is_used() {
         }
     }
 }
+
+/// On the phone the ham header scrolls with the page, but what stops a transmission stays on the screen.
+#[test]
+fn halt_tx_does_not_scroll_away_on_the_phone_while_armed() {
+    for tab in ["Operate", "Log", "Map"] {
+        let mut app = new_app();
+        (app.s.workspace, app.s.ham_tab) = (Workspace::Ham, "Operate".into());
+        app.mobile.tab = crate::widgets::phone_bar::PhoneTab::More;
+        let mut h = harness(app);
+        h.set_size(egui::vec2(390.0, 800.0));
+        h.run_steps(4);
+        h.get_by_label("Arm TX").click();
+        h.run_steps(3);
+        h.state_mut().0.s.ham_tab = tab.into();
+        h.run_steps(3);
+        h.hover_at(egui::pos2(195.0, 600.0));
+        for _ in 0..10 {
+            h.event(egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -400.0), modifiers: Default::default(), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel });
+            h.run_steps(3);
+        }
+        for label in ["Halt TX", "ARMED: click to disarm"] {
+            let all: Vec<_> = h.query_all_by_label(label).map(|n| n.rect()).collect();
+            assert!(all.len() == 1 && all[0].top() > 100.0 && all[0].bottom() < 700.0, "{tab}: {label} at {all:?}");
+        }
+        h.get_by_label("Halt TX").click();
+        h.run_steps(3);
+        assert!(h.query_by_label("ARMED: click to disarm").is_none());
+    }
+}

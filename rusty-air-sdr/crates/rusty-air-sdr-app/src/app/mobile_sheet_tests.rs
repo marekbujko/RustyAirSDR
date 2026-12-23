@@ -65,7 +65,7 @@ fn the_phone_says_when_a_file_ended() {
     h.state_mut().0.snap = Arc::new(rusty_air_sdr_engine::Snapshot { finished: true, ..Default::default() });
     h.run();
     assert_eq!(h.state().0.phone_status_line(), vec![crate::app::mobile::PhoneStatus::EndOfFile]);
-    assert!(h.query_by_label("End of file").is_some());
+    assert_eq!(h.query_all_by_label("End of file").count(), 2, "the state at the top and the line with what to do");
     assert!(h.query_by_label("Play again").is_some());
     assert!(h.query_by_label("Retry").is_none(), "a normal end is no error");
 }

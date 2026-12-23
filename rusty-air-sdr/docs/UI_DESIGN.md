@@ -140,7 +140,7 @@ In this order. "Main tab" is the one that opens when the user picks the mode.
 | Images | Pictures, also while they come in | TV, weather satellites, SSTV, fax | Those modes |
 | Tables | Lists that the mode keeps up to date: cells, services, stations | Modes that make one | Modes that make only lists |
 | Reception | Why it decodes well or badly: margin, carriers, errors | Every mode | Modes that give nothing else |
-| Settings | The options of this mode | Modes that have options | Analogue voice and broadcast |
+| Settings | The options of this mode | Modes that have options | Analogue voice and broadcast without messages |
 
 - If a mode makes one table, the tab has the name of that table ("Cells", "Services") instead of "Tables".
 - "Reception" is the tab that was called "Receiver". "Receiver" is also the word for RX 1 to RX 4 and for the
@@ -420,11 +420,10 @@ the running app (Windows, simulated radio, 1400 x 860, 1024 x 700 and 390 x 800)
 | G24 | State colours are written by hand in the panels, in several greens, ambers and reds. The usual green and amber cannot be read on the light theme (contrast 1.9 to 1) | Colour | Code |
 | G25 | The buttons above the spectrum are 34 points high on the phone (`PHONE_HEADER_H`), and the More tab has the desktop menu bar in a row that scrolls sideways | P1, P3 | Code |
 | G26 | Reasons for greyed controls are hover text on the phone too | P6 | Code |
-| G29 | The top bar says "searching" while the status bar shows a margin of +56 dB and the receiver reports "mono, RDS" (FM, simulated test tones) | The state of reception | Seen |
 | G30 | The carriers in the Reception tab have headers and no text when empty. Data > History has no text on what comes there | T7 | Seen |
 | G31 | Scan > Radios at 1400 x 860: the second radio card runs off the right edge, and its text and buttons are drawn over each other | Desktop sizes | Seen |
-| G35 | Phone: the channel label and the "faint signals" text are printed over each other on the spectrum | Desktop sizes | Seen |
 | G36 | Scan > Automate: the automation rules are edited as raw JSON | What the app is for (plain words) | Seen |
+| G38 | A mode that makes one table still calls the tab "Tables", not by the name of the table | The right panel | Code |
 | G37 | Scan > Hunt has Hold, Skip and Lock out twice, and its own log beside the Log tab | Principle 1 | Seen |
 
 ## Defaults that may change

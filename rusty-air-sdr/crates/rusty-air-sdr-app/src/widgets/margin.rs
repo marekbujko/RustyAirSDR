@@ -58,6 +58,12 @@ impl Grade {
     }
 }
 
+/// The margin to show. A receiver that is locked has a signal: "no signal" is then only the level beside its real
+/// carriers (AIS listens to two channels, 25 kHz off the centre), so there is no number.
+pub fn shown(snap: &rusty_air_sdr_engine::Snapshot) -> Option<&Margin> {
+    snap.margin.as_ref().filter(|m| !(m.below_noise && snap.receiver_status.locked))
+}
+
 /// "margin +14.5 dB" for the status bar.
 pub fn short_text(m: Option<&Margin>) -> String {
     match m {

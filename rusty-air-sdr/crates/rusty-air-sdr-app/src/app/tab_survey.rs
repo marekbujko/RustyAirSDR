@@ -8,7 +8,7 @@
 //!
 //! `TAB_SURVEY=/tmp/tabs.tsv cargo test --profile ci -p rusty-air-sdr-app --lib tab_survey -- --ignored --nocapture`
 //!
-//! `TAB_SURVEY_ONLY` (comma list of mode ids), `TAB_SURVEY_SECS` (seconds of signal, 20) and `TAB_SURVEY_WALL` (seconds
+//! `TAB_SURVEY_ONLY` (comma list of mode ids), `TAB_SURVEY_SECS` (seconds of signal, 150: with 20 the slow modes gave nothing yet) and `TAB_SURVEY_WALL` (seconds
 //! of work per mode, 25) narrow it.
 
 use crate::widgets::calls::CallsPanel;
@@ -30,7 +30,7 @@ fn number(key: &str, default: f64) -> f64 {
 fn tab_survey() {
     let path = std::env::var("TAB_SURVEY").expect("TAB_SURVEY: the file to write");
     let only: Option<BTreeSet<String>> = std::env::var("TAB_SURVEY_ONLY").ok().map(|v| v.split(',').map(str::to_owned).collect());
-    let (secs, wall) = (number("TAB_SURVEY_SECS", 20.0), Duration::from_secs_f64(number("TAB_SURVEY_WALL", 25.0)));
+    let (secs, wall) = (number("TAB_SURVEY_SECS", 150.0), Duration::from_secs_f64(number("TAB_SURVEY_WALL", 25.0)));
     let modes: Vec<_> = rusty_air_sdr_modes::registry::all().iter().filter(|d| only.as_ref().is_none_or(|o| o.contains(d.info.id.0))).collect();
     let out = Mutex::new(std::fs::File::create(path).unwrap());
     writeln!(out.lock().unwrap(), "# id\toutputs\tgroup\tname\taudio\tsignal_s\tdecodes\tpositions\tkinds\tcalls\ttext\timages\ttables\tparams").unwrap();

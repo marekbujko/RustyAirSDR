@@ -11,6 +11,7 @@
 use crate::format::{iso_utc, time_of_day_utc};
 use egui::{Align2, Color32, FontId, Rect, Sense, TextStyle, Ui, pos2, vec2};
 use crate::widgets::empty::Empty;
+use crate::widgets::phone_bar::is_touch;
 use rusty_air_sdr_core::{Decode, ModeId};
 use std::collections::{HashMap, VecDeque};
 
@@ -249,6 +250,16 @@ impl DecodePanel {
         &self.cache.ids
     }
 
+    /// The list is that of `mode` from now on. A row of another mode does not stay open beside it.
+    pub fn show_mode(&mut self, mode: ModeId) {
+        if self.mode != Some(mode) {
+            self.mode = Some(mode);
+            if !self.all_modes {
+                self.selected = None;
+            }
+        }
+    }
+
     /// How many rows the tab shows without a filter: the number in its name.
     pub fn count(&self) -> usize {
         match self.mode.filter(|_| !self.all_modes) {
@@ -326,13 +337,13 @@ impl DecodePanel {
             0.0
         };
         let table_h = (ui.available_height() - detail_h).max(60.0);
-        let selected = self.selected;
+        let (selected, modes) = (self.selected, self.all_modes);
         let mut clicked = None;
         {
             self.visible();
             let (log, ids) = (&self.log, &self.cache.ids);
             ui.allocate_ui(vec2(ui.available_width(), table_h), |ui| {
-                table(ui, log, ids, selected, &mut clicked)
+                table(ui, log, ids, modes, selected, &mut clicked)
             });
         }
         if let Some(id) = clicked {
@@ -355,37 +366,30 @@ impl DecodePanel {
     }
 }
 
-const COL_TIME: f32 = 92.0;
+/// Under this width a row is two lines: the message has the first one to itself.
+const NARROW: f32 = 420.0;
+const COL_TIME: f32 = 72.0;
 const COL_MODE: f32 = 100.0;
 
-fn table(
-    ui: &mut Ui,
-    log: &DecodeLog,
-    idx: &VecDeque<u64>,
-    selected: Option<u64>,
-    clicked: &mut Option<u64>,
-) {
+/// The rows. `modes`: also the mode of each one (it is the same in all of them without "All modes").
+fn table(ui: &mut Ui, log: &DecodeLog, idx: &VecDeque<u64>, modes: bool, selected: Option<u64>, clicked: &mut Option<u64>) {
     let font = TextStyle::Monospace.resolve(ui.style());
-    let row_h = ui.text_style_height(&TextStyle::Monospace) + 4.0;
-    let header = ui.visuals().strong_text_color();
-    let text = ui.visuals().text_color();
-    let weak = ui.visuals().weak_text_color();
+    let line_h = ui.text_style_height(&TextStyle::Monospace) + 4.0;
+    let char_w = ui.painter().layout_no_wrap("0".into(), font.clone(), Color32::WHITE).size().x.max(1.0);
+    let two = is_touch(ui) && ui.available_width() < NARROW;
+    let row_h = if two { (2.0 * line_h).max(44.0) } else { line_h };
+    let (header, text, weak) = (ui.visuals().strong_text_color(), ui.visuals().text_color(), ui.visuals().weak_text_color());
     let dark = ui.visuals().dark_mode;
+    let summary_x = COL_TIME + if modes { COL_MODE } else { 0.0 };
 
-    let (hrect, _) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::hover());
-    let p = ui.painter();
-    for (x, t) in [
-        (0.0, "time (UTC)"),
-        (COL_TIME, "mode"),
-        (COL_TIME + COL_MODE, "summary"),
-    ] {
-        p.text(
-            pos2(hrect.left() + x + 2.0, hrect.center().y),
-            Align2::LEFT_CENTER,
-            t,
-            font.clone(),
-            header,
-        );
+    if !two {
+        let (hrect, _) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::hover());
+        let p = ui.painter().clone();
+        cell(&p, hrect, 0.0, COL_TIME, "UTC", &font, header);
+        if modes {
+            cell(&p, hrect, COL_TIME, COL_MODE, "mode", &font, header);
+        }
+        cell(&p, hrect, summary_x, hrect.width() - summary_x, "message", &font, header);
     }
 
     if idx.is_empty() {
@@ -395,54 +399,45 @@ fn table(
     let n = idx.len();
     let spacing = ui.spacing().item_spacing.y;
     ui.spacing_mut().item_spacing.y = 0.0;
-    egui::ScrollArea::vertical()
-        .id_salt("decode-table")
-        .auto_shrink([false, false])
-        .show_rows(ui, row_h, n, |ui, range| {
-            for k in range {
-                // newest first
-                let Some(row) = log.find(idx[n - 1 - k]) else {
-                    continue;
-                };
-                let (rect, _) =
-                    ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::hover());
-                let resp = ui.interact(
-                    rect,
-                    ui.make_persistent_id(("decode-row", row.id)),
-                    Sense::click(),
-                );
-                let p = ui.painter_at(rect);
-                if selected == Some(row.id) {
-                    p.rect_filled(rect, 2.0, ui.visuals().selection.bg_fill);
-                } else if resp.hovered() {
-                    p.rect_filled(rect, 2.0, ui.visuals().widgets.hovered.weak_bg_fill);
-                } else if k % 2 == 1 {
-                    p.rect_filled(rect, 0.0, ui.visuals().faint_bg_color);
-                }
-                cell(&p, rect, 0.0, COL_TIME, &row.time, &font, weak);
-                cell(
-                    &p,
-                    rect,
-                    COL_TIME,
-                    COL_MODE,
-                    rusty_air_sdr_modes::registry::name(row.decode.mode),
-                    &font,
-                    mode_color(row.decode.mode, dark),
-                );
-                cell(
-                    &p,
-                    rect,
-                    COL_TIME + COL_MODE,
-                    rect.width(),
-                    &row.decode.summary,
-                    &font,
-                    text,
-                );
-                if resp.clicked() {
-                    *clicked = Some(row.id);
-                }
+    egui::ScrollArea::vertical().id_salt("decode-table").auto_shrink([false, false]).show_rows(ui, row_h, n, |ui, range| {
+        for k in range {
+            // newest first
+            let Some(row) = log.find(idx[n - 1 - k]) else {
+                continue;
+            };
+            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::hover());
+            let resp = ui.interact(rect, ui.make_persistent_id(("decode-row", row.id)), Sense::click());
+            let p = ui.painter_at(rect);
+            if selected == Some(row.id) {
+                p.rect_filled(rect, 2.0, ui.visuals().selection.bg_fill);
+            } else if resp.hovered() {
+                p.rect_filled(rect, 2.0, ui.visuals().widgets.hovered.weak_bg_fill);
+            } else if k % 2 == 1 {
+                p.rect_filled(rect, 0.0, ui.visuals().faint_bg_color);
             }
-        });
+            let mode = rusty_air_sdr_modes::registry::name(row.decode.mode);
+            // without the hundredths, which the details show
+            let time = row.time.split('.').next().unwrap_or(&row.time);
+            let (first, second) = if two { rect.split_top_bottom_at_fraction(0.5) } else { (rect, rect) };
+            // on two lines a long message goes on in the second one, beside the time
+            let fits = if two { ((rect.width() - 8.0) / char_w) as usize } else { usize::MAX };
+            let cut = row.decode.summary.char_indices().nth(fits).map(|(i, _)| i);
+            let cut = cut.map(|i| row.decode.summary[..i].rfind(' ').filter(|&s| s > 0).unwrap_or(i));
+            let (message, rest) = row.decode.summary.split_at(cut.unwrap_or(row.decode.summary.len()));
+            cell(&p, second, 0.0, COL_TIME, time, &font, weak);
+            if two {
+                cell(&p, second, summary_x, rect.width() - summary_x, rest.trim_start(), &font, text);
+            }
+            if modes {
+                cell(&p, second, COL_TIME, COL_MODE, mode, &font, mode_color(row.decode.mode, dark));
+            }
+            let x = if two { 0.0 } else { summary_x };
+            cell(&p, first, x, rect.width() - x, message, &font, text);
+            if resp.clicked() {
+                *clicked = Some(row.id);
+            }
+        }
+    });
     ui.spacing_mut().item_spacing.y = spacing;
 }
 
