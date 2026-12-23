@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
+//! The response of the radio over a capture leaves no dark band in every
+//! step, also in a sweep of few steps or tuned beside the step centres, and
+//! wide signals keep their level.
+
+use super::*;
+use rusty_air_sdr_core::Complex32;
+use std::f64::consts::TAU;
+
+const RATE: f64 = 2.4e6;
+const PASSES: u32 = 20;
+
+struct Air {
+    seed: u32,
+    /// The response ripples by about +-`ripple` dB, one and a half waves
+    /// over the capture.
+    ripple: f64,
+    /// A band of noise (centre, width Hz) about 9 dB over the noise.
+    wide: Option<(f64, f64)>,
+    /// A steady carrier this far from the centre of every capture (Hz).
+    carrier: Option<f64>,
+}
+
+impl Air {
+    fn rnd(&mut self) -> f32 {
+        self.seed ^= self.seed << 13;
+        self.seed ^= self.seed >> 17;
+        self.seed ^= self.seed << 5;
+        self.seed as f32 / u32::MAX as f32 - 0.5
+    }
+    fn capture(&mut self, n: usize, centre: f64) -> Vec<Complex32> {
+        // an echo of `d` samples is a ripple of d waves over the capture;
+        // two samples: a dark band in both halves
+        let g = (self.ripple / 8.686) as f32;
+        let raw: Vec<Complex32> = (0..n + 2).map(|_| Complex32::new(self.rnd(), self.rnd()) * 1e-3).collect();
+        let mut x: Vec<Complex32> = (0..n).map(|i| raw[i + 2] + raw[i] * g).collect();
+        if let Some((f, w)) = self.wide
+            && (f - centre).abs() < RATE * 0.45
+        {
+            // a carrier with random phase steps: noise about `w` wide
+            let hold = (RATE / w).round() as usize;
+            let mut a = Complex32::default();
+            for (i, v) in x.iter_mut().enumerate() {
+                if i % hold == 0 {
+                    a = Complex32::new(self.rnd(), self.rnd()) * 1e-3;
+                }
+                *v += a * Complex32::from_polar(1.0, (TAU * (f - centre) * i as f64 / RATE).rem_euclid(TAU) as f32);
+            }
+        }
+        if let Some(f) = self.carrier {
+            for (i, v) in x.iter_mut().enumerate() {
+                *v += Complex32::from_polar(1e-3, (TAU * f * i as f64 / RATE).rem_euclid(TAU) as f32);
+            }
+        }
+        x
+    }
+}
+
+/// The traces after [`PASSES`] passes.
+/// `beside`: tune up to so far beside the step centres. `fixed`: a
+/// recording, all steps at this centre.
+fn scan(bands: &str, bin_hz: f64, air: &mut Air, beside: f64, fixed: Option<f64>) -> Traces {
+    let r = RadioProfile { rate_hz: RATE, ..radio_profile("rtlsdr") };
+    let mut c = to_config(&ScanProfile { bands: bands.into(), dwell_ms: 5.0, ..ScanProfile::default() }, false);
+    c.bin_hz = bin_hz;
+    let mut sc = FastScanner::new(&c, &r).unwrap();
+    let hops = sc.plan().hops.clone();
+    for p in 0..PASSES {
+        sc.begin_pass();
+        for (i, h) in hops.iter().enumerate() {
+            let at = fixed.unwrap_or(h.center_hz + (f64::from(air.rnd()) * 2.0 * beside / sc.plan().bin_hz).round() * sc.plan().bin_hz);
+            let x = air.capture(sc.plan().samples_per_hop, at);
+            sc.process_hop(i, &x, at, f64::from(p) + i as f64 * 0.01);
+        }
+    }
+    sc.traces().clone()
+}
+
+/// The averaged trace in means of 100 kHz (centre, dB).
+fn run(bands: &str, bin_hz: f64, air: &mut Air, beside: f64, fixed: Option<f64>) -> Vec<(f64, f64)> {
+    let t = scan(bands, bin_hz, air, beside, fixed);
+    let k = (100e3 / t.bin_hz) as usize;
+    (0..t.bins() / k)
+        .filter(|b| t.avg[b * k..(b + 1) * k].iter().all(|&v| v > NO_DB))
+        .map(|b| (t.freq_of(b * k + k / 2), t.avg[b * k..(b + 1) * k].iter().map(|&v| f64::from(v)).sum::<f64>() / k as f64))
+        .collect()
+}
+
+fn spread(v: &[(f64, f64)]) -> f64 {
+    let y = || v.iter().map(|p| p.1);
+    y().fold(f64::MIN, f64::max) - y().fold(f64::MAX, f64::min)
+}
+
+#[test]
+fn the_response_of_the_radio_makes_no_dark_bands() {
+    // 2 and 3 steps, fine and default bins, tuned on and beside the
+    // centre; and many steps tuned beside it
+    for (bands, bin, beside) in
+        [("453-456", 1e3, 0.0), ("453-457", 1e3, 0.0), ("453-457", 12.5e3, 0.0), ("453-457", 1e3, 150e3), ("440-457", 5e3, 150e3)]
+    {
+        let mut air = Air { seed: 7, ripple: 0.5, wide: None, carrier: None };
+        let s = spread(&run(bands, bin, &mut air, beside, None));
+        assert!(s < 0.45, "{bands} {bin} {beside}: {s:.2} dB left of 1.0");
+    }
+}
+
+#[test]
+fn a_wide_signal_keeps_its_level() {
+    for bands in ["453-456", "453-457"] {
+        let level = |ripple: f64| {
+            let mut air = Air { seed: 7, ripple, wide: Some((453.6e6, 400e3)), carrier: None };
+            let v = run(bands, 1e3, &mut air, 0.0, None);
+            let at = |a: f64, b: f64| {
+                let w: Vec<f64> = v.iter().filter(|p| p.0 > a && p.0 < b).map(|p| p.1).collect();
+                w.iter().sum::<f64>() / w.len() as f64
+            };
+            at(453.5e6, 453.7e6) - at(454.3e6, 454.6e6)
+        };
+        let l = level(0.0);
+        assert!(l > 6.0, "{bands}: the wide signal stands {l:.2} dB over the noise");
+    }
+}
+
+#[test]
+fn a_recording_is_not_flattened() {
+    // both steps come from one capture: its wide signal is no filter shape
+    let mut air = Air { seed: 7, ripple: 0.0, wide: Some((454.6e6, 400e3)), carrier: None };
+    let v = run("453.9-456.1", 1e3, &mut air, 0.0, Some(455.0e6));
+    let s = spread(&v);
+    assert!(s > 6.0, "{s:.2} dB");
+}
+
+#[test]
+fn carriers_and_a_signal_as_wide_as_a_step_survive_in_one_to_four_steps() {
+    for (steps, bands) in [(1, "453-454.7"), (2, "453-456"), (3, "453-458"), (4, "453-460")] {
+        for beside in [0.0, 100e3] {
+            if beside == 0.0 {
+                // a carrier at the same place of every capture: the worst
+                // case for a shape learned from the steps
+                let mut air = Air { seed: 7, ripple: 0.0, wide: None, carrier: Some(300e3) };
+                let top = scan(bands, 1e3, &mut air, 0.0, None).avg.iter().copied().fold(NO_DB, f32::max);
+                // 1e-3 of full scale is -60 dB
+                assert!((top + 60.0).abs() < 2.0, "{steps} steps: carrier {top:.1}");
+            }
+            // noise 1.4 MHz wide over the first step
+            let mut air = Air { seed: 7, ripple: 0.0, wide: Some((453.8e6, 1.4e6)), carrier: None };
+            let v = run(bands, 1e3, &mut air, beside, None);
+            let mean = |a: f64, b: f64| {
+                let w: Vec<f64> = v.iter().filter(|p| p.0 > a && p.0 < b).map(|p| p.1).collect();
+                w.iter().sum::<f64>() / w.len().max(1) as f64
+            };
+            if steps > 1 {
+                let l = mean(453.6e6, 454.0e6) - mean(455.3e6, 455.8e6);
+                assert!(l > 2.0, "{steps} steps, beside {beside}: {l:.2} dB");
+            }
+        }
+    }
+}
