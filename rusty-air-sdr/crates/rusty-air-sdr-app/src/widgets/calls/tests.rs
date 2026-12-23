@@ -469,3 +469,19 @@ fn on_a_phone_a_tap_opens_the_details_and_back_gives_the_list() {
     h.run();
     assert!(h.query_by_label("Search calls").is_some());
 }
+
+/// A plugin's mode is not in the table of outputs: a length ends its call, a message with two ends is no call.
+#[test]
+fn a_mode_that_was_not_measured_ends_its_call_with_a_length() {
+    let mut p = CallsPanel::default();
+    let d = |s: &str| Decode::new(ModeId("some_plugin"), s).field("source", 7).field("destination", 9);
+    p.push(&[at(0, d("a message"))]);
+    assert_eq!(p.len(), 0);
+    p.push(&[at(1, d("call").field("voice", "on")), at(5, d("end of call").field("duration_s", "4.0"))]);
+    assert_eq!(p.len(), 1);
+    let c = p.calls().next().unwrap();
+    assert!(!c.active && c.duration_s == Some(4.0));
+    // a measured data mode stays without calls
+    p.push(&[at(9, Decode::new(ModeId("vdl2"), "x").field("source", 1).field("destination", 2).field("duration_s", "1.0"))]);
+    assert_eq!(p.len(), 1);
+}

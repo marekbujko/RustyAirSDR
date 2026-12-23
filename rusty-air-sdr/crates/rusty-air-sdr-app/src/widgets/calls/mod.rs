@@ -325,7 +325,9 @@ impl CallsPanel {
         }
         let grant = get(d, "type") == Some("grant");
         // a data mode names two ends too (a VDL2 aircraft and its ground station): a message is no call
-        if !(rusty_air_sdr_modes::outputs::of(d.mode).calls || voice_on || grant || get(d, "voice_frames").is_some()) {
+        // of a mode that is not in the table (a plugin) the end of a call counts too
+        let calls = rusty_air_sdr_modes::outputs::measured(d.mode).map_or(dur.is_some(), |o| o.calls);
+        if !(calls || voice_on || grant || get(d, "voice_frames").is_some()) {
             return;
         }
         let from_v = from.map_or("", |f| f.1);
