@@ -10,6 +10,7 @@
 use super::Tab;
 use crate::app::RustyAirSdrApp;
 use crate::widgets::empty::Empty;
+use crate::widgets::rx_state::RxState;
 use crate::widgets::{aircraft, band_scan};
 use rusty_air_sdr_core::ModeId;
 use rusty_air_sdr_modes::outputs::{self, Outputs};
@@ -117,9 +118,12 @@ impl Tab {
 impl RustyAirSdrApp {
     /// What `tab` of `mode` says while it is empty.
     pub(in crate::app) fn empty_text(&self, tab: Tab, mode: ModeId) -> Empty {
-        let error = self.engine.error().map(str::to_owned).or_else(|| self.snap.error.clone()).unwrap_or_default();
+        let error = self.reception_error().unwrap_or_default();
         let slots = matches!(mode.0, "ft8" | "ft4" | "ft2" | "wspr" | "jt65" | "jt9" | "q65" | "fst4" | "msk144" | "jt4");
         let mode = registry::name(mode);
-        Empty { what: tab.what(mode), rx: self.rx_state(), error, slots, mode, channel: self.band().center + self.s.offset, start: Default::default() }
+        let rx = self.rx_state();
+        // the phone has the button in the line under its top bar
+        let button = !(self.mobile.on && matches!(rx, RxState::Error | RxState::EndOfFile));
+        Empty { what: tab.what(mode), rx, button, error, slots, mode, channel: self.band().center + self.s.offset, start: Default::default() }
     }
 }

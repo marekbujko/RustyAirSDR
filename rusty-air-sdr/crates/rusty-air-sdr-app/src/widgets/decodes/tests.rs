@@ -191,3 +191,24 @@ fn all_modes_off_closes_a_row_of_another_mode() {
     h.run();
     assert!(!h.state().all_modes && h.state().selected.is_none());
 }
+
+#[test]
+fn on_a_phone_a_message_opens_in_place_of_the_list() {
+    use egui_kittest::{Harness, kittest::Queryable as _};
+    let mut p = DecodePanel::default();
+    p.log.push(dec(ModeId("ais"), "a ship"));
+    p.show_mode(ModeId("ais"));
+    p.selected = Some(0);
+    let mut h = Harness::builder().with_size(egui::vec2(828.0, 160.0)).build_ui_state(
+        |ui, p: &mut DecodePanel| {
+            crate::widgets::phone_bar::touch_sized(ui);
+            p.ui(ui, &crate::widgets::empty::Empty::test());
+        },
+        p,
+    );
+    h.run();
+    assert!(h.query_by_label("a ship").is_some() && h.query_by_label("Filter decodes").is_none());
+    h.get_by_label("Back to the messages").click();
+    h.run();
+    assert!(h.state().selected.is_none() && h.query_by_label("Filter decodes").is_some());
+}

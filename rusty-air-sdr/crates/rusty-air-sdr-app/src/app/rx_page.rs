@@ -59,7 +59,14 @@ impl RustyAirSdrApp {
 
     /// The state of reception, for every place that shows it.
     pub(super) fn rx_state(&self) -> crate::widgets::rx_state::RxState {
-        crate::widgets::rx_state::RxState::of(&self.snap, self.engine.error().is_some())
+        crate::widgets::rx_state::RxState::of(&self.snap, self.engine.error().is_some() || (self.source_error.is_some() && !self.snap.running))
+    }
+
+    /// Why nothing is received, or what else went wrong: of the engine, or of a source that cannot be opened as it is
+    /// filled in.
+    pub(super) fn reception_error(&self) -> Option<String> {
+        let form = self.source_error.as_ref().filter(|_| !self.snap.running);
+        self.engine.error().or(form.map(String::as_str)).map(str::to_owned).or_else(|| self.snap.error.clone())
     }
 
     /// Does what the top bar asked for.

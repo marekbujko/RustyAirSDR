@@ -13,12 +13,14 @@ use std::sync::Arc;
 use std::time::Instant;
 
 impl RustyAirSdrApp {
-    pub(super) fn spawn_engine(&mut self, start_now: bool) {
+    pub(super) fn spawn_engine(&mut self, mut start_now: bool) {
         self.engine.shutdown();
         let source = match self.s.source.to_kind() {
             Ok(k) => k,
             Err(e) => {
                 self.source_error = Some(e);
+                // the engine needs some source, but it must not play one that the user did not choose
+                start_now = false;
                 SourceKind::TestSignal(self.s.mode)
             }
         };

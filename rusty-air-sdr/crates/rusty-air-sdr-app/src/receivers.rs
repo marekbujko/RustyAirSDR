@@ -8,6 +8,7 @@
 //! its sound. A receiver costs CPU, so the row starts with one.
 
 use crate::app::{RustyAirSdrApp, Options};
+use crate::widgets::rx_state::RxState;
 use crate::widgets::icons::{Icon, icon_button};
 use egui::{Color32, Panel, Sense, Ui, vec2};
 use std::time::Duration;
@@ -95,12 +96,17 @@ impl Receivers {
             ui.spacing_mut().item_spacing.x = 2.0;
             for a in &self.apps {
                 let id = a.rx_id;
-                let (running, what) = a.rx_summary();
+                let (state, what) = a.rx_summary();
                 let (dot_rect, _) = ui.allocate_exact_size(vec2(14.0, 22.0), Sense::hover());
-                let dot = if running { Color32::from_rgb(110, 200, 120) } else { Color32::from_gray(110) };
+                let dot = match state {
+                    RxState::Receiving => Color32::from_rgb(110, 200, 120),
+                    RxState::Searching | RxState::Elsewhere => Color32::from_rgb(200, 200, 200),
+                    RxState::Error => Color32::from_rgb(255, 90, 80),
+                    RxState::Stopped | RxState::EndOfFile => Color32::from_gray(110),
+                };
                 ui.painter().circle_filled(dot_rect.center(), 3.5, dot);
                 let chip = egui::Button::selectable(self.shown == id, format!("RX {id}  {what}"));
-                let tip = if running { "Receiving. Select to show this receiver." } else { "Stopped. Select to show this receiver." };
+                let tip = format!("{}. Select to show this receiver.", state.word());
                 if ui.add(chip).on_hover_text(tip).clicked() {
                     act = Some(Act::Select(id));
                 }

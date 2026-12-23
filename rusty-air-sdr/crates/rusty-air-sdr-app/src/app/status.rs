@@ -86,10 +86,12 @@ pub fn parse_stat_cpu(text: &str) -> Option<f64> {
 }
 
 impl RustyAirSdrApp {
-    /// For the receiver row: receiving or not, and "FM broadcast 98.000 MHz".
-    pub(crate) fn rx_summary(&self) -> (bool, String) {
+    /// For the receiver row: the state, and "FM broadcast 98.000 MHz".
+    pub(crate) fn rx_summary(&self) -> (crate::widgets::rx_state::RxState, String) {
         let freq = if self.snap.center > 0.0 { self.snap.center } else { self.s.center } + self.s.offset;
-        (self.snap.running, format!("{}  {:.3} MHz", registry::name(self.s.mode), freq / 1e6))
+        // a transmitter goes on while its receiver is not the one on the screen
+        let tx = if self.transmitting().is_some() { "  TX armed" } else { "" };
+        (self.rx_state(), format!("{}  {:.3} MHz{tx}", registry::name(self.s.mode), freq / 1e6))
     }
 
     /// A frame of a receiver that is not on the screen: the engine's data
@@ -155,7 +157,8 @@ impl RustyAirSdrApp {
         let (text, hover) = cpu_text(self.cpu.percent(), cores);
         ui.monospace(text).on_hover_text(hover);
         ui.separator();
-        let st = &snap.status;
+        // the readings of the tuned channel, as the margin beside them; `status` can be of another channel of the span
+        let st = &snap.receiver_status;
         if snap.running {
             let off = snap.radio.dbm_offset();
             if off != 0.0 {
@@ -174,7 +177,7 @@ impl RustyAirSdrApp {
         // a receiver that does not count its frames: the decodes it gave since the mode was chosen. A picture or a
         // sound mode has none, and its count of lines or blocks is no count of decodes
         if self.decode_count > 0 || rusty_air_sdr_modes::outputs::of(self.s.mode).decodes {
-            ui.label(format!("decodes {}", st.decodes.max(self.decode_count)));
+            ui.label(format!("decodes {}", snap.status.decodes.max(self.decode_count)));
         }
         // rows that leave the Decodes table are not lost (History keeps them): not counted here
         if snap.dropped > 0 {
@@ -182,7 +185,7 @@ impl RustyAirSdrApp {
             ui.colored_label(ui.visuals().warn_fg_color, format!("dropped {}", snap.dropped))
                 .on_hover_text("Blocks or decodes dropped because a consumer was slow");
         }
-        let err = self.engine.error().map(str::to_owned).or_else(|| snap.error.clone());
+        let err = self.reception_error();
         if let Some(e) = err {
             ui.separator();
             ui.add(egui::Label::new(RichText::new(e).color(ui.visuals().error_fg_color)).wrap());

@@ -35,6 +35,7 @@ mod side;
 pub(crate) mod simtx;
 mod sent;
 mod status;
+mod tx_guard;
 mod tour_ui;
 mod view_menu;
 mod whole_span;
@@ -401,6 +402,7 @@ impl eframe::App for RustyAirSdrApp {
             crate::widgets::sheet::set_area(&ctx, None);
             Panel::top("menu-bar").show(ui, |ui| self.menu(ui));
             Panel::top("workspace-tabs").show(ui, |ui| self.top_tabs(ui));
+            self.tx_guard(ui);
             self.extras.panel_top = ui.available_rect_before_wrap().top();
             if self.s.workspace == Workspace::Rx {
                 self.rx_page(ui);

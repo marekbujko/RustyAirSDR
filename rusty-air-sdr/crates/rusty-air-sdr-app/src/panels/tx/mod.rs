@@ -315,6 +315,13 @@ impl Panel for TxPanel {
         let simtx = matches!(cx.source, Some(rusty_air_sdr_core::SourceKind::Device { driver, .. }) if driver == "simtx");
         self.follow_simtx(simtx);
     }
+    fn transmit_state(&self) -> Option<String> {
+        let word = if self.s.target.is_rf() { "ON AIR" } else { "SENDING (no RF)" };
+        self.sending().then(|| format!("{word}: {:.6} MHz (TX page)", self.s.center_mhz + self.s.offset_khz / 1e3))
+    }
+    fn transmit_halt(&mut self) {
+        self.stop();
+    }
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
         self.top_ui(ui, cx);
         if ui.input(|i| i.key_pressed(egui::Key::Escape)) && self.sending() {

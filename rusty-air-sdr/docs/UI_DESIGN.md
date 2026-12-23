@@ -424,6 +424,8 @@ the running app (Windows, simulated radio, 1400 x 860, 1024 x 700 and 390 x 800)
 | G31 | Scan > Radios at 1400 x 860: the second radio card runs off the right edge, and its text and buttons are drawn over each other | Desktop sizes | Seen |
 | G36 | Scan > Automate: the automation rules are edited as raw JSON | What the app is for (plain words) | Seen |
 | G38 | A mode that makes one table still calls the tab "Tables", not by the name of the table | The right panel | Code |
+| G39 | With Whole span, a call in the Calls tab does not say on which frequency it was heard | T1 | Seen |
+| G40 | While an rtl_tcp server accepts the connection and sends nothing, the state is "Stopped" and not that the app waits for the radio | The state of reception | Seen |
 | G37 | Scan > Hunt has Hold, Skip and Lock out twice, and its own log beside the Log tab | Principle 1 | Seen |
 
 ## Defaults that may change

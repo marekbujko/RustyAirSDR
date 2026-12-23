@@ -21,6 +21,8 @@ pub struct Empty {
     pub mode: &'static str,
     /// The frequency of the channel.
     pub channel: Hz,
+    /// False: the button to start is somewhere else on the screen.
+    pub button: bool,
     /// Set by a click on Start.
     pub start: Cell<bool>,
 }
@@ -28,7 +30,7 @@ pub struct Empty {
 impl Empty {
     #[cfg(test)]
     pub fn test() -> Empty {
-        Empty { what: "Each message appears here.".into(), rx: RxState::Stopped, error: String::new(), slots: false, mode: "AIS", channel: 162e6, start: Cell::default() }
+        Empty { what: "Each message appears here.".into(), rx: RxState::Stopped, error: String::new(), slots: false, button: true, mode: "AIS", channel: 162e6, start: Cell::default() }
     }
 
     /// Why the tab is empty now, and what the user can do.
@@ -58,7 +60,7 @@ impl Empty {
             RxState::Error => "Retry",
             _ => return,
         };
-        if ui.button(button).clicked() {
+        if self.button && ui.button(button).clicked() {
             self.start.set(true);
         }
     }

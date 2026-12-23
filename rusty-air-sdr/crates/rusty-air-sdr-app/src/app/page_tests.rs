@@ -206,3 +206,31 @@ fn halt_tx_does_not_scroll_away_on_the_phone_while_armed() {
         assert!(h.query_by_label("ARMED: click to disarm").is_none());
     }
 }
+
+/// The FT8 station goes on while another page is on the screen: every page says so and stops it.
+#[test]
+fn an_armed_transmitter_is_on_every_page() {
+    use crate::widgets::phone_bar::PhoneTab;
+    for size in [egui::vec2(1400.0, 860.0), egui::vec2(390.0, 800.0)] {
+        for page in [Workspace::Rx, Workspace::Tx, Workspace::Scan] {
+            let mut app = new_app();
+            (app.s.workspace, app.s.ham_tab, app.mobile.tab) = (Workspace::Ham, "Operate".into(), PhoneTab::More);
+            let mut h = harness(app);
+            h.set_size(size);
+            h.run_steps(4);
+            h.get_by_label("Arm TX").click();
+            h.run_steps(3);
+            assert_eq!(h.query_all_by_label("Halt TX").count(), 1, "one button on the Ham page");
+            h.state_mut().0.s.workspace = page;
+            h.run_steps(3);
+            let bar = h.get_by_label_contains("ARMED: FT8 to dummy load").rect();
+            assert!(bar.bottom() < size.y && bar.right() <= size.x, "{page:?} at {size:?}: {bar:?}");
+            h.get_by_label("Halt TX").click();
+            h.run_steps(3);
+            assert!(h.query_by_label_contains("ARMED").is_none() && h.query_by_label("Halt TX").is_none(), "{page:?} at {size:?}");
+            h.state_mut().0.s.workspace = Workspace::Ham;
+            h.run_steps(3);
+            assert!(h.query_by_label("Arm TX").is_some(), "disarmed");
+        }
+    }
+}

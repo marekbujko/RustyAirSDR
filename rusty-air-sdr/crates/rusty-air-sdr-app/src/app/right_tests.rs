@@ -213,3 +213,21 @@ fn every_place_has_the_same_state() {
     assert!(!has(&h, "Searching") && has(&h, "Error") && has(&h, "Retry"));
     assert!(has(&h, "It cannot receive now. the radio is busy"));
 }
+
+/// A file whose rate or centre cannot be read is an error, not the test signal in its place.
+#[test]
+fn a_source_that_cannot_be_read_is_an_error() {
+    let mut h = harness(0);
+    in_mode(&mut h, "dmr");
+    let app = &mut h.state_mut().0;
+    app.s.source.kind = crate::settings::SourceType::File;
+    app.s.source.file_path = "/x.cs8".into();
+    (app.s.source.file_rate, app.s.source.file_center) = ("48000".into(), "abc".into());
+    app.spawn_engine(true);
+    app.tab = Tab::Calls;
+    h.run_steps(5);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    h.run_steps(3);
+    assert!(!h.state().0.snap.running, "nothing plays");
+    assert!(has(&h, "Error") && has(&h, "Retry") && !has(&h, "Receiving"));
+}

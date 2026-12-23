@@ -458,6 +458,12 @@ impl Panel for OperatePanel {
         let decodes = cx.new_decodes;
         self.step(now_utc(), cx, decodes);
     }
+    fn transmit_state(&self) -> Option<String> {
+        self.guard_text()
+    }
+    fn transmit_halt(&mut self) {
+        self.halt();
+    }
     fn section_ui(&mut self, section: &str, ui: &mut Ui, cx: &mut PanelCtx<'_>) -> bool {
         self.header_section(section, ui, cx)
     }

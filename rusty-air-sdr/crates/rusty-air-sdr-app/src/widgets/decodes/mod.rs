@@ -289,6 +289,17 @@ impl DecodePanel {
     /// Draw the tab. `empty`: what to say while there is no row.
     pub fn ui(&mut self, ui: &mut Ui, empty: &Empty) {
         let rows = self.count();
+        // on a phone the message takes the place of the list: under it neither could be read
+        if is_touch(ui)
+            && let Some(row) = self.selected.and_then(|id| self.log.find(id))
+        {
+            let back = ui.button("Back to the messages").clicked();
+            details(ui, row);
+            if back {
+                self.selected = None;
+            }
+            return;
+        }
         let others = self.log.len() - self.mode.map_or(self.log.len(), |m| self.log.count_in(m));
         ui.horizontal_wrapped(|ui| {
             ui.add(egui::TextEdit::singleline(&mut self.filter).id_salt("decode-filter").hint_text("Filter").desired_width(140.0))

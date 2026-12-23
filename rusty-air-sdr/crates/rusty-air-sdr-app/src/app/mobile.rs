@@ -149,6 +149,7 @@ impl RustyAirSdrApp {
             self.show_phone_tab(t);
             self.close_sheets();
         }
+        self.tx_guard(ui);
         // the windows are sheets over the page (`widgets::sheet`)
         crate::widgets::sheet::set_area(ui.ctx(), Some(ui.available_rect_before_wrap()));
         egui::CentralPanel::default().show(ui, |ui| {
@@ -171,7 +172,7 @@ impl RustyAirSdrApp {
     /// does not: an error (of the source, the radio, the audio or the
     /// engine), and the end of the file. A file can end with an error too.
     pub(super) fn phone_status_line(&self) -> Vec<PhoneStatus> {
-        let err = self.engine.error().map(str::to_owned).or_else(|| self.snap.error.clone());
+        let err = self.reception_error();
         let mut v: Vec<PhoneStatus> = err.into_iter().map(PhoneStatus::Error).collect();
         if self.snap.finished {
             v.push(PhoneStatus::EndOfFile);
