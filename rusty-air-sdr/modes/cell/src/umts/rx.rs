@@ -159,7 +159,7 @@ impl UmtsReceiver {
         }
         let mut d = Decode::new(UMTS, s)
             .field("psc", r.psc)
-            .field("group", r.group)
+            .field("code_group", r.group)
             .field("ec_io_db", format!("{:.1}", r.ec_io))
             .field("rscp_dbfs", format!("{:.1}", r.rscp))
             .field("cfo_hz", format!("{:.0}", r.cfo))

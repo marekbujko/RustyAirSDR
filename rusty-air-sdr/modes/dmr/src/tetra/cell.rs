@@ -171,16 +171,15 @@ impl TetraReceiver {
             // a network uses a call identifier again: the release forgets the call, a later PDU of it is a new call
             if c.kind == 3 {
                 d = d.field("released", "yes");
-                let prefix = format!("call {} ", c.call_id);
-                self.seen.retain(|k| !k.starts_with(&prefix));
+                self.call_seen.retain(|k, _| k.0 != c.call_id || k.1 == 3);
             } else {
-                self.seen.remove(&format!("call {} 3 -1", c.call_id));
+                self.call_seen.remove(&(c.call_id, 3, -1));
             }
             let d = self.with_grant(d, c);
             let d = self.with_network(d);
             // each new talker of a call is shown (the transmission PDUs name who talks now)
             let talker = if c.kind == 4 && enc == 0 { c.issi } else { -1 };
-            self.emit_once(format!("call {} {} {talker}", c.call_id, c.kind), d);
+            self.emit_call((c.call_id, c.kind, talker), d, now);
         }
     }
 
