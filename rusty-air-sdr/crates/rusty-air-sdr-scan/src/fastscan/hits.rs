@@ -112,6 +112,21 @@ pub fn find_candidates(
     out
 }
 
+/// The FM broadcast bands (ITU and OIRT), Hz.
+const FM_BANDS: [(f64, f64); 2] = [(65.8e6, 74.1e6), (87.4e6, 108.1e6)];
+
+/// In them, looks within this distance are one station. A look of some milliseconds at a station shows the sound of
+/// that moment, 18 to 180 kHz wide with a centre that moves up to 60 kHz, and one station made two or three rows.
+/// Stations that can be received side by side are 200 kHz apart or more.
+const FM_MERGE_HZ: f64 = 120e3;
+
+/// The looks that the centre of an FM station is averaged over.
+const FM_LOOKS: u32 = 16;
+
+fn fm_station(hz: f64) -> bool {
+    FM_BANDS.iter().any(|b| hz >= b.0 && hz <= b.1)
+}
+
 /// The rules of the tracker.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HitParams {
@@ -180,6 +195,8 @@ struct St {
     pending: bool,
     pending_since: f64,
     last_above: f64,
+    /// Looks at it so far (counted to [`FM_LOOKS`]).
+    looks: u32,
 }
 
 /// See the module text.
@@ -254,6 +271,8 @@ impl HitTracker {
             let d = (h.freq_hz - hz).abs();
             let tol = if self.p.grid_step_hz > 0.0 {
                 self.p.grid_step_hz * 0.5
+            } else if fm_station(h.freq_hz) && fm_station(hz) {
+                FM_MERGE_HZ.max(self.p.merge_hz)
             } else {
                 self.p.merge_hz.max(0.6 * bw.max(h.bw_hz))
             };
@@ -310,6 +329,10 @@ impl HitTracker {
                     self.hits.len() - 1
                 }
             };
+            let fm = p.grid_step_hz <= 0.0 && fm_station(f);
+            if fm && seen[k] && c.snr_db <= self.hits[k].snr_db {
+                continue; // a second piece of the same station in this look
+            }
             seen[k] = true;
             let prio = self.is_priority(f);
             let (h, s) = (&mut self.hits[k], &mut self.st[k]);
@@ -317,7 +340,12 @@ impl HitTracker {
             h.snr_db = c.snr_db;
             h.max_snr_db = h.max_snr_db.max(c.snr_db);
             if p.grid_step_hz <= 0.0 && c.snr_db >= p.off_db {
-                h.freq_hz = f; // a drifting carrier is followed
+                if fm {
+                    s.looks = (s.looks + 1).min(FM_LOOKS);
+                    h.freq_hz += (f - h.freq_hz) / f64::from(s.looks);
+                } else {
+                    h.freq_hz = f; // a drifting carrier is followed
+                }
             }
             if !h.active {
                 if c.snr_db >= p.on_db {
