@@ -387,7 +387,7 @@ fn a_slow_open_is_starting_and_a_stop_counts() {
     });
     let e = Engine::spawn_with(cfg(ModeId("ais"), 0.0, true), true, f);
     let s = wait_for(&e, 5.0, |s| s.starting);
-    assert!(s.running && !s.failed);
+    assert!(!s.running && !s.failed);
     wait_for(&e, 5.0, |s| s.running && !s.starting);
     assert!(e.send(Command::Stop));
     wait_for(&e, 5.0, |s| !s.running && !s.starting);
@@ -398,4 +398,27 @@ fn a_slow_open_is_starting_and_a_stop_counts() {
     std::thread::sleep(Duration::from_millis(600));
     assert!(!e.snapshot().running, "it stays stopped");
     assert_eq!(counts.opens.load(Ordering::SeqCst), 2);
+}
+
+/// While a failed radio waits for its next try, another mode opens it now: nothing says "Starting" for nothing.
+#[test]
+fn a_mode_change_opens_a_failed_radio_now() {
+    let (mut f, counts) = factories(tone_src(1000.0), 1, None);
+    let c = counts.clone();
+    f.open_source = Box::new(move |_, _| {
+        c.opens.fetch_add(1, Ordering::SeqCst);
+        Err(rusty_air_sdr_core::Error::Device("not there".into()))
+    });
+    let mut conf = cfg(ModeId("ais"), 0.0, true);
+    conf.source = SourceKind::RtlTcp {
+        host: "127.0.0.1".into(),
+        port: 1234,
+    };
+    let e = Engine::spawn_with(conf, true, f);
+    wait_for(&e, 2.0, |s| s.failed);
+    assert_eq!(counts.opens.load(Ordering::SeqCst), 1);
+    assert!(e.send(Command::SetMode(ModeId("nfm"))));
+    wait_for(&e, 0.8, |s| {
+        s.failed && s.mode == Some(ModeId("nfm")) && counts.opens.load(Ordering::SeqCst) == 2
+    });
 }

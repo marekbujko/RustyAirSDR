@@ -160,6 +160,8 @@ pub(crate) struct Worker {
     error: Option<String>,
     /// The source was lost or did not open (`error` can hold a later message).
     source_failed: bool,
+    /// A source was open since the last start.
+    opened: bool,
     source_name: String,
     rate: f64,
 

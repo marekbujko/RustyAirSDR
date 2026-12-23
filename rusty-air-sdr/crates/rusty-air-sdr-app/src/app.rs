@@ -437,7 +437,7 @@ impl eframe::App for RustyAirSdrApp {
         self.sync();
 
         let polling = self.poll_until.is_some_and(|t| Instant::now() < t);
-        if self.snap.running || polling {
+        if self.running() || polling {
             let tap = self.repaint_tap && self.snap.running && !polling;
             let hidden = ctx.input(|i| i.viewport().minimized == Some(true) || i.viewport().focused == Some(false));
             ctx.request_repaint_after(self.s.prefs.frame_period(if tap { FRAME_WITH_TAP } else { FRAME }, hidden));

@@ -325,7 +325,7 @@ impl RustyAirSdrApp {
                 }
                 let (source, tuning) = (source_key(&self.s.source), (self.s.center, self.s.offset));
                 let a = self.extras.band_scan.start(mode, &source, tuning, band_scan::clock());
-                if !self.snap.running {
+                if !self.runs() {
                     self.start();
                 }
                 self.band_scan_tune(a);

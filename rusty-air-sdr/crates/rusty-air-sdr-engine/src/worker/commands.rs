@@ -37,6 +37,9 @@ impl Worker {
                 self.sync_cleanup();
                 self.error = None;
                 self.source_failed = false;
+                if self.source.is_none() {
+                    self.retry_at = None; // the error is gone from the screen: open again now
+                }
                 self.pipeline = None;
                 self.status = RxStatus::default();
                 self.status_stale = false;
@@ -113,6 +116,7 @@ impl Worker {
                 if !self.running {
                     self.reset_counts();
                     self.running = true;
+                    self.opened = false;
                     self.finished = false;
                     self.retry_at = None;
                     self.backoff = BACKOFF_FIRST;
@@ -303,6 +307,7 @@ impl Worker {
                     }
                     self.source = Some(s);
                     self.source_failed = false;
+                    self.opened = true;
                 } else {
                     self.error = Some(format!("source: bad sample rate {rate}"));
                     self.source_failed = true;

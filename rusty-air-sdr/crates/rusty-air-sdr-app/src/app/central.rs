@@ -212,7 +212,7 @@ impl RustyAirSdrApp {
             let st = &snap.status;
             let mut text = self.rx_state().text();
             // what the receiver says of the signal; many say only "searching"
-            if snap.running && !snap.failed && !st.text.is_empty() && !st.text.eq_ignore_ascii_case("searching") {
+            if snap.running && !snap.failed && !snap.starting && !st.text.is_empty() && !st.text.eq_ignore_ascii_case("searching") {
                 text = format!("{text}: {}", st.text);
             }
             // a long state (the calls of both DMR slots) is cut at the edge and shown whole under the pointer: it must

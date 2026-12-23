@@ -241,7 +241,7 @@ fn a_radio_that_opens_is_starting_and_can_be_stopped() {
         h.set_size(size);
         let snap = Arc::make_mut(&mut h.state_mut().0.snap);
         // the lock of the last run is still there
-        (snap.running, snap.starting, snap.receiver_status.locked) = (true, true, true);
+        (snap.running, snap.starting, snap.receiver_status.locked) = (false, true, true);
         h.run_steps(3);
         assert!(has(&h, "Starting") && !has(&h, "Receiving") && !has(&h, "This mode has no settings."), "{size:?}");
         h.get_by_label("Stop").click();

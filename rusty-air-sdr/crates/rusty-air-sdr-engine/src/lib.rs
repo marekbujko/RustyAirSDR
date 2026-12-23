@@ -253,7 +253,7 @@ pub struct Snapshot {
     pub error: Option<String>,
     /// `error` ended the reception (no source is open); another error, such as one of the sound card, does not.
     pub failed: bool,
-    /// It runs and the source is not open yet: a radio can take seconds.
+    /// The source is being opened; a radio can take seconds. `running` is false meanwhile, but not at a reopen.
     pub starting: bool,
     /// Blocks or decodes that a slow consumer lost since the last start, source or mode (a file waits for the sound card).
     pub dropped: u64,

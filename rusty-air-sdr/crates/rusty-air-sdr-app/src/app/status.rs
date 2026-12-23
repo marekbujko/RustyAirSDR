@@ -109,7 +109,8 @@ impl RustyAirSdrApp {
     }
 
     pub(crate) fn running(&self) -> bool {
-        self.snap.running
+        // the end of a slow opening must show without a touch
+        self.snap.running || self.snap.starting
     }
 
     pub(super) fn status_bar(&self, ui: &mut Ui) {

@@ -15,6 +15,7 @@ use std::time::Instant;
 impl RustyAirSdrApp {
     pub(super) fn spawn_engine(&mut self, mut start_now: bool) {
         self.engine.shutdown();
+        self.stop_asked = false;
         let source = match self.s.source.to_kind() {
             Ok(k) => k,
             Err(e) => {
@@ -91,6 +92,12 @@ impl RustyAirSdrApp {
     }
 
     pub(super) fn send(&mut self, cmd: Command) -> bool {
+        // here, because a panel and the remote control start and stop too
+        match cmd {
+            Command::Start => self.stop_asked = false,
+            Command::Stop => self.stop_asked = true,
+            _ => {}
+        }
         self.poke();
         let gain = match cmd {
             Command::SetGain(g) => Some(g),
@@ -169,7 +176,6 @@ impl RustyAirSdrApp {
     }
 
     pub(super) fn start(&mut self) {
-        self.stop_asked = false;
         if !self.engine.is_ok() {
             self.spawn_engine(true);
             return;
@@ -190,7 +196,6 @@ impl RustyAirSdrApp {
     }
 
     pub(super) fn stop(&mut self) {
-        self.stop_asked = true;
         self.send(Command::Stop);
     }
 

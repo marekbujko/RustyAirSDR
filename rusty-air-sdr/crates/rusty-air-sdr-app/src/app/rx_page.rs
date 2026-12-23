@@ -60,7 +60,7 @@ impl RustyAirSdrApp {
     /// The receiver runs, or its source is being opened: the button is Stop. After a Stop during the opening it is
     /// Start again, although the engine can only stop once the radio is open.
     pub(super) fn runs(&self) -> bool {
-        self.snap.running && !(self.snap.starting && self.stop_asked)
+        if self.snap.starting { !self.stop_asked } else { self.snap.running }
     }
 
     /// The state of reception, for every place that shows it.
