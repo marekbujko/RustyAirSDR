@@ -7,8 +7,8 @@
 //! (TXT, SRT, JSON, CSV) and a file (one JSON object for each line) with a
 //! retention limit. The file has the same format as the C++ file.
 
+use rusty_air_sdr_core::files::{append_line, write_atomic};
 use std::collections::VecDeque;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -162,16 +162,9 @@ fn now_wall() -> i64 {
 impl Inner {
     fn rewrite(&self) {
         let Some(path) = &self.path else { return };
-        let tmp = path.with_extension("jsonl.tmp");
-        let done = std::fs::File::create(&tmp).and_then(|f| {
-            let mut w = std::io::BufWriter::new(f);
-            for e in &self.v {
-                writeln!(w, "{}", transcript_to_json(e))?;
-            }
-            w.flush()
-        });
-        if done.is_err() || std::fs::rename(&tmp, path).is_err() {
-            let _ = std::fs::remove_file(&tmp);
+        let text: String = self.v.iter().map(|e| transcript_to_json(e) + "\n").collect();
+        if let Err(e) = write_atomic(path, text.as_bytes()) {
+            log::warn!("cannot save the transcripts: {e}");
         }
     }
 }
@@ -199,9 +192,9 @@ impl TranscriptStore {
         g.next_id += 1;
         g.ver += 1;
         if let Some(p) = &g.path
-            && let Ok(mut f) = std::fs::OpenOptions::new().append(true).create(true).open(p)
+            && let Err(e) = append_line(p, transcript_to_json(&e).as_bytes())
         {
-            let _ = writeln!(f, "{}", transcript_to_json(&e));
+            log::warn!("cannot save a transcript: {e}");
         }
         let id = e.id;
         g.v.push_back(e);

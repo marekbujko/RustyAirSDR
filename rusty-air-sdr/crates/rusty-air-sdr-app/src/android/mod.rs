@@ -194,7 +194,8 @@ pub fn android_main(app: AndroidApp) {
     if let Some(p) = native.persistence_path.as_ref().and_then(|p| p.parent()) {
         let _ = std::fs::create_dir_all(p);
     }
-    let code = crate::run_window(native, Options::default());
+    let opts = Options { store: crate::settings_file::SettingsFile::of_window(&mut native), ..Options::default() };
+    let code = crate::run_window(native, opts);
     log::info!("the Android activity {number} closed ({code:?})");
     log::logger().flush();
 }

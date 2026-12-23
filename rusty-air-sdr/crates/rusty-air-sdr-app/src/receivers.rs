@@ -8,8 +8,11 @@
 //! its sound. A receiver costs CPU, so the row starts with one.
 
 use crate::app::{RustyAirSdrApp, Options};
+use crate::save_note::SaveNote;
+use crate::settings_file::SettingsFile;
 use crate::widgets::icons::{Icon, icon_button};
 use egui::{Color32, Panel, Sense, Ui, vec2};
+use rusty_air_sdr_store::saves;
 use std::time::Duration;
 
 pub const MAX_RECEIVERS: u8 = 4;
@@ -37,37 +40,45 @@ pub struct Receivers {
     no_engine: bool,
     /// A screenshot run: one receiver, nothing saved.
     shot: bool,
+    /// The saved settings; eframe keeps only the place of the window.
+    store: Option<SettingsFile>,
+    save_note: SaveNote,
+    ctx: egui::Context,
 }
 
 impl Receivers {
-    pub fn new(cc: &eframe::CreationContext<'_>, opts: Options) -> Receivers {
+    pub fn new(cc: &eframe::CreationContext<'_>, mut opts: Options) -> Receivers {
         let (shot, no_engine) = (opts.screenshot.is_some(), opts.no_engine);
-        let mut r = Receivers { apps: vec![RustyAirSdrApp::new(cc, opts)], shown: 1, heard: 1, no_engine, shot };
-        let mask = cc
-            .storage
-            .filter(|_| !shot)
+        let ctx = cc.egui_ctx.clone();
+        let mut store = opts.store.take();
+        let st = store.as_ref().map(|s| s as &dyn eframe::Storage);
+        let first = RustyAirSdrApp::with_id(&ctx, st, opts, 1);
+        let mask = st
             .and_then(|st| crate::settings_load::text(st, OPEN_KEY, crate::settings_load::OLD_OPEN_KEY))
             .and_then(|t| ron::from_str::<u32>(&t).ok())
             .unwrap_or(0);
+        let save_note = SaveNote::new(store.as_mut().and_then(|s| s.note.take()));
+        let mut r = Receivers { apps: vec![first], shown: 1, heard: 1, no_engine, shot, store, save_note, ctx };
         for id in 2..=MAX_RECEIVERS {
             if mask & (1 << id) != 0 {
-                r.open(&cc.egui_ctx, cc.storage, id);
+                r.open(id);
             }
         }
         r
     }
 
-    fn open(&mut self, ctx: &egui::Context, storage: Option<&dyn eframe::Storage>, id: u8) {
+    fn open(&mut self, id: u8) {
         let opts = Options { no_engine: self.no_engine, ..Options::default() };
-        self.apps.push(RustyAirSdrApp::with_id(ctx, storage, opts, id));
+        let st = self.store.as_ref().map(|s| s as &dyn eframe::Storage);
+        self.apps.push(RustyAirSdrApp::with_id(&self.ctx, st, opts, id));
         self.apps.sort_by_key(|a| a.rx_id);
     }
 
     /// Opens the receiver with the lowest free number and shows it.
-    fn add(&mut self, ctx: &egui::Context, storage: Option<&dyn eframe::Storage>) {
+    fn add(&mut self) {
         let free = (2..=MAX_RECEIVERS).find(|id| self.apps.iter().all(|a| a.rx_id != *id));
         if let Some(id) = free {
-            self.open(ctx, storage, id);
+            self.open(id);
             self.shown = id;
         }
     }
@@ -147,6 +158,7 @@ impl eframe::App for Receivers {
         crate::android::inset_panels(ui);
         // the phone layout has no room for the row while there is one receiver
         let phone = self.apps.len() == 1 && self.apps[0].phone(&ctx);
+        self.save_note.ui(ui, phone);
         let act = if phone {
             None
         } else {
@@ -161,7 +173,7 @@ impl eframe::App for Receivers {
             Some(Act::Select(id)) => self.shown = id,
             Some(Act::Hear(id)) => self.heard = id,
             Some(Act::Close(id)) => self.close(id),
-            Some(Act::Add) => self.add(&ctx, frame.storage()),
+            Some(Act::Add) => self.add(),
             None => {}
         }
         if busy {
@@ -171,21 +183,36 @@ impl eframe::App for Receivers {
         crate::weblink::end_frame(&ctx);
     }
 
-    fn save(&mut self, storage: &mut dyn eframe::Storage) {
-        if self.shot {
+    /// eframe calls this every 30 seconds and at the end. `eframe`: its own
+    /// file, with the place of the window and the memory of egui.
+    fn save(&mut self, eframe: &mut dyn eframe::Storage) {
+        // the saves that failed before (a full storage)
+        saves::retry();
+        let Some(store) = &mut self.store else {
             return;
-        }
+        };
         for a in &mut self.apps {
-            a.save(storage);
+            a.save(store);
         }
         let mask = self.apps.iter().filter(|a| a.rx_id > 1).fold(0u32, |m, a| m | 1 << a.rx_id);
-        eframe::set_value(storage, OPEN_KEY, &mask);
+        eframe::set_value(store, OPEN_KEY, &mask);
+        store.take_window(eframe);
+        eframe::Storage::flush(store);
+        // a failure shows without a touch
+        self.ctx.request_repaint_after(Duration::from_secs(1));
+    }
+
+    /// A screenshot leaves nothing on the disk.
+    fn persist_egui_memory(&self) -> bool {
+        !self.shot
     }
 
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
         for a in &mut self.apps {
             a.on_exit(gl);
         }
+        // the last changes go to the disk before the program ends
+        saves::wait(Duration::from_secs(10));
     }
 }
 

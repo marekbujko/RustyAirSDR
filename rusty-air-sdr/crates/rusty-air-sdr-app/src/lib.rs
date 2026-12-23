@@ -33,7 +33,9 @@ mod format;
 mod panels;
 mod prefs;
 mod receivers;
+mod save_note;
 mod settings;
+mod settings_file;
 mod settings_load;
 mod settings_servers;
 mod shot;
@@ -161,7 +163,15 @@ pub fn run() -> ExitCode {
     if !shot {
         rusty_air_sdr_plugin::install_system();
     }
-    run_window(native_options(!shot, opts.size), opts)
+    let mut native = native_options(!shot, opts.size);
+    let mut opts = opts;
+    if shot {
+        // nothing is read or written: eframe gets a file that does not exist
+        native.persistence_path = Some(std::env::temp_dir().join(format!("rustyairsdr-screenshot-{}.ron", std::process::id())));
+    } else {
+        opts.store = settings_file::SettingsFile::of_window(&mut native);
+    }
+    run_window(native, opts)
 }
 
 #[cfg(target_os = "android")]

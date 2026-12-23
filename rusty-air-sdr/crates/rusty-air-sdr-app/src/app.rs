@@ -82,6 +82,8 @@ pub struct Options {
     pub size: Option<(f32, f32)>,
     /// The zoom of the spectrum (a screenshot of a zoomed view).
     pub zoom: Option<f32>,
+    /// The saved settings (None: a screenshot or a test).
+    pub store: Option<crate::settings_file::SettingsFile>,
 }
 
 /// Least time between two device commands that a slider sends (gain, ppm):
@@ -219,6 +221,7 @@ pub struct RustyAirSdrApp {
 }
 
 impl RustyAirSdrApp {
+    #[cfg(test)]
     pub fn new(cc: &eframe::CreationContext<'_>, opts: Options) -> Self {
         Self::with_id(&cc.egui_ctx, cc.storage, opts, 1)
     }

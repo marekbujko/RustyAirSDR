@@ -15,7 +15,6 @@
 use crate::util;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 /// One listening run.
@@ -148,13 +147,7 @@ impl SessionBook {
         if let Some(d) = self.path.parent() {
             std::fs::create_dir_all(d)?;
         }
-        let mut f = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)?;
-        let mut buf = line.to_vec();
-        buf.push(b'\n');
-        f.write_all(&buf)?;
+        util::append_line(&self.path, line)?;
         self.lines += 1;
         if self.lines > self.map.len() * 2 + 64 {
             self.compact()?;
@@ -176,9 +169,9 @@ impl SessionBook {
     }
 
     /// Change the note and the star. False when the id is unknown.
-    pub fn edit(&mut self, id: u64, note: Option<String>, starred: Option<bool>) -> bool {
+    pub fn edit(&mut self, id: u64, note: Option<String>, starred: Option<bool>) -> std::io::Result<bool> {
         let Some(s) = self.map.get(&id) else {
-            return false;
+            return Ok(false);
         };
         let mut s = s.clone();
         if let Some(n) = note {
@@ -187,16 +180,16 @@ impl SessionBook {
         if let Some(st) = starred {
             s.starred = st;
         }
-        self.put(s).is_ok()
+        self.put(s).map(|()| true)
     }
 
     /// Remove a session. False when the id is unknown.
-    pub fn delete(&mut self, id: u64) -> bool {
+    pub fn delete(&mut self, id: u64) -> std::io::Result<bool> {
         if self.map.remove(&id).is_none() {
-            return false;
+            return Ok(false);
         }
-        let _ = self.append_line(format!("{{\"id\":{id},\"deleted\":true}}").as_bytes());
-        true
+        self.append_line(format!("{{\"id\":{id},\"deleted\":true}}").as_bytes())?;
+        Ok(true)
     }
 
     /// The ids of the sessions that ended before `before_ms` and are not
@@ -231,6 +224,7 @@ impl SessionBook {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
     use crate::util::TempDir;
 
     #[test]
@@ -254,9 +248,9 @@ mod tests {
         s.end = 5000;
         s.decodes = 9;
         b.put(s).unwrap();
-        assert!(b.edit(2, Some("good".into()), Some(true)));
-        assert!(b.delete(3));
-        assert!(!b.delete(3));
+        assert!(b.edit(2, Some("good".into()), Some(true)).unwrap());
+        assert!(b.delete(3).unwrap());
+        assert!(!b.delete(3).unwrap());
         // a damaged line
         std::fs::OpenOptions::new()
             .append(true)

@@ -272,6 +272,9 @@ An empty area has up to three short sentences. The first two are always there.
 - An error says what failed, why, and what to do next, in that order. It stays until it is solved or closed.
 - It is shown beside the control that caused it. An error of the source or the engine is in the status bar, and on
   the phone under the top bar.
+- A failed save of the app's own files (settings, memories, presets) has no control beside it. It is in a line at the top
+  of the window, on the phone too, with "Try again" and "Close" (`save_note.rs`). Save such files with
+  `rusty_air_sdr_store::saves::later`, which reports there.
 - Do not show the text of a library error alone. Put it after the sentence for the user.
 - A success is a note for a few seconds (`notice::show`), never a window to close.
 

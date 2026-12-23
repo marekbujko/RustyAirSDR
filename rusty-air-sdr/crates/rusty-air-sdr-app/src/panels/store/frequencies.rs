@@ -77,12 +77,17 @@ impl FrequenciesPanel {
         self.loaded = true;
         self.all = freqdb::builtin().to_vec();
         self.n_builtin = self.all.len();
-        if let Ok(text) = std::fs::read_to_string(self.path()) {
+        let path = self.path();
+        if let Ok(bytes) = std::fs::read(&path) {
+            let text = String::from_utf8_lossy(&bytes);
             let mut mine = Vec::new();
             for l in user::import_text(&text, &mut mine).log {
                 log::warn!("{FILE}: {l}");
             }
             self.all.extend(mine);
+            if serde_json::from_str::<serde_json::Value>(&text).is_err() {
+                self.status = format!("The file of your frequencies was damaged{}", super::kept_text(&path));
+            }
         }
         self.rows = None;
     }
@@ -93,7 +98,7 @@ impl FrequenciesPanel {
 
     fn save_mine(&mut self) {
         let json = user::export_json(self.mine());
-        self.job = Some(write_later(self.path(), json.into_bytes()));
+        saves::later(self.path(), "frequencies", json.into_bytes());
         self.rows = None;
     }
 

@@ -70,12 +70,16 @@ impl Default for Index {
 
 impl Index {
     /// Read the index of a folder. A missing or damaged file gives an
-    /// empty index.
+    /// empty index; a damaged file is kept as `index.json.corrupt`.
     pub fn load(dir: &Path) -> Index {
-        let mut ix: Index = std::fs::read_to_string(dir.join(INDEX))
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default();
+        let mut ix = match std::fs::read(dir.join(INDEX)) {
+            Err(_) => Index::default(),
+            Ok(b) => serde_json::from_slice(&b).unwrap_or_else(|e| {
+                log::warn!("the index of the pictures is damaged: {e}");
+                util::set_aside(&dir.join(INDEX));
+                Index::default()
+            }),
+        };
         if !CAPS_MB.contains(&ix.cap_mb) {
             ix.cap_mb = 500;
         }

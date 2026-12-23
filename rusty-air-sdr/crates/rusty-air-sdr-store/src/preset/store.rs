@@ -372,7 +372,8 @@ impl Store {
     /// A missing file is an empty store.
     pub fn load(path: &Path) -> Result<(Store, String), String> {
         match std::fs::read(path) {
-            Err(_) => Ok((Store::default(), String::new())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok((Store::default(), String::new())),
+            Err(e) => Err(e.to_string()),
             Ok(b) => {
                 let v: Value = serde_json::from_slice(&b).map_err(|e| e.to_string())?;
                 Store::from_json(&v)

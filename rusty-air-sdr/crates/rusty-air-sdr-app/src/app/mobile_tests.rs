@@ -30,6 +30,9 @@ mod switch_tests;
 #[path = "mobile_width_tests.rs"]
 mod width_tests;
 
+#[path = "mobile_save_note_tests.rs"]
+mod save_note;
+
 #[path = "mobile_tabs_tests.rs"]
 mod right_tabs;
 

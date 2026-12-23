@@ -14,9 +14,15 @@ fn file(dir: &Path) -> PathBuf {
     dir.join(NOTES_FILE)
 }
 
-/// The notes of a folder (file name to note). A bad file gives no notes.
+/// The notes of a folder (file name to note). A bad file gives no notes and
+/// is kept as `notes.json.corrupt`.
 pub(super) fn load(dir: &Path) -> BTreeMap<String, String> {
-    std::fs::read_to_string(file(dir)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    let Ok(b) = std::fs::read(file(dir)) else { return BTreeMap::new() };
+    serde_json::from_slice(&b).unwrap_or_else(|e| {
+        log::warn!("the notes of the recordings are damaged: {e}");
+        rusty_air_sdr_store::util::set_aside(&file(dir));
+        BTreeMap::new()
+    })
 }
 
 /// Writes the notes; empty notes are not kept.

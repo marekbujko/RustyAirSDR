@@ -20,9 +20,8 @@ pub(super) struct MemoriesPanel {
     builtin_list: usize,
     region: String,
     pub(super) status: String,
+    /// An export.
     job: Option<Receiver<Result<String, String>>>,
-    /// The job writes an export (its note is shown), not the autosave.
-    job_is_export: bool,
     dirty: bool,
     recent: recent::Recent,
 }
@@ -45,7 +44,6 @@ impl MemoriesPanel {
             region: String::new(),
             status: String::new(),
             job: None,
-            job_is_export: false,
             dirty: false,
             recent: Default::default(),
         }
@@ -62,8 +60,16 @@ impl MemoriesPanel {
             if let Some(e) = &rep.error {
                 self.status = format!("memories.json: {e}");
             }
-            if let Ok(t) = std::fs::read_to_string(self.path("memory-lists.json")) {
+            if let Some(c) = &rep.damaged {
+                self.status = format!("The memories file was damaged: {} memories were read. The damaged file is kept as {}.", rep.loaded, c.display());
+            }
+            let lists = self.path("memory-lists.json");
+            if let Ok(b) = std::fs::read(&lists) {
+                let t = String::from_utf8_lossy(&b);
                 self.lists.from_json(&t);
+                if serde_json::from_str::<serde_json::Value>(&t).is_err() {
+                    self.status = format!("The file of the memory lists was damaged{}", super::kept_text(&lists));
+                }
             }
             self.lists.sync(&b);
             self.bank = Some(b);
@@ -78,9 +84,8 @@ impl MemoriesPanel {
         let json = b.to_json();
         let lists = self.lists.to_json();
         let (p1, p2) = (self.path("memories.json"), self.path("memory-lists.json"));
-        self.job = Some(write_later(p1, json.into_bytes()));
-        self.job_is_export = false;
-        let _ = write_later(p2, lists.into_bytes());
+        saves::later(p1, "memories", json.into_bytes());
+        saves::later(p2, "memory lists", lists.into_bytes());
     }
 
     pub(super) fn import(&mut self) {
@@ -126,7 +131,6 @@ impl MemoriesPanel {
         };
         let text = listfmt::write_list(self.bank().all(), f);
         self.job = Some(write_later(path, text.into_bytes()));
-        self.job_is_export = true;
     }
 }
 
@@ -149,8 +153,6 @@ impl Panel for MemoriesPanel {
         cx.requests.starred = Some(self.starred(cx.center + cx.offset, cx.mode.as_str()));
         if let Some(r) = poll(&mut self.job) {
             match r {
-                // the autosave says nothing; an export does
-                Ok(_) if !self.job_is_export => {}
                 Ok(m) => self.status = m,
                 Err(e) => self.status = e,
             }

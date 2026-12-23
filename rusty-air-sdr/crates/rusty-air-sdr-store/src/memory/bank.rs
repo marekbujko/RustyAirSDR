@@ -434,8 +434,8 @@ impl MemoryBank {
     }
 
     /// Load `memories.json`; a missing file is an empty bank. A file that
-    /// cannot be read at all is copied to `<name>.corrupt` first, so the
-    /// next save does not lose it.
+    /// is damaged is kept as `<name>.corrupt`, so the next save does not lose
+    /// it, and what could be read of it is saved again.
     pub fn load(&mut self, path: &Path) -> LoadReport {
         self.v.clear();
         let Ok(bytes) = std::fs::read(path) else {
@@ -446,14 +446,14 @@ impl MemoryBank {
             return LoadReport::default();
         }
         let mut rep = self.from_json(&text);
-        if !rep.ok() {
-            let mut c = path.as_os_str().to_owned();
-            c.push(".corrupt");
-            let _ = std::fs::copy(path, &c);
-            rep.log.push(format!(
-                "the unreadable file was kept as {}",
-                Path::new(&c).display()
-            ));
+        if serde_json::from_str::<serde::de::IgnoredAny>(&text).is_err() || !rep.ok() {
+            rep.damaged = util::set_aside(path);
+            if let Some(c) = &rep.damaged {
+                rep.log.push(format!("the damaged file was kept as {}", c.display()));
+                if rep.loaded > 0 {
+                    let _ = self.save(path);
+                }
+            }
         }
         rep
     }

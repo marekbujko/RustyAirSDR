@@ -68,8 +68,7 @@ impl State {
         let text = toml::to_string(self).map_err(|e| e.to_string())?;
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let path = State::path(dir);
-        let part = dir.join(format!("{STATE_FILE}.part"));
-        std::fs::write(&part, text).and_then(|()| std::fs::rename(&part, &path)).map_err(|e| format!("{}: {e}", path.display()))
+        rusty_air_sdr_core::files::write_atomic(&path, text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))
     }
 
     pub fn is_disabled(&self, id: &str) -> bool {
