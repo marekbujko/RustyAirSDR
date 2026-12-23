@@ -273,11 +273,14 @@ impl FastScanner {
         // The shape of the step is learned as the median over the steps: with
         // few steps it learns the signals themselves and takes away a steady
         // carrier (or makes a wide one flat), so it is not used then, nor
-        // when the radio is tuned beside the step's centre (continuous
-        // partitioning). There, a smooth shape of the whole capture is taken
+        // when the tuning beside the step's centre changes from visit to visit
+        // (continuous partitioning). There, a smooth shape of the whole capture is taken
         // from the traces only: the detector judges what was received.
         let off = ((h.center_hz - centre_hz) / bin).round() as i64;
-        let cal = off == 0 && self.plan.hops.len() >= MIN_CAL_HOPS;
+        // a step that does not fit at its centre always has the same tuning
+        // beside it, so its bins lie at the same place of every capture too
+        let moved = self.tune_offset(hop);
+        let cal = off == -moved && self.plan.hops.len() >= MIN_CAL_HOPS;
         let smooth = if cal {
             None
         } else {
@@ -285,7 +288,7 @@ impl FastScanner {
         };
         // The middle `u` bins of the capture, which hold the step on a
         // radio tuned to it (and lie a little to one side of it for a file).
-        let w0 = (n / 2 - u / 2) as usize;
+        let w0 = (n / 2 - u / 2 - if cal { moved } else { 0 }).clamp(0, n - u) as usize;
         let mut step = self.pw[w0..w0 + u as usize].to_vec();
         if cal {
             self.cal.apply(&mut step);
