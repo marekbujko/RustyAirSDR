@@ -19,7 +19,10 @@ struct Rig {
 impl Rig {
     /// The window with a running FM receiver on 100 MHz, 2.4 MHz wide.
     fn new() -> Rig {
-        let ctx = egui::Context::default();
+        Rig::with(egui::Context::default())
+    }
+
+    fn with(ctx: egui::Context) -> Rig {
         let cc = eframe::CreationContext::_new_kittest(ctx.clone());
         let mut app = RustyAirSdrApp::new(&cc, Options { no_engine: true, ..Options::default() });
         app.s.center = 100e6;
@@ -299,4 +302,18 @@ fn a_zoomed_view_asks_for_a_finer_spectrum_and_draws_it() {
     r.run(vec![]);
     assert!(!r.app.waterfall.fine_shown());
     assert_eq!(r.app.waterfall.shown().0.len(), 256);
+}
+
+/// The list of sound outputs comes from a thread, some frames after the start (late on macOS): the plot must not move
+/// then, or a drag that goes on ends at another frequency.
+#[test]
+fn the_plot_stays_when_the_sound_outputs_are_read() {
+    let ctx = egui::Context::default();
+    crate::widgets::sound_output::set_reading(&ctx);
+    let mut r = Rig::with(ctx);
+    let x = r.app.geom.x;
+    crate::widgets::sound_output::set_devices(&r.ctx, vec![]);
+    r.run(vec![]);
+    r.run(vec![]);
+    assert_eq!(r.app.geom.x, x);
 }
