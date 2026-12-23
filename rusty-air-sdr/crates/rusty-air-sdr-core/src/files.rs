@@ -48,6 +48,27 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
+/// The temporary files of saves that did not get their name
+/// (`app.ron.<process>-<n>.tmp`): a crash, a power cut, or Android ended the
+/// app first.
+pub fn unfinished(path: &Path) -> Vec<PathBuf> {
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else { return Vec::new() };
+    let start = format!("{}.", name.to_string_lossy());
+    let ours = |n: &str| n.strip_prefix(&start).is_some_and(|r| r.ends_with(".tmp") && r.starts_with(|c: char| c.is_ascii_digit()));
+    std::fs::read_dir(dir).into_iter().flatten().flatten().filter(|e| ours(&e.file_name().to_string_lossy())).map(|e| e.path()).collect()
+}
+
+/// Removes the temporary files of `path` that no running save can still use.
+pub fn remove_unfinished(path: &Path) {
+    for p in unfinished(path) {
+        // a time to come: the clock was wrong
+        let age = std::fs::metadata(&p).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+        if age.is_none_or(|a| a.as_secs() >= 60) {
+            let _ = std::fs::remove_file(&p);
+        }
+    }
+}
+
 /// Read a file, and try again for half a second when it is there but another
 /// program holds it (common on Windows).
 pub fn read_patiently(path: &Path) -> std::io::Result<Vec<u8>> {

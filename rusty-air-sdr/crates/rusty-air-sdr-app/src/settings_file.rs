@@ -15,7 +15,7 @@
 //! app copies these two values into `app.ron` and makes `window.ron` again
 //! from there when it is missing or damaged.
 
-use rusty_air_sdr_core::files::{read_patiently, set_aside, write_atomic};
+use rusty_air_sdr_core::files::{read_patiently, remove_unfinished, set_aside, unfinished, write_atomic};
 use rusty_air_sdr_store::saves;
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
@@ -61,16 +61,6 @@ fn time(p: &Path) -> Option<SystemTime> {
     std::fs::metadata(p).and_then(|m| m.modified()).ok()
 }
 
-/// The temporary files of saves that did not get their name
-/// (`app.ron.<process>-<n>.tmp`): a crash, a power cut, or Android ended the
-/// app first.
-fn unfinished(path: &Path) -> Vec<PathBuf> {
-    let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else { return Vec::new() };
-    let start = format!("{}.", name.to_string_lossy());
-    let ours = |n: &str| n.strip_prefix(&start).is_some_and(|r| r.ends_with(".tmp") && r.starts_with(|c: char| c.is_ascii_digit()));
-    std::fs::read_dir(dir).into_iter().flatten().flatten().filter(|e| ours(&e.file_name().to_string_lossy())).map(|e| e.path()).collect()
-}
-
 /// Gives the newest whole temporary file that is newer than `than` its name,
 /// so that it is used once, and returns its values.
 fn finish_save(path: &Path, than: Option<SystemTime>) -> Option<Values> {
@@ -81,17 +71,6 @@ fn finish_save(path: &Path, than: Option<SystemTime>) -> Option<Values> {
     std::fs::rename(&p, path).map_err(|e| log::warn!("cannot finish the last save of the settings: {e}")).ok()?;
     log::info!("the last save of the settings was not finished; {} is used", p.display());
     Some(v)
-}
-
-/// Removes the temporary files that no running save can still use.
-fn remove_unfinished(path: &Path) {
-    for p in unfinished(path) {
-        // a time to come: the clock was wrong
-        let running = time(&p).and_then(|t| t.elapsed().ok()).is_some_and(|a| a < Duration::from_secs(60));
-        if !running {
-            let _ = std::fs::remove_file(&p);
-        }
-    }
 }
 
 impl SettingsFile {

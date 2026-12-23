@@ -13,7 +13,7 @@
 //! (another program holds it) is not an empty one: it is not written in this
 //! run, and the window says so.
 
-use rusty_air_sdr_core::files::{read_patiently, write_atomic};
+use rusty_air_sdr_core::files::{read_patiently, remove_unfinished, write_atomic};
 use std::collections::HashMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -84,6 +84,7 @@ pub fn load(path: &Path, what: &'static str) -> Option<Vec<u8>> {
     if let Some(b) = unsaved(path) {
         return Some(b.as_ref().clone());
     }
+    remove_unfinished(path);
     match read_patiently(path) {
         Ok(b) => Some(b),
         Err(e) if e.kind() == ErrorKind::NotFound => None,
@@ -97,6 +98,20 @@ pub fn load(path: &Path, what: &'static str) -> Option<Vec<u8>> {
             });
             None
         }
+    }
+}
+
+/// The same for a part of the app that only looks at the file of another
+/// part: it does not wait for a file that another program holds, and the
+/// owner can still save it. `Ok(None)`: there is no file.
+pub fn peek(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+    if let Some(b) = unsaved(path) {
+        return Ok(Some(b.as_ref().clone()));
+    }
+    match std::fs::read(path) {
+        Ok(b) => Ok(Some(b)),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
     }
 }
 
@@ -231,6 +246,8 @@ mod tests {
         // a folder cannot be read as a file
         let p = t.path().join("memories.json");
         std::fs::create_dir_all(&p).unwrap();
+        // a look at the file does not stop its owner from saving
+        assert!(peek(&p).is_err() && check(&p).is_ok());
         assert!(load(&p, "memories").is_none());
         // the other program lets it go, but the app does not know what it holds
         std::fs::remove_dir(&p).unwrap();

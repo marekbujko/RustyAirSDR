@@ -433,6 +433,19 @@ impl MemoryBank {
         util::write_atomic(path, self.to_json().as_bytes())
     }
 
+    /// The memories in the file, for a part of the app that does not save
+    /// them (`crate::saves::peek`). A missing file is an empty bank.
+    pub fn peek(path: &Path) -> std::io::Result<MemoryBank> {
+        let mut b = MemoryBank::default();
+        if let Some(bytes) = crate::saves::peek(path)? {
+            let text = String::from_utf8_lossy(&bytes);
+            if !text.trim().is_empty() {
+                b.from_json(&text);
+            }
+        }
+        Ok(b)
+    }
+
     /// Load `memories.json`; a missing file is an empty bank. A file that
     /// is damaged is kept as `<name>.corrupt`, so the next save does not lose
     /// it.

@@ -26,6 +26,11 @@ fn reason(f: &Failure) -> (String, String) {
     let folder = f.path.parent().unwrap_or(&f.path).display();
     match f.kind {
         ErrorKind::StorageFull | ErrorKind::QuotaExceeded => ("the storage is full".to_owned(), "Free some space".to_owned()),
+        // Windows has one error for a file in use, a file that is read-only and a folder without the right
+        ErrorKind::PermissionDenied if cfg!(windows) => (
+            "Windows refused it: another program may hold the file, or it is read-only".to_owned(),
+            format!("Close that program, or allow writing in {folder}"),
+        ),
         ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem => ("the app may not write there".to_owned(), format!("Allow writing in {folder}")),
         _ => (f.error.clone(), format!("Check the folder {folder}")),
     }
@@ -44,15 +49,19 @@ fn text(f: &[Failure], unread: &[Failure]) -> Option<String> {
     }
     let mut t = String::new();
     if !unread.is_empty() {
-        let mut what: Vec<&str> = unread.iter().map(|f| f.what).collect();
+        let name = |f: &Failure| f.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let mut what: Vec<String> = unread.iter().map(|f| format!("{} ({})", f.what, name(f))).collect();
         what.sort_unstable();
         what.dedup();
+        let mut folders: Vec<String> = unread.iter().map(|f| f.path.parent().unwrap_or(&f.path).display().to_string()).collect();
+        folders.sort_unstable();
+        folders.dedup();
         let one = &unread[0];
         t += &format!(
-            "Cannot be read: {} ({}: {}). Changes to them are not saved in this run, so that nothing is lost. Close the program that uses the file, then start the app again. ",
+            "Cannot be read: {} in {}: {}. Changes to them are not saved in this run, so that nothing is lost. Close the program that uses the file, then start the app again. ",
             what.join(", "),
-            one.path.display(),
-            one.error
+            folders.join(" and "),
+            one.error.trim_end_matches('.')
         );
     }
     let failed = !groups.is_empty();
@@ -139,10 +148,10 @@ mod tests {
         let t = text(&[f("settings", ErrorKind::StorageFull), f("presets", ErrorKind::StorageFull), f("presets", ErrorKind::StorageFull)], &[]).unwrap();
         assert!(t.starts_with("Not saved: presets, settings (the storage is full). Free some space. "), "{t}");
         let t = text(&[f("settings", ErrorKind::StorageFull), f("presets", ErrorKind::PermissionDenied)], &[]).unwrap();
-        assert!(t.contains("settings (the storage is full)") && t.contains("presets (the app may not write there)"), "{t}");
-        assert!(text(&[f("settings", ErrorKind::PermissionDenied)], &[]).unwrap().contains("Allow writing in /data"));
+        assert!(t.contains("settings (the storage is full)") && t.contains("presets ("), "{t}");
+        assert!(text(&[f("settings", ErrorKind::PermissionDenied)], &[]).unwrap().to_lowercase().contains("allow writing in /data"));
         assert!(text(&[f("settings", ErrorKind::Other)], &[]).unwrap().contains("odd error"));
-        let t = text(&[], &[f("memories", ErrorKind::Other)]).unwrap();
-        assert!(t.starts_with("Cannot be read: memories (/data/x.json: odd error).") && !t.contains("tries again"), "{t}");
+        let t = text(&[], &[f("presets", ErrorKind::Other), f("memories", ErrorKind::Other)]).unwrap();
+        assert!(t.starts_with("Cannot be read: memories (x.json), presets (x.json) in /data: odd error.") && !t.contains("tries again"), "{t}");
     }
 }

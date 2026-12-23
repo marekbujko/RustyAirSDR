@@ -80,6 +80,11 @@ impl MemoriesPanel {
         self.bank.get_or_insert_with(MemoryBank::default)
     }
 
+    /// The memories file is there but could not be read.
+    pub(super) fn unread(&self) -> bool {
+        saves::check(&self.path("memories.json")).is_err()
+    }
+
     pub(super) fn save(&mut self) {
         self.dirty = false;
         let Some(b) = &self.bank else { return };
@@ -288,7 +293,9 @@ impl Panel for MemoriesPanel {
             view.iter().map(|&i| bank.all()[i].clone()).collect()
         };
         if rows.is_empty() {
-            ui.weak(if self.bank().is_empty() {
+            ui.weak(if self.bank().is_empty() && self.unread() {
+                "The memories file could not be read, so your memories are not shown. They are still in the file."
+            } else if self.bank().is_empty() {
                 "No memories yet. Press the star beside the frequency to keep the tuned frequency and mode."
             } else {
                 "No memory matches the search."
