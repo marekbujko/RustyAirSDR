@@ -114,8 +114,19 @@ impl Core {
         let dir = self.folder();
         let path = dir.join(name);
         let _ = std::fs::create_dir_all(&dir);
-        if std::fs::write(&path, wav_bytes(&pcm, rate.round() as u32)).and_then(|()| rusty_air_sdr_audio::storage::check(&path)).is_ok() {
-            self.clips.push(path);
+        match std::fs::write(&path, wav_bytes(&pcm, rate.round() as u32)) {
+            Ok(()) => {
+                self.clips.push(path.clone());
+                // it can take long, and the window waits for this `Core`
+                if rusty_air_sdr_audio::storage::LATE_ERRORS {
+                    crate::panels::spawn_job(move || {
+                        if let Err(e) = rusty_air_sdr_audio::storage::check(&path) {
+                            not_saved(&path, &e);
+                        }
+                    });
+                }
+            }
+            Err(e) => not_saved(&path, &e),
         }
     }
 
@@ -130,6 +141,12 @@ impl Core {
         self.scanner.reset();
         self.rec.clear();
     }
+}
+
+/// A clip is lost: the user must know.
+fn not_saved(path: &std::path::Path, e: &std::io::Error) {
+    log::warn!("the clip {}: {e}", path.display());
+    crate::filedlg::set_notice(format!("A clip of a conversation was not saved (storage full?): {e}"));
 }
 
 pub(super) type Shared = Arc<Mutex<Core>>;

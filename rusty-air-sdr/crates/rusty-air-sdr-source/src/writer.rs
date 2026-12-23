@@ -26,6 +26,11 @@ impl IqWriter<BufWriter<File>> {
         Ok(IqWriter::new(BufWriter::with_capacity(1 << 20, f), format))
     }
 
+    /// The file once more, to sync it on another thread.
+    pub fn file(&self) -> Option<File> {
+        self.out.get_ref().try_clone().ok()
+    }
+
     /// [`IqWriter::flush`], and waits until the storage has the data. A full
     /// storage can be an error only here (see `rusty_air_sdr_audio::storage`).
     pub fn sync(&mut self) -> Result<()> {

@@ -6,7 +6,10 @@
 //! storage is full: only a sync of the file gives the error. So on Android
 //! the recorders sync their files about once per second.
 
+use std::fs::File;
+use std::io::Result;
 use std::path::Path;
+use std::thread::JoinHandle;
 use std::time::Duration;
 
 /// The error of a write can come at a sync only.
@@ -17,22 +20,85 @@ pub const LATE_ERRORS: bool = cfg!(target_os = "android");
 pub const PERIOD: Duration = Duration::from_secs(1);
 
 /// The error of a file that was written and closed, if it comes late.
-pub fn check(path: &Path) -> std::io::Result<()> {
+pub fn check(path: &Path) -> Result<()> {
     if LATE_ERRORS { sync(path) } else { Ok(()) }
 }
 
-fn sync(path: &Path) -> std::io::Result<()> {
+/// The error of a file that was deleted while it is written: the writes go on without one.
+pub fn still_there(path: &Path) -> Result<()> {
+    match path.try_exists() {
+        Ok(false) => Err(std::io::Error::other("the file or its folder was deleted")),
+        _ => Ok(()),
+    }
+}
+
+fn sync(path: &Path) -> Result<()> {
     std::fs::OpenOptions::new().append(true).open(path)?.sync_data()
+}
+
+/// Syncs a file on another thread: a sync can take longer than the queue of
+/// a wide IQ recording holds.
+pub struct Syncer {
+    /// None: the file cannot be shared, so [`Syncer::start`] does nothing.
+    file: Option<File>,
+    job: Option<JoinHandle<Result<()>>>,
+}
+
+impl Syncer {
+    pub fn new(file: Option<File>) -> Syncer {
+        Syncer { file, job: None }
+    }
+
+    /// Starts a sync when none runs.
+    pub fn start(&mut self) {
+        if self.job.is_none()
+            && let Some(f) = self.file.as_ref().and_then(|f| f.try_clone().ok())
+        {
+            self.job = std::thread::Builder::new().name("rusty-air-sdr-sync".into()).spawn(move || f.sync_data()).ok();
+        }
+    }
+
+    /// The error of a sync that is over.
+    pub fn poll(&mut self) -> Result<()> {
+        if self.job.as_ref().is_some_and(JoinHandle::is_finished) { self.wait() } else { Ok(()) }
+    }
+
+    /// Waits for the sync that runs.
+    pub fn wait(&mut self) -> Result<()> {
+        self.job.take().map_or(Ok(()), |j| j.join().unwrap_or_else(|_| Err(std::io::Error::other("the sync failed"))))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     #[test]
+    fn a_sync_on_another_thread_gives_its_error() {
+        let p = std::env::temp_dir().join(format!("rusty-air-sdr-syncer-{}", std::process::id()));
+        let mut s = super::Syncer::new(Some(std::fs::File::create(&p).unwrap()));
+        s.poll().unwrap();
+        s.start();
+        s.start();
+        s.wait().unwrap();
+        assert!(s.job.is_none());
+        let _ = std::fs::remove_file(&p);
+        // a pipe cannot be synced
+        #[cfg(target_os = "linux")]
+        {
+            let (_r, w) = std::io::pipe().unwrap();
+            let mut s = super::Syncer::new(Some(std::os::fd::OwnedFd::from(w).into()));
+            s.start();
+            assert!(s.wait().is_err());
+        }
+        super::Syncer::new(None).start();
+    }
+
+    #[test]
     fn a_closed_file_can_be_synced() {
         let p = std::env::temp_dir().join(format!("rusty-air-sdr-sync-{}", std::process::id()));
-        assert!(super::sync(&p).is_err(), "no file");
+        assert!(super::sync(&p).is_err() && super::still_there(&p).is_err(), "no file");
         std::fs::write(&p, b"abc").unwrap();
         super::sync(&p).unwrap();
+        super::still_there(&p).unwrap();
         assert_eq!(std::fs::read(&p).unwrap(), b"abc");
         let _ = std::fs::remove_file(&p);
     }

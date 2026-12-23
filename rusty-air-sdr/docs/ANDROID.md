@@ -94,11 +94,13 @@ of the app. The log also goes to `logcat` with the tag `RustyAirSDR`.
 
 ## Behind another app
 
-While the app receives or records, a notification shows the mode and the frequency, and the app runs on when another app
+While the app receives, records or transmits, a notification shows the mode and the frequency, and the app runs on when another app
 is on the screen or the screen is off (`ReceiverService.java`, a foreground service). Its **Stop** button stops the
 recordings, the sweep, the transmission and all receivers. The notification goes 2 seconds after the last work ends. When
 nothing runs, the app needs no notification and Android can pause it.
 
+- A transmission that the user started goes on too: a message to its end, a beacon or a contact on Ham > Operate from
+  slot to slot until Stop. Push to talk ends when the app leaves the screen.
 - Android 13 and later ask once if the app may show notifications. Without that permission the app runs on too, but
   only Android's own list of active apps shows it.
 - If Android pauses the app all the same (some phones do, to save the battery), nothing is recorded in that time. The

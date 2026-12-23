@@ -77,8 +77,8 @@ pub(super) struct RecorderPanel {
     pub(super) captions: Option<Arc<super::stt_hub::SttHub>>,
     /// "Record each call".
     pub(super) calls: super::call_rec::CallRecorder,
-    /// The seconds of a pause of the app that the user was told.
-    pub(super) pause_told: f64,
+    /// The seconds of [`Self::paused`] that the user was told.
+    pub(super) pause_told: [f64; 2],
 }
 
 impl RecorderPanel {

@@ -7,6 +7,7 @@
 //! file at least once per second.
 
 use super::*;
+use crate::storage::{LATE_ERRORS, PERIOD, Syncer, still_there};
 use std::time::Instant;
 
 pub(super) struct Job {
@@ -30,9 +31,20 @@ impl Job {
         self.shared.active.store(false, Ordering::Release);
     }
 
-    /// The samples go from the memory of the app to the file.
-    fn save(&mut self) -> rusty_air_sdr_core::Result<()> {
-        if crate::storage::LATE_ERRORS { self.w.sync() } else { self.w.flush() }
+    /// The recording ends by itself: the user sees why at once.
+    fn fail(&self, error: &mut String, why: String) {
+        self.set(|s| s.error.clone_from(&why));
+        *error = why;
+        self.end();
+    }
+
+    /// All samples are in the file.
+    fn save(&mut self, sync: &mut Syncer) -> rusty_air_sdr_core::Result<()> {
+        if !LATE_ERRORS {
+            return self.w.flush();
+        }
+        sync.wait()?;
+        self.w.sync()
     }
 
     pub fn run(mut self) {
@@ -46,6 +58,7 @@ impl Job {
             ..Default::default()
         };
         let mut error = String::new();
+        let mut sync = Syncer::new(if LATE_ERRORS { self.w.file() } else { None });
         let mut cap = false;
         // the first block goes to the file at once
         let mut flushed: Option<Instant> = None;
@@ -71,8 +84,7 @@ impl Job {
                     info.rate = b.rate;
                     info.center = b.center;
                 } else if (b.rate - info.rate).abs() > 1e-6 * info.rate {
-                    error = "the sample rate changed: the recording ends here".into();
-                    self.end();
+                    self.fail(&mut error, "the sample rate changed: the recording ends here".into());
                     continue;
                 }
                 if std::mem::take(&mut resumed) {
@@ -87,8 +99,7 @@ impl Job {
                 let room = self.o.max_bytes.saturating_sub(self.w.samples_written() * bps) / bps;
                 let n = (b.samples.len() as u64).min(room) as usize;
                 if let Err(e) = self.w.write(&b.samples[..n]) {
-                    error = format!("cannot write (disk full?): {e}");
-                    self.end();
+                    self.fail(&mut error, format!("cannot write (disk full?): {e}"));
                 }
                 if n < b.samples.len() {
                     cap = true;
@@ -109,16 +120,23 @@ impl Job {
             } else if stopping {
                 break;
             }
-            if error.is_empty() && info.rate > 0.0 && flushed.is_none_or(|t| t.elapsed() >= crate::storage::PERIOD) {
-                flushed = Some(Instant::now());
-                if let Err(e) = self.save() {
-                    error = format!("cannot write (disk full?): {e}");
-                    self.end();
+            if error.is_empty() && info.rate > 0.0 {
+                let mut r = sync.poll().map_err(Into::into);
+                if r.is_ok() && flushed.is_none_or(|t| t.elapsed() >= PERIOD) {
+                    flushed = Some(Instant::now());
+                    r = still_there(&self.path).map_err(Into::into).and_then(|()| self.w.flush());
+                    if LATE_ERRORS {
+                        sync.start();
+                    }
+                }
+                if let Err(e) = r {
+                    let why = if still_there(&self.path).is_ok() { "cannot write (disk full?)" } else { "the recording is lost" };
+                    self.fail(&mut error, format!("{why}: {e}"));
                 }
             }
         }
         info.samples = self.w.samples_written();
-        if let Err(e) = self.save()
+        if let Err(e) = self.save(&mut sync)
             && error.is_empty()
         {
             error = format!("cannot write: {e}");

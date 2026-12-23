@@ -15,12 +15,14 @@ const LAST_FILES: Duration = Duration::from_secs(2);
 impl RustyAirSdrApp {
     pub(crate) fn work(&self) -> Work {
         let alone = self.panels.iter().any(|p| p.uses_radio());
+        let transmitting = self.panels.iter().any(|p| p.transmitting());
         let (running, what) = self.rx_summary();
         Work {
             receiving: running || alone,
             recording: self.recording(),
-            radio: !matches!(self.sent.source, None | Some(SourceKind::TestSignal(_) | SourceKind::File { .. })),
-            what,
+            transmitting,
+            radio: transmitting || !matches!(self.sent.source, None | Some(SourceKind::TestSignal(_) | SourceKind::File { .. })),
+            what: if alone { "Sweep".to_owned() } else { what },
         }
     }
 
@@ -29,7 +31,7 @@ impl RustyAirSdrApp {
         self.background(&ctx);
     }
 
-    /// The Stop button of the notification: the recordings first, then the receiver.
+    /// The Stop button of the notification: the transmissions and the recordings first, then the receiver.
     pub(crate) fn stop_all(&mut self) {
         for p in &mut self.panels {
             p.stop_all();
@@ -71,7 +73,13 @@ mod tests {
 
     #[test]
     fn the_receivers_work_and_stop_without_the_window() {
+        let dir = std::env::temp_dir().join(format!("rusty-air-sdr-leave-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
         let mut rx = receivers();
+        let to = serde_json::json!([{ "dir": dir }, {}]).to_string();
+        for p in rx.first().panels.iter_mut().filter(|p| p.id() == "audio_recorder") {
+            p.load(&to);
+        }
         until(&mut rx, "it receives", |r| r.work().receiving);
         let w = rx.work();
         assert!(!w.recording && !w.radio && w.what.contains("MHz"), "{w:?}");
@@ -82,9 +90,21 @@ mod tests {
         rx.stop_all();
         assert!(!rx.work().recording, "the recording ends at once");
         until(&mut rx, "it stopped", |r| !r.work().any());
-        // the user swipes the app away
+        // the user swipes the app away: the WAV header has the length at once
+        rx.first().start();
+        until(&mut rx, "it receives again", |r| r.work().receiving);
         crate::panels::iq_request::post_audio_toggle();
+        until(&mut rx, "it records the sound", |r| r.work().recording);
+        let end = Instant::now() + Duration::from_millis(500);
+        until(&mut rx, "some sound", |_| Instant::now() > end);
         rx.finish();
         assert!(!rx.work().recording);
+        let files: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
+        let with = |ext: &str| files.iter().find(|p| p.extension().is_some_and(|e| e == ext)).unwrap_or_else(|| panic!("{ext}: {files:?}"));
+        assert!(with("sigmf-data").metadata().unwrap().len() > 0 && with("sigmf-meta").metadata().unwrap().len() > 0);
+        let wav = std::fs::read(with("wav")).unwrap();
+        let riff = u32::from_le_bytes(wav[4..8].try_into().unwrap());
+        assert!(wav.len() > 44 && riff as usize == wav.len() - 8, "{riff} {}", wav.len());
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

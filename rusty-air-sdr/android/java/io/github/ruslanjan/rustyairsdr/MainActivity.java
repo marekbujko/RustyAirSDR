@@ -111,6 +111,13 @@ public class MainActivity extends NativeActivity {
         requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, REQUEST_NOTIFICATIONS);
     }
 
+    @Override
+    public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(request, permissions, results);
+        // the notification was hidden until now
+        if (request == REQUEST_NOTIFICATIONS) ReceiverService.showAgain();
+    }
+
     /**
      * The folder for the recordings and the exports, Download/RustyAirSDR on the shared storage: each file manager
      * opens it. Android 11 and later let an app write its own files there without a permission. Android 10 and

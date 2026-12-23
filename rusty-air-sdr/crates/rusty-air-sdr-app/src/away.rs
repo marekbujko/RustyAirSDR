@@ -4,7 +4,7 @@
 //! The app while another app is on the screen (Android). Android stops the
 //! process of such an app after some seconds, unless a foreground service
 //! with a notification runs. [`Away`] asks for that service only while a
-//! receiver receives or records, and does what its notification asks
+//! receiver receives, records or sends, and does what its notification asks
 //! (`android::service` is the Java side). The window draws nothing then, so
 //! [`Away::due`] tells the event loop to run the receivers without it.
 
@@ -12,7 +12,8 @@ use std::time::{Duration, Instant};
 
 /// The window drew nothing for this long: the receivers run without it.
 const NO_FRAME: Duration = Duration::from_millis(250);
-/// The service is told again after this time (Android can refuse its start once).
+/// The service is told again after this time (Android can refuse its start
+/// once), and a new text waits for it.
 const TELL_AGAIN: Duration = Duration::from_secs(1);
 /// The service ends this long after the last work: a sweep of the HackRF
 /// stops the receiver and starts it again, and that is not an end.
@@ -23,24 +24,34 @@ const LINGER: Duration = Duration::from_secs(2);
 pub struct Work {
     pub receiving: bool,
     pub recording: bool,
-    /// The samples come from a radio on USB or on the network.
+    /// A transmission that the user started runs, or waits for its next slot.
+    pub transmitting: bool,
+    /// The samples come from a radio on USB or on the network, or go there.
     pub radio: bool,
-    /// The mode and the frequency.
+    /// The mode and the frequency, or "Sweep".
     pub what: String,
 }
 
 impl Work {
     pub fn any(&self) -> bool {
-        self.receiving || self.recording
+        self.receiving || self.recording || self.transmitting
     }
 
     /// The first line of the notification.
     pub fn title(&self) -> &'static str {
+        if self.transmitting {
+            return "Transmitting";
+        }
         match (self.receiving, self.recording) {
             (true, true) => "Receiving and recording",
             (false, true) => "Recording",
             _ => "Receiving",
         }
+    }
+
+    /// The same but for the text: that changes many times per second while the user tunes.
+    fn same_kind(&self, o: &Work) -> bool {
+        (self.receiving, self.recording, self.transmitting, self.radio) == (o.receiving, o.recording, o.transmitting, o.radio)
     }
 }
 
@@ -56,7 +67,7 @@ pub enum Ask {
 /// The receivers of the app.
 pub trait Workers {
     fn work(&self) -> Work;
-    /// Stop the recordings, the sweeps and the receivers.
+    /// Stop the transmissions, the recordings, the sweeps and the receivers.
     fn stop_all(&mut self);
     /// The process ends: close every file.
     fn finish(&mut self);
@@ -112,7 +123,7 @@ impl Away {
         let w = workers.work();
         if w.any() {
             self.worked = Some(now);
-            if self.told.as_ref().is_none_or(|(old, at)| *old != w || now.saturating_duration_since(*at) >= TELL_AGAIN) {
+            if self.told.as_ref().is_none_or(|(old, at)| !old.same_kind(&w) || now.saturating_duration_since(*at) >= TELL_AGAIN) {
                 service.keep(&w);
                 self.told = Some((w, now));
             }
@@ -186,18 +197,23 @@ mod tests {
         f.work = Work { receiving: true, ..Work::default() };
         f.step(&mut a, at(10));
         f.step(&mut a, at(20));
-        assert_eq!(f.take(), ["Receiving"], "told once");
+        f.work.what = "NFM  145.500 MHz".into();
+        f.step(&mut a, at(30));
+        assert_eq!(f.take(), ["Receiving"], "told once, a new frequency waits");
         // the window draws, then the user leaves
         assert!(!a.due(at(200)) && a.due(at(260)));
         f.work.recording = true;
         f.step(&mut a, at(300));
         f.step(&mut a, at(1400));
         assert_eq!(f.take(), ["Receiving and recording"; 2], "a change at once, and again after a second");
+        f.work.transmitting = true;
+        f.step(&mut a, at(1410));
+        assert_eq!(f.take(), ["Transmitting"]);
         // a short stop is not the end
         f.work = Work::default();
         f.step(&mut a, at(2000));
         assert!(f.take().is_empty() && a.due(at(2000)));
-        f.step(&mut a, at(3400));
+        f.step(&mut a, at(3420));
         assert_eq!(f.take(), ["release"]);
         assert!(!a.busy());
     }

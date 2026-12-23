@@ -175,6 +175,10 @@ pub trait Panel {
     fn uses_radio(&self) -> bool {
         false
     }
+    /// True while the panel sends, or sends again by itself in a later slot.
+    fn transmitting(&self) -> bool {
+        false
+    }
     /// True while the panel records something (the "rec" light of the top bar).
     fn recording(&self) -> bool {
         false

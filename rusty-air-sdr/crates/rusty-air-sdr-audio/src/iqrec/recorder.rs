@@ -3,6 +3,7 @@
 
 use super::writer::Job;
 use super::*;
+use crate::wav::nth_path;
 
 /// The text of a `.sigmf-meta` file.
 pub fn sigmf_meta(i: &SigmfInfo) -> String {
@@ -71,7 +72,10 @@ pub fn write_sigmf_beside(data: &Path, mut info: SigmfInfo) -> std::io::Result<P
             .unwrap_or_default();
     }
     let part = data.with_extension("sigmf-meta.part");
-    let r = std::fs::write(&part, sigmf_meta(&info)).and_then(|()| std::fs::rename(&part, &meta));
+    let r = std::fs::write(&part, sigmf_meta(&info))
+        // a full storage must not replace the good file
+        .and_then(|()| crate::storage::check(&part))
+        .and_then(|()| std::fs::rename(&part, &meta));
     if r.is_err() {
         let _ = std::fs::remove_file(&part);
     }
@@ -299,6 +303,9 @@ impl IqRecorder {
         };
         // with SigMF on, only the SigMF pair is written (B7)
         let path = &data_path(path, o.sigmf);
+        // two starts in one second have the same name: both recordings stay
+        let taken = |p: &PathBuf| p.exists() || (o.sigmf && p.with_extension("sigmf-meta").exists());
+        let path = &(1..).map(|n| nth_path(path, n)).find(|p| !taken(p)).unwrap_or_else(|| path.clone());
         if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
             std::fs::create_dir_all(dir).map_err(|e| format!("cannot create the folder: {e}"))?;
         }

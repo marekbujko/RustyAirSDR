@@ -80,6 +80,11 @@ impl Receivers {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn first(&mut self) -> &mut RustyAirSdrApp {
+        &mut self.apps[0]
+    }
+
     /// Stops receiver `id` (not the first) and lets its radio go.
     fn close(&mut self, id: u8) {
         if id < 2 {
@@ -207,6 +212,7 @@ impl crate::away::Workers for Receivers {
             }
             all.receiving |= w.receiving;
             all.recording |= w.recording;
+            all.transmitting |= w.transmitting;
             all.radio |= w.radio;
         }
         all
@@ -270,6 +276,8 @@ impl eframe::App for SharedApp {
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
         if let Some((mut r, _)) = self.0.0.borrow_mut().take() {
             r.on_exit(gl);
+            // the end of the process waits for this
+            crate::away::Service::finished(&mut crate::android::AndroidService);
         }
     }
 }

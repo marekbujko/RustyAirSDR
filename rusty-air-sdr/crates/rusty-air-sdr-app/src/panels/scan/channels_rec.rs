@@ -30,7 +30,7 @@ pub(super) struct ChannelRecorder {
     pub path: PathBuf,
     error: Arc<Mutex<String>>,
     thread: Option<JoinHandle<()>>,
-    /// The writer ends when the queue is empty (the engine can hold its sender longer).
+    /// The writer writes what is in the queue and ends (the engine can hold its sender longer).
     stop: Arc<AtomicBool>,
 }
 
@@ -81,13 +81,21 @@ fn write(path: &Path, rx: &Receiver<AudioBlock>, error: &Mutex<String>, stop: &A
             *x = e;
         }
     };
+    // after the stop: the blocks that still go to the file (the engine can send more)
+    let mut left: Option<usize> = None;
     loop {
-        // read before the queue: what came before the stop is still written
-        let stopping = stop.load(Ordering::Acquire);
+        if left.is_none() && stop.load(Ordering::Acquire) {
+            left = Some(rx.len());
+        }
+        match &mut left {
+            Some(0) => break,
+            Some(n) => *n -= 1,
+            None => {}
+        }
         let b = match rx.recv_timeout(Duration::from_millis(20)) {
             Ok(b) => b,
-            Err(RecvTimeoutError::Timeout) if !stopping => continue,
-            Err(_) => break,
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => break,
         };
         if b.rate == 0 || !(1..=2).contains(&b.channels) {
             continue;
@@ -129,10 +137,12 @@ mod tests {
             tx.send(AudioBlock { rate: 8000, channels: 1, samples: vec![0.25; 800] }).unwrap();
         }
         tx.send(AudioBlock { rate: 16000, channels: 1, samples: vec![0.25; 800] }).unwrap();
-        // the engine still holds its sender: that must not keep the file open
+        // the engine still holds its sender and sends: that must not keep the file open
+        let engine = std::thread::spawn(move || while tx.send(AudioBlock { rate: 16000, channels: 1, samples: vec![0.25; 80] }).is_ok() {});
         let path = r.path.clone();
         assert!(path.file_name().unwrap().to_string_lossy().contains("446.006"));
         r.finish();
+        engine.join().unwrap();
         let bytes = std::fs::read(&path).unwrap();
         assert_eq!(bytes.len(), 44 + 2400 * 2, "the block at another rate is left out");
         let _ = std::fs::remove_dir_all(&dir);

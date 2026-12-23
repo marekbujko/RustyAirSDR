@@ -61,6 +61,7 @@ public class ReceiverService extends Service {
         if (running != null) {
             if (!same) running.show();
         } else if (!starting) {
+            forgetStop();
             try {
                 c.startForegroundService(new Intent(c, ReceiverService.class));
                 starting = true;
@@ -69,6 +70,11 @@ public class ReceiverService extends Service {
                 Log.w(TAG, "the background service did not start: " + e);
             }
         }
+    }
+
+    /** The user answered the question for the notification permission: show it now. */
+    static void showAgain() {
+        if (running != null) running.show();
     }
 
     /** The native code has no work now. */
@@ -81,6 +87,11 @@ public class ReceiverService extends Service {
         int a = ask;
         ask = 0;
         return a;
+    }
+
+    /** A Stop that came when nothing ran must not end the next start. */
+    private static synchronized void forgetStop() {
+        if (ask == ASK_STOP) ask = 0;
     }
 
     private static synchronized void setAsk(int a) {
@@ -110,7 +121,7 @@ public class ReceiverService extends Service {
         running = this;
         // always first: Android ends an app whose service does not do this at once
         show();
-        if (intent != null && ACTION_STOP.equals(intent.getAction())) setAsk(ASK_STOP);
+        if (wanted && intent != null && ACTION_STOP.equals(intent.getAction())) setAsk(ASK_STOP);
         if (!wanted) end();
         // a new process would have no receiver: Android must not start the service again by itself
         return START_NOT_STICKY;
@@ -139,7 +150,7 @@ public class ReceiverService extends Service {
 
     private Notification notification() {
         NotificationChannel ch = new NotificationChannel(CHANNEL, "Receiving and recording", NotificationManager.IMPORTANCE_LOW);
-        ch.setDescription("Shown while RustyAirSDR receives or records, also behind another app.");
+        ch.setDescription("Shown while RustyAirSDR receives, records or transmits, also behind another app.");
         ch.setShowBadge(false);
         getSystemService(NotificationManager.class).createNotificationChannel(ch);
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);

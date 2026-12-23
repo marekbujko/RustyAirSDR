@@ -128,7 +128,8 @@ fn rate_change_ends() {
     .unwrap();
     feed(&mut tap, &tuning(1e6), 100, 2);
     feed(&mut tap, &tuning(2e6), 100, 2);
-    std::thread::sleep(Duration::from_millis(50));
+    // told at once, not at a stop
+    until("the error", || !r.active() && r.stats().error.contains("rate"));
     r.stop();
     assert!(r.stats().error.contains("rate"));
     assert_eq!(std::fs::metadata(&p).unwrap().len(), 4 * 200);
@@ -238,5 +239,34 @@ fn a_pause_of_the_app_is_told_and_starts_a_capture() {
     let meta: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(d.join("p.sigmf-meta")).unwrap()).unwrap();
     assert_eq!(meta["captures"].as_array().unwrap().len(), 2, "{meta}");
     assert_eq!(meta["captures"][1]["core:sample_start"], 20_000);
+    std::fs::remove_dir_all(d).ok();
+}
+
+#[test]
+fn a_second_recording_keeps_the_first_and_a_deleted_folder_is_told() {
+    let d = tmp("twice");
+    let p = d.join("x.cs8");
+    let mut r = IqRecorder::new();
+    let mut tap = r.tap();
+    let mut paths = Vec::new();
+    for _ in 0..2 {
+        r.start(&p, IqRecOptions::default()).unwrap();
+        feed(&mut tap, &tuning(1e6), 100, 2);
+        r.stop();
+        paths.push(r.stats().path);
+    }
+    assert_eq!(paths, [d.join("x.sigmf-data"), d.join("x_2.sigmf-data")]);
+    assert!(paths.iter().all(|p| p.metadata().unwrap().len() == 400 && p.with_extension("sigmf-meta").exists()));
+    // Windows does not delete an open file
+    #[cfg(unix)]
+    {
+        r.start(&p, IqRecOptions::default()).unwrap();
+        feed(&mut tap, &tuning(1e6), 100, 2);
+        until("the first block", || r.stats().bytes == 400);
+        std::fs::remove_dir_all(&d).unwrap();
+        until("the error", || !r.active() && r.stats().error.contains("lost"));
+        r.stop();
+        assert!(r.stats().error.contains("lost"), "{}", r.stats().error);
+    }
     std::fs::remove_dir_all(d).ok();
 }

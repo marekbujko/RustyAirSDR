@@ -20,17 +20,18 @@ pub(crate) fn pause_text(seconds: f64) -> String {
 }
 
 impl RecorderPanel {
-    /// The seconds that miss in the last recording because the app was paused.
-    fn paused(&self) -> f64 {
-        self.iq.stats().paused.max(self.audio.stats().paused)
+    /// The seconds that miss in the last IQ and audio recording because the app was paused.
+    fn paused(&self) -> [f64; 2] {
+        [self.iq.stats().paused, self.audio.stats().paused]
     }
 
     /// A pause is told once when it is over; the Record section keeps the line.
     pub(super) fn tell_pause(&mut self) {
         let p = self.paused();
-        if p > self.pause_told {
-            log::warn!("a recording has a gap: the app was paused for {:.1} s", p - self.pause_told);
-            crate::filedlg::set_notice(pause_text(p));
+        let new = (0..p.len()).map(|i| p[i] - self.pause_told[i]).fold(0.0, f64::max);
+        if new > 0.0 {
+            log::warn!("a recording has a gap: the app was paused for {new:.1} s");
+            crate::filedlg::set_notice(pause_text(new));
         }
         self.pause_told = p;
     }
@@ -57,7 +58,9 @@ impl RecorderPanel {
 
     /// "… paused …" until the next recording starts.
     pub(super) fn pause_line(&self, ui: &mut Ui) {
-        let p = self.paused();
+        let ([iq, audio], [iq_on, audio_on]) = (self.paused(), [self.iq.active(), self.audio.active()]);
+        // the end of an older recording is not about the one that runs
+        let p = if iq_on == audio_on { iq.max(audio) } else if iq_on { iq } else { audio };
         if p > 0.0 {
             ui.add(egui::Label::new(egui::RichText::new(pause_text(p)).color(ui.visuals().warn_fg_color)).wrap());
         }

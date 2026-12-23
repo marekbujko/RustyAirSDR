@@ -181,8 +181,8 @@ impl AudioRecorder {
                         Err(_) if stopping => break,
                         Err(_) => {}
                     }
-                    if storage::LATE_ERRORS && synced.elapsed() >= storage::PERIOD {
-                        w.sync_file();
+                    if synced.elapsed() >= storage::PERIOD {
+                        w.check_file();
                         synced = Instant::now();
                     }
                     w.publish(&shared);
@@ -394,8 +394,15 @@ impl RecWriter {
                 .chunks_exact(2)
                 .any(|f| (f[0] - f[1]).abs() > 1e-3);
         let ch = if stereo { 2 } else { 1 };
-        self.file_n += 1;
-        let p = nth_path(&self.o.format.path(&self.base), self.file_n);
+        let base = self.o.format.path(&self.base);
+        // a file of an earlier recording stays
+        let p = loop {
+            self.file_n += 1;
+            let p = nth_path(&base, self.file_n);
+            if !p.exists() {
+                break p;
+            }
+        };
         match Sink::create(&p, self.rate, ch, self.o.format) {
             Ok(w) => {
                 self.file = Some(w);
@@ -431,14 +438,6 @@ impl RecWriter {
         // WAV ends at 4 GB: go on in a new file
         if f.full() {
             self.close();
-        }
-    }
-
-    /// Asks the storage for the errors of what was written so far; one ends the recording.
-    fn sync_file(&mut self) {
-        if let Some(Err(e)) = self.file.as_mut().map(Sink::sync_file) {
-            self.error = format!("the disk is full or cannot be written: {e}");
-            self.file = None;
         }
     }
 
@@ -491,6 +490,7 @@ impl RecWriter {
     }
 }
 
+mod check;
 mod mp3;
 mod options;
 mod sink;
