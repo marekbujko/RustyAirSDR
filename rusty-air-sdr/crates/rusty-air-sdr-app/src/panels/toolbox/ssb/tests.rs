@@ -76,7 +76,9 @@ fn a_stop_ends_the_clips() {
     // the demo gives no more sound: its clips are written, also when nobody presses Stop demo
     assert!(!p.recording() && !lock(&p.core).clips.is_empty());
     p.demo = false;
-    let id = lock(&p.core).book.list(&p.v.filter(), SortBy::Activity)[0].id;
+    let rows = lock(&p.core).book.list(&p.v.filter(), SortBy::Activity);
+    assert!(rows.iter().all(|c| !c.recording), "no row says Rec on");
+    let id = rows[0].id;
     let sound = (8000.0, vec![0.1f32; 8000]);
     lock(&p.core).book.set_recording(id, true);
     lock(&p.core).rec.insert(id, sound.clone());

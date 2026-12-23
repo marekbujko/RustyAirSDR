@@ -68,12 +68,17 @@ impl ChannelsPanel {
         let want: Vec<(u32, f64, String)> =
             self.saved.set.channels().iter().filter(|c| c.recording).map(|c| (c.id, c.freq_hz, c.mode.clone())).collect();
         let gone: Vec<u32> = self.recorders.keys().copied().filter(|id| !want.iter().any(|w| w.0 == *id)).collect();
+        let mut said = Vec::new();
         for id in gone {
             if let Some(r) = self.recorders.remove(&id) {
                 let path = r.path.clone();
                 let e = r.finish();
-                self.msg = if e.is_empty() { format!("Saved {}", path.display()) } else { format!("Not saved completely: {e}") };
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                said.push(if e.is_empty() { format!("Saved {}", path.display()) } else { format!("{name} is not saved completely: {e}") });
             }
+        }
+        if !said.is_empty() {
+            self.msg = said.join("\n");
         }
         for (id, f, mode) in want {
             if self.recorders.contains_key(&id) {

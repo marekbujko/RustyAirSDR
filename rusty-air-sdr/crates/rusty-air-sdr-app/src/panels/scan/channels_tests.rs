@@ -104,6 +104,10 @@ fn a_recorder_that_failed_switches_rec_off() {
         p.sync_recorders();
     }
     assert!(!p.recording() && !p.saved.set.channels()[0].recording);
-    assert!(p.msg.starts_with("Not saved completely: "), "{}", p.msg);
+    assert!(p.msg.starts_with("hit_") && p.msg.contains(" is not saved completely: "), "{}", p.msg);
+    // there is room again: Rec makes a new recorder
+    p.saved.set.find_mut(id).unwrap().recording = true;
+    p.sync_recorders();
+    assert!(p.recording() && p.specs()[0].audio_out.is_some());
     let _ = std::fs::remove_file(dir);
 }

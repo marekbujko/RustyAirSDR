@@ -89,7 +89,10 @@ impl Core {
         for e in &ev {
             match e.kind {
                 EventType::New if self.auto_record => self.book.set_recording(e.id, true),
-                EventType::Ended => self.finish(e.id),
+                EventType::Ended => {
+                    self.finish(e.id);
+                    self.book.set_recording(e.id, false);
+                }
                 _ => {}
             }
         }
@@ -414,6 +417,9 @@ pub(super) fn run_demo(core: &Shared, busy: &AtomicBool, dnow: &Mutex<f64>, seco
         c.book.tick(t0 + seconds);
         // no more sound comes, and the clock of the demo stands: no conversation would end its clip
         c.finish_all();
+        for r in c.book.list(&Filter { show_muted: true, ..Filter::default() }, SortBy::Start) {
+            c.book.set_recording(r.id, false);
+        }
     }
     *dnow.lock().unwrap_or_else(|e| e.into_inner()) = t0 + seconds;
     busy.store(false, Ordering::SeqCst);

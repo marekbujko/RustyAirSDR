@@ -12,18 +12,13 @@ use std::time::{Duration, Instant};
 /// Most time for the last files when the process ends (Android waits some seconds).
 const LAST_FILES: Duration = Duration::from_secs(2);
 
-/// A start counts as work for this long before the engine receives: the user
-/// can leave the app in the moment after Start, when no frame comes any more,
-/// and Android lets the service start only near the time the app was seen.
-const START_WAIT: Duration = Duration::from_secs(5);
-
 impl RustyAirSdrApp {
     pub(crate) fn work(&self) -> Work {
         let alone = self.panels.iter().any(|p| p.uses_radio());
         let transmitting = self.panels.iter().find_map(|p| p.transmitting());
         let (running, what) = self.rx_summary();
         Work {
-            receiving: running || alone || self.begun.is_some_and(|t| t.elapsed() < START_WAIT),
+            receiving: running || alone || self.begun.is_some(),
             recording: self.recording(),
             transmitting: transmitting.is_some(),
             radio: transmitting.is_some() || !matches!(self.sent.source, None | Some(SourceKind::TestSignal(_) | SourceKind::File { .. })),
@@ -62,7 +57,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     /// Runs the receivers without a window until `f` holds.
-    fn until(rx: &mut Receivers, what: &str, f: impl Fn(&Receivers) -> bool) {
+    fn until(rx: &mut Receivers, what: &str, f: impl Fn(&mut Receivers) -> bool) {
         let end = Instant::now() + Duration::from_secs(60);
         while !f(rx) {
             assert!(Instant::now() < end, "{what}: {:?}", rx.work());
@@ -85,7 +80,7 @@ mod tests {
         for p in rx.first().panels.iter_mut().filter(|p| p.id() == "audio_recorder") {
             p.load(&to);
         }
-        until(&mut rx, "it receives", |r| r.work().receiving);
+        until(&mut rx, "it receives", |r| r.first().running());
         let w = rx.work();
         assert!(!w.recording && !w.radio && w.what.contains("MHz"), "{w:?}");
         crate::panels::iq_request::post(Some(true));
@@ -98,7 +93,7 @@ mod tests {
         // the user swipes the app away: the WAV header has the length at once
         rx.first().start();
         assert!(rx.work().receiving, "at once: no frame can come after the tap on Start");
-        until(&mut rx, "it receives again", |r| r.work().receiving);
+        until(&mut rx, "it receives again", |r| r.first().running());
         crate::panels::iq_request::post_audio_toggle();
         until(&mut rx, "it records the sound", |r| r.work().recording);
         let end = Instant::now() + Duration::from_millis(500);
@@ -114,16 +109,15 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
     #[test]
-    fn a_start_that_never_receives_is_not_work_for_long() {
-        let cc = eframe::CreationContext::_new_kittest(egui::Context::default());
-        let mut rx = Receivers::new(&cc, Options { no_engine: true, ..Options::default() });
-        assert!(!rx.work().any());
-        rx.first().begun = Some(Instant::now());
-        assert!(rx.work().receiving);
-        rx.first().begun = Instant::now().checked_sub(super::START_WAIT);
-        assert!(!rx.work().any());
-        rx.first().begun = Some(Instant::now());
+    fn a_start_that_fails_is_not_work_for_long() {
+        let mut rx = receivers();
+        until(&mut rx, "it receives", |r| r.first().running());
         rx.stop_all();
-        assert!(!rx.work().any());
+        until(&mut rx, "it stopped", |r| !r.work().any());
+        rx.first().s.source.kind = crate::settings::SourceType::File;
+        rx.first().s.source.file_path = "/no/such/file.wav".into();
+        rx.first().start();
+        assert!(rx.work().receiving);
+        until(&mut rx, "it gave up", |r| !r.work().any());
     }
 }

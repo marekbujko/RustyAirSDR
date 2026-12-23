@@ -11,6 +11,7 @@
 //! the left panel (`side`), the right panel of the mode (`right`), the
 //! spectrum and waterfall in the middle, and the status bar (`status`).
 
+mod begun;
 mod central;
 mod no_signal;
 mod docking;
@@ -154,8 +155,8 @@ pub struct RustyAirSdrApp {
     cpu: status::CpuMeter,
     /// When the last device command of a slider (gain, ppm) went out.
     last_device_send: Option<Instant>,
-    /// When Start went to the engine, until it receives (`leave.rs`).
-    begun: Option<Instant>,
+    /// When Start went to the engine, until it receives (`begun.rs`).
+    begun: Option<begun::Begun>,
     /// When the last centre frequency went to the radio.
     last_center_send: Option<Instant>,
     /// Pan of the spectrum view: the view centre minus the band centre, Hz.
