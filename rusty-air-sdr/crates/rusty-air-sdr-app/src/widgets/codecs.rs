@@ -154,7 +154,8 @@ impl CodecsWindow {
             });
         };
         if !phone {
-            ScrollArea::vertical().max_height(260.0).show(ui, table);
+            // the File column can be wider than the window
+            ScrollArea::both().max_height(260.0).show(ui, table);
         }
         for st in &states {
             if !matches!(st.status, Status::Working | Status::Missing) {
@@ -170,7 +171,7 @@ impl CodecsWindow {
         ui.separator();
         ui.label(RichText::new("Folders searched (the first that has the file wins)").strong());
         for d in codecs.dirs() {
-            row(ui, phone, |ui| {
+            row(ui, |ui| {
                 ui.monospace(d.path.display().to_string());
                 ui.weak(format!("({}{})", d.source, if d.path.is_dir() { "" } else { ", not there" }));
             });
@@ -179,7 +180,7 @@ impl CodecsWindow {
             "In each folder RustyAirSDR also looks in the subfolder \"{}\"; the environment variable RUSTYAIRSDR_CODEC_DIR adds a folder. The codecs folder of OnAir SDR is only read.",
             rusty_air_sdr_codecs::paths::os_subfolder()
         ));
-        row(ui, phone, |ui| {
+        row(ui, |ui| {
             ui.label("Extra folder:");
             let t = self.dir_text.get_or_insert_with(|| extra.clone());
             let width = if phone { (ui.available_width() - 8.0).clamp(80.0, 360.0) } else { 360.0 };
@@ -222,7 +223,7 @@ impl CodecsWindow {
              The helper shows a notice and asks before it downloads the codec source.",
         );
         for (os, cmd) in rusty_air_sdr_codecs::BUILD_COMMANDS {
-            row(ui, phone, |ui| {
+            row(ui, |ui| {
                 ui.label(format!("{os}:"));
                 ui.monospace(*cmd);
                 if ui.small_button("Copy").clicked() {
@@ -241,13 +242,9 @@ impl CodecsWindow {
     }
 }
 
-/// One row of controls: on a phone the row wraps in the width of the sheet.
-fn row(ui: &mut egui::Ui, phone: bool, f: impl FnOnce(&mut egui::Ui)) {
-    if phone {
-        ui.horizontal_wrapped(f);
-    } else {
-        ui.horizontal(f);
-    }
+/// One row of controls. It wraps in the width of the window: the paths of some computers are longer than the screen.
+fn row(ui: &mut egui::Ui, f: impl FnOnce(&mut egui::Ui)) {
+    ui.horizontal_wrapped(f);
 }
 
 #[cfg(test)]

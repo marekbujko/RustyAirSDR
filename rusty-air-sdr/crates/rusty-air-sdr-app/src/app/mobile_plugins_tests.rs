@@ -163,6 +163,8 @@ fn voice_codecs_stays_on_the_screen_and_leads_to_the_plugins() {
     for size in [PHONE, vec2(1400.0, 840.0)] {
         let mut app = new_app();
         app.codecs_window.open = true;
+        // a path that is longer than the screen does not widen the window
+        app.codecs.set_extra_dir(Some(std::env::temp_dir().join("long-folder-name-".repeat(14))));
         let mut h = harness(app, size);
         h.run();
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
