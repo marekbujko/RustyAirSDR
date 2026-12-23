@@ -6,7 +6,7 @@
 
 use super::RustyAirSdrApp;
 use crate::format::{format_freq, format_rate, time_of_day_utc};
-use egui::{Color32, RichText, Ui};
+use egui::{RichText, Ui};
 use rusty_air_sdr_modes::registry;
 use std::time::{Duration, Instant};
 
@@ -129,12 +129,7 @@ impl RustyAirSdrApp {
         let snap = &self.snap;
         // a reading moves to the next line whole, not cut in two
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-        let ok = Color32::from_rgb(110, 200, 120);
-        if snap.running {
-            ui.colored_label(ok, "Receiving");
-        } else {
-            ui.weak("Stopped");
-        }
+        crate::widgets::toolbar::state_label(ui, snap.running, snap.receiver_status.locked, snap.status.locked);
         ui.separator();
         let freq = if snap.center > 0.0 { snap.center + self.s.offset } else { self.s.center + self.s.offset };
         ui.monospace(format_freq(freq));

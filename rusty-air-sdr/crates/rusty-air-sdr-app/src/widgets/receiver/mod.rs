@@ -100,12 +100,7 @@ pub fn quality_ui(ui: &mut Ui, table: Option<&TableOut>, running: bool, status: 
                 rows.push(vec!["decodes".into(), status.decodes.to_string()]);
             }
             fallback = rows;
-            let v = match (running, status.locked) {
-                (false, _) => "stopped",
-                (true, true) => "locked",
-                (true, false) => "looking for a signal",
-            };
-            (v, &fallback)
+            (super::toolbar::state_word(running, status.locked), &fallback)
         }
     };
     ui.horizontal(|ui| {
@@ -186,8 +181,8 @@ impl ReceiverPanel {
                     ui.monospace(format!("{:.1}", c.snr_db));
                     ui.monospace(format!("{:.1}", c.width_hz / 1e3));
                     match (mine, cx.status.locked) {
-                        (true, true) => ui.colored_label(GOOD, "decoding"),
-                        (true, false) => ui.label("searching"),
+                        (true, true) => ui.colored_label(GOOD, "Receiving"),
+                        (true, false) => ui.label("Searching"),
                         _ => ui.weak("not tuned"),
                     };
                     if c.on_air {

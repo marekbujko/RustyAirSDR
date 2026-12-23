@@ -209,11 +209,15 @@ impl RustyAirSdrApp {
         ui.horizontal(|ui| {
             ui.weak("State");
             let st = &snap.status;
-            let text = if !st.text.is_empty() {
-                st.text.clone()
-            } else {
-                crate::widgets::toolbar::state_word(snap.running, snap.receiver_status.locked, st.locked).to_owned()
-            };
+            let here = snap.receiver_status.locked;
+            let mut text = crate::widgets::toolbar::state_word(snap.running, here).to_owned();
+            if snap.running && st.locked && !here {
+                text = format!("{text}, {}", crate::widgets::toolbar::ELSEWHERE);
+            }
+            // what the receiver says of the signal; many say only "searching"
+            if snap.running && !st.text.is_empty() && !st.text.eq_ignore_ascii_case("searching") {
+                text = format!("{text}: {}", st.text);
+            }
             // a long state (the calls of both DMR slots) is cut at the edge and shown whole under the pointer: it must
             // not make the spectrum wider than its room
             ui.add(egui::Label::new(text).truncate());

@@ -145,6 +145,22 @@ fn a_mode_change_keeps_the_frequency() {
     assert_eq!((app.s.center, app.s.offset), (default_frequency(adsb), 0.0));
 }
 
+// The source form did this only while it was drawn: on the phone the old test signal stayed on.
+#[test]
+fn the_test_signal_follows_the_mode_without_the_source_form() {
+    let cc = eframe::CreationContext::_new_kittest(egui::Context::default());
+    let mut app = RustyAirSdrApp::new(&cc, Options { no_engine: true, ..Options::default() });
+    let (ais, dmr) = (rusty_air_sdr_core::ModeId("ais"), rusty_air_sdr_core::ModeId("dmr"));
+    app.s.source.kind = crate::settings::SourceType::TestSignal;
+    (app.s.source.test_follows_mode, app.s.source.test_mode, app.s.mode) = (true, dmr, ais);
+    app.sync();
+    assert_eq!(app.s.source.test_mode, ais);
+    // a test signal picked by hand stays
+    (app.s.source.test_follows_mode, app.s.mode) = (false, dmr);
+    app.sync();
+    assert_eq!(app.s.source.test_mode, ais);
+}
+
 #[test]
 fn picking_a_mode_tunes_to_its_frequency_unless_told_not_to() {
     use crate::settings::{Settings, SourceType, default_frequency};

@@ -161,18 +161,19 @@ fn a_followed_call_does_not_move_the_tab() {
     assert_eq!(h.state().0.tab, Tab::Calls);
 }
 
-/// "locked" is the channel the user is on: another channel of the span that is locked is not it.
+/// "Receiving" is said of the channel the user is on: another channel of the span that is locked is not it.
 #[test]
-fn locked_is_said_of_the_own_channel() {
+fn receiving_is_said_of_the_own_channel() {
     let mut h = harness(0);
     for size in [egui::vec2(1400.0, 840.0), egui::vec2(390.0, 800.0)] {
         h.set_size(size);
-        for (here, any, text) in [(true, true, "locked"), (false, true, "locked elsewhere"), (false, false, "searching")] {
+        for (here, any, text) in [(true, true, "Receiving"), (false, true, "Searching"), (false, false, "Searching")] {
             let snap = Arc::make_mut(&mut h.state_mut().0.snap);
             (snap.running, snap.receiver_status.locked, snap.status.locked) = (true, here, any);
             h.run_steps(3);
             let all: Vec<_> = h.query_all_by_label(text).map(|n| n.rect()).collect();
             assert!(!all.is_empty() && all.iter().all(|r| r.right() <= size.x), "{text} at {size:?}: {all:?}");
+            assert!(any == here || size.x < 600.0 || h.query_all_by_label_contains("another channel is active").next().is_some());
         }
     }
 }

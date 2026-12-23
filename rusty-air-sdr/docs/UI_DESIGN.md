@@ -409,7 +409,6 @@ the running app (Windows, simulated radio, 1400 x 860, 1024 x 700 and 390 x 800)
 
 | # | Today | Rule | Found |
 |---|---|---|---|
-| G12 | The state has different words at the same time: "searching" (top bar), the receiver's own text such as "mono" (state line), "Receiving" (status bar) | The state of reception | Code, seen |
 | G15 | "Hear this channel" is Mute the other way round (`app/side.rs`) | C2 | Code |
 | G16 | The tuning step in the top bar looks like a caption and is a button (`widgets/toolbar.rs`) | C7 | Code |
 | G18 | Settings > Units > "Clock and time stamps" changes only the clock of the status bar. The lists of decodes and calls stay in UTC | C1 | Code |

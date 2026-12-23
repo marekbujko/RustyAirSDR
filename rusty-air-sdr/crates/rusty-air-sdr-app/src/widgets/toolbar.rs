@@ -199,7 +199,7 @@ pub fn toolbar(ui: &mut Ui, s: &mut Settings, st: &ToolbarState<'_>, text: &mut 
         ui.vertical(|ui| {
             ui.label(RichText::new(registry::name(s.mode)).strong().size(15.0))
                 .on_hover_text(registry::info(s.mode).map_or("", |i| i.blurb));
-            state_label(ui, st);
+            state_label(ui, st.running, st.locked_here, st.status.locked);
         });
         ui.separator();
         recording_and_memory(ui, st.recording, &mut out);
@@ -219,27 +219,30 @@ pub fn toolbar(ui: &mut Ui, s: &mut Settings, st: &ToolbarState<'_>, text: &mut 
     out
 }
 
-/// The state of the receiver in a word. `here`: the tuned channel is locked, `any`: a channel of the span is.
-pub fn state_word(running: bool, here: bool, any: bool) -> &'static str {
-    match (running, here, any) {
-        (true, true, _) => "locked",
-        (true, false, true) => "locked elsewhere",
-        (true, false, false) => "searching",
-        (false, ..) => "stopped",
+/// The state of the receiver in one word, the same in every place. `here`: the tuned channel is locked (another
+/// channel of the span does not count).
+pub fn state_word(running: bool, here: bool) -> &'static str {
+    match (running, here) {
+        (false, _) => "Stopped",
+        (true, false) => "Searching",
+        (true, true) => "Receiving",
     }
 }
 
-/// The word of the state in the top bar and on the phone.
-pub fn state_label(ui: &mut Ui, st: &ToolbarState<'_>) {
-    let ok = Color32::from_rgb(110, 200, 120);
-    let word = state_word(st.running, st.locked_here, st.status.locked);
-    match (st.running, st.locked_here, st.status.locked) {
-        (true, true, _) => ui.colored_label(ok, word).on_hover_text("The receiver has the signal of the channel you are on"),
-        (true, false, true) => {
-            ui.weak(word).on_hover_text("Another channel of the whole span is locked, not the one you are on")
+/// Said beside "Searching" when only another channel of the span is locked.
+pub const ELSEWHERE: &str = "another channel is active";
+
+/// The state in its colour. `any`: a channel of the span is locked.
+pub fn state_label(ui: &mut Ui, running: bool, here: bool, any: bool) {
+    let word = state_word(running, here);
+    if running && here {
+        ui.colored_label(Color32::from_rgb(110, 200, 120), word);
+    } else {
+        let r = ui.weak(word);
+        if running && any {
+            r.on_hover_text(ELSEWHERE);
         }
-        _ => ui.weak(word),
-    };
+    }
 }
 
 /// A guess of the width of `toolbar_tail` before it was drawn once.

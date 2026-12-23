@@ -6,6 +6,7 @@
 
 use super::{CENTER_PERIOD, DECODES_PER_FRAME, DEVICE_PERIOD, GRACE, RustyAirSdrApp, SPECTRUM_FPS, Sent, TEXT_PER_FRAME, central};
 use crate::engine_slot::EngineSlot;
+use crate::settings::SourceType;
 use rusty_air_sdr_core::SourceKind;
 use rusty_air_sdr_engine::{Command, EngineConfig, Snapshot};
 use std::sync::Arc;
@@ -181,8 +182,19 @@ impl RustyAirSdrApp {
         self.send(Command::Stop);
     }
 
+    /// The test signal "of the mode" is that of the mode, also when the source form is not on the screen (another tab
+    /// of the phone, a closed left panel).
+    fn follow_test_signal(&mut self) {
+        let src = &self.s.source;
+        if src.kind == SourceType::TestSignal && src.test_follows_mode && src.test_mode != self.s.mode {
+            self.s.source.test_mode = self.s.mode;
+            self.apply_source();
+        }
+    }
+
     /// Send every setting that changed since it was last sent.
     pub(super) fn sync(&mut self) {
+        self.follow_test_signal();
         if !self.engine.is_ok() {
             return;
         }

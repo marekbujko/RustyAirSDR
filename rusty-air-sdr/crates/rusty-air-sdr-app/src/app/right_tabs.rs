@@ -124,6 +124,6 @@ impl RustyAirSdrApp {
             (true, true) => Rx::Receiving,
         };
         let mode = registry::name(mode);
-        Empty { what: tab.what(mode), rx, mode, channel: self.band().center + self.s.offset, start: Default::default() }
+        Empty { what: tab.what(mode), rx, elsewhere: snap.status.locked, mode, channel: self.band().center + self.s.offset, start: Default::default() }
     }
 }
