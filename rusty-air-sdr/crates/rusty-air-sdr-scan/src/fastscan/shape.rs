@@ -15,14 +15,15 @@ const BLOCKS: usize = 24;
 const MIN_BINS: usize = 16;
 /// Steps that are compared (more steps share these places).
 const SLOTS: usize = 9;
-/// The largest correction (dB): what is more is a signal, not the filter.
+/// The largest correction (dB). A block further off holds a signal, or the
+/// lack of one: it is left out.
 const MOST_DB: f32 = 1.5;
 /// Looks that the mean of a slot goes over.
 const LOOKS: u32 = 16;
 
 #[derive(Debug, Clone, Default)]
 struct Slot {
-    /// The mean level of each block, over the median of the capture (dB).
+    /// The mean level of each block, over the noise of the capture (dB).
     mean: Vec<f32>,
     looks: u32,
     centre_hz: f64,
@@ -75,9 +76,13 @@ impl CaptureShape {
         let n = pw.len();
         let at = |b: usize| b * n / self.blocks;
         let mut lv: Vec<f32> = (0..self.blocks).map(|b| median(&mut pw[at(b)..at(b + 1)].to_vec())).collect();
-        // the outer blocks are the roll-off, which no step uses
-        let mid = median(&mut lv[1..self.blocks - 1].to_vec());
-        lv.iter_mut().for_each(|v| *v -= mid);
+        // The level of the noise: the quarter of the blocks with the least in
+        // them, as signals may fill more than half of a capture. The outer
+        // blocks are the roll-off, which no step uses.
+        let mut inner = lv[1..self.blocks - 1].to_vec();
+        let q = inner.len() / 4;
+        let noise = *inner.select_nth_unstable_by(q, f32::total_cmp).1;
+        lv.iter_mut().for_each(|v| *v -= noise);
         let k = self.slots.len();
         let s = &mut self.slots[hop % k];
         s.looks = (s.looks + 1).min(LOOKS);
@@ -101,21 +106,23 @@ impl CaptureShape {
         if c(f64::max, f64::MIN) - c(f64::min, f64::MAX) < self.min_spread_hz {
             return None;
         }
-        let common = |b: usize| {
-            let mut v: Vec<f32> = self.slots.iter().map(|s| s.mean[b]).collect();
-            match v[..] {
-                // two steps: only as far as both agree
-                [x, y] if x * y <= 0.0 => 0.0,
-                [x, y] => {
-                    if x.abs() < y.abs() {
-                        x
-                    } else {
-                        y
-                    }
-                }
-                _ => median(&mut v),
-            }
+        // A signal only adds power, so the step with the least at a place
+        // shows the filter best, however many of the others have a signal
+        // there. A place where fewer than two steps are near the noise stays
+        // as it is: nothing says what is filter there.
+        // A step full of signals does not show its noise well enough.
+        let near_noise = |s: &&Slot| s.mean.iter().filter(|m| m.abs() <= MOST_DB).count() * 3 >= self.blocks * 2;
+        let quiet: Vec<&Slot> = self.slots.iter().filter(near_noise).collect();
+        let least = |b: usize| {
+            let near = || quiet.iter().map(|s| s.mean[b]).filter(|m| m.abs() <= MOST_DB);
+            (near().count() >= 2).then(|| near().fold(f32::MAX, f32::min))
         };
-        Some((0..self.blocks).map(|b| common(b).clamp(-MOST_DB, MOST_DB)).collect())
+        let least: Vec<Option<f32>> = (0..self.blocks).map(least).collect();
+        let mut known: Vec<f32> = least.iter().flatten().copied().collect();
+        if known.is_empty() {
+            return None;
+        }
+        let mid = median(&mut known);
+        Some(least.iter().map(|v| v.map_or(0.0, |v| (v - mid).clamp(-MOST_DB, MOST_DB))).collect())
     }
 }
