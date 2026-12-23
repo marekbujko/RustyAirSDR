@@ -42,7 +42,7 @@ struct Saved {
     from_hunt: bool,
 }
 
-/// One line over the cards.
+/// One line under the cards.
 struct Line {
     freq_hz: f64,
     /// A problem (not the name of a saved file).
@@ -50,13 +50,15 @@ struct Line {
     text: String,
 }
 
-/// The most lines over the cards.
+/// The most lines under the cards.
 const LINES: usize = 4;
 
 pub(super) struct ChannelsPanel {
     sh: Sh,
     saved: Saved,
     t0: Instant,
+    /// The receiver ran at the last look.
+    running: bool,
     /// The recorders that run, by channel, with its frequency.
     recorders: HashMap<u32, (f64, ChannelRecorder)>,
     /// Stopped recorders whose file is not closed yet, with the frequency of their channel.
@@ -70,7 +72,16 @@ pub(super) struct ChannelsPanel {
 impl ChannelsPanel {
     pub(super) fn new(sh: Sh) -> Self {
         let saved = Saved { set: ChannelSet::new(0.0), from_hunt: true, ..Saved::default() };
-        ChannelsPanel { sh, saved, t0: Instant::now(), recorders: HashMap::new(), closing: Vec::new(), sent: Vec::new(), lines: Vec::new() }
+        ChannelsPanel {
+            sh,
+            saved,
+            t0: Instant::now(),
+            running: false,
+            recorders: HashMap::new(),
+            closing: Vec::new(),
+            sent: Vec::new(),
+            lines: Vec::new(),
+        }
     }
 
     fn now(&self) -> f64 {
@@ -85,6 +96,32 @@ impl ChannelsPanel {
             // the oldest saved file goes first, a problem only when there is nothing else
             let i = self.lines.iter().position(|l| !l.bad).unwrap_or(0);
             self.lines.remove(i);
+        }
+    }
+
+    /// What the card of `c` says about its recording, in one line that is always there: the buttons under it must not move.
+    fn rec_text(&self, c: &ListenChannel) -> String {
+        if c.recording {
+            let t = if self.running { "Recording, also while the squelch is closed" } else { "Records when the receiver starts" };
+            return t.into();
+        }
+        match self.lines.iter().find(|l| l.freq_hz == c.freq_hz) {
+            Some(l) if l.bad => "Recording problem: see under the channels".into(),
+            Some(l) if l.text.contains("Saved ") => format!("Saved {}", l.text.rsplit(['/', '\\']).next().unwrap_or_default()),
+            _ => String::new(),
+        }
+    }
+
+    /// The receiver stopped: the levels are over, and the recordings end (as Record audio does), so that no file goes on
+    /// after the pause as if there was none.
+    fn receiver_stopped(&mut self) {
+        let ids: Vec<u32> = self.saved.set.channels().iter().map(|c| c.id).collect();
+        for c in ids {
+            if let Some(c) = self.saved.set.find_mut(c) {
+                c.level_db = -200.0;
+                c.open = false;
+                c.recording = false;
+            }
         }
     }
 
@@ -165,8 +202,23 @@ impl ChannelsPanel {
         }
     }
 
+    /// The lines, under the cards: a line that comes or goes must not move the buttons under a finger.
+    fn lines_ui(&mut self, ui: &mut Ui, touch: bool) {
+        for l in &self.lines {
+            let color = if l.bad { Color32::from_rgb(230, 170, 60) } else { ui.visuals().weak_text_color() };
+            ui.add(egui::Label::new(RichText::new(&l.text).color(color)).wrap());
+        }
+        if self.lines.iter().any(|l| l.bad) {
+            let h = if touch { TOUCH_H } else { 0.0 };
+            if ui.add(egui::Button::new("Hide messages").min_size(egui::vec2(0.0, h))).clicked() {
+                self.lines.clear();
+            }
+        }
+    }
+
     fn card(&mut self, ui: &mut Ui, c: &ListenChannel, now: f64, width: f32, touch: bool) -> Option<u32> {
         let mut remove = None;
+        let (rec, running) = (self.rec_text(c), self.running);
         let set = &mut self.saved.set;
         let st = self.sh.get_listen(c.id);
         // the group takes the direction of the row of cards: its lines are one under the other
@@ -183,24 +235,28 @@ impl ChannelsPanel {
                     }
                     let hang = ChannelSet::hang_left(c, now);
                     if hang > 0.0 {
-                        ui.label(RichText::new(format!("{hang:.1} s")).weak());
+                        ui.label(RichText::new(format!("closes in {hang:.1} s")).weak());
                     }
                 });
                 let frac = ((c.level_db + 90.0) / 90.0).clamp(0.0, 1.0) as f32;
                 ui.add(egui::ProgressBar::new(frac).desired_width(width - 8.0).desired_height(6.0));
                 let state = match &st {
+                    _ if !running => "The receiver is stopped".into(),
                     Some(s) if !s.active => s.note.clone().unwrap_or_else(|| "not running".into()),
                     Some(s) if s.voice => format!("{:.0} dB, voice", c.level_db),
                     Some(s) => format!("{:.0} dB, {} decodes", c.level_db, s.decodes),
                     None => "waiting for the engine".into(),
                 };
-                ui.label(RichText::new(state).weak());
+                ui.add(egui::Label::new(RichText::new(state).weak()).truncate());
                 let heard = if c.last_voice_s < 0.0 {
                     "Nothing heard yet".to_owned()
                 } else {
                     format!("Last heard {:.0} s", (now - c.last_voice_s).max(0.0))
                 };
                 ui.label(RichText::new(heard).weak());
+                // a space keeps the height of the line
+                let rec = if rec.is_empty() { " ".into() } else { rec };
+                ui.add(egui::Label::new(RichText::new(rec).weak()).truncate());
                 ui.horizontal_wrapped(|ui| {
                     let Some(m) = set.find_mut(c.id) else { return };
                     // a finger sees no hover text: the phone has the words
@@ -210,7 +266,8 @@ impl ChannelsPanel {
                     }
                     ui.toggle_value(&mut m.muted, mute).on_hover_text("Mute");
                     ui.toggle_value(&mut m.solo, solo).on_hover_text("Solo: only the soloed channels play");
-                    ui.toggle_value(&mut m.recording, "Rec").on_hover_text("Record the sound of this channel (WAV, scan recordings folder)");
+                    ui.toggle_value(&mut m.recording, "Rec")
+                        .on_hover_text("Record the sound of this channel, also while its squelch is closed (WAV, scan recordings folder)");
                     ui.add(egui::DragValue::new(&mut m.squelch_db).range(-120.0..=0.0).speed(0.5).prefix(squelch).suffix(" dB"))
                         .on_hover_text("Squelch: the channel opens over this level");
                     if ui.button("Remove").clicked() {
@@ -241,9 +298,15 @@ impl Panel for ChannelsPanel {
         let s = cx.snapshot;
         let set = &mut self.saved.set;
         set.set_span(s.center, s.sample_rate * USABLE);
-        for l in &s.listen {
-            set.report(l.id, f64::from(l.level_db), l.voice, now);
+        if s.running {
+            for l in &s.listen {
+                set.report(l.id, f64::from(l.level_db), l.voice, now);
+            }
+        } else if self.running {
+            self.receiver_stopped();
         }
+        self.running = s.running;
+        let set = &mut self.saved.set;
         let hunt = self.sh.get().hunt_open.clone();
         if let Some((f, mode)) = hunt {
             let mode = if mode.is_empty() { cx.mode.0.to_owned() } else { mode };
@@ -280,7 +343,7 @@ impl Panel for ChannelsPanel {
                     ui.selectable_value(&mut self.saved.filter, f, f.name());
                 }
             });
-            ui.label(RichText::new(format!("{} / {}", self.saved.set.open_count(), self.saved.set.channels().len())).weak())
+            ui.label(RichText::new(format!("{}/{} open", self.saved.set.open_count(), self.saved.set.channels().len())).weak())
                 .on_hover_text("Open / all. Channels open when the hunt or their receiver hears a signal and close after the hang. Solo plays only the soloed channels.");
             if crate::widgets::act_button(ui, "Mute all", self.saved.set.channels().iter().any(|c| !c.muted), "No channel to mute").clicked() {
                 self.saved.set.mute_all(true);
@@ -290,19 +353,10 @@ impl Panel for ChannelsPanel {
             }
             ui.checkbox(&mut self.saved.from_hunt, "add the catches of the hunt");
         });
-        for l in &self.lines {
-            let color = if l.bad { Color32::from_rgb(230, 170, 60) } else { ui.visuals().weak_text_color() };
-            ui.add(egui::Label::new(RichText::new(&l.text).color(color)).wrap());
-        }
-        if self.lines.iter().any(|l| l.bad) {
-            let h = if touch { TOUCH_H } else { 0.0 };
-            if ui.add(egui::Button::new("Hide messages").min_size(egui::vec2(0.0, h))).clicked() {
-                self.lines.clear();
-            }
-        }
         ui.separator();
         if self.saved.set.channels().is_empty() {
             ui.label(RichText::new("No channels. Catches of the hunt and channels added with + Channel appear here.").weak());
+            self.lines_ui(ui, touch);
             return;
         }
         let frame = egui::Frame::group(ui.style()).total_margin().sum().x;
@@ -329,6 +383,7 @@ impl Panel for ChannelsPanel {
         for id in remove {
             self.saved.set.remove(id);
         }
+        self.lines_ui(ui, touch);
     }
     fn recording(&self) -> bool {
         !self.recorders.is_empty() || !self.closing.is_empty()

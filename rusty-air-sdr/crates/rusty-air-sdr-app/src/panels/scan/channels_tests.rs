@@ -168,3 +168,48 @@ fn a_filter_that_hides_every_channel_says_so() {
     h.run();
     assert!(h.query_by_label("Remove").is_some());
 }
+
+/// A tap on Rec must not move the buttons: the next tap would hit another one.
+#[test]
+fn the_buttons_stay_when_messages_come_and_go() {
+    let mut h = harness(Rig::new(Box::new(ChannelsPanel::new(Sh::default()))));
+    h.run();
+    h.get_by_label("+ Channel").click();
+    h.run();
+    let at = h.get_by_label("Remove").rect();
+    h.get_by_label("Rec").click();
+    h.run();
+    assert!(h.query_by_label_contains("also while the squelch is closed").is_some());
+    assert_eq!(h.get_by_label("Remove").rect(), at);
+    h.get_by_label("Rec").click();
+    h.step();
+    wait(&mut h, "No file was saved");
+    h.run();
+    assert_eq!(h.get_by_label("Remove").rect(), at);
+    h.get_by_label("Hide messages").click();
+    h.run();
+    assert_eq!(h.get_by_label("Remove").rect(), at);
+}
+
+#[test]
+fn stop_ends_the_recording_and_the_card_says_so() {
+    let mut h = harness(Rig::new(Box::new(ChannelsPanel::new(Sh::default()))));
+    h.run();
+    h.get_by_label("+ Channel").click();
+    h.run();
+    h.get_by_label("Rec").click();
+    h.run();
+    assert!(h.state().panel.recording());
+    h.state_mut().snap.running = false;
+    h.step();
+    wait(&mut h, "No file was saved");
+    assert!(!h.state().panel.recording());
+    assert!(h.query_by_label("The receiver is stopped").is_some());
+    // Rec while stopped waits for the start
+    h.get_by_label("Rec").click();
+    h.run();
+    assert!(h.query_by_label("Records when the receiver starts").is_some());
+    h.state_mut().snap.running = true;
+    h.run();
+    assert!(h.state().panel.recording());
+}
