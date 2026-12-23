@@ -13,6 +13,9 @@ const TEXTS: [&str; 4] = ["README", "LICENSE", "LICENCE", "COPYING"];
 /// Files that a file manager puts into each folder that it shows.
 const FILE_MANAGER: [&str; 3] = [".DS_Store", "Thumbs.db", "desktop.ini"];
 
+/// The end of the name of a folder that is being deleted.
+const DELETED: &str = ".deleted";
+
 /// True for the name of a text that install copies.
 pub(crate) fn is_text_name(name: &str) -> bool {
     let name = name.to_ascii_uppercase();
@@ -55,6 +58,30 @@ fn clear(dir: &Path) -> Result<(), String> {
         ));
     }
     std::fs::remove_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))
+}
+
+/// What to do when Windows refuses to move a folder: it does so while a file in it is open.
+fn in_use(e: &io::Error) -> &'static str {
+    // 32: the file is in use (a sharing violation)
+    if e.kind() == io::ErrorKind::PermissionDenied || (cfg!(windows) && e.raw_os_error() == Some(32)) {
+        " If another program has this folder or a file in it open, close that program and try again"
+    } else {
+        ""
+    }
+}
+
+/// Deletes the plugin folder `dir`, or nothing: the folder gets the hidden name `.<name>.deleted` first, which
+/// fails as a whole when a file in it is in use.
+pub(crate) fn delete(dir: &Path, rename: impl Fn(&Path, &Path) -> io::Result<()>) -> Result<(), String> {
+    let name = dir.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let gone = dir.with_file_name(format!(".{name}{DELETED}"));
+    clear(&gone)?;
+    rename(dir, &gone).map_err(|e| format!("{}: {e}. Nothing was deleted.{}", dir.display(), in_use(&e)))?;
+    // a file that is in use stays there, and the next start deletes it: the plugin itself is gone
+    if let Err(e) = clear(&gone) {
+        log::warn!("{e}");
+    }
+    Ok(())
 }
 
 /// The absolute path without links, also when the last parts of it are not there.
@@ -118,7 +145,7 @@ impl Place {
 
     /// Puts the complete copy at its place. When that fails, the old plugin is there again.
     pub fn swap(&self, rename: impl Fn(&Path, &Path) -> io::Result<()>) -> Result<(), String> {
-        let text = |e: io::Error| format!("{}: {e}. Nothing was changed", self.target.display());
+        let text = |e: io::Error| format!("{}: {e}. Nothing was changed.{}", self.target.display(), in_use(&e));
         let there = self.target.symlink_metadata().is_ok();
         if there {
             rename(&self.target, &self.old).map_err(text)?;
@@ -141,10 +168,17 @@ impl Place {
     }
 }
 
-/// Repairs the user plugin folder after an install that was stopped in the middle (see [`Place`]).
+/// Repairs the user plugin folder after an install or a delete that was stopped in the middle (see [`Place`] and
+/// [`delete`]).
 pub(crate) fn recover(user_dir: &Path) {
     for e in std::fs::read_dir(user_dir).into_iter().flatten().flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') && name.ends_with(DELETED) {
+            if let Err(why) = clear(&e.path()) {
+                log::warn!("{why}");
+            }
+            continue;
+        }
         let id = name.strip_prefix('.').and_then(|n| n.strip_suffix(".old"));
         if let Some(id) = id.filter(|id| crate::manifest::is_id(id, 24))
             && let Err(why) = Place::new(user_dir, id).recover()
@@ -206,6 +240,24 @@ mod tests {
         std::fs::write(p.old.join("notes.c"), "mine").unwrap();
         recover(&user);
         assert!(p.prepare(Path::new("/nowhere")).unwrap_err().contains("notes.c") && p.old.join("notes.c").is_file());
+        let _ = std::fs::remove_dir_all(&user);
+    }
+    #[test]
+    fn a_delete_takes_the_whole_plugin_or_nothing() {
+        let user = std::env::temp_dir().join(format!("rusty-air-sdr-plugin-delete-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&user);
+        let (dir, gone) = (user.join("acme"), user.join(".acme.deleted"));
+        folder(&dir, "x");
+        std::fs::write(dir.join("a.wasm"), "x").unwrap();
+        let e = delete(&dir, |_, _| Err(io::ErrorKind::PermissionDenied.into())).unwrap_err();
+        assert!(e.contains("Nothing was deleted") && e.contains("close that program"), "{e}");
+        assert!(dir.join("plugin.toml").is_file() && dir.join("a.wasm").is_file());
+        delete(&dir, |a, b| std::fs::rename(a, b)).unwrap();
+        assert!(!dir.exists() && !gone.exists());
+        // the rest of a delete goes at the next start
+        folder(&gone, "x");
+        recover(&user);
+        assert!(!gone.exists());
         let _ = std::fs::remove_dir_all(&user);
     }
 }

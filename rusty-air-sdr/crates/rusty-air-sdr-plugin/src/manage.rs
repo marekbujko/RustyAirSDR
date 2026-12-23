@@ -230,7 +230,7 @@ pub fn remove(dir: &Path, user_dir: &Path) -> Result<(), String> {
             dir.display()
         ));
     }
-    std::fs::remove_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))
+    crate::replace::delete(dir, |a, b| std::fs::rename(a, b))
 }
 
 /// The folders directly in `dir`, sorted; not the hidden ones and the `.part` folders of an install.
