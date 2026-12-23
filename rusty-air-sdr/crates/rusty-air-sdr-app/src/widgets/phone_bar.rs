@@ -135,12 +135,7 @@ fn mode_row(ui: &mut Ui, s: &mut Settings, st: &ToolbarState<'_>, out: &mut Phon
     if ui.add(egui::Button::new(name).min_size(vec2(0.0, 34.0))).on_hover_text("Choose the mode").clicked() {
         out.open_modes = true;
     }
-    let ok = Color32::from_rgb(110, 200, 120);
-    match (st.running, st.status.locked) {
-        (true, true) => ui.colored_label(ok, "locked"),
-        (true, false) => ui.weak("searching"),
-        (false, _) => ui.weak("stopped"),
-    };
+    super::toolbar::state_label(ui, st);
     if st.recording {
         ui.colored_label(Color32::from_rgb(220, 60, 50), RichText::new("REC").strong());
     }

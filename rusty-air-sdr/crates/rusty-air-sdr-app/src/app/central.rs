@@ -211,10 +211,8 @@ impl RustyAirSdrApp {
             let st = &snap.status;
             let text = if !st.text.is_empty() {
                 st.text.clone()
-            } else if snap.running {
-                if st.locked { "locked".to_owned() } else { "looking for a signal".to_owned() }
             } else {
-                "stopped".to_owned()
+                crate::widgets::toolbar::state_word(snap.running, snap.receiver_status.locked, st.locked).to_owned()
             };
             // a long state (the calls of both DMR slots) is cut at the edge and shown whole under the pointer: it must
             // not make the spectrum wider than its room

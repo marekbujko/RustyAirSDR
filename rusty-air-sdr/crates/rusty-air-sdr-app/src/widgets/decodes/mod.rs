@@ -153,9 +153,8 @@ impl DecodeLog {
     }
 
     pub fn find(&self, id: u64) -> Option<&DecodeRow> {
-        // the ids of the rows are consecutive (rows leave only at the front)
-        let first = self.rows.front()?.id;
-        self.rows.get(usize::try_from(id.checked_sub(first)?).ok()?)
+        // the ids grow, with gaps where the rows of a mode were cleared
+        self.rows.get(self.rows.binary_search_by_key(&id, |r| r.id).ok()?)
     }
 
     /// Indices of the rows that match `filter`, oldest first.
@@ -202,7 +201,7 @@ impl Matches {
             self.ids.pop_front();
         }
         let tokens = filter_tokens(filter);
-        for r in log.rows.iter().skip(self.next.saturating_sub(first) as usize) {
+        for r in log.rows.range(log.rows.partition_point(|r| r.id < self.next)..) {
             if mode.is_none_or(|m| r.heard_in == m) && matches(&r.search, &tokens) {
                 self.ids.push_back(r.id);
             }
@@ -265,6 +264,8 @@ impl DecodePanel {
             Some(m) => self.log.clear_mode(m),
             None => self.log.clear(),
         }
+        // rows may have left from the middle
+        self.cache = Matches::default();
         self.selected = None;
         self.message = None;
     }

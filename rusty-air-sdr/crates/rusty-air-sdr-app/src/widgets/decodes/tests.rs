@@ -135,3 +135,34 @@ fn selected_row_shows_the_raw_bytes() {
     harness.run();
     assert!(harness.query_by_label_contains("Raw bytes").is_none());
 }
+
+/// Clear takes the rows of one mode out of the middle of the log: the others stay found by their id, new rows come up,
+/// and "All modes" shows what is left.
+#[test]
+fn clear_of_one_mode_keeps_the_table_whole() {
+    let mut p = DecodePanel::default();
+    let shown = |p: &mut DecodePanel| -> Vec<String> {
+        let ids: Vec<u64> = p.visible().iter().copied().collect();
+        ids.iter().map(|&id| p.log.find(id).expect("a row for each id").decode.summary.clone()).collect()
+    };
+    let add = |p: &mut DecodePanel, mode, from: usize, to: usize| (from..to).for_each(|i| p.log.push(dec(ModeId(mode), &format!("{mode} {i}"))));
+    add(&mut p, "ais", 0, 2);
+    add(&mut p, "pocsag", 0, 5);
+    add(&mut p, "ais", 2, 4);
+    p.mode = Some(ModeId("pocsag"));
+    assert_eq!(shown(&mut p).len(), 5);
+    p.selected = p.visible().back().copied();
+    p.clear();
+    assert!(p.selected.is_none() && shown(&mut p).is_empty() && p.count() == 0);
+    add(&mut p, "pocsag", 5, 8);
+    assert_eq!(shown(&mut p), ["pocsag 5", "pocsag 6", "pocsag 7"]);
+    assert_eq!(p.count(), 3);
+    // the row a click selects is the row shown
+    p.selected = p.visible().back().copied();
+    assert_eq!(p.log.find(p.selected.unwrap()).unwrap().decode.summary, "pocsag 7");
+    p.all_modes = true;
+    assert_eq!(shown(&mut p), ["ais 0", "ais 1", "ais 2", "ais 3", "pocsag 5", "pocsag 6", "pocsag 7"]);
+    p.all_modes = false;
+    p.mode = Some(ModeId("ais"));
+    assert_eq!(shown(&mut p).len(), 4);
+}

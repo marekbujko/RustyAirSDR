@@ -160,3 +160,30 @@ fn a_followed_call_does_not_move_the_tab() {
     assert!(!has(&h, "Calls"));
     assert_eq!(h.state().0.tab, Tab::Calls);
 }
+
+/// "locked" is the channel the user is on: another channel of the span that is locked is not it.
+#[test]
+fn locked_is_said_of_the_own_channel() {
+    let mut h = harness(0);
+    for size in [egui::vec2(1400.0, 840.0), egui::vec2(390.0, 800.0)] {
+        h.set_size(size);
+        for (here, any, text) in [(true, true, "locked"), (false, true, "locked elsewhere"), (false, false, "searching")] {
+            let snap = Arc::make_mut(&mut h.state_mut().0.snap);
+            (snap.running, snap.receiver_status.locked, snap.status.locked) = (true, here, any);
+            h.run_steps(3);
+            let all: Vec<_> = h.query_all_by_label(text).map(|n| n.rect()).collect();
+            assert!(!all.is_empty() && all.iter().all(|r| r.right() <= size.x), "{text} at {size:?}: {all:?}");
+        }
+    }
+}
+
+/// Before the first start the engine has the mode and no receiver yet: that is not "no settings".
+#[test]
+fn a_stopped_mode_does_not_say_it_has_no_settings() {
+    let mut h = harness(0);
+    in_mode(&mut h, "fm");
+    assert!(has(&h, "The settings of this mode show once the receiver runs."));
+    Arc::make_mut(&mut h.state_mut().0.snap).running = true;
+    h.run_steps(2);
+    assert!(has(&h, "This mode has no settings."));
+}

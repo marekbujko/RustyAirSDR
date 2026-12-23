@@ -46,6 +46,8 @@ pub struct ToolbarState<'a> {
     pub running: bool,
     pub engine_ok: bool,
     pub status: &'a RxStatus,
+    /// The receiver of the tuned channel is locked (`status` also counts the other channels of the span).
+    pub locked_here: bool,
     /// A panel records now (the rec light).
     pub recording: bool,
     /// Peak level of the radio's samples in dBFS (None: no samples).
@@ -197,16 +199,7 @@ pub fn toolbar(ui: &mut Ui, s: &mut Settings, st: &ToolbarState<'_>, text: &mut 
         ui.vertical(|ui| {
             ui.label(RichText::new(registry::name(s.mode)).strong().size(15.0))
                 .on_hover_text(registry::info(s.mode).map_or("", |i| i.blurb));
-            let ok = Color32::from_rgb(110, 200, 120);
-            if st.running {
-                if st.status.locked {
-                    ui.colored_label(ok, "locked");
-                } else {
-                    ui.weak("searching");
-                }
-            } else {
-                ui.weak("stopped");
-            }
+            state_label(ui, st);
         });
         ui.separator();
         recording_and_memory(ui, st.recording, &mut out);
@@ -224,6 +217,29 @@ pub fn toolbar(ui: &mut Ui, s: &mut Settings, st: &ToolbarState<'_>, text: &mut 
     }
     ui.add_space(2.0);
     out
+}
+
+/// The state of the receiver in a word. `here`: the tuned channel is locked, `any`: a channel of the span is.
+pub fn state_word(running: bool, here: bool, any: bool) -> &'static str {
+    match (running, here, any) {
+        (true, true, _) => "locked",
+        (true, false, true) => "locked elsewhere",
+        (true, false, false) => "searching",
+        (false, ..) => "stopped",
+    }
+}
+
+/// The word of the state in the top bar and on the phone.
+pub fn state_label(ui: &mut Ui, st: &ToolbarState<'_>) {
+    let ok = Color32::from_rgb(110, 200, 120);
+    let word = state_word(st.running, st.locked_here, st.status.locked);
+    match (st.running, st.locked_here, st.status.locked) {
+        (true, true, _) => ui.colored_label(ok, word).on_hover_text("The receiver has the signal of the channel you are on"),
+        (true, false, true) => {
+            ui.weak(word).on_hover_text("Another channel of the whole span is locked, not the one you are on")
+        }
+        _ => ui.weak(word),
+    };
 }
 
 /// A guess of the width of `toolbar_tail` before it was drawn once.

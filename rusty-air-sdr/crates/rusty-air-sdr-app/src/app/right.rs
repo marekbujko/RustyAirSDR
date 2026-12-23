@@ -218,7 +218,7 @@ impl RustyAirSdrApp {
                     }
                 });
                 let limit = self.s.simple.then_some(SIMPLE_PARAMS);
-                for (k, v) in self.params.ui(ui, mode, &snap.params, here, limit) {
+                for (k, v) in self.params.ui(ui, mode, &snap.params, here && snap.running, limit) {
                     self.set_param(k, v);
                 }
             }

@@ -20,6 +20,7 @@ impl RustyAirSdrApp {
             running: self.snap.running,
             engine_ok: self.engine.is_ok(),
             status: &self.snap.status,
+            locked_here: self.snap.receiver_status.locked,
             recording: self.recording(),
             adc_peak_db: self.snap.adc_peak_db,
             listen: self.readout_hz(),

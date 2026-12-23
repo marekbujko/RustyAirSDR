@@ -49,6 +49,7 @@ fn top_bar_tabs_step_and_mute() {
                 running: false,
                 engine_ok: true,
                 status: &status,
+                locked_here: false,
                 recording: false,
                 adc_peak_db: Some(-12.0),
                 listen: 100e6,
