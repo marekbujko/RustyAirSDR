@@ -29,6 +29,7 @@
 
 mod api;
 mod core;
+mod dcspot;
 mod floor;
 mod fwsweep;
 mod hits;

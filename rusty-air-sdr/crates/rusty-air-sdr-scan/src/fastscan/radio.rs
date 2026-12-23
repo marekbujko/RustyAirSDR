@@ -24,7 +24,7 @@ pub struct RadioProfile {
     pub settle_s: f64,
     /// The shortest useful capture per step.
     pub min_dwell_s: f64,
-    /// Width of the DC spike as a part of the rate (0: no spike).
+    /// The widest the DC spike gets, as a part of the rate (0: no spike).
     pub dc_frac: f64,
     /// The tuning range of the radio.
     pub min_hz: f64,
