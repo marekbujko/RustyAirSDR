@@ -138,8 +138,8 @@ In this order. "Main tab" is the one that opens when the user picks the mode.
 | Decodes | One row for each message of this mode | Modes that make messages | All modes not named elsewhere |
 | Text | Running text, one page for each channel | CW, RTTY, teletext and other text modes | Those modes |
 | Images | Pictures, also while they come in | TV, weather satellites, SSTV, fax | Those modes |
-| Tables | Lists that the mode keeps up to date: cells, services, stations | Modes that declare one | - |
-| Reception | Why it decodes well or badly: margin, carriers, errors | Every mode | - |
+| Tables | Lists that the mode keeps up to date: cells, services, stations | Modes that make one | Modes that make only lists |
+| Reception | Why it decodes well or badly: margin, carriers, errors | Every mode | Modes that give nothing else |
 | Settings | The options of this mode | Modes that have options | Analogue voice and broadcast |
 
 - If a mode makes one table, the tab has the name of that table ("Cells", "Services") instead of "Tables".
@@ -149,8 +149,9 @@ In this order. "Main tab" is the one that opens when the user picks the mode.
   it resets those settings.
 - "Save" for a kind of result is inside the tab of that result, not in a menu above all tabs.
 
-The mode should declare its outputs in one place (`ModeInfo` in the core crate, beside `audio`), and
-`app/right_tabs.rs` should only read that. A list of mode names in a UI file is not a declaration.
+What a mode gives is written down in one place in the modes crate, not in a list of mode names in a UI file:
+`rusty-air-sdr-modes/data/mode_outputs.tsv`, measured with the test signal of each mode. A new mode adds its line
+there. `app/right_tabs.rs` reads it, and `main_tab` there picks the tab that opens.
 
 ### The Scan page
 
