@@ -257,16 +257,11 @@ impl FastScanner {
         // in the step before is a carrier for the first few ms.
         let dc_frac = if h.dc_bin { self.dc_frac } else { 0.0 };
         let shift = (self.lo_shift_hz / bin).round() as i64;
-        let w = (dc_frac * n as f64 * 0.5).ceil() as i64;
-        // a shifted spot is seldom on a bin: one more for the window's skirt
-        let w = if shift != 0 { w.max(3) } else { w.max(2) };
-        let d = n / 2 - shift;
-        if (dc_frac > 0.0 || shift != 0) && d - w > 0 && d + w < n - 1 {
-            let (d, w) = (d as usize, w as usize);
-            let (a, b) = (self.pw[d - w - 1], self.pw[d + w + 1]);
-            for k in 0..=2 * w {
-                self.pw[d - w + k] = a + (b - a) * (k + 1) as f32 / (2 * w + 2) as f32;
-            }
+        if dc_frac > 0.0 || shift != 0 {
+            // a shifted spot is seldom on a bin: one more for the window's skirt
+            let core = if shift != 0 { 3 } else { 2 };
+            let most = (dc_frac * n as f64 * 0.5).ceil() as usize;
+            super::dcspot::fill(&mut self.pw, n / 2 - shift, core, most);
         }
         let Some((j0, j1, base)) = self.hop_window(hop, centre_hz) else {
             return ev;
