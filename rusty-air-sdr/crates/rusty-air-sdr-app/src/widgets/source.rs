@@ -206,12 +206,20 @@ pub fn source_section(ui: &mut Ui, s: &mut Settings, text: &mut SourceUi, pendin
     ui.horizontal(|ui| {
         let name = ui.weak("Radio").id;
         let current = chosen_name(s, &text.lists);
-        egui::ComboBox::from_id_salt("source-picker")
-            .selected_text(current)
-            .width(ui.available_width() - 72.0)
-            .show_ui(ui, |ui| radio_list(ui, s, &text.lists))
-            .response
-            .labelled_by(name);
+        // the rest of the row is for Refresh: a long radio name is cut instead of pushing it off a small phone
+        let refresh = 46.0 + 2.0 * ui.spacing().button_padding.x + ui.spacing().item_spacing.x;
+        let width = (ui.available_width() - refresh).max(60.0);
+        ui.scope(|ui| {
+            ui.set_max_width(width);
+            egui::ComboBox::from_id_salt("source-picker")
+                .selected_text(&current)
+                .width(width)
+                .truncate()
+                .show_ui(ui, |ui| radio_list(ui, s, &text.lists))
+                .response
+                .labelled_by(name)
+                .on_hover_text(&current);
+        });
         if ui.add_enabled(!text.lists.busy(), egui::Button::new("Refresh")).on_hover_text("Look for radios again").clicked() {
             text.lists.refresh_asked();
         }

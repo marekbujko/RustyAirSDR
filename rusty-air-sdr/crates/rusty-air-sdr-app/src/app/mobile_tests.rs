@@ -468,3 +468,16 @@ fn the_recordings_folder_is_told_on_the_radio_tab() {
     let open = h.get_by_label("Open folder").rect();
     assert!(open.height() >= 30.0 && open.right() <= PHONE.x && open.top() > line.top(), "{open:?}");
 }
+
+#[test]
+fn the_move_of_old_recordings_is_shown_while_it_runs() {
+    let mut h = harness(new_app(), PHONE);
+    h.run();
+    crate::filedlg::set_moving(Some("Moving the recordings to Download: 3 files done…".into()));
+    h.step();
+    let r = h.get_by_label_contains("3 files done").rect();
+    assert!(r.left() >= 0.0 && r.right() <= PHONE.x, "{r:?}");
+    crate::filedlg::set_moving(None);
+    h.step();
+    assert!(h.query_by_label_contains("3 files done").is_none());
+}

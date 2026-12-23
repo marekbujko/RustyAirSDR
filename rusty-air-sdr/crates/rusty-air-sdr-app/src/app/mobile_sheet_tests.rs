@@ -331,3 +331,16 @@ fn band_scan_results_survive_a_restart_on_the_phone() {
     let p = h.get_by_label("Play Radio 4").rect();
     assert!(p.height() >= 44.0 && p.right() <= PHONE.x + 0.5, "finger sized, inside the screen: {p:?}");
 }
+
+#[test]
+fn a_stopped_receiver_says_on_the_radio_tab_why_it_cannot_record() {
+    let mut app = new_app();
+    app.mobile.tab = PhoneTab::Radio;
+    let mut h = harness(app, PHONE);
+    h.run();
+    for l in ["Record IQ", "Record audio"] {
+        assert!(egui_kittest::kittest::NodeT::accesskit_node(&h.get_by_label(l)).is_disabled(), "{l}");
+    }
+    let why = h.get_by_label_contains("Press Start first: a stopped receiver").rect();
+    assert!(why.left() >= 0.0 && why.right() <= PHONE.x, "{why:?}");
+}

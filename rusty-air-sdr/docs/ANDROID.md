@@ -74,11 +74,12 @@ first recording or save, once per start of the app; until it is given, the files
 app does not list files that another app put into the folder, or its own files from before it was installed again (they
 stay on the phone, and the file manager shows them). The files are not deleted when the app is removed.
 
-At its start the app moves the recordings of older versions to the new folder. A file that cannot be moved (the storage
-is full) stays in `Android/data/…/files`, a message says so, and the next start tries again. The recordings folder can
-be changed in **Radio > Recorder…** to another folder in `Download` or `Documents`; where the app cannot write, it uses
-the default folder and says so. "Open" dialogs work for IQ recordings only (the list of **Open IQ file**). Settings,
-data and logs are in the internal storage of the app. The log also goes to `logcat` with the tag `RustyAirSDR`.
+At its start the app moves the recordings of older versions to the new folder. A line at the bottom of the screen shows
+it. The files of one recording move together. A file that cannot be moved (the storage is full) stays in its old place,
+a message says so, and the next start tries again. The recordings folder can be changed in **Radio > Recorder…** to
+another folder in `Download` or `Documents`; where the app cannot write, it uses the default folder and says so. "Open"
+dialogs work for IQ recordings only (the list of **Open IQ file**). Settings, data and logs are in the internal storage
+of the app. The log also goes to `logcat` with the tag `RustyAirSDR`.
 
 ## Windows
 
