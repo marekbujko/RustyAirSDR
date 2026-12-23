@@ -160,6 +160,9 @@ impl eframe::App for Receivers {
             crate::tour::mark(&ctx, crate::tour::Anchor::Receivers, row.response.rect);
             row.inner
         };
+        for a in self.apps.iter_mut().filter(|a| a.rx_id != self.shown) {
+            a.tx_guard_hidden(ui);
+        }
         if let Some(a) = self.apps.iter_mut().find(|a| a.rx_id == self.shown) {
             a.ui(ui, frame);
         }
@@ -232,6 +235,19 @@ mod tests {
         h.get_by_label_contains("RX 1  ").click();
         h.run();
         assert_eq!(state(&h).1, 1);
+        // a station armed on RX 2 can be stopped from RX 1
+        h.get_by_label_contains("RX 2  ").click();
+        h.run();
+        h.get_all_by_label("Ham").last().expect("the page button, after the menu").click();
+        h.run();
+        h.get_by_label("Arm TX").click();
+        h.run_steps(3);
+        h.get_by_label_contains("RX 1  ").click();
+        h.run_steps(3);
+        assert!(h.query_by_label_contains("RX 2: ARMED").is_some());
+        h.get_by_label("Halt TX").click();
+        h.run_steps(3);
+        assert!(h.query_by_label_contains("ARMED").is_none() && h.query_by_label_contains("TX armed").is_none());
         h.get_by_label("Close RX 2").click();
         h.run();
         assert_eq!(state(&h), (1, 1, 1));

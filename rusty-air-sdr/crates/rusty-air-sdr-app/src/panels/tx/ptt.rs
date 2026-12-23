@@ -77,6 +77,8 @@ impl TxPanel {
         let label = if self.ptt_down { "ON AIR: release to stop" } else { "PUSH TO TALK (hold)" };
         let fill = if self.ptt_down { Color32::DARK_RED } else { ui.visuals().widgets.inactive.bg_fill };
         let b = egui::Button::new(RichText::new(label).strong()).fill(fill).min_size(egui::vec2(220.0, 36.0));
+        // a click alone ends after 0.8 s: the hold is a drag for egui
+        let b = b.sense(egui::Sense::click_and_drag());
         let r = ui.add_enabled(!busy || self.ptt_down, b);
         let limit = duration_s(&self.s, true).unwrap_or(PTT_MAX_S);
         r.clone().on_hover_text(format!("Stops after {limit:.0} s"));

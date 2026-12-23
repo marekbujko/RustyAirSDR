@@ -18,21 +18,35 @@ impl RustyAirSdrApp {
     pub(super) fn tx_guard(&mut self, ui: &mut Ui) {
         // the Ham page has its own row, always on the screen
         let own = if self.s.workspace == Workspace::Ham { "ham_operate" } else { "" };
+        self.tx_guard_bar(ui, own, "");
+    }
+
+    /// The same for a receiver that is not on the screen: its station goes on there too.
+    pub(crate) fn tx_guard_hidden(&mut self, ui: &mut Ui) {
+        let name = format!("RX {}: ", self.rx_id);
+        self.tx_guard_bar(ui, "", &name);
+    }
+
+    fn tx_guard_bar(&mut self, ui: &mut Ui, own: &str, name: &str) {
         let list: Vec<(usize, String)> =
             self.panels.iter().enumerate().filter(|(_, p)| p.id() != own).filter_map(|(i, p)| Some((i, p.transmit_state()?))).collect();
         if list.is_empty() {
+            // the widgets below keep their ids when the bar comes: a new id lets go of a held button
+            ui.skip_ahead_auto_ids(1);
             return;
         }
-        let height = if self.mobile.on { TOUCH_H } else { 24.0 };
+        // the end of a transmission must show without a touch
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
+        let height = if self.phone(ui.ctx()) { TOUCH_H } else { 24.0 };
         let mut halt = None;
-        Panel::bottom("tx-guard").show(ui, |ui| {
+        Panel::bottom(egui::Id::unique(("tx-guard", self.rx_id))).show(ui, |ui| {
             for (i, text) in &list {
                 ui.horizontal_wrapped(|ui| {
                     let b = egui::Button::new(RichText::new("Halt TX").strong().color(Color32::WHITE)).fill(Color32::from_rgb(190, 25, 25));
                     if ui.add(b.min_size(vec2(72.0, height))).on_hover_text("Stops at once and disarms").clicked() {
                         halt = Some(*i);
                     }
-                    ui.label(RichText::new(text).strong().color(ui.visuals().error_fg_color));
+                    ui.label(RichText::new(format!("{name}{text}")).strong().color(ui.visuals().error_fg_color));
                 });
             }
         });

@@ -151,3 +151,36 @@ fn the_studio_makes_a_signal_and_shows_its_measurements() {
     h.run_steps(2);
     assert_eq!(h.state().s.test.kind, rusty_air_sdr_tx::studio::TestKind::MultiTone);
 }
+
+/// No microphone is needed: without one nothing is sent, and the button stays held all the same.
+#[test]
+fn push_to_talk_holds_for_seconds() {
+    let mut p = TxPanel::default();
+    p.s.what = What::Voice;
+    p.s.audio = AudioIn::Microphone;
+    let mut h = harness(p, 390.0);
+    h.run_steps(2);
+    let at = h.get_by_label("PUSH TO TALK (hold)").rect().center();
+    h.hover_at(at);
+    h.drag_at(at);
+    h.run_steps(300);
+    assert!(h.state().ptt_down, "still held");
+    assert!(h.state().transmit_state().is_none(), "no bar that moves the button");
+    h.drop_at(at);
+    h.run_steps(2);
+    assert!(!h.state().ptt_down);
+}
+
+#[test]
+fn halt_stops_a_transmission_that_is_still_starting() {
+    let mut p = TxPanel::default();
+    let (tx, rx) = channel::<Started>();
+    (p.starting, p.on_air) = (Some(rx), (Target::DummyLoad, 145.5));
+    // the form does not change what is on the air
+    p.s.center_mhz = 7.0;
+    assert_eq!(p.transmit_state().as_deref(), Some("SENDING (no RF): 145.500000 MHz (TX page)"));
+    let cancel = p.cancel.clone();
+    p.transmit_halt();
+    assert!(!p.sending() && p.transmit_state().is_none() && cancel.load(Ordering::SeqCst));
+    assert!(tx.send(Err("late".into())).is_err(), "a late session is dropped, which stops it");
+}

@@ -105,11 +105,14 @@ impl OperatePanel {
 
     /// What the other pages say while the station is armed or sends.
     pub(super) fn guard_text(&self) -> Option<String> {
-        let to = format!("{} to {}", self.s.mode.name(), target_name(self.s.out.target));
         match &self.running {
-            Some(r) => Some(format!("TX {to}: {}", r.msg)),
-            None => self.armed.then(|| format!("ARMED: {to} (Ham page)")),
+            Some(r) => Some(format!("TX {}: {}", r.to, r.msg)),
+            None => self.armed.then(|| format!("ARMED: {} (Ham page)", self.goes_to())),
         }
+    }
+
+    pub(super) fn goes_to(&self) -> String {
+        format!("{} to {}", self.s.mode.name(), target_name(self.s.out.target))
     }
 
     /// Halt TX on the tabs with no transmit controls, while something is armed or on the air.

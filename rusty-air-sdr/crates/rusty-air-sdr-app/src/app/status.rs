@@ -90,7 +90,11 @@ impl RustyAirSdrApp {
     pub(crate) fn rx_summary(&self) -> (crate::widgets::rx_state::RxState, String) {
         let freq = if self.snap.center > 0.0 { self.snap.center } else { self.s.center } + self.s.offset;
         // a transmitter goes on while its receiver is not the one on the screen
-        let tx = if self.transmitting().is_some() { "  TX armed" } else { "" };
+        let tx = match self.transmitting() {
+            Some(t) if t.starts_with("ARMED") => "  TX armed",
+            Some(_) => "  TX",
+            None => "",
+        };
         (self.rx_state(), format!("{}  {:.3} MHz{tx}", registry::name(self.s.mode), freq / 1e6))
     }
 

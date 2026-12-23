@@ -117,6 +117,8 @@ struct Running {
     starting: Option<Receiver<Result<TxSession, String>>>,
     slot: f64,
     msg: String,
+    /// "FT8 to dummy load", as it was at the start.
+    to: String,
     beacon: bool,
     /// A message the operator chose (the engine does not count it).
     chosen: bool,
@@ -380,7 +382,7 @@ impl OperatePanel {
         let out = self.s.out.clone();
         let audit = Some(self.audit.clone());
         let job = Job::start(move || burst::start(&out, &b, audit));
-        self.running = Some(Running { session: None, starting: job.0, slot: ss, msg, beacon, chosen });
+        self.running = Some(Running { session: None, starting: job.0, slot: ss, msg, to: self.goes_to(), beacon, chosen });
     }
 
     /// A QSO, a chosen message, a beacon or a burst is under way.

@@ -337,7 +337,8 @@ impl Worker {
             faint: self.faint.out(),
             status: self.status.clone(),
             receiver_status: self.status.clone(),
-            failed: self.error.is_some() && self.source.is_none(),
+            // a refused gain or channel stays in `error` after Stop or the end of a file: that is no lost source
+            failed: self.source.is_none() && self.error.as_deref().is_some_and(|e| e.starts_with("source")),
             error: self.error.clone().or_else(|| self.audio_error.clone()),
             dropped: self.shared.dropped.load(Ordering::Relaxed),
             finished: self.finished,
