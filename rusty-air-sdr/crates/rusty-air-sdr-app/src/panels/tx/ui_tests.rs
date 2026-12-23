@@ -182,7 +182,7 @@ fn a_stop_during_the_start_sends_nothing() {
         requests: &mut r,
     };
     h.state_mut().start(&cx);
-    assert!(h.state().transmitting(), "{}", h.state().message);
+    assert!(h.state().transmitting().is_some_and(|t| t == "145.500 MHz"), "{}", h.state().message);
     h.state_mut().stop_all();
     run_until(&mut h, |p| !p.sending());
     h.step();

@@ -15,14 +15,14 @@ const LAST_FILES: Duration = Duration::from_secs(2);
 impl RustyAirSdrApp {
     pub(crate) fn work(&self) -> Work {
         let alone = self.panels.iter().any(|p| p.uses_radio());
-        let transmitting = self.panels.iter().any(|p| p.transmitting());
+        let transmitting = self.panels.iter().find_map(|p| p.transmitting());
         let (running, what) = self.rx_summary();
         Work {
             receiving: running || alone,
             recording: self.recording(),
-            transmitting,
-            radio: transmitting || !matches!(self.sent.source, None | Some(SourceKind::TestSignal(_) | SourceKind::File { .. })),
-            what: if alone { "Sweep".to_owned() } else { what },
+            transmitting: transmitting.is_some(),
+            radio: transmitting.is_some() || !matches!(self.sent.source, None | Some(SourceKind::TestSignal(_) | SourceKind::File { .. })),
+            what: transmitting.unwrap_or_else(|| if alone { "Sweep".to_owned() } else { what }),
         }
     }
 

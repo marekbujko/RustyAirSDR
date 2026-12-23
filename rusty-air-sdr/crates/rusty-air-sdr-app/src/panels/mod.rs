@@ -18,6 +18,7 @@
 #![allow(dead_code)]
 
 mod job;
+pub(crate) mod late;
 mod tune_rf;
 pub use tune_rf::tune_rf;
 pub(crate) use job::spawn_job;
@@ -175,9 +176,9 @@ pub trait Panel {
     fn uses_radio(&self) -> bool {
         false
     }
-    /// True while the panel sends, or sends again by itself in a later slot.
-    fn transmitting(&self) -> bool {
-        false
+    /// What the panel sends now, or again by itself in a later slot ("FT8  14.074 MHz").
+    fn transmitting(&self) -> Option<String> {
+        None
     }
     /// True while the panel records something (the "rec" light of the top bar).
     fn recording(&self) -> bool {

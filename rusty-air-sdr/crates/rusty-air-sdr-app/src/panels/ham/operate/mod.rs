@@ -481,8 +481,8 @@ impl Panel for OperatePanel {
             self.halt();
         }
     }
-    fn transmitting(&self) -> bool {
-        self.armed && self.busy()
+    fn transmitting(&self) -> Option<String> {
+        (self.armed && self.busy()).then(|| format!("{}  {:.3} MHz", self.s.mode.name(), self.eng.cfg.dial_hz / 1e6))
     }
     fn save(&self) -> Option<String> {
         serde_json::to_string(&self.s).ok()

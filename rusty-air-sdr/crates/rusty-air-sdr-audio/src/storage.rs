@@ -8,7 +8,7 @@
 
 use std::fs::File;
 use std::io::Result;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -24,11 +24,37 @@ pub fn check(path: &Path) -> Result<()> {
     if LATE_ERRORS { sync(path) } else { Ok(()) }
 }
 
-/// The error of a file that was deleted while it is written: the writes go on without one.
-pub fn still_there(path: &Path) -> Result<()> {
-    match path.try_exists() {
-        Ok(false) => Err(std::io::Error::other("the file or its folder was deleted")),
-        _ => Ok(()),
+/// Sees that a file is gone while it is written: the writes go on without an error then.
+pub struct Watch {
+    path: PathBuf,
+    /// The file, also under another name.
+    file: Option<File>,
+}
+
+impl Watch {
+    pub fn new(path: &Path) -> Watch {
+        Watch { path: path.to_path_buf(), file: File::open(path).ok() }
+    }
+
+    /// On a PC a file with a new name is still written. On Android it can be
+    /// in the bin of the file manager, so the recording must not go on there.
+    pub fn check(&self) -> Result<()> {
+        if !matches!(self.path.try_exists(), Ok(false)) || (!cfg!(target_os = "android") && self.has_name()) {
+            return Ok(());
+        }
+        Err(std::io::Error::other("its file or folder was moved or deleted"))
+    }
+
+    #[cfg(unix)]
+    fn has_name(&self) -> bool {
+        use std::os::unix::fs::MetadataExt;
+        self.file.as_ref().and_then(|f| f.metadata().ok()).is_some_and(|m| m.nlink() > 0)
+    }
+
+    /// Windows does not delete an open file.
+    #[cfg(not(unix))]
+    fn has_name(&self) -> bool {
+        self.file.is_some()
     }
 }
 
@@ -92,13 +118,26 @@ mod tests {
         super::Syncer::new(None).start();
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_deleted_file_is_seen_and_a_new_name_is_not() {
+        let p = std::env::temp_dir().join(format!("rusty-air-sdr-watch-{}", std::process::id()));
+        std::fs::write(&p, b"abc").unwrap();
+        let w = super::Watch::new(&p);
+        w.check().unwrap();
+        let q = p.with_extension("new");
+        std::fs::rename(&p, &q).unwrap();
+        w.check().unwrap();
+        std::fs::remove_file(&q).unwrap();
+        assert!(w.check().is_err());
+    }
+
     #[test]
     fn a_closed_file_can_be_synced() {
         let p = std::env::temp_dir().join(format!("rusty-air-sdr-sync-{}", std::process::id()));
-        assert!(super::sync(&p).is_err() && super::still_there(&p).is_err(), "no file");
+        assert!(super::sync(&p).is_err(), "no file");
         std::fs::write(&p, b"abc").unwrap();
         super::sync(&p).unwrap();
-        super::still_there(&p).unwrap();
         assert_eq!(std::fs::read(&p).unwrap(), b"abc");
         let _ = std::fs::remove_file(&p);
     }

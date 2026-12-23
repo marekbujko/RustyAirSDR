@@ -40,6 +40,8 @@ pub(super) struct ChannelsPanel {
     saved: Saved,
     t0: Instant,
     recorders: HashMap<u32, ChannelRecorder>,
+    /// The receiver runs: a Rec switch alone records nothing.
+    running: bool,
     /// What the engine was told last (id, mode, freq, play, rec).
     sent: Vec<(u32, String, i64, bool, bool)>,
     msg: String,
@@ -48,7 +50,7 @@ pub(super) struct ChannelsPanel {
 impl ChannelsPanel {
     pub(super) fn new(sh: Sh) -> Self {
         let saved = Saved { set: ChannelSet::new(0.0), from_hunt: true, ..Saved::default() };
-        ChannelsPanel { sh, saved, t0: Instant::now(), recorders: HashMap::new(), sent: Vec::new(), msg: String::new() }
+        ChannelsPanel { sh, saved, t0: Instant::now(), recorders: HashMap::new(), running: false, sent: Vec::new(), msg: String::new() }
     }
 
     fn now(&self) -> f64 {
@@ -62,8 +64,9 @@ impl ChannelsPanel {
         let gone: Vec<u32> = self.recorders.keys().copied().filter(|id| !want.iter().any(|w| w.0 == *id)).collect();
         for id in gone {
             if let Some(r) = self.recorders.remove(&id) {
-                self.msg = format!("Saved {}", r.path.display());
-                r.finish();
+                let path = r.path.clone();
+                let e = r.finish();
+                self.msg = if e.is_empty() { format!("Saved {}", path.display()) } else { format!("Not saved completely: {e}") };
             }
         }
         for (id, f, mode) in want {
@@ -171,6 +174,7 @@ impl Panel for ChannelsPanel {
     fn tick(&mut self, cx: &mut PanelCtx<'_>) {
         let now = self.now();
         let s = cx.snapshot;
+        self.running = s.running;
         let set = &mut self.saved.set;
         set.set_span(s.center, s.sample_rate * USABLE);
         for l in &s.listen {
@@ -252,7 +256,7 @@ impl Panel for ChannelsPanel {
         self.sync_recorders();
     }
     fn recording(&self) -> bool {
-        !self.recorders.is_empty()
+        self.running && !self.recorders.is_empty()
     }
     fn save(&self) -> Option<String> {
         serde_json::to_string(&self.saved).ok()

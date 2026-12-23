@@ -53,10 +53,8 @@ fn row_of(path: &Path) -> Option<RecRow> {
                 r.rate = f64::from(h.rate);
             }
         }
-        // listed by its .sigmf-meta; alone when the app was ended before it wrote one
-        "sigmf-data" if path.with_extension("sigmf-meta").exists() => return None,
-        // the data file of a SigMF pair: listed by its .sigmf-meta
-        _ if ext != "sigmf-meta" && path.with_extension("sigmf-meta").exists() => return None,
+        // the data file of a SigMF pair: listed by its .sigmf-meta (alone when that is missing or empty)
+        _ if ext != "sigmf-meta" && rusty_air_sdr_source::sigmf::has_meta(path) => return None,
         _ if ext == "wav" || ext.starts_with("sigmf-") || IqFormat::from_extension(ext).is_some() => {
             let info = probe(path, &FileOptions::default()).ok()?;
             r.iq = true;

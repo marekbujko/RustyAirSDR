@@ -264,9 +264,30 @@ fn a_second_recording_keeps_the_first_and_a_deleted_folder_is_told() {
         feed(&mut tap, &tuning(1e6), 100, 2);
         until("the first block", || r.stats().bytes == 400);
         std::fs::remove_dir_all(&d).unwrap();
-        until("the error", || !r.active() && r.stats().error.contains("lost"));
+        until("the error", || !r.active() && r.stats().error.contains("deleted"));
         r.stop();
-        assert!(r.stats().error.contains("lost"), "{}", r.stats().error);
+        assert!(!paths[0].exists() && !d.exists());
+        assert!(r.stats().error.contains("deleted"), "{}", r.stats().error);
     }
+    std::fs::remove_dir_all(d).ok();
+}
+
+#[test]
+fn a_recording_at_its_size_limit_is_complete_and_left_alone() {
+    let d = tmp("cap");
+    let mut r = IqRecorder::new();
+    let mut tap = r.tap();
+    r.start(&d.join("x.cs8"), IqRecOptions { max_bytes: 300, ..Default::default() }).unwrap();
+    feed(&mut tap, &tuning(1e6), 100, 3);
+    until("the end", || !r.active() && !r.stats().active && r.stats().cap_reached);
+    let meta = d.join("x.sigmf-meta");
+    until("the meta file", || std::fs::read_to_string(&meta).is_ok_and(|t| t.contains("core:sample_count")));
+    // the user takes the pair away before Stop
+    std::fs::remove_dir_all(&d).unwrap();
+    std::fs::create_dir_all(&d).unwrap();
+    std::thread::sleep(Duration::from_millis(1200));
+    r.stop();
+    assert_eq!(r.stats().error, "");
+    assert_eq!((r.stats().bytes, meta.exists()), (300, false));
     std::fs::remove_dir_all(d).ok();
 }

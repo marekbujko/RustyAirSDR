@@ -205,11 +205,13 @@ impl eframe::App for Receivers {
 #[cfg(any(target_os = "android", test))]
 impl crate::away::Workers for Receivers {
     fn work(&self) -> crate::away::Work {
+        let works: Vec<_> = self.apps.iter().map(RustyAirSdrApp::work).filter(|w| w.any()).collect();
         let mut all = crate::away::Work::default();
-        for w in self.apps.iter().map(RustyAirSdrApp::work).filter(|w| w.any()) {
-            if !all.any() {
-                all.what = w.what;
-            }
+        // the text is of the receiver that does the most important work, as the title
+        if let Some(w) = works.iter().rev().max_by_key(|w| (w.transmitting, w.recording)) {
+            all.what = if works.len() > 1 { format!("{} and {} more", w.what, works.len() - 1) } else { w.what.clone() };
+        }
+        for w in works {
             all.receiving |= w.receiving;
             all.recording |= w.recording;
             all.transmitting |= w.transmitting;

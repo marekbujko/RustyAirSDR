@@ -242,6 +242,7 @@ pub struct RecWriter {
     rate: u32,
     file_n: u32,
     file: Option<Sink>,
+    watch: Option<storage::Watch>,
     path: PathBuf,
     stereo_latched: bool,
     pend: Vec<f32>,
@@ -269,6 +270,7 @@ impl RecWriter {
             rate: 0,
             file_n: 0,
             file: None,
+            watch: None,
             stereo_latched: false,
             pend: Vec::new(),
             acc: Vec::new(),
@@ -406,6 +408,7 @@ impl RecWriter {
         match Sink::create(&p, self.rate, ch, self.o.format) {
             Ok(w) => {
                 self.file = Some(w);
+                self.watch = Some(storage::Watch::new(&p));
                 self.stereo_latched |= stereo;
                 self.channels = ch;
                 self.files += 1;

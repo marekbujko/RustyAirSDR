@@ -64,6 +64,34 @@ fn listen_tunes_inside_or_retunes_outside_the_span() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// The Stop button of Android's notification, and a receiver that stops: the
+/// clips are written, nothing records any more, and no clip replaces another.
+#[test]
+fn a_stop_ends_the_clips() {
+    let dir = temp_dir("ssb-stop");
+    let mut p = SsbPanel::new(dir.clone());
+    lock(&p.core).auto_record = true;
+    run_demo(&p.core, &p.demo_busy, &p.demo_now, 12.0);
+    let (id, sound) = lock(&p.core).rec.iter().next().map(|(id, r)| (*id, r.clone())).expect("a conversation records");
+    assert!(p.recording());
+    p.stop_all();
+    assert!(!p.recording() && !lock(&p.core).book.find(id).unwrap().recording);
+    let n = lock(&p.core).clips.len();
+    assert!(n > 0);
+    // more sound of the same conversation, then the receiver stops
+    lock(&p.core).rec.insert(id, sound);
+    let st = Station::default();
+    with_snap(&Snapshot::default(), &[], &st, 14.2e6, |cx| p.tick(cx));
+    assert!(p.recording(), "blocks can still wait");
+    lock(&p.core).fed = Instant::now().checked_sub(Duration::from_secs(2));
+    with_snap(&Snapshot::default(), &[], &st, 14.2e6, |cx| p.tick(cx));
+    assert!(!p.recording());
+    let clips = lock(&p.core).clips.clone();
+    assert_eq!(clips.len(), n + 1);
+    assert!(clips.iter().all(|c| c.exists()) && clips.iter().collect::<std::collections::HashSet<_>>().len() == n + 1, "{clips:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[test]
 fn texts() {
     assert_eq!(age_text(-3.0), "0s");

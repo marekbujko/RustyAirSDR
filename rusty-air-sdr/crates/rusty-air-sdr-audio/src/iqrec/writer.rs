@@ -7,7 +7,7 @@
 //! file at least once per second.
 
 use super::*;
-use crate::storage::{LATE_ERRORS, PERIOD, Syncer, still_there};
+use crate::storage::{LATE_ERRORS, PERIOD, Syncer, Watch};
 use std::time::Instant;
 
 pub(super) struct Job {
@@ -59,7 +59,9 @@ impl Job {
         };
         let mut error = String::new();
         let mut sync = Syncer::new(if LATE_ERRORS { self.w.file() } else { None });
+        let watch = Watch::new(&self.path);
         let mut cap = false;
+        let mut closed = false;
         // the first block goes to the file at once
         let mut flushed: Option<Instant> = None;
         let mut paused = 0.0;
@@ -68,7 +70,7 @@ impl Job {
         loop {
             let stopping = self.stop.load(Ordering::Relaxed);
             let (got, pause) = crate::pause::recv(&self.rx, Duration::from_millis(20), self.clock);
-            let over = !error.is_empty() || cap;
+            let over = closed;
             if pause > 0.0 && info.rate > 0.0 && !over {
                 paused += pause;
                 resumed = true;
@@ -85,6 +87,8 @@ impl Job {
                     info.center = b.center;
                 } else if (b.rate - info.rate).abs() > 1e-6 * info.rate {
                     self.fail(&mut error, "the sample rate changed: the recording ends here".into());
+                    self.close(&mut info, &mut error, &mut sync, &watch);
+                    closed = true;
                     continue;
                 }
                 if std::mem::take(&mut resumed) {
@@ -120,37 +124,51 @@ impl Job {
             } else if stopping {
                 break;
             }
-            if error.is_empty() && info.rate > 0.0 {
+            if error.is_empty() && info.rate > 0.0 && !closed {
                 let mut r = sync.poll().map_err(Into::into);
                 if r.is_ok() && flushed.is_none_or(|t| t.elapsed() >= PERIOD) {
                     flushed = Some(Instant::now());
-                    r = still_there(&self.path).map_err(Into::into).and_then(|()| self.w.flush());
+                    r = watch.check().map_err(Into::into).and_then(|()| self.w.flush());
                     if LATE_ERRORS {
                         sync.start();
                     }
                 }
                 if let Err(e) = r {
-                    let why = if still_there(&self.path).is_ok() { "cannot write (disk full?)" } else { "the recording is lost" };
+                    let why = if watch.check().is_ok() { "cannot write (disk full?)" } else { "the recording ended" };
                     self.fail(&mut error, format!("{why}: {e}"));
                 }
             }
+            if !closed && (cap || !error.is_empty()) {
+                self.close(&mut info, &mut error, &mut sync, &watch);
+                closed = true;
+            }
         }
+        if !closed {
+            self.close(&mut info, &mut error, &mut sync, &watch);
+        }
+    }
+
+    /// The recording is over: the file is complete, and nothing touches it later.
+    fn close(&mut self, info: &mut SigmfInfo, error: &mut String, sync: &mut Syncer, watch: &Watch) {
         info.samples = self.w.samples_written();
-        if let Err(e) = self.save(&mut sync)
+        if let Err(e) = self.save(sync)
             && error.is_empty()
         {
-            error = format!("cannot write: {e}");
+            *error = format!("cannot write: {e}");
         }
+        // no meta file without its samples
         if self.o.sigmf
+            && watch.check().is_ok()
             && let Err(e) = write_sigmf_beside(&self.path, info.clone())
             && error.is_empty()
         {
-            error = format!("cannot write the SigMF file: {e}");
+            *error = format!("cannot write the SigMF file: {e}");
         }
         self.end();
+        let bytes = info.samples * self.o.format.bytes_per_sample() as u64;
         self.set(|s| {
-            s.bytes = info.samples * bps;
-            s.error = error;
+            s.bytes = bytes;
+            s.error.clone_from(error);
             s.active = false;
         });
     }

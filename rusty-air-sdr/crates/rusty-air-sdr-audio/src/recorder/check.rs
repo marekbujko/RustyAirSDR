@@ -6,12 +6,12 @@
 use super::*;
 
 impl RecWriter {
-    /// A recording whose file was deleted is lost: it ends and says so.
+    /// A recording whose file is gone ends and says so.
     pub(super) fn check_file(&mut self) {
         if self.file.is_some()
-            && let Err(e) = storage::still_there(&self.path)
+            && let Some(Err(e)) = self.watch.as_ref().map(storage::Watch::check)
         {
-            self.error = format!("the recording is lost: {e}");
+            self.error = format!("the recording ended: {e}");
             self.file = None;
         } else if storage::LATE_ERRORS {
             self.sync_file();

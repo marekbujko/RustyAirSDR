@@ -317,8 +317,9 @@ impl Panel for TxPanel {
             self.stop();
         }
     }
-    fn transmitting(&self) -> bool {
-        self.sending()
+    fn transmitting(&self) -> Option<String> {
+        let set = self.s.center_mhz + self.s.offset_khz / 1e3;
+        self.sending().then(|| self.current.as_ref().map_or_else(|| format!("{set:.3} MHz"), |e| format!("{}  {:.3} MHz", e.label, e.mhz)))
     }
     fn tick(&mut self, cx: &mut PanelCtx<'_>) {
         if self.s.safety.callsign.is_empty() && !cx.station.callsign.is_empty() {

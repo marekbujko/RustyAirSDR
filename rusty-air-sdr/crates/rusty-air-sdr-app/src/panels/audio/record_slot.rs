@@ -36,6 +36,17 @@ impl RecorderPanel {
         self.pause_told = p;
     }
 
+    /// A recording that ended by itself is told once: the Record section can be out of sight.
+    pub(super) fn tell_error(&mut self) {
+        let now = [self.iq.stats().error, self.audio.stats().error];
+        for (i, what) in ["The IQ recording", "The audio recording"].into_iter().enumerate() {
+            if !now[i].is_empty() && now[i] != self.error_told[i] {
+                crate::filedlg::set_notice(format!("{what}: {}", now[i]));
+            }
+        }
+        self.error_told = now;
+    }
+
     /// Without "Keep recording", the audio recording ends when the mode or
     /// the frequency changes or the receiver stops (as in the C++ app).
     pub(super) fn keep_or_stop(&mut self, cx: &PanelCtx<'_>) {

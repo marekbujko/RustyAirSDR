@@ -79,6 +79,8 @@ pub(super) struct RecorderPanel {
     pub(super) calls: super::call_rec::CallRecorder,
     /// The seconds of [`Self::paused`] that the user was told.
     pub(super) pause_told: [f64; 2],
+    /// The errors of the IQ and the audio recording that the user was told.
+    pub(super) error_told: [String; 2],
 }
 
 impl RecorderPanel {
@@ -181,6 +183,7 @@ impl Panel for RecorderPanel {
     }
     fn tick(&mut self, cx: &mut PanelCtx<'_>) {
         self.tell_pause();
+        self.tell_error();
         self.keep_or_stop(cx);
         crate::panels::busy::set_iq_recording(self.iq.active());
         if let Some(on) = self.calls.desk().lock().want_auto.take() {

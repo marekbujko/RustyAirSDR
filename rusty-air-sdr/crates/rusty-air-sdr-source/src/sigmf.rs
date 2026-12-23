@@ -138,12 +138,17 @@ pub fn pair_of(p: &Path) -> (PathBuf, Option<PathBuf>) {
 /// meta file at the end of a recording, so it is missing when the app was
 /// ended before. The format is told from the first samples.
 pub fn without_meta(p: &Path) -> Option<IqFormat> {
-    if ext_lower(p).as_deref() != Some("sigmf-data") || !p.is_file() || has_text(&p.with_extension("sigmf-meta")) || has_text(&p.with_extension("SIGMF-META")) {
+    if ext_lower(p).as_deref() != Some("sigmf-data") || !p.is_file() || has_meta(p) {
         return None;
     }
     let mut head = Vec::new();
     let read = std::fs::File::open(p).and_then(|f| f.take(1 << 16).read_to_end(&mut head));
     Some(read.map_or(IqFormat::Cs8, |_| guess_format(&head)))
+}
+
+/// `data` has a `.sigmf-meta` beside it that is not empty.
+pub fn has_meta(data: &Path) -> bool {
+    has_text(&data.with_extension("sigmf-meta")) || has_text(&data.with_extension("SIGMF-META"))
 }
 
 /// A full storage can leave an empty file, or one with zeros only.

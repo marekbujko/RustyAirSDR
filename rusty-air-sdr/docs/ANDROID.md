@@ -87,7 +87,8 @@ of the app. The log also goes to `logcat` with the tag `RustyAirSDR`.
   first second. When Android or a crash ends the app, the recording is good up to that second. Two kinds of recordings
   are in memory until they end, and are lost then: a call of **Record each call**, and an SSB conversation.
 - When the user swipes the app away, the app closes all its files first (Android waits at most 4 seconds).
-- When the storage is full, the recording stops and the Record section says so.
+- When the storage is full, or the folder is moved or deleted, the recording stops. A message at the bottom of the screen
+  and the Record section say so.
 - A `.sigmf-data` file of an older version without `.sigmf-meta` is in the lists of recordings too: the rate and the
   frequency come from its name, the sample format from its first samples. For a "Channel only" recording the rate in the
   name is the one of the radio, so such a file plays at the wrong speed.
