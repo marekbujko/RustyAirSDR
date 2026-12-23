@@ -61,6 +61,8 @@ impl MemoriesPanel {
                 self.status = format!("memories.json: {e}");
             }
             if let Some(c) = &rep.damaged {
+                // what could be read is saved again
+                self.dirty |= rep.loaded > 0;
                 self.status = format!("The memories file was damaged: {} memories were read. The damaged file is kept as {}.", rep.loaded, c.display());
             }
             let lists = self.path("memory-lists.json");
@@ -68,6 +70,7 @@ impl MemoriesPanel {
                 let t = String::from_utf8_lossy(&b);
                 self.lists.from_json(&t);
                 if serde_json::from_str::<serde_json::Value>(&t).is_err() {
+                    self.dirty = true;
                     self.status = format!("The file of the memory lists was damaged{}", super::kept_text(&lists));
                 }
             }

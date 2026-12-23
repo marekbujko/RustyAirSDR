@@ -435,7 +435,7 @@ impl MemoryBank {
 
     /// Load `memories.json`; a missing file is an empty bank. A file that
     /// is damaged is kept as `<name>.corrupt`, so the next save does not lose
-    /// it, and what could be read of it is saved again.
+    /// it.
     pub fn load(&mut self, path: &Path) -> LoadReport {
         self.v.clear();
         let Ok(bytes) = std::fs::read(path) else {
@@ -450,9 +450,6 @@ impl MemoryBank {
             rep.damaged = util::set_aside(path);
             if let Some(c) = &rep.damaged {
                 rep.log.push(format!("the damaged file was kept as {}", c.display()));
-                if rep.loaded > 0 {
-                    let _ = self.save(path);
-                }
             }
         }
         rep

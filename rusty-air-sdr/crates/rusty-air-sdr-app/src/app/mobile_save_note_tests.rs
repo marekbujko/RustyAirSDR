@@ -20,7 +20,7 @@ fn the_phone_says_that_the_settings_were_damaged() {
     assert!(line.right() <= PHONE.x && line.top() < 60.0, "{line:?}");
     // the lessons of a first start can have a Close button too
     let close = h.get_all_by_label("Close").min_by(|a, b| a.rect().top().total_cmp(&b.rect().top())).unwrap();
-    assert!(close.rect().height() >= 40.0, "{:?}", close.rect());
+    assert!(close.rect().height() >= 44.0, "{:?}", close.rect());
     close.click();
     h.run();
     assert!(h.query_by_label_contains("settings were damaged").is_none());

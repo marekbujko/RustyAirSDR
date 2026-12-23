@@ -84,8 +84,10 @@ impl FrequenciesPanel {
             for l in user::import_text(&text, &mut mine).log {
                 log::warn!("{FILE}: {l}");
             }
+            let none = mine.is_empty();
             self.all.extend(mine);
-            if serde_json::from_str::<serde_json::Value>(&text).is_err() {
+            // a list in another format that reads is not damaged
+            if none && serde_json::from_str::<serde_json::Value>(&text).is_err() {
                 self.status = format!("The file of your frequencies was damaged{}", super::kept_text(&path));
             }
         }

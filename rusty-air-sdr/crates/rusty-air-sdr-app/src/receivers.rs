@@ -158,7 +158,8 @@ impl eframe::App for Receivers {
         crate::android::inset_panels(ui);
         // the phone layout has no room for the row while there is one receiver
         let phone = self.apps.len() == 1 && self.apps[0].phone(&ctx);
-        self.save_note.ui(ui, phone);
+        let touch = self.apps.iter().any(|a| a.rx_id == self.shown && a.phone(&ctx));
+        self.save_note.ui(ui, touch);
         let act = if phone {
             None
         } else {

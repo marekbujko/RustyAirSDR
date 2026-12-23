@@ -137,6 +137,11 @@ pub fn wait(limit: Duration) -> bool {
     true
 }
 
+/// The data of the last save of `path` when it failed: newer than the file.
+pub fn unsaved(path: &Path) -> Option<Arc<Vec<u8>>> {
+    with(|s| s.failed.iter().find(|(j, _)| j.path == path).map(|(j, _)| j.data.clone()))
+}
+
 /// Is the last save of `path` a failed one?
 pub fn failed(path: &Path) -> bool {
     with(|s| s.failed.iter().any(|(j, _)| j.path == path))
@@ -168,6 +173,7 @@ mod tests {
         assert!(later(p.clone(), "presets", b"data".to_vec()).recv().unwrap().is_err());
         let f = failures().into_iter().find(|f| f.path == p).unwrap();
         assert!(f.what == "presets" && failed(&p));
+        assert_eq!(unsaved(&p).unwrap().as_slice(), b"data");
         std::fs::remove_file(&dir).unwrap();
         retry();
         assert!(wait(Duration::from_secs(60)));

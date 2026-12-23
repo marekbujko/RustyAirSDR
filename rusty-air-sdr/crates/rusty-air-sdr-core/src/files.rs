@@ -67,14 +67,33 @@ pub fn append_line(path: &Path, line: &[u8]) -> std::io::Result<()> {
     f.write_all(&buf)
 }
 
-/// Move a file that cannot be read to `<name>.corrupt`, so that the next save
-/// does not replace it. None when there is no such file or it cannot move.
+/// Keep a damaged file under a second name, `<name>.corrupt`, before a save
+/// replaces it. The file itself stays: until a save works, the next start
+/// finds the same file. None when that did not work.
 pub fn set_aside(path: &Path) -> Option<PathBuf> {
-    let mut to = path.as_os_str().to_owned();
-    to.push(".corrupt");
-    let to = PathBuf::from(to);
-    // a move needs no free space
-    std::fs::rename(path, &to).ok().map(|()| to)
+    let same = |to: &Path| matches!((std::fs::read(path), std::fs::read(to)), (Ok(a), Ok(b)) if a == b);
+    let name = |end: &str| {
+        let mut to = path.as_os_str().to_owned();
+        to.push(end);
+        PathBuf::from(to)
+    };
+    // an earlier damaged file is not replaced, but there are not more than three
+    let names = [name(".corrupt"), name(".corrupt-2"), name(".corrupt-3")];
+    let to = names.iter().find(|n| !n.exists() || same(n)).unwrap_or(&names[2]);
+    if to.exists() {
+        if same(to) {
+            return Some(to.clone());
+        }
+        std::fs::remove_file(to).ok()?;
+    }
+    // a second name needs no free space; not every file system has them
+    if std::fs::hard_link(path, to).is_err()
+        && let Err(_) = std::fs::copy(path, to)
+    {
+        let _ = std::fs::remove_file(to);
+        return None;
+    }
+    Some(to.clone())
 }
 
 #[cfg(test)]
@@ -154,13 +173,18 @@ mod tests {
     }
 
     #[test]
-    fn a_bad_file_is_set_aside() {
+    fn a_bad_file_is_kept() {
         let d = dir("aside");
         let p = d.join("a.json");
         assert!(set_aside(&p).is_none());
         std::fs::write(&p, "bad").unwrap();
         assert_eq!(set_aside(&p), Some(d.join("a.json.corrupt")));
-        assert_eq!(names(&d), ["a.json.corrupt"]);
+        assert_eq!(set_aside(&p), Some(d.join("a.json.corrupt")), "the same file has one copy");
+        // the save after it does not change the copy, and the next damaged file has its own
+        write_atomic(&p, b"good").unwrap();
+        assert_eq!(std::fs::read(d.join("a.json.corrupt")).unwrap(), b"bad");
+        assert_eq!(set_aside(&p), Some(d.join("a.json.corrupt-2")));
+        assert_eq!(names(&d), ["a.json", "a.json.corrupt", "a.json.corrupt-2"]);
         std::fs::remove_dir_all(&d).unwrap();
     }
 }

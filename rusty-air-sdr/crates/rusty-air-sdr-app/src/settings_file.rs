@@ -18,7 +18,9 @@
 use rusty_air_sdr_core::files::{set_aside, write_atomic};
 use rusty_air_sdr_store::saves;
 use std::collections::BTreeMap;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 type Values = BTreeMap<String, String>;
 
@@ -30,6 +32,9 @@ pub struct SettingsFile {
     path: PathBuf,
     values: Values,
     changed: bool,
+    /// The file is there but cannot be read: it is not written, so that it
+    /// stays as it is.
+    unread: bool,
     /// What the user must know about the start: the settings were damaged.
     pub note: Option<String>,
 }
@@ -52,38 +57,81 @@ fn read(path: &Path) -> Option<Values> {
     parse(&std::fs::read(path).ok()?)
 }
 
+/// Reads a file; tries again for a short time when another program holds it.
+fn read_patiently(path: &Path) -> std::io::Result<Vec<u8>> {
+    for _ in 0..5 {
+        match std::fs::read(path) {
+            Err(e) if e.kind() != ErrorKind::NotFound => std::thread::sleep(Duration::from_millis(100)),
+            r => return r,
+        }
+    }
+    std::fs::read(path)
+}
+
+/// Removes the temporary files of saves that a crash or a power cut ended
+/// (`app.ron.<process>-<n>.tmp`), but not those of a running save.
+fn remove_old_temporary(path: &Path) {
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else { return };
+    let start = format!("{}.", name.to_string_lossy());
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let n = e.file_name().to_string_lossy().into_owned();
+        let old = || e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|a| a > Duration::from_secs(3600)));
+        if n.starts_with(&start) && n.ends_with(".tmp") && old() {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
+
 impl SettingsFile {
-    /// Reads the settings file, or its copy when it is damaged.
+    /// Reads the settings file, or its copy when it is damaged. The damaged
+    /// file stays until a save replaces it, so a start before that save
+    /// recovers in the same way.
     pub fn open(path: PathBuf) -> SettingsFile {
         let copy = with_end(&path, ".bak");
         let window = path.with_file_name("window.ron");
         let mut f = SettingsFile { path, ..SettingsFile::default() };
-        match std::fs::read(&f.path) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+        // Android opens the window again in the same process: its last save can be running, or it failed
+        saves::wait(Duration::from_secs(5));
+        if let Some(v) = saves::unsaved(&f.path).and_then(|b| parse(&b)) {
+            f.values = v;
+            f.changed = true;
+            return f;
+        }
+        remove_old_temporary(&f.path);
+        match read_patiently(&f.path) {
+            Err(e) if e.kind() == ErrorKind::NotFound => {
                 // a new install, or the user removed the settings to start again
                 let _ = std::fs::remove_file(&window);
                 return f;
             }
-            Ok(b) if let Some(v) = parse(&b) => {
-                f.values = v;
-                if std::fs::read(&copy).ok().as_ref() != Some(&b)
-                    && let Err(e) = write_atomic(&copy, &b)
-                {
-                    log::warn!("cannot keep a copy of the settings: {e}");
-                }
+            Err(e) => {
+                f.values = read(&copy).unwrap_or_default();
+                f.unread = true;
+                f.note = Some(format!("The saved settings cannot be read ({e}). Changes are not saved in this run, so that the file stays as it is. Check {}, then start the app again.", f.path.display()));
             }
-            _ => {
-                let kept = set_aside(&f.path).map(|p| format!(" The damaged file is kept as {}.", p.display())).unwrap_or_default();
-                let now = match read(&copy) {
-                    Some(v) => {
-                        f.values = v;
-                        f.changed = true;
-                        "The settings from the last good start are used."
+            Ok(b) => match parse(&b) {
+                Some(v) => {
+                    f.values = v;
+                    if std::fs::read(&copy).ok().as_ref() != Some(&b)
+                        && let Err(e) = write_atomic(&copy, &b)
+                    {
+                        log::warn!("cannot keep a copy of the settings: {e}");
                     }
-                    None => "There is no copy, so the app starts with the standard settings.",
-                };
-                f.note = Some(format!("The saved settings were damaged. {now}{kept}"));
-            }
+                }
+                None => {
+                    log::warn!("{} is damaged", f.path.display());
+                    let kept = set_aside(&f.path).map(|p| format!(" The damaged file is kept as {}.", p.display())).unwrap_or_default();
+                    let now = match read(&copy) {
+                        Some(v) => {
+                            f.values = v;
+                            f.changed = true;
+                            "The settings from the last good start are used."
+                        }
+                        None => "There is no copy, so the app starts with the standard settings.",
+                    };
+                    f.note = Some(format!("The saved settings were damaged. {now}{kept}"));
+                }
+            },
         }
         if read(&window).is_none() {
             let v = f.values.iter().filter(|(k, _)| WINDOW_KEYS.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect();
@@ -133,6 +181,7 @@ impl eframe::Storage for SettingsFile {
     /// Saves on a thread. `saves` keeps a failed save and tries it again.
     fn flush(&mut self) {
         if self.changed
+            && !self.unread
             && let Some(t) = text(&self.values)
         {
             self.changed = false;
@@ -145,7 +194,6 @@ impl eframe::Storage for SettingsFile {
 mod tests {
     use super::*;
     use eframe::Storage as _;
-    use std::time::Duration;
 
     struct Dir(PathBuf);
     impl Dir {
@@ -181,6 +229,8 @@ mod tests {
         // as the full storage left it
         let whole = std::fs::read(&p).unwrap();
         std::fs::write(&p, &whole[..4096]).unwrap();
+        // the app ends before a save works: the next start recovers again
+        assert!(SettingsFile::open(p.clone()).get_string("a").is_some());
         let mut f = SettingsFile::open(p.clone());
         assert_eq!(f.get_string("a").unwrap().len(), 5000);
         assert!(f.note.as_ref().unwrap().contains("last good start"), "{:?}", f.note);
@@ -192,6 +242,34 @@ mod tests {
         std::fs::write(&p, "").unwrap();
         let f = SettingsFile::open(p);
         assert!(f.values.is_empty() && f.note.unwrap().contains("standard settings"));
+    }
+
+    #[test]
+    fn a_failed_save_is_not_forgotten_by_the_next_window() {
+        let t = Dir::new("failed");
+        let dir = t.0.join("sub");
+        std::fs::write(&dir, "in the place of the folder").unwrap();
+        let mut f = SettingsFile { path: dir.join("app.ron"), ..SettingsFile::default() };
+        f.set_string("a", "new".into());
+        saved(&mut f);
+        let mut g = SettingsFile::open(f.path.clone());
+        assert_eq!(g.get_string("a").as_deref(), Some("new"));
+        std::fs::remove_file(&dir).unwrap();
+        saved(&mut g);
+        assert_eq!(read(&f.path).unwrap()["a"], "new");
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_not_written() {
+        let t = Dir::new("unread");
+        // a folder cannot be read as a file
+        let p = t.0.join("app.ron");
+        std::fs::create_dir_all(&p).unwrap();
+        let mut f = SettingsFile::open(p.clone());
+        assert!(f.note.as_ref().unwrap().contains("cannot be read"));
+        f.set_string("a", "b".into());
+        saved(&mut f);
+        assert!(p.is_dir() && !saves::failed(&p));
     }
 
     #[test]

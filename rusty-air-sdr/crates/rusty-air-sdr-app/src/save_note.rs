@@ -8,6 +8,10 @@
 use egui::{Panel, RichText, Ui, vec2};
 use rusty_air_sdr_store::saves::{self, Failure};
 use std::io::ErrorKind;
+use std::time::Duration;
+
+/// The height of a button for a finger (UI_DESIGN P1: at least 44).
+const TOUCH_H: f32 = 46.0;
 
 #[derive(Default)]
 pub struct SaveNote {
@@ -17,19 +21,37 @@ pub struct SaveNote {
     closed: String,
 }
 
-/// What failed, why, and what to do next.
-fn text(f: &[Failure]) -> Option<String> {
-    let first = f.first()?;
-    let mut what: Vec<&str> = f.iter().map(|f| f.what).collect();
-    what.sort_unstable();
-    what.dedup();
-    let folder = first.path.parent().unwrap_or(&first.path).display();
-    let (why, todo) = match first.kind {
+/// Why the save failed, and what to do.
+fn reason(f: &Failure) -> (String, String) {
+    let folder = f.path.parent().unwrap_or(&f.path).display();
+    match f.kind {
         ErrorKind::StorageFull | ErrorKind::QuotaExceeded => ("the storage is full".to_owned(), "Free some space".to_owned()),
         ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem => ("the app may not write there".to_owned(), format!("Allow writing in {folder}")),
-        _ => (first.error.clone(), format!("Check the folder {folder}")),
-    };
-    Some(format!("Not saved: {} ({why}). {todo}, then press Try again. Otherwise the changes are lost when the app closes.", what.join(", ")))
+        _ => (f.error.clone(), format!("Check the folder {folder}")),
+    }
+}
+
+/// What failed, why, and what to do next.
+fn text(f: &[Failure]) -> Option<String> {
+    // the files with the same reason together
+    let mut groups: Vec<((String, String), Vec<&str>)> = Vec::new();
+    for x in f {
+        let r = reason(x);
+        match groups.iter_mut().find(|(g, _)| *g == r) {
+            Some((_, what)) => what.push(x.what),
+            None => groups.push((r, vec![x.what])),
+        }
+    }
+    if groups.is_empty() {
+        return None;
+    }
+    let mut t = String::new();
+    for ((why, todo), mut what) in groups {
+        what.sort_unstable();
+        what.dedup();
+        t += &format!("Not saved: {} ({why}). {todo}. ", what.join(", "));
+    }
+    Some(t + "The app tries again every half minute. Changes that are not saved are lost when it closes.")
 }
 
 impl SaveNote {
@@ -37,36 +59,38 @@ impl SaveNote {
         SaveNote { damaged, ..SaveNote::default() }
     }
 
-    pub fn ui(&mut self, ui: &mut Ui, phone: bool) {
-        let failed = text(&saves::failures()).filter(|t| *t != self.closed);
+    /// `touch`: the phone layout.
+    pub fn ui(&mut self, ui: &mut Ui, touch: bool) {
+        let failed = text(&saves::failures());
+        match &failed {
+            // eframe saves only when it draws: draw for the next try, also when the line is closed
+            Some(_) => ui.ctx().request_repaint_after(Duration::from_secs(31)),
+            // the next failure is a new one
+            None => self.closed.clear(),
+        }
+        let failed = failed.filter(|t| *t != self.closed);
         if failed.is_none() && self.damaged.is_none() {
-            if saves::failures().is_empty() {
-                // the next failure is a new one
-                self.closed.clear();
-            }
             return;
         }
-        let size = if phone { vec2(72.0, 40.0) } else { vec2(0.0, 0.0) };
+        let size = if touch { vec2(72.0, TOUCH_H) } else { vec2(0.0, 0.0) };
         Panel::top("save-note").show(ui, |ui| {
-            let button = |ui: &mut Ui, text: &str, tip: &str| ui.add(egui::Button::new(text).min_size(size)).on_hover_text(tip).clicked();
-            if let Some(t) = failed {
-                ui.add(egui::Label::new(RichText::new(&t).color(ui.visuals().error_fg_color)).wrap());
-                ui.horizontal(|ui| {
-                    if button(ui, "Try again", "Save now. The app also tries again by itself every half minute") {
-                        saves::retry();
-                    }
-                    if button(ui, "Close", "Hide this line. The app goes on trying to save") {
-                        self.closed = t;
-                    }
-                });
-            } else if let Some(t) = &self.damaged {
+            if let Some(t) = &self.damaged {
                 ui.add(egui::Label::new(RichText::new(t).color(ui.visuals().warn_fg_color)).wrap());
-                if button(ui, "Close", "Hide this line") {
-                    self.damaged = None;
-                }
             }
-            // eframe saves only when it draws: the next try
-            ui.ctx().request_repaint_after(std::time::Duration::from_secs(30));
+            if let Some(t) = &failed {
+                ui.add(egui::Label::new(RichText::new(t).color(ui.visuals().error_fg_color)).wrap());
+            }
+            ui.horizontal(|ui| {
+                let button = |ui: &mut Ui, text: &str, tip: &str| ui.add(egui::Button::new(text).min_size(size)).on_hover_text(tip).clicked();
+                if failed.is_some() && button(ui, "Try again", "Save now") {
+                    saves::retry();
+                    ui.ctx().request_repaint_after(Duration::from_millis(500));
+                }
+                if button(ui, "Close", "Hide this message") {
+                    self.damaged = None;
+                    self.closed = failed.clone().unwrap_or_default();
+                }
+            });
             ui.add_space(2.0);
         });
     }
@@ -81,7 +105,9 @@ mod tests {
         assert_eq!(text(&[]), None);
         let f = |what, kind| Failure { path: "/data/x.json".into(), what, kind, error: "odd error".into() };
         let t = text(&[f("settings", ErrorKind::StorageFull), f("presets", ErrorKind::StorageFull), f("presets", ErrorKind::StorageFull)]).unwrap();
-        assert!(t.starts_with("Not saved: presets, settings (the storage is full). Free some space"), "{t}");
+        assert!(t.starts_with("Not saved: presets, settings (the storage is full). Free some space. "), "{t}");
+        let t = text(&[f("settings", ErrorKind::StorageFull), f("presets", ErrorKind::PermissionDenied)]).unwrap();
+        assert!(t.contains("settings (the storage is full)") && t.contains("presets (the app may not write there)"), "{t}");
         assert!(text(&[f("settings", ErrorKind::PermissionDenied)]).unwrap().contains("Allow writing in /data"));
         assert!(text(&[f("settings", ErrorKind::Other)]).unwrap().contains("odd error"));
     }
