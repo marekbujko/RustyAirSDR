@@ -69,6 +69,8 @@ pub(super) struct RecorderPanel {
     pub(super) error: String,
     /// The mode and the frequency the audio recording started in.
     pub(super) started: (String, f64),
+    /// The receiver has run during this IQ recording.
+    pub(super) iq_ran: bool,
     /// The recordings folder, for the Recording library panel.
     pub(super) dir_out: Arc<std::sync::Mutex<String>>,
     /// Saves the captions beside an audio recording (None in tests).
@@ -101,7 +103,7 @@ impl RecorderPanel {
         if o.cleanup.is_none() {
             o = o.with_cleanup(live);
         }
-        self.error = self.audio.start(&p, o).err().or(moved).unwrap_or_default();
+        self.error = self.audio.start(&p, o).inspect_err(|e| log::warn!("audio recording: {e}")).err().or(moved).unwrap_or_default();
         self.started = (mode.to_owned(), freq);
         if let Some(c) = &self.captions {
             c.record_start();
@@ -152,7 +154,7 @@ impl RecorderPanel {
             position: st.position,
             ..Default::default()
         };
-        self.error = self.iq.start(&p, o).err().or(moved).unwrap_or_default();
+        self.error = self.iq.start(&p, o).inspect_err(|e| log::warn!("IQ recording: {e}")).err().or(moved).unwrap_or_default();
     }
 }
 
@@ -202,6 +204,7 @@ impl Panel for RecorderPanel {
     }
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
         folder_row(ui, "Folder:", &mut self.s.dir);
+        self.stopped_line(ui, cx.snapshot.running);
         let freq = cx.center + cx.offset;
         let mode = cx.mode.0;
         ui.heading("Audio");
@@ -236,7 +239,7 @@ impl Panel for RecorderPanel {
                 if ui.button("Stop audio").clicked() {
                     self.stop_audio();
                 }
-            } else if ui.button("Record audio").on_hover_text(rec_scope::TIP).clicked() {
+            } else if crate::widgets::act_button(ui, "Record audio", cx.snapshot.running, record_slot::STOPPED).on_hover_text(rec_scope::TIP).clicked() {
                 self.start_audio(mode, freq, &cx.snapshot.cleanup.settings);
             }
             let a = self.audio.stats();
@@ -286,7 +289,7 @@ impl Panel for RecorderPanel {
                 if ui.button("Stop IQ").clicked() {
                     self.iq.stop();
                 }
-            } else if ui.button("Record IQ").clicked() {
+            } else if crate::widgets::act_button(ui, "Record IQ", cx.snapshot.running, record_slot::STOPPED).clicked() {
                 self.start_iq(cx);
             }
             let q = self.iq.stats();

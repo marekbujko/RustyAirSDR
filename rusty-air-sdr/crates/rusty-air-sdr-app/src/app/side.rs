@@ -127,7 +127,8 @@ impl RustyAirSdrApp {
         for n in &self.snap.source_notes {
             ui.colored_label(ui.visuals().warn_fg_color, n);
         }
-        ui.horizontal(|ui| {
+        // wrapped: a row wider than a small phone would widen the whole page
+        ui.horizontal_wrapped(|ui| {
             if ui.button("Copy diagnostics").on_hover_text("Copy the state of the radio and the engine, for a bug report").clicked() {
                 ui.ctx().copy_text(self.diagnostics());
             }

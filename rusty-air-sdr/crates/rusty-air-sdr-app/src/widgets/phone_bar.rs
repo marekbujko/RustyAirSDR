@@ -166,6 +166,8 @@ pub fn phone_tabs(ui: &mut Ui, selected: PhoneTab) -> Option<PhoneTab> {
         let n = PhoneTab::ALL.len() as f32;
         let gap = 2.0;
         ui.spacing_mut().item_spacing.x = gap;
+        // the buttons touch each other; more padding pushes "More" off a small phone
+        ui.spacing_mut().button_padding.x = 1.0;
         let w = ((ui.available_width() - gap * (n - 1.0)) / n).floor().max(40.0);
         for t in PhoneTab::ALL {
             let text = RichText::new(t.name()).size(13.0);

@@ -61,3 +61,32 @@ fn the_phone_has_none_of_the_desktop_bars() {
         inside(&h, label, PHONE);
     }
 }
+
+/// The narrowest phones, and the common ones with a 1080 pixel screen.
+const NARROW: [egui::Vec2; 2] = [vec2(320.0, 568.0), vec2(360.0, 780.0)];
+
+#[test]
+fn a_narrow_phone_shows_the_whole_width_of_the_radio_tab() {
+    use crate::settings::SourceType as S;
+    let mut bad = Vec::new();
+    for size in NARROW {
+        for kind in [S::TestSignal, S::File, S::RtlTcp, S::RtlUsb, S::Device] {
+            for running in [false, true] {
+                let mut app = new_app();
+                app.mobile.tab = PhoneTab::Radio;
+                app.s.source.kind = kind;
+                app.snap = std::sync::Arc::new(rusty_air_sdr_engine::Snapshot { running, ..Default::default() });
+                let mut h = harness(app, size);
+                h.run();
+                h.run();
+                for label in ["More", "Refresh", "Copy diagnostics", "Radios…", "Record IQ", "Record audio", "Keep recording", "Recorder…"] {
+                    let r = h.get_by_label(label).rect();
+                    if r.left() < 0.0 || r.right() > size.x {
+                        bad.push(format!("{} wide, {kind:?}, running {running}: {label} {r:?}", size.x));
+                    }
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+}

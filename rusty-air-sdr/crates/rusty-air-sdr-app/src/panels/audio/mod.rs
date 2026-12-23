@@ -103,6 +103,14 @@ fn default_dir(sub: &str) -> String {
 /// Android: a saved folder in the app's own folder, which file managers
 /// cannot open, becomes the same folder of `Download/RustyAirSDR`.
 fn use_shared(dir: &mut String) {
+    // the versions before the files folder saved a folder under `/`, where an app cannot write
+    if crate::filedlg::shared_dir().is_some()
+        && let Some(sub) = dir.strip_prefix("/RustyAirSDR")
+        && (sub.is_empty() || sub.starts_with('/'))
+    {
+        let sub = sub.trim_matches('/');
+        *dir = default_dir(if sub.is_empty() { "Recordings" } else { sub });
+    }
     if let (Some(shared), Some(files)) = (crate::filedlg::shared_dir(), crate::filedlg::files_dir())
         && let Some(d) = crate::filedlg::in_shared(Path::new(&*dir), &files, &shared)
     {
@@ -117,6 +125,9 @@ fn use_shared(dir: &mut String) {
 fn ready_dir(dir: &mut String, sub: &str) -> Result<Option<String>, String> {
     crate::filedlg::ask_shared_dir();
     use_shared(dir);
+    if dir.trim().is_empty() {
+        *dir = default_dir(sub);
+    }
     let moved = ready_dir_or(dir, default_dir(sub))?;
     Ok(match crate::filedlg::shared_problem() {
         Some(why) => Some(format!("The recording goes to {dir}, which a file manager may not open. {why}")),
@@ -129,6 +140,7 @@ fn ready_dir_or(dir: &mut String, def: String) -> Result<Option<String>, String>
         return Ok(None);
     };
     if def == *dir {
+        log::warn!("cannot write to the folder {dir}: {e}");
         return Err(format!("cannot write to the folder {dir}: {e}"));
     }
     crate::filedlg::check_writable(Path::new(&def))
