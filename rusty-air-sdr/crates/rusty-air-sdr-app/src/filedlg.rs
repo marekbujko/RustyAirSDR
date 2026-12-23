@@ -101,17 +101,19 @@ pub fn start_shared_dir() {
     let (Some(shared), Some(files)) = (shared_dir(), files_dir()) else { return };
     let data = rusty_air_sdr_store::default_root();
     let r = std::thread::Builder::new().name("move-recordings".into()).spawn(move || {
-        let (mut moved, mut failed) = (0, 0);
+        let mut done = crate::move_files::Moved::default();
         for (from, to) in old_folders(&files, &data, &shared) {
-            let (m, f) = crate::move_files::move_tree(&from, &to);
-            moved += m;
-            failed += f;
+            crate::move_files::move_tree(&from, &to, &mut done, &mut |d| {
+                set_moving(Some(format!("Moving the recordings to {}: {} files done…", shared.display(), d.moved)));
+            });
         }
         MOVES.fetch_add(1, std::sync::atomic::Ordering::Release);
-        if let Some(t) = moved_text(moved, failed, &shared, &files) {
+        if let Some(t) = moved_text(&done, &shared) {
             log::info!("{t}");
             set_notice(t);
         }
+        // after the notice: the window draws again by itself until here
+        set_moving(None);
     });
     if let Err(e) = r {
         log::warn!("the recordings were not moved: {e}");
@@ -134,12 +136,26 @@ fn old_folders(files: &Path, data: &Path, shared: &Path) -> Vec<(PathBuf, PathBu
 
 /// What the user is told after the move (`None`: there was nothing to move).
 #[cfg(any(target_os = "android", test))]
-fn moved_text(moved: usize, failed: usize, shared: &Path, files: &Path) -> Option<String> {
-    let ok = format!("{moved} recording files moved to {}", shared.display());
-    match (moved, failed) {
+fn moved_text(m: &crate::move_files::Moved, shared: &Path) -> Option<String> {
+    let ok = format!("{} recording files moved to {}", m.moved, shared.display());
+    match (m.moved, m.failed) {
         (0, 0) => None,
         (_, 0) => Some(ok),
-        _ => Some(format!("{ok}. {failed} could not be moved (is the storage full?) and stay in {}; the next start tries again.", files.display())),
+        (_, n) => Some(format!("{ok}. {n} stay in the app's own folder ({}). The next start of the app tries again.", m.why)),
+    }
+}
+
+/// The line that the window shows while old recordings are moved.
+static MOVING: Mutex<Option<String>> = Mutex::new(None);
+
+pub fn moving() -> Option<String> {
+    MOVING.lock().ok().and_then(|m| m.clone())
+}
+
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn set_moving(text: Option<String>) {
+    if let Ok(mut m) = MOVING.lock() {
+        *m = text;
     }
 }
 
@@ -352,8 +368,11 @@ mod tests {
         // each folder that older versions wrote recordings to has a new place
         let to: Vec<PathBuf> = old_folders(files, Path::new("/data/x"), shared).into_iter().map(|f| f.1).collect();
         assert_eq!(to, ["Recordings", "Clips", "Voice", "Recordings/Scan", "Recordings/SSB conversations"].map(|s| shared.join(s)));
-        assert_eq!(moved_text(0, 0, shared, files), None);
-        assert!(moved_text(0, 2, shared, files).unwrap().contains("2 could not be moved"));
+        let mut m = crate::move_files::Moved::default();
+        assert_eq!(moved_text(&m, shared), None);
+        (m.moved, m.failed, m.why) = (1, 2, "No space left on device".into());
+        let t = moved_text(&m, shared).unwrap();
+        assert!(t.starts_with("1 recording files moved") && t.contains("2 stay") && t.contains("No space left"), "{t}");
     }
 
     #[test]

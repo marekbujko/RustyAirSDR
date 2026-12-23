@@ -222,6 +222,11 @@ impl RustyAirSdrApp {
     /// The notice of a file dialog of Android ("Saved to ..."), for some seconds.
     fn notice_line(&mut self, ui: &mut Ui) {
         let now = ui.input(|i| i.time);
+        // before the notice: the frame that this asks for shows the notice of the end
+        if let Some(text) = crate::filedlg::moving() {
+            ui.weak(text);
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
+        }
         if let Some(text) = crate::filedlg::take_notice() {
             self.mobile.notice = Some((text, now));
         }
