@@ -32,7 +32,7 @@ pub(super) fn score(
             ..Candidate::default()
         };
         if k.source == 2 {
-            if !at_usual(s) {
+            if !at_usual(s) || res.cands.iter().any(|c| c.mode == s.mode) {
                 continue;
             }
             c.evidence.push(format!(
@@ -382,6 +382,11 @@ pub(super) fn score(
                 format!("{rf:.3} MHz is the mode's usual frequency"),
             );
         }
+        if k.bands.is_empty()
+            && let Some((got, why)) = far_from_usual(rf, s.def_mhz)
+        {
+            rule(&mut c, got, 12.0, why);
+        }
         for (got, best, why) in hf_rules(f, k) {
             rule(&mut c, got, best, why);
         }
@@ -410,6 +415,21 @@ pub(super) fn score(
             res.cands.push(c);
         }
     }
+}
+
+/// The points a row without bands loses far from its mode's usual frequency, MHz (0: not known). Without this the
+/// 225 kHz time signal and MT63 were the first names for pieces of GSM carriers at 927 to 956 MHz.
+fn far_from_usual(rf: f64, usual: f64) -> Option<(f64, String)> {
+    if !(rf > 0.0 && usual > 0.0) {
+        return None;
+    }
+    let times = (rf / usual).max(usual / rf);
+    let got = match times {
+        t if t > 30.0 => -20.0,
+        t if t > 4.0 => -8.0,
+        _ => return None,
+    };
+    Some((got, format!("{rf:.3} MHz is far from its usual {usual:.3} MHz")))
 }
 
 /// True when the measured symbol rate is one of the row's (within 2 %).
