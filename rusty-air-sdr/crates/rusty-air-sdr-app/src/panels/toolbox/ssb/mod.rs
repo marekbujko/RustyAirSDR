@@ -142,10 +142,11 @@ impl Core {
         crate::filedlg::recordings_or(crate::filedlg::SSB, self.clip_dir.clone())
     }
 
+    /// Forget the conversations; what records is written first.
     pub(super) fn clear(&mut self) {
+        self.finish_all();
         self.book.clear();
         self.scanner.reset();
-        self.rec.clear();
     }
 }
 

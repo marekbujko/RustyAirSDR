@@ -79,16 +79,19 @@ fn a_stop_ends_the_clips() {
     let n = lock(&p.core).clips.len();
     assert!(n > 0);
     // more sound of the same conversation, then the receiver stops
-    lock(&p.core).rec.insert(id, sound);
+    lock(&p.core).rec.insert(id, sound.clone());
     let st = Station::default();
     with_snap(&Snapshot::default(), &[], &st, 14.2e6, |cx| p.tick(cx));
     assert!(p.recording(), "blocks can still wait");
     lock(&p.core).fed = Instant::now().checked_sub(Duration::from_secs(2));
     with_snap(&Snapshot::default(), &[], &st, 14.2e6, |cx| p.tick(cx));
     assert!(!p.recording());
+    // Clear and Stop demo write what records
+    lock(&p.core).rec.insert(id, sound);
+    lock(&p.core).clear();
     let clips = lock(&p.core).clips.clone();
-    assert_eq!(clips.len(), n + 1);
-    assert!(clips.iter().all(|c| c.exists()) && clips.iter().collect::<std::collections::HashSet<_>>().len() == n + 1, "{clips:?}");
+    assert_eq!(clips.len(), n + 2);
+    assert!(clips.iter().all(|c| c.exists()) && clips.iter().collect::<std::collections::HashSet<_>>().len() == n + 2, "{clips:?}");
     let _ = std::fs::remove_dir_all(dir);
 }
 
