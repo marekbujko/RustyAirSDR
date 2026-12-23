@@ -216,6 +216,7 @@ fn stop_ends_the_recording_and_the_card_says_so() {
     h.get_by_label("Rec").click();
     h.run();
     assert!(h.query_by_label("Records when the receiver starts").is_some());
+    assert!(!h.state().panel.recording(), "nothing is recorded yet");
     h.state_mut().snap.running = true;
     h.run();
     assert!(h.state().panel.recording());

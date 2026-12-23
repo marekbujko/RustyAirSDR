@@ -30,6 +30,9 @@ const USABLE: f64 = 0.9;
 const NARROW: f32 = 600.0;
 /// Width of the contents of a card on a wide page.
 const CARD_W: f32 = 280.0;
+/// The range of a channel's squelch, dB.
+const SQUELCH: std::ops::RangeInclusive<f64> = -120.0..=0.0;
+const SQUELCH_TIP: &str = "Squelch: the channel opens over this level";
 /// A channel with no signal for this long (seconds) says when it closes.
 const SIGNAL_GONE: f64 = 0.3;
 /// The files of the recordings get this long to be closed when the app ends.
@@ -260,10 +263,12 @@ impl ChannelsPanel {
                 // a space keeps the height of the line
                 let rec = if rec.is_empty() { " ".into() } else { rec };
                 ui.add(egui::Label::new(RichText::new(rec).weak()).truncate());
+                // the buttons of a muted channel work as before: they are not dimmed
+                ui.set_opacity(1.0);
                 ui.horizontal_wrapped(|ui| {
                     let Some(m) = set.find_mut(c.id) else { return };
                     // a finger sees no hover text: the phone has the words
-                    let (mute, solo, squelch) = if touch { ("Mute", "Solo", "Squelch ") } else { ("M", "S", "") };
+                    let (mute, solo) = if touch { ("Mute", "Solo") } else { ("M", "S") };
                     if touch {
                         touch_sized(ui);
                     }
@@ -271,8 +276,12 @@ impl ChannelsPanel {
                     ui.toggle_value(&mut m.solo, solo).on_hover_text("Solo: only the soloed channels play");
                     ui.toggle_value(&mut m.recording, "Rec")
                         .on_hover_text("Record the sound of this channel, also while its squelch is closed (WAV, scan recordings folder)");
-                    ui.add(egui::DragValue::new(&mut m.squelch_db).range(-120.0..=0.0).speed(0.5).prefix(squelch).suffix(" dB"))
-                        .on_hover_text("Squelch: the channel opens over this level");
+                    if touch {
+                        ui.end_row();
+                        squelch_buttons(ui, &mut m.squelch_db);
+                    } else {
+                        ui.add(egui::DragValue::new(&mut m.squelch_db).range(SQUELCH).speed(0.5).suffix(" dB")).on_hover_text(SQUELCH_TIP);
+                    }
                     if ui.button("Remove").clicked() {
                         remove = Some(c.id);
                     }
@@ -281,6 +290,23 @@ impl ChannelsPanel {
         });
         remove
     }
+}
+
+/// The squelch for a finger: a number that is dragged would take the swipe that scrolls the page, and close the channel.
+fn squelch_buttons(ui: &mut Ui, db: &mut f64) {
+    const STEP: f64 = 2.0;
+    let mut step = |ui: &mut Ui, text: &str, name: &str, by: f64| {
+        let r = ui.add(egui::Button::new(text).min_size(egui::vec2(TOUCH_H, TOUCH_H)));
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
+        if r.clicked() {
+            *db = (*db + by).clamp(*SQUELCH.start(), *SQUELCH.end());
+        }
+    };
+    // as high as the buttons, or it stands at their upper edge
+    ui.add_sized([50.0, TOUCH_H], egui::Label::new("Squelch"));
+    step(ui, "\u{2212}", "Lower the squelch", -STEP);
+    step(ui, "+", "Raise the squelch", STEP);
+    ui.add_sized([64.0, TOUCH_H], egui::Label::new(format!("{db:.0} dB")));
 }
 
 impl Panel for ChannelsPanel {
@@ -389,7 +415,8 @@ impl Panel for ChannelsPanel {
         self.lines_ui(ui, touch);
     }
     fn recording(&self) -> bool {
-        !self.recorders.is_empty() || !self.closing.is_empty()
+        // Rec on a stopped receiver waits for the start: nothing is recorded yet
+        (self.running && !self.recorders.is_empty()) || !self.closing.is_empty()
     }
     fn exit(&mut self) {
         self.closing.extend(self.recorders.drain().map(|(_, r)| r));

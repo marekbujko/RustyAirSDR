@@ -206,22 +206,28 @@ fn scheduler_and_trunking_follower_are_scan_tabs_on_the_phone() {
     }
 }
 
+/// Scan > Channels with two channels, the receiver stopped.
+fn app_with_two_channels() -> RustyAirSdrApp {
+    let mut app = new_app();
+    app.s.workspace = Workspace::Scan;
+    app.s.scan_tab = "Channels".into();
+    let saved = r#"{"set":SET}"#;
+    let mut set = rusty_air_sdr_scan::channels::ChannelSet::new(0.0);
+    set.set_span(app.s.center, 2e6);
+    for off in [-200e3, 200e3] {
+        set.add(app.s.center + off, "nfm", 12_500.0, 16).unwrap();
+    }
+    let saved = saved.replace("SET", &serde_json::to_string(&set).unwrap());
+    app.panels.iter_mut().find(|p| p.id() == "scan_channels").unwrap().load(&saved);
+    app
+}
+
 /// Scan > Channels on a phone: every control of a channel is on the screen, finger sized and with words, so that a
 /// channel can be recorded and removed; two channels are one column.
 #[test]
 fn channels_of_the_scan_page_fit_the_phone() {
     for size in [PHONE, egui::vec2(320.0, 800.0), egui::vec2(800.0, 390.0)] {
-        let mut app = new_app();
-        app.s.workspace = Workspace::Scan;
-        app.s.scan_tab = "Channels".into();
-        let saved = r#"{"set":SET}"#;
-        let mut set = rusty_air_sdr_scan::channels::ChannelSet::new(0.0);
-        set.set_span(app.s.center, 2e6);
-        for off in [-200e3, 200e3] {
-            set.add(app.s.center + off, "nfm", 12_500.0, 16).unwrap();
-        }
-        let saved = saved.replace("SET", &serde_json::to_string(&set).unwrap());
-        app.panels.iter_mut().find(|p| p.id() == "scan_channels").unwrap().load(&saved);
+        let app = app_with_two_channels();
         let mut h = harness(app, size);
         h.run();
         // the top bar has a Mute too
@@ -244,9 +250,29 @@ fn channels_of_the_scan_page_fit_the_phone() {
             let r = h.get_by_label(label).rect();
             assert!(r.right() <= size.x + 0.5 && r.height() >= 44.0, "{label} at {size}: {r:?}");
         }
+        h.get_all_by_label("Raise the squelch").next().unwrap().click_accesskit();
+        h.run();
+        assert!(h.query_by_label("-38 dB").is_some());
         // on its side the phone shows the card after a scroll: not a tap at a place on the screen
         h.get_all_by_label("Remove").next().unwrap().click_accesskit();
         h.run();
         assert_eq!(h.get_all_by_label("Remove").count(), 1);
+    }
+}
+
+/// A message makes the page longer than the screen, so a scroll bar comes: no button moves, whatever the height of the phone.
+#[test]
+fn the_scroll_bar_of_a_scan_page_moves_no_button() {
+    for height in (640..=880).step_by(40) {
+        let mut h = harness(app_with_two_channels(), egui::vec2(390.0, height as f32));
+        h.run();
+        let rects = |h: &Harness<'_, State>| -> Vec<egui::Rect> {
+            ["Rec", "Remove", "Raise the squelch", "Mute all"].iter().flat_map(|l| h.get_all_by_label(l).map(|n| n.rect()).collect::<Vec<_>>()).collect()
+        };
+        let before = rects(&h);
+        h.get_by_label("+ Channel").click(); // the receiver is stopped: "not in the captured band"
+        h.run();
+        assert!(h.query_by_label_contains("not in the captured band").is_some());
+        assert_eq!(rects(&h), before, "{height}");
     }
 }
