@@ -425,8 +425,7 @@ impl Auto {
                             self.learned.push((abs, m));
                         }
                     }
-                    None if r.verdict == sigid::Verdict::Likely
-                        && r.cands.first().is_some_and(|c| c.mode.is_none()) =>
+                    None if r.verdict == sigid::Verdict::Likely =>
                     {
                         e.state = AutoState::NoDecoder;
                         continue;

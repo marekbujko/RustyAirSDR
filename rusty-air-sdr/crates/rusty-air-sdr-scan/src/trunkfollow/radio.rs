@@ -37,11 +37,17 @@ pub(super) enum TetraVoice {
     /// None came yet; the second mode is locked to the carrier since this time.
     Waiting(Option<f64>),
     On,
-    Off,
+    /// It ended at this time: a pause between two talkers, or the end of the call.
+    Off(f64),
 }
 
 /// The voice of a TETRA call must start within this time from the lock, s (the receiver tells it about 1.5 s late).
 const TETRA_VOICE_S: f64 = 4.0;
+
+/// The next talker of a TETRA call may start within this time from the end of the last one, s (then comes the hang time
+/// of the pool). The set-up of a call is shown once, so a call that is let go in a pause does not come back; its
+/// release, when it is heard, ends it at once.
+const TETRA_PAUSE_S: f64 = 8.0;
 
 /// What the radio knows of the engine, and the commands it asks for.
 #[derive(Debug, Default)]
@@ -101,7 +107,8 @@ pub(super) fn update_view(v: &Mutex<SliceView>, s: &Snapshot, now: f64) {
         && match v.tetra_voice {
             None | Some(TetraVoice::On) => true,
             Some(TetraVoice::Waiting(Some(t))) => now - t <= TETRA_VOICE_S,
-            Some(TetraVoice::Waiting(None) | TetraVoice::Off) => false,
+            Some(TetraVoice::Off(t)) => now - t <= TETRA_PAUSE_S,
+            Some(TetraVoice::Waiting(None)) => false,
         };
     if v.leaving.is_some_and(|c| !v.running || (v.centre_hz - c).abs() >= 1.0) {
         v.leaving = None;
@@ -110,11 +117,11 @@ pub(super) fn update_view(v: &Mutex<SliceView>, s: &Snapshot, now: f64) {
 
 /// The second mode said that a voice starts (`true`) or ends on its carrier. Only for a followed TETRA call: a TETRA
 /// carrier stays on the air between calls, so its lock says nothing about the call.
-pub(super) fn note_voice(v: &Mutex<SliceView>, on: bool) {
+pub(super) fn note_voice(v: &Mutex<SliceView>, on: bool, now: f64) {
     let mut v = lock(v);
     if v.tetra_voice.is_some() {
-        v.tetra_voice = Some(if on { TetraVoice::On } else { TetraVoice::Off });
-        v.second_hearing = on && v.second_locked;
+        v.tetra_voice = Some(if on { TetraVoice::On } else { TetraVoice::Off(now) });
+        v.second_hearing = v.second_locked;
     }
 }
 

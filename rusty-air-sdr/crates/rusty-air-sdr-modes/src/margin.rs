@@ -63,7 +63,8 @@ pub const SLOT_MEASURED: &[(&str, f32)] = &[("jt65", -24.0), ("jt9", -26.0), ("w
 /// are much shorter than a frame, or the signal fills a small part of the
 /// mode's bandwidth. The channel meter of the engine read their test signals
 /// more than 4 dB wrong (its test `meter_reads_the_modes`), so the margin
-/// comes from their receiver alone.
+/// comes from their receiver alone (two of them have no receiver SNR in the
+/// table and show no margin: better than a wrong one).
 pub const NOT_BY_METER: &[&str] = &[
     "ais", "argos", "aurora_es_tep_beacons", "beacon_prop", "crowd36", "datawell_buoy_hf_link", "eloran", "flarm",
     "flipper_chat", "fsk441", "fsq", "gw_fsk", "inmarsat_c", "js8call", "lora_satellites", "meshcore", "meshtastic",

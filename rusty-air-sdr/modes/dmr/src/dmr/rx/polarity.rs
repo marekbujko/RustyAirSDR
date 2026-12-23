@@ -32,8 +32,8 @@ impl DmrReceiver {
     pub(super) fn note_sync(&mut self, bad: usize, snr: f32) -> bool {
         // the blocks of a message have no check of their own, only its header (which passed) and its end
         let message = self.pol_sure && self.slots.iter().any(|s| s.msg.is_some());
-        if bad > 0 || snr < STRONG_SNR_DB || (message && self.unchecked < MESSAGE_HOLD) {
-            self.unchecked += u32::from(message);
+        self.message_syncs = if message { self.message_syncs + 1 } else { 0 };
+        if bad > 0 || snr < STRONG_SNR_DB || (message && self.message_syncs <= MESSAGE_HOLD) {
             return false;
         }
         self.unchecked += 1;

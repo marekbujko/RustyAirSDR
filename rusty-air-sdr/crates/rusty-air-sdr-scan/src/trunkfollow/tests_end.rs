@@ -72,16 +72,29 @@ fn a_tetra_call_ends_with_its_voice_though_the_carrier_stays() {
     for k in 5..40 {
         assert!(f.step(&on, &[], f64::from(k)).is_empty(), "at {k} s");
     }
+    // a pause, then the next talker: the call stays
     f.step(&on, &[voice(false)], 40.0);
-    assert!(f.step(&on, &[], 41.0).is_empty(), "the hang time");
-    assert!(closes(&f.step(&on, &[], 42.5)));
+    for k in 41..47 {
+        assert!(f.step(&on, &[], f64::from(k)).is_empty(), "the pause at {k} s");
+    }
+    f.step(&on, &[voice(true)], 47.0);
+    for k in 48..60 {
+        assert!(f.step(&on, &[], f64::from(k)).is_empty(), "the second talker at {k} s");
+    }
+    // nobody talks any more
+    f.step(&on, &[voice(false)], 60.0);
+    let mut c = Vec::new();
+    for k in 61..73 {
+        c.extend(f.step(&on, &[], f64::from(k)));
+    }
+    assert!(closes(&c), "{c:?}");
     // the next call is followed
-    assert!(!f.step(&snap(CC, false), &[tetra(78, 393.0e6)], 43.0).is_empty());
+    assert!(!f.step(&snap(CC, false), &[tetra(78, 393.0e6)], 75.0).is_empty());
     // no voice comes at all: it does not stay
-    f.step(&on, &[], 43.5);
+    f.step(&on, &[], 75.5);
     let mut c = Vec::new();
     for k in 0..12 {
-        c.extend(f.step(&on, &[], 44.0 + f64::from(k)));
+        c.extend(f.step(&on, &[], 76.0 + f64::from(k)));
     }
     assert!(closes(&c), "{c:?}");
 }

@@ -39,6 +39,8 @@ pub struct UmtsReceiver {
     skip: usize,
     rows: Vec<Row>,
     scans: u64,
+    /// Scans since the last [`Receiver::reset`] (a retune): the first ones search wider.
+    since_reset: u64,
     decodes: u64,
     /// Where the carrier was found beside the dial (Hz); every block is moved by it before the search.
     offset: f64,
@@ -61,6 +63,7 @@ impl UmtsReceiver {
             skip: 0,
             rows: Vec::new(),
             scans: 0,
+            since_reset: 0,
             decodes: 0,
             offset: 0.0,
             misses: 0,
@@ -87,7 +90,7 @@ impl UmtsReceiver {
         // 17 kHz beside the dial): the wide search is taken when it reads it
         if !found.is_empty()
             && found.iter().all(|c| c.bch_blocks == 0)
-            && (self.scans < 3 || self.scans.is_multiple_of(5))
+            && (self.since_reset < 3 || self.since_reset.is_multiple_of(5))
             && let Some(off) = carrier_offset(&self.buf)
             && off.abs() > 5000.0
         {
@@ -109,6 +112,7 @@ impl UmtsReceiver {
         }
         self.lock_hold.step(!found.is_empty(), 1.0);
         self.scans += 1;
+        self.since_reset += 1;
         for c in found {
             let idx = self.rows.iter().position(|r| r.psc == c.psc);
             let is_new = idx.is_none();
@@ -282,5 +286,6 @@ impl Receiver for UmtsReceiver {
         self.skip = 0;
         self.offset = 0.0;
         self.misses = 0;
+        self.since_reset = 0;
     }
 }

@@ -112,10 +112,10 @@ pub fn find_candidates(
     out
 }
 
-/// The FM broadcast bands (ITU and OIRT), Hz.
-const FM_BANDS: [(f64, f64); 2] = [(65.8e6, 74.1e6), (87.4e6, 108.1e6)];
+/// The FM broadcast band, Hz. Not the OIRT band (65.8 to 74 MHz): narrow channels share it with the stations.
+const FM_BAND: (f64, f64) = (87.4e6, 108.1e6);
 
-/// In them, looks within this distance are one station. A look of some milliseconds at a station shows the sound of
+/// In it, looks within this distance are one station. A look of some milliseconds at a station shows the sound of
 /// that moment, 18 to 180 kHz wide with a centre that moves up to 60 kHz, and one station made two or three rows.
 /// Stations that can be received side by side are 200 kHz apart or more.
 const FM_MERGE_HZ: f64 = 120e3;
@@ -124,7 +124,13 @@ const FM_MERGE_HZ: f64 = 120e3;
 const FM_LOOKS: u32 = 16;
 
 fn fm_station(hz: f64) -> bool {
-    FM_BANDS.iter().any(|b| hz >= b.0 && hz <= b.1)
+    hz >= FM_BAND.0 && hz <= FM_BAND.1
+}
+
+/// Whether the look `hz` is at the channel `at` of a list (`tol` apart at most; in the FM band the same station).
+fn at_channel(hz: f64, at: f64, tol: f64) -> bool {
+    let tol = if fm_station(hz) && fm_station(at) { FM_MERGE_HZ.max(tol) } else { tol };
+    (hz - at).abs() <= tol
 }
 
 /// The rules of the tracker.
@@ -239,14 +245,14 @@ impl HitTracker {
             h.priority = self
                 .prio
                 .iter()
-                .any(|f| (f - h.freq_hz).abs() <= self.tol_hz);
+                .any(|f| at_channel(h.freq_hz, *f, self.tol_hz));
         }
     }
     pub fn is_locked(&self, hz: f64) -> bool {
-        self.locked.iter().any(|f| (f - hz).abs() <= self.tol_hz)
+        self.locked.iter().any(|f| at_channel(hz, *f, self.tol_hz))
     }
     fn is_priority(&self, hz: f64) -> bool {
-        self.prio.iter().any(|f| (f - hz).abs() <= self.tol_hz)
+        self.prio.iter().any(|f| at_channel(hz, *f, self.tol_hz))
     }
     pub fn active_count(&self) -> usize {
         self.hits.iter().filter(|h| h.active).count()
@@ -296,6 +302,8 @@ impl HitTracker {
     ) {
         let p = self.p;
         let mut seen = vec![false; self.hits.len()];
+        // the centre and the looks of each hit before this look
+        let mut before: Vec<(f64, u32)> = self.hits.iter().zip(&self.st).map(|(h, s)| (h.freq_hz, s.looks)).collect();
         for c in cands {
             let mut f = c.freq_hz;
             if p.grid_step_hz > 0.0 {
@@ -326,12 +334,17 @@ impl HitTracker {
                     self.next_id += 1;
                     self.st.push(St::default());
                     seen.push(false);
+                    before.push((f, 0));
                     self.hits.len() - 1
                 }
             };
             let fm = p.grid_step_hz <= 0.0 && fm_station(f);
             if fm && seen[k] && c.snr_db <= self.hits[k].snr_db {
                 continue; // a second piece of the same station in this look
+            }
+            if fm && seen[k] {
+                // this piece is the stronger one: it takes the place of the first
+                (self.hits[k].freq_hz, self.st[k].looks) = before[k];
             }
             seen[k] = true;
             let prio = self.is_priority(f);

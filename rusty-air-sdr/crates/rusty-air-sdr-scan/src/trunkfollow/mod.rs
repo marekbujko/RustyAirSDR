@@ -229,7 +229,7 @@ impl Follower {
             self.pool.call_released(Proto::Tetra, id, now);
         }
         if second && let Some(a) = f("audio") {
-            radio::note_voice(&self.view, a == "start");
+            radio::note_voice(&self.view, a == "start", now);
         }
         let own = f("this_carrier") == Some("yes") && f("wide_freq_hz").is_none();
         if own {

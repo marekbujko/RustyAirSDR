@@ -26,8 +26,9 @@ pub const MAX_TRIES: usize = 8;
 /// Receivers whose output has no frame check: text, tones and pictures come
 /// out of any signal now and then, forward and not on the mirror (an HFDL
 /// signal "read" by the PSK31 receiver, an SSTV picture by the tone decoders).
+/// The analogue receivers give no message at all.
 const UNCHECKED: &[&str] = &[
-    "autospec", "beacon_prop", "cis_36_mfsk", "contestia", "coquelet_8", "crowd36", "cw", "dfcw_grabber", "dominoex",
+    "am", "nfm", "usb", "lsb", "autospec", "beacon_prop", "cis_36_mfsk", "contestia", "coquelet_8", "crowd36", "cw", "dfcw_grabber", "dominoex",
     "fsk441", "fsk_modem", "fsq", "gw_fsk", "hellschreiber", "hf_beacons", "hf_waveform_id", "ifkp", "mfsk", "mt63",
     "multitone_paging", "ndb", "olivia", "ook_pulse", "piccolo_mk_vi", "psk31", "psk_demodulator_experimental",
     "qrss_grabber", "radar_pulse", "rtty", "sstv", "thor", "throb", "time_signals", "tones", "weather_fax",
