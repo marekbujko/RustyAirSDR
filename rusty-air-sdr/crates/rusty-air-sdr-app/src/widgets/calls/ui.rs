@@ -167,11 +167,11 @@ impl CallsPanel {
         if ui.add_enabled(count > 0, egui::Button::new("Clear")).on_hover_text("Remove the calls shown that are not marked Keep. The calls of other modes stay.").clicked() {
             self.clear();
         }
-        if others > 0 || self.all_modes {
-            if ui.checkbox(&mut self.all_modes, "All modes").on_hover_text(format!("Also show the {others} calls that came in other modes")).changed() {
-                // the picked call may not be in the list any more
-                self.selected = None;
-            }
+        if (others > 0 || self.all_modes)
+            && ui.checkbox(&mut self.all_modes, "All modes").on_hover_text(format!("Also show the {others} calls that came in other modes")).changed()
+        {
+            // the picked call may not be in the list any more
+            self.selected = None;
         }
         self.recorder_tools(ui);
     }

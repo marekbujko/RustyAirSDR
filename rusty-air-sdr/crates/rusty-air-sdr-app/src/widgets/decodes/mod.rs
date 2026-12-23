@@ -321,11 +321,11 @@ impl DecodePanel {
             if ui.button("History…").on_hover_text("Every decode of every mode, kept on disk: search, sessions and export").clicked() {
                 self.open_history = true;
             }
-            if others > 0 || self.all_modes {
-                if ui.checkbox(&mut self.all_modes, "All modes").on_hover_text(format!("Also show the {others} decodes that came in other modes")).changed() {
-                    // the picked row may not be in the list any more
-                    self.selected = None;
-                }
+            if (others > 0 || self.all_modes)
+                && ui.checkbox(&mut self.all_modes, "All modes").on_hover_text(format!("Also show the {others} decodes that came in other modes")).changed()
+            {
+                // the picked row may not be in the list any more
+                self.selected = None;
             }
         });
         if self.log.dropped > 0 {
