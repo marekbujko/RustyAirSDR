@@ -59,6 +59,12 @@ impl ChannelsPanel {
 
     /// Start and stop the recorders to agree with the Rec switches.
     fn sync_recorders(&mut self) {
+        // a writer that failed records nothing more: its switch goes off, and Rec starts a new file
+        for (id, _) in self.recorders.iter().filter(|(_, r)| !r.error().is_empty()) {
+            if let Some(c) = self.saved.set.find_mut(*id) {
+                c.recording = false;
+            }
+        }
         let want: Vec<(u32, f64, String)> =
             self.saved.set.channels().iter().filter(|c| c.recording).map(|c| (c.id, c.freq_hz, c.mode.clone())).collect();
         let gone: Vec<u32> = self.recorders.keys().copied().filter(|id| !want.iter().any(|w| w.0 == *id)).collect();
@@ -217,12 +223,6 @@ impl Panel for ChannelsPanel {
         });
         if !self.msg.is_empty() {
             ui.colored_label(Color32::from_rgb(230, 170, 60), &self.msg);
-        }
-        for (id, r) in &self.recorders {
-            let e = r.error();
-            if !e.is_empty() {
-                ui.colored_label(ui.visuals().error_fg_color, format!("Channel {id}: {e}"));
-            }
         }
         ui.separator();
         if self.saved.set.channels().is_empty() {

@@ -409,7 +409,12 @@ pub(super) fn run_demo(core: &Shared, busy: &AtomicBool, dnow: &Mutex<f64>, seco
         let t = t0 + ((i * 8192 + b.len()) as f64) / d.rate;
         lock(core).process(b, d.rate, d.centre_hz, t);
     }
-    lock(core).book.tick(t0 + seconds);
+    {
+        let mut c = lock(core);
+        c.book.tick(t0 + seconds);
+        // no more sound comes, and the clock of the demo stands: no conversation would end its clip
+        c.finish_all();
+    }
     *dnow.lock().unwrap_or_else(|e| e.into_inner()) = t0 + seconds;
     busy.store(false, Ordering::SeqCst);
 }

@@ -71,8 +71,15 @@ fn a_stop_ends_the_clips() {
     let dir = temp_dir("ssb-stop");
     let mut p = SsbPanel::new(dir.clone());
     lock(&p.core).auto_record = true;
+    p.demo = true;
     run_demo(&p.core, &p.demo_busy, &p.demo_now, 12.0);
-    let (id, sound) = lock(&p.core).rec.iter().next().map(|(id, r)| (*id, r.clone())).expect("a conversation records");
+    // the demo gives no more sound: its clips are written, also when nobody presses Stop demo
+    assert!(!p.recording() && !lock(&p.core).clips.is_empty());
+    p.demo = false;
+    let id = lock(&p.core).book.list(&p.v.filter(), SortBy::Activity)[0].id;
+    let sound = (8000.0, vec![0.1f32; 8000]);
+    lock(&p.core).book.set_recording(id, true);
+    lock(&p.core).rec.insert(id, sound.clone());
     assert!(p.recording());
     p.stop_all();
     assert!(!p.recording() && !lock(&p.core).book.find(id).unwrap().recording);

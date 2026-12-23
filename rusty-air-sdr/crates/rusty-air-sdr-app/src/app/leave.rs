@@ -12,13 +12,18 @@ use std::time::{Duration, Instant};
 /// Most time for the last files when the process ends (Android waits some seconds).
 const LAST_FILES: Duration = Duration::from_secs(2);
 
+/// A start counts as work for this long before the engine receives: the user
+/// can leave the app in the moment after Start, when no frame comes any more,
+/// and Android lets the service start only near the time the app was seen.
+const START_WAIT: Duration = Duration::from_secs(5);
+
 impl RustyAirSdrApp {
     pub(crate) fn work(&self) -> Work {
         let alone = self.panels.iter().any(|p| p.uses_radio());
         let transmitting = self.panels.iter().find_map(|p| p.transmitting());
         let (running, what) = self.rx_summary();
         Work {
-            receiving: running || alone,
+            receiving: running || alone || self.begun.is_some_and(|t| t.elapsed() < START_WAIT),
             recording: self.recording(),
             transmitting: transmitting.is_some(),
             radio: transmitting.is_some() || !matches!(self.sent.source, None | Some(SourceKind::TestSignal(_) | SourceKind::File { .. })),
@@ -92,6 +97,7 @@ mod tests {
         until(&mut rx, "it stopped", |r| !r.work().any());
         // the user swipes the app away: the WAV header has the length at once
         rx.first().start();
+        assert!(rx.work().receiving, "at once: no frame can come after the tap on Start");
         until(&mut rx, "it receives again", |r| r.work().receiving);
         crate::panels::iq_request::post_audio_toggle();
         until(&mut rx, "it records the sound", |r| r.work().recording);
@@ -106,5 +112,18 @@ mod tests {
         let riff = u32::from_le_bytes(wav[4..8].try_into().unwrap());
         assert!(wav.len() > 44 && riff as usize == wav.len() - 8, "{riff} {}", wav.len());
         let _ = std::fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn a_start_that_never_receives_is_not_work_for_long() {
+        let cc = eframe::CreationContext::_new_kittest(egui::Context::default());
+        let mut rx = Receivers::new(&cc, Options { no_engine: true, ..Options::default() });
+        assert!(!rx.work().any());
+        rx.first().begun = Some(Instant::now());
+        assert!(rx.work().receiving);
+        rx.first().begun = Instant::now().checked_sub(super::START_WAIT);
+        assert!(!rx.work().any());
+        rx.first().begun = Some(Instant::now());
+        rx.stop_all();
+        assert!(!rx.work().any());
     }
 }

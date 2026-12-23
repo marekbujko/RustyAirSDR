@@ -154,6 +154,8 @@ pub struct RustyAirSdrApp {
     cpu: status::CpuMeter,
     /// When the last device command of a slider (gain, ppm) went out.
     last_device_send: Option<Instant>,
+    /// When Start went to the engine, until it receives (`leave.rs`).
+    begun: Option<Instant>,
     /// When the last centre frequency went to the radio.
     last_center_send: Option<Instant>,
     /// Pan of the spectrum view: the view centre minus the band centre, Hz.
@@ -281,6 +283,7 @@ impl RustyAirSdrApp {
             settings_window: settings_window::SettingsWindow::default(),
             cpu: status::CpuMeter::default(),
             last_device_send: None,
+            begun: None,
             last_center_send: None,
             view_pan: 0.0,
             followed_offset: None,

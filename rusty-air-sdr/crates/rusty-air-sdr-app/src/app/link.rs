@@ -33,6 +33,7 @@ impl RustyAirSdrApp {
             unpaced: false,
         };
         self.engine = EngineSlot::spawn(cfg, start_now);
+        self.begun = start_now.then(Instant::now);
         self.tune_seq = 0;
         self.sent = Sent {
             source: Some(source),
@@ -173,11 +174,12 @@ impl RustyAirSdrApp {
         self.apply_source();
         if self.source_error.is_none() {
             self.sync();
-            self.send(Command::Start);
+            self.begun = self.send(Command::Start).then(Instant::now);
         }
     }
 
     pub(super) fn stop(&mut self) {
+        self.begun = None;
         self.send(Command::Stop);
     }
 
@@ -294,6 +296,9 @@ impl RustyAirSdrApp {
             }
             self.follow_amp(&snap);
             self.snap = snap;
+            if self.snap.running {
+                self.begun = None;
+            }
             if self.sent.server.as_mut().is_some_and(|p| p.heard(&self.snap))
                 && self.sent.server.take().is_some_and(|p| p.is_in(&self.s.source))
             {
