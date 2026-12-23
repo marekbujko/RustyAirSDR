@@ -171,6 +171,39 @@ fn the_radio_tab_plays_a_copy_on_a_second_output() {
     assert!(h.state().0.panels.iter().all(|p| p.id() != "audio_output" || !p.in_menu()));
 }
 
+/// The end of a search for radios does not move the page: a tap in that moment missed its button.
+#[test]
+fn the_radio_tab_stays_still_when_the_radio_search_ends() {
+    let mut h = harness(new_app(), PHONE);
+    h.run();
+    h.get_by_label("Radio").click();
+    h.run();
+    let find = |h: &Harness<'static, State>| h.get_by_label("Find devices").rect();
+    let ended = |h: &mut Harness<'static, State>| {
+        let t = std::time::Instant::now();
+        while h.state().0.source_ui.lists.busy() {
+            assert!(t.elapsed().as_secs() < 20, "the search ends");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            h.step();
+        }
+        h.step();
+    };
+    ended(&mut h);
+    let there = find(&h);
+    let lists = &mut h.state_mut().0.source_ui.lists;
+    (lists.rtl, lists.sdr) = (None, None);
+    h.step();
+    assert_eq!(find(&h), there, "while it looks");
+    ended(&mut h);
+    assert_eq!(find(&h), there, "after it");
+    // the button: a line says that it looks, and then what it found
+    h.get_by_label("Refresh").click();
+    h.step();
+    h.step();
+    ended(&mut h);
+    assert!(h.query_by_label_contains(" found").is_some());
+}
+
 /// The Signal identifier as a phone sheet: its capture buttons are on the screen, finger sized, and off
 /// while nothing runs (they need live samples), with the reason in text and not only on hover.
 #[test]
