@@ -307,3 +307,36 @@ fn a_swipe_leaves_the_squelch_of_a_channel_alone() {
         assert!(h.get_all_by_label(label).next().unwrap().accesskit_node().is_disabled(), "{end}");
     }
 }
+
+/// At the end of the page a message that goes away leaves its space, or all cards would slide down under the finger. The
+/// space goes once it is out of sight.
+#[test]
+fn a_message_that_goes_away_at_the_end_of_the_page_moves_no_button() {
+    for size in [PHONE, egui::vec2(320.0, 800.0), egui::vec2(800.0, 390.0)] {
+        let mut h = harness(app_with_two_channels(), size);
+        h.run();
+        let scroll = |h: &mut Harness<'_, State>, y: f32| {
+            h.event(egui::Event::PointerMoved(egui::pos2(size.x / 2.0, size.y * 0.7)));
+            h.event(egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, y),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+                modifiers: Default::default(),
+            });
+            h.run_steps(60);
+        };
+        let last = |h: &Harness<'_, State>| h.get_all_by_label("Rec").last().unwrap().rect();
+        h.get_by_label("+ Channel").click_accesskit(); // the receiver is stopped: "not in the captured band"
+        h.run();
+        scroll(&mut h, -3000.0);
+        let before = last(&h);
+        h.get_by_label("Hide messages").click_accesskit();
+        h.run();
+        assert!(h.query_by_label_contains("not in the captured band").is_none());
+        assert_eq!(last(&h), before, "{size}");
+        scroll(&mut h, 3000.0);
+        scroll(&mut h, -3000.0);
+        assert!(last(&h).top() > before.top() + 40.0, "{size}: no empty space is left");
+    }
+}

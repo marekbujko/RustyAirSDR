@@ -72,6 +72,8 @@ pub(super) struct ChannelsPanel {
     sent: Vec<(u32, String, i64, bool, bool)>,
     /// What happened to the recordings and to "+ Channel", oldest first.
     lines: Vec<Line>,
+    /// The height kept for the lines, points: see `lines_ui`.
+    lines_h: f32,
 }
 
 impl ChannelsPanel {
@@ -86,6 +88,7 @@ impl ChannelsPanel {
             closing: Vec::new(),
             sent: Vec::new(),
             lines: Vec::new(),
+            lines_h: 0.0,
         }
     }
 
@@ -207,8 +210,20 @@ impl ChannelsPanel {
         }
     }
 
-    /// The lines, under the cards: a line that comes or goes must not move the buttons under a finger.
+    /// The lines, under the cards: a line that comes or goes must not move the buttons under a finger. At the end of the
+    /// page a line that goes would let all cards slide down, so its place is kept until it is out of sight.
     fn lines_ui(&mut self, ui: &mut Ui, touch: bool) {
+        let top = ui.cursor().top();
+        if top > ui.clip_rect().bottom() {
+            self.lines_h = 0.0;
+        }
+        self.draw_lines(ui, touch);
+        let h = ui.cursor().top() - top;
+        ui.add_space((self.lines_h - h).max(0.0));
+        self.lines_h = self.lines_h.max(h);
+    }
+
+    fn draw_lines(&mut self, ui: &mut Ui, touch: bool) {
         for l in &self.lines {
             let color = if l.bad { Color32::from_rgb(230, 170, 60) } else { ui.visuals().weak_text_color() };
             ui.add(egui::Label::new(RichText::new(&l.text).color(color)).wrap());
