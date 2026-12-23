@@ -90,7 +90,8 @@ impl CallsPanel {
                 egui::Grid::new("calls-grid").num_columns(7).striped(true).min_row_height(row_h - 4.0).show(ui, |ui| {
                     for r in range {
                         if r == 0 {
-                            for h in ["Start (UTC)", "Name", "Length", "Events", "State", "Listen", "Sound"] {
+                            // the state is in view in a narrow panel; the count of events can wait for a scroll
+                            for h in ["Start (UTC)", "State", "Name", "Length", "Listen", "Sound", "Events"] {
                                 ui.label(RichText::new(h).strong());
                             }
                             ui.end_row();
@@ -99,18 +100,17 @@ impl CallsPanel {
                         let Some(c) = shown.get(r - 1).and_then(|id| self.find(*id)) else {
                             continue;
                         };
-                        let id = c.id;
+                        let (id, events) = (c.id, c.events);
                         let sel = self.selected == Some(id);
-                        let mut name = format!("{}, {:.0} s", c.name(), c.length_s());
+                        let mut name = c.name();
                         if c.keep {
                             name.push_str("  [kept]");
                         }
                         let color = state_color(ui, c);
-                        let clicked = ui.selectable_label(sel, RichText::new(start_text(c.start)).monospace()).clicked()
-                            | ui.selectable_label(sel, name).clicked();
-                        ui.monospace(length_text(c.length_s()));
-                        ui.monospace(c.events.to_string());
+                        let on_start = ui.selectable_label(sel, RichText::new(start_text(c.start)).monospace()).clicked();
                         ui.colored_label(color, c.state());
+                        let clicked = on_start | ui.selectable_label(sel, name).clicked();
+                        ui.monospace(length_text(c.length_s()));
                         if c.playing && c.active {
                             ui.colored_label(Color32::from_rgb(110, 200, 120), "playing").on_hover_text("The receiver plays this call now");
                         } else if listenable(c, caps) {
@@ -122,6 +122,7 @@ impl CallsPanel {
                         }
                         let row = self.desk.as_ref().map_or(RowAudio::None, |d| d.lock().row(c));
                         self.sound_cell(ui, id, &row);
+                        ui.monospace(events.to_string());
                         ui.end_row();
                         if clicked {
                             self.selected = Some(id);

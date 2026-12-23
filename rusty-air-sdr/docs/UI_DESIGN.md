@@ -426,6 +426,7 @@ the running app (Windows, simulated radio, 1400 x 860, 1024 x 700 and 390 x 800)
 | G38 | A mode that makes one table still calls the tab "Tables", not by the name of the table | The right panel | Code |
 | G39 | With Whole span, a call in the Calls tab does not say on which frequency it was heard | T1 | Seen |
 | G40 | While an rtl_tcp server accepts the connection and sends nothing, the state is "Stopped" and not that the app waits for the radio | The state of reception | Seen |
+| G41 | The Trunking panel shows "Grants 0" and two empty tables while grants are decoded, and does not say that Follow calls is off | T1 | Reported from pictures |
 | G37 | Scan > Hunt has Hold, Skip and Lock out twice, and its own log beside the Log tab | Principle 1 | Seen |
 
 ## Defaults that may change
