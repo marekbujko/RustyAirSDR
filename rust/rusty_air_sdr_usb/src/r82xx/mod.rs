@@ -50,7 +50,6 @@ pub(crate) struct R82 {
     regs: [u8; NUM_REGS],
     xtal_cap_sel: XtalCap,
     int_freq: u32,
-    rf_freq: u32,
     fil_cal_code: u8,
     pub(crate) input: u8,
     /// The VGA step that a tune writes again: [`FIXED_VGA`], or the one set by hand.
@@ -70,7 +69,6 @@ impl R82 {
             regs: [0; NUM_REGS],
             xtal_cap_sel: XtalCap::Low30p,
             int_freq: 0,
-            rf_freq: 0,
             fil_cal_code: 0,
             input: 0,
             vga: FIXED_VGA,

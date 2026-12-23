@@ -83,7 +83,7 @@ mod tests {
         assert!(l.locked());
         l.pass(1.5);
         assert!(l.locked());
-        let mut other = l.clone();
+        let mut other = l;
         other.reset();
         assert!(!other.locked() && l.locked());
         l.pass(0.6);
