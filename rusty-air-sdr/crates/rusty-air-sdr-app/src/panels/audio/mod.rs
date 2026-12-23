@@ -33,6 +33,7 @@ mod iq_request;
 mod output_rec;
 mod rec_library;
 mod rec_notes;
+mod rec_scope;
 mod record_slot;
 mod sound_copy;
 mod stt_hub;

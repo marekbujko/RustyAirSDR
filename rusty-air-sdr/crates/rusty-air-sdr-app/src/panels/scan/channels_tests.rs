@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::panels::scan::harness::{Rig, harness};
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use rusty_air_sdr_engine::ListenState;
 
 fn listen_cmds(rig: &Rig) -> Vec<Vec<ListenSpec>> {
@@ -42,12 +42,25 @@ fn add_channels_open_by_level_and_mix_by_solo() {
     sh.get().hunt_open = None;
     let last = listen_cmds(h.state()).last().unwrap().clone();
     assert_eq!(last.len(), 2);
-    let hunt = last.iter().find(|s| (s.freq - 446.0e6).abs() < 1.0).unwrap();
+    let hunt = last
+        .iter()
+        .find(|s| (s.freq - 446.0e6).abs() < 1.0)
+        .unwrap();
     assert!(hunt.play);
     // the engine reports a strong level on the first channel: it opens too
-    let first = last.iter().find(|s| (s.freq - 446.1e6).abs() < 1.0).unwrap().id;
-    h.state_mut().snap.listen =
-        vec![ListenState { id: first, freq: 446.1e6, active: true, level_db: -20.0, decodes: 3, ..ListenState::default() }];
+    let first = last
+        .iter()
+        .find(|s| (s.freq - 446.1e6).abs() < 1.0)
+        .unwrap()
+        .id;
+    h.state_mut().snap.listen = vec![ListenState {
+        id: first,
+        freq: 446.1e6,
+        active: true,
+        level_db: -20.0,
+        decodes: 3,
+        ..ListenState::default()
+    }];
     h.run();
     let last = listen_cmds(h.state()).last().unwrap().clone();
     assert!(last.iter().all(|s| s.play));
@@ -68,16 +81,106 @@ fn a_channel_outside_the_band_is_not_sent_and_settings_round_trip() {
     let sh = Sh::default();
     let mut p = ChannelsPanel::new(sh);
     p.saved.set.set_span(446.1e6, 2.4e6);
-    let id = p.saved.set.add(446.5e6, "nfm", 12_500.0, MAX_LISTEN).unwrap();
+    let id = p
+        .saved
+        .set
+        .add(446.5e6, "nfm", 12_500.0, MAX_LISTEN)
+        .unwrap();
     p.saved.set.find_mut(id).unwrap().recording = true;
     let text = p.save().unwrap();
     let mut q = ChannelsPanel::new(Sh::default());
     q.load(&text);
     assert_eq!(q.saved.set.channels().len(), 1);
-    assert!(!q.saved.set.channels()[0].recording, "a recording does not go on over a restart");
+    assert!(
+        !q.saved.set.channels()[0].recording,
+        "a recording does not go on over a restart"
+    );
     // the band moves away: no receiver for the channel
     q.saved.set.set_span(100e6, 2.4e6);
     assert!(q.specs().is_empty());
     q.load("not json");
     assert_eq!(q.saved.set.channels().len(), 1);
+}
+
+fn wait(h: &mut egui_kittest::Harness<'_, Rig>, text: &str) {
+    let t0 = Instant::now();
+    while h.query_by_label_contains(text).is_none() {
+        assert!(t0.elapsed() < Duration::from_secs(5), "no \"{text}\"");
+        std::thread::sleep(Duration::from_millis(5));
+        h.step();
+    }
+}
+
+/// The engine keeps its sender until the next `SetListen`, and goes on sending: Rec off and Remove must not wait for it.
+#[test]
+fn rec_off_and_remove_do_not_freeze_the_window() {
+    use rusty_air_sdr_core::AudioBlock;
+    let mut h = harness(Rig::new(Box::new(ChannelsPanel::new(Sh::default()))));
+    h.run();
+    h.get_by_label("+ Channel").click();
+    h.run();
+    for stop in ["Rec", "Remove"] {
+        h.get_by_label("Rec").click();
+        h.run();
+        let tx = listen_cmds(h.state()).last().unwrap()[0]
+            .audio_out
+            .clone()
+            .expect("the queue of the recording");
+        let engine = tx.clone();
+        std::thread::spawn(move || {
+            // until the writer is gone
+            while engine
+                .send(AudioBlock {
+                    rate: 8000,
+                    channels: 1,
+                    samples: vec![0.1; 80],
+                })
+                .is_ok()
+            {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        });
+        std::thread::sleep(Duration::from_millis(30));
+        let t0 = Instant::now();
+        h.get_by_label(stop).click();
+        h.step();
+        h.step();
+        assert!(
+            t0.elapsed() < Duration::from_secs(2),
+            "{stop}: {:?}",
+            t0.elapsed()
+        );
+        wait(&mut h, "446.10000 MHz: Saved");
+        assert!(!h.state().panel.recording());
+        // the file is where the line says
+        let line = h
+            .get_by_label_contains("MHz: Saved")
+            .accesskit_node()
+            .value()
+            .unwrap();
+        let path = line.split_once("Saved ").unwrap().1;
+        assert!(std::fs::metadata(path).unwrap().len() > 44, "{path}");
+        let _ = std::fs::remove_file(path);
+        h.run();
+        assert!(
+            listen_cmds(h.state())
+                .last()
+                .unwrap()
+                .iter()
+                .all(|s| s.audio_out.is_none())
+        );
+    }
+}
+
+#[test]
+fn a_recording_without_sound_says_so() {
+    let mut h = harness(Rig::new(Box::new(ChannelsPanel::new(Sh::default()))));
+    h.run();
+    h.get_by_label("+ Channel").click();
+    h.run();
+    h.get_by_label("Rec").click();
+    h.run();
+    h.get_by_label("Rec").click();
+    h.step();
+    wait(&mut h, "No file was saved");
 }

@@ -205,3 +205,45 @@ fn scheduler_and_trunking_follower_are_scan_tabs_on_the_phone() {
         assert!(!h.state().0.open_set().contains(panel), "no sheet over the page");
     }
 }
+
+/// Scan > Channels on a phone: every control of a channel is on the screen, finger sized and with words, so that a
+/// channel can be recorded and removed; two channels are one column.
+#[test]
+fn channels_of_the_scan_page_fit_the_phone() {
+    for size in [PHONE, egui::vec2(320.0, 800.0)] {
+        let mut app = new_app();
+        app.s.workspace = Workspace::Scan;
+        app.s.scan_tab = "Channels".into();
+        let saved = r#"{"set":SET}"#;
+        let mut set = rusty_air_sdr_scan::channels::ChannelSet::new(0.0);
+        set.set_span(app.s.center, 2e6);
+        for off in [-200e3, 200e3] {
+            set.add(app.s.center + off, "nfm", 12_500.0, 16).unwrap();
+        }
+        let saved = saved.replace("SET", &serde_json::to_string(&set).unwrap());
+        app.panels.iter_mut().find(|p| p.id() == "scan_channels").unwrap().load(&saved);
+        let mut h = harness(app, size);
+        h.run();
+        // the top bar has a Mute too
+        let top = h.get_by_label("+ Channel").rect().bottom();
+        let mut lefts = Vec::new();
+        for label in ["Mute", "Solo", "Rec", "Remove"] {
+            let all: Vec<egui::Rect> = h.get_all_by_label(label).map(|n| n.rect()).filter(|r| r.top() > top).collect();
+            assert_eq!(all.len(), 2, "{label}");
+            for r in all {
+                assert!(r.left() >= 0.0 && r.right() <= size.x + 0.5 && r.height() >= 44.0, "{label} at {size}: {r:?}");
+                if label == "Mute" {
+                    lefts.push(r.left());
+                }
+            }
+        }
+        assert_eq!(lefts[0], lefts[1], "one column");
+        for label in ["+ Channel", "Mute all", "Unmute all"] {
+            let r = h.get_by_label(label).rect();
+            assert!(r.right() <= size.x + 0.5 && r.height() >= 44.0, "{label} at {size}: {r:?}");
+        }
+        h.get_all_by_label("Remove").next().unwrap().click();
+        h.run();
+        assert_eq!(h.get_all_by_label("Remove").count(), 1);
+    }
+}
