@@ -95,7 +95,7 @@ pub(crate) fn insets_of(window_px: f32, content: (i32, i32), pixels_per_point: f
 }
 
 /// Keeps the status bar and the navigation bar of Android free: an empty
-/// panel at the top and at the bottom of the window.
+/// panel at each side of the window that a bar covers.
 pub(crate) fn inset_panels(ui: &mut egui::Ui) {
     let Some((activity, app)) = current() else {
         return;
@@ -109,6 +109,14 @@ pub(crate) fn inset_panels(ui: &mut egui::Ui) {
     }
     if bottom > 0.0 {
         egui::Panel::bottom("android-inset-bottom").exact_size(bottom).show_separator_line(false).show(ui, |_| {});
+    }
+    // the bar of the three buttons is at the side when the phone is on its side
+    let (left, right) = insets::sides(activity, ppp, MAX_INSET);
+    if left > 0.0 {
+        egui::Panel::left("android-inset-left").exact_size(left).resizable(false).show_separator_line(false).show(ui, |_| {});
+    }
+    if right > 0.0 {
+        egui::Panel::right("android-inset-right").exact_size(right).resizable(false).show_separator_line(false).show(ui, |_| {});
     }
 }
 

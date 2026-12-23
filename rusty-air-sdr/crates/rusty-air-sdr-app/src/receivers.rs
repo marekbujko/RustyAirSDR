@@ -18,6 +18,21 @@ use std::time::{Duration, Instant};
 pub const MAX_RECEIVERS: u8 = 4;
 /// The settings are saved this long after the click, key or touch.
 const SAVE_AFTER: Duration = Duration::from_millis(500);
+/// The time between two saves while a finger or a button is down: a drag
+/// changes a value in each frame, and each save writes to the flash.
+const SAVE_GAP: Duration = Duration::from_secs(3);
+
+/// When to save after an input at `now`. `due`: the save that waits already,
+/// `last`: the last save, `down`: a finger or a button is down.
+fn save_time(now: Instant, due: Option<Instant>, last: Option<Instant>, down: bool) -> Instant {
+    let soon = now + SAVE_AFTER;
+    let at = match last {
+        Some(last) if down => soon.max(last + SAVE_GAP),
+        _ => soon,
+    };
+    // the first input counts: a key that is held does not put it off
+    due.map_or(at, |due| due.min(at))
+}
 /// Bit n: receiver n was open at exit (n = 2..=4).
 const OPEN_KEY: &str = "rusty-air-sdr-rx-open";
 
@@ -47,6 +62,8 @@ pub struct Receivers {
     save_note: SaveNote,
     /// When the changes of a click, key or touch are saved.
     save_at: Option<Instant>,
+    /// The last save after an input.
+    saved_at: Option<Instant>,
     ctx: egui::Context,
 }
 
@@ -62,7 +79,7 @@ impl Receivers {
             .and_then(|t| ron::from_str::<u32>(&t).ok())
             .unwrap_or(0);
         let save_note = SaveNote::new(store.as_mut().and_then(|s| s.note.take()));
-        let mut r = Receivers { apps: vec![first], shown: 1, heard: 1, no_engine, shot, store, save_note, save_at: None, ctx };
+        let mut r = Receivers { apps: vec![first], shown: 1, heard: 1, no_engine, shot, store, save_note, save_at: None, saved_at: None, ctx };
         for id in 2..=MAX_RECEIVERS {
             if mask & (1 << id) != 0 {
                 r.open(id);
@@ -128,16 +145,15 @@ impl Receivers {
         if self.store.is_none() {
             return;
         }
-        let (used, left) = ctx.input(|i| {
+        let (used, left, down) = ctx.input(|i| {
             let used = |e: &Event| !matches!(e, Event::PointerMoved(_) | Event::MouseMoved(_) | Event::PointerGone);
-            (i.events.iter().any(used), i.events.contains(&Event::WindowFocused(false)))
+            (i.events.iter().any(used), i.events.contains(&Event::WindowFocused(false)), i.pointer.any_down())
         });
         if left {
             self.save_at = None;
             self.save_settings(None);
-        } else if used && self.save_at.is_none() {
-            // the first event counts: a key that is held does not put it off
-            self.save_at = Some(Instant::now() + SAVE_AFTER);
+        } else if used {
+            self.save_at = Some(save_time(Instant::now(), self.save_at, self.saved_at, down));
         }
         self.save_when_due(ctx);
     }
@@ -147,6 +163,7 @@ impl Receivers {
         let now = Instant::now();
         if now >= at {
             self.save_at = None;
+            self.saved_at = Some(now);
             self.save_settings(None);
             // a failure shows without a touch
             ctx.request_repaint_after(Duration::from_secs(1));
@@ -280,6 +297,24 @@ mod tests {
     fn keys_of_the_receivers() {
         assert_eq!(rx_key("rusty-air-sdr-settings", 1), "rusty-air-sdr-settings");
         assert_eq!(rx_key("panel.memories", 3), "panel.memories.rx3");
+    }
+
+    #[test]
+    fn a_drag_saves_less_often_and_its_end_saves_soon() {
+        let now = Instant::now();
+        let ms = Duration::from_millis;
+        // the first change of a drag, and a drag long after the last save
+        assert_eq!(save_time(now, None, None, true), now + SAVE_AFTER);
+        assert_eq!(save_time(now + ms(9000), None, Some(now), true), now + ms(9500));
+        // the drag goes on after a save: the gap counts, and more input does not put the save off
+        let due = save_time(now + ms(100), None, Some(now), true);
+        assert_eq!(due, now + SAVE_GAP);
+        assert_eq!(save_time(now + ms(200), Some(due), Some(now), true), due);
+        // the finger goes up
+        assert_eq!(save_time(now + ms(300), Some(due), Some(now), false), now + ms(300) + SAVE_AFTER);
+        // a key that is held
+        let due = save_time(now, None, Some(now), false);
+        assert_eq!(save_time(now + ms(400), Some(due), Some(now), false), due);
     }
 
     #[test]
