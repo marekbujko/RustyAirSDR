@@ -19,7 +19,8 @@ fn median(v: &mut [f32]) -> f32 {
 
 /// Take the spike at bin `d` of `pw` (dB) away: put a line between its
 /// neighbours over the bins that stand over the level beside the spot. The
-/// `core` bins on each side of `d` are looked at one by one; when the spike
+/// `core` bins on each side of `d` are looked at one by one (a high one
+/// takes its neighbours with it, the skirt of the window); when the spike
 /// is wider, it is filled whole, as far as `most` bins. A spot without a
 /// spike keeps its noise. Nothing is done when it is not whole in `pw`.
 pub(super) fn fill(pw: &mut [f32], d: i64, core: usize, most: usize) {
@@ -40,10 +41,17 @@ pub(super) fn fill(pw: &mut [f32], d: i64, core: usize, most: usize) {
     let hi = d + grow(&|k| d + k);
     let (from, to) = (pw[lo - 1], pw[hi + 1]);
     let len = (hi - lo + 2) as f32;
+    // a core bin next to one over the limit goes too: it holds the skirt of
+    // the window, which for a weak spike is itself under the limit
+    let high: Vec<bool> = (d - core..=d + core).map(|i| pw[i] > limit).collect();
+    let spike = |i: usize| {
+        let c = i + core - d;
+        high[c.saturating_sub(1)..(c + 2).min(high.len())].contains(&true)
+    };
     for (k, v) in pw[lo..=hi].iter_mut().enumerate() {
         // the core one by one, unless the spike goes on past it
-        let in_core = (lo + k).abs_diff(d) <= core;
-        if !in_core || *v > limit {
+        let i = lo + k;
+        if i.abs_diff(d) > core || spike(i) {
             *v = from + (to - from) * (k + 1) as f32 / len;
         }
     }
@@ -77,15 +85,26 @@ mod tests {
     }
 
     #[test]
-    fn a_narrow_spike_is_taken_away_and_nothing_else() {
+    fn a_narrow_spike_goes_with_its_neighbours_only() {
         let mut x = noise(256);
         for (k, up) in [(-1, 24.0), (0, 30.0), (1, 24.0)] {
             x[(128 + k) as usize] += up;
         }
         let mut y = x.clone();
         fill(&mut y, 128, 2, 3);
-        assert_eq!(changed(&x, &y), vec![127, 128, 129]);
+        assert_eq!(changed(&x, &y), vec![126, 127, 128, 129, 130]);
         assert!(y.iter().all(|&v| v < -87.0));
+    }
+
+    #[test]
+    fn a_weak_spike_leaves_no_bump_on_either_side() {
+        // 6 dB, its skirt under the limit
+        let mut x = vec![-90.0f32; 256];
+        for (k, up) in [(-1, 3.0), (0, 6.0), (1, 3.0)] {
+            x[(128 + k) as usize] += up;
+        }
+        fill(&mut x, 128, 2, 3);
+        assert!(x.iter().all(|&v| v == -90.0), "{:?}", &x[124..133]);
     }
 
     #[test]
