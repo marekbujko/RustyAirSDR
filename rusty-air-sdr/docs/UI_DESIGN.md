@@ -119,8 +119,8 @@ already says ("Hunt lists" is "Lists" on the Scan page). It may not use another 
   it. Old results are in Data > History. A tab with a deliberate "All modes" switch may show more while it is on.
 - **T4. The number in the label is the number of rows the user finds on opening it.** No number means none. Do not
   count settings: a number means "something arrived".
-- **T5. The app does not change the tab by itself**, except when the mode changes. Then it keeps the same kind of
-  tab if the new mode has it, and otherwise opens the main tab of the new mode.
+- **T5. The app does not change the tab by itself**, except when the mode changes. Then it opens the main tab of
+  the new mode.
 - **T6. The order never changes**; tabs that the mode does not have are left out.
 - **T7. An empty tab explains itself** ([Empty states](#empty-states)).
 - **T8. One tab is no tab.** Do not draw a row of tabs for a single page.
@@ -435,11 +435,12 @@ running app.
 | G25 | The buttons above the spectrum are 34 points high on the phone (`PHONE_HEADER_H`), and the More tab has the desktop menu bar in a row that scrolls sideways | P1, P3 | Code |
 | G26 | Reasons for greyed controls are hover text on the phone too | P6 | Code |
 
-## Open choices
+## Defaults that may change
 
-These are product choices. The doc describes the recommended one until the maintainer decides.
+These two rules are product choices. They are the working default: build to them. The maintainer has not confirmed
+them and can still change either one.
 
-| Choice | Recommended | The other way |
+| Choice | Default | The other way |
 |---|---|---|
-| Which tab opens when a mode is picked | The main tab of the mode, with Settings last in the row | The tab that was open, with Settings first (today) |
-| What Decodes and Calls list | The current mode, with a switch "All modes" | Everything since the app started (today) |
+| Which tab opens when a mode is picked (T5, T6) | The main tab of the mode, with Settings last in the row | The tab that was open, with Settings first |
+| What Decodes and Calls list (T3, T4) | The current mode, with a switch "All modes"; Data > History keeps everything | Everything since the app started |
