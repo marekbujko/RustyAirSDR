@@ -30,6 +30,7 @@
 mod api;
 mod core;
 mod dcspot;
+mod shape;
 mod floor;
 mod fwsweep;
 mod hits;
@@ -81,3 +82,5 @@ mod tests_width;
 mod tests_qualify;
 #[cfg(test)]
 mod tests_edges;
+#[cfg(test)]
+mod tests_shape;

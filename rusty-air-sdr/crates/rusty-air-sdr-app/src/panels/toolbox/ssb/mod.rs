@@ -110,11 +110,19 @@ impl Core {
             return;
         }
         let name = format!("ssb_{:.0}_{}_{}.wav", c.dial_hz, c.side.name(), c.start_t as i64);
-        let path = self.clip_dir.join(name);
-        let _ = std::fs::create_dir_all(&self.clip_dir);
+        crate::filedlg::ask_shared_dir();
+        let dir = self.folder();
+        let path = dir.join(name);
+        let _ = std::fs::create_dir_all(&dir);
         if std::fs::write(&path, wav_bytes(&pcm, rate.round() as u32)).is_ok() {
             self.clips.push(path);
         }
+    }
+
+    /// The folder of the WAV files and of the exported list (on Android in
+    /// the shared folder, which the user can open).
+    pub(super) fn folder(&self) -> PathBuf {
+        crate::filedlg::recordings_or(crate::filedlg::SSB, self.clip_dir.clone())
     }
 
     pub(super) fn clear(&mut self) {

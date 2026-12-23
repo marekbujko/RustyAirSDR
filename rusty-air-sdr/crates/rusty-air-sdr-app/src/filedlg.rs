@@ -6,11 +6,13 @@
 //!
 //! On Windows, Linux and macOS they are the dialogs of the system (`rfd`).
 //!
-//! Android has no such dialog for a native app, so the app uses one folder
-//! that needs no permission: the files folder of the app on the shared
-//! storage (`Android/data/io.github.ruslanjan.rustyairsdr/files`, see
-//! [`files_dir`]). A file manager or a computer on USB can read and write
-//! it. There:
+//! Android has no such dialog for a native app, so the app uses one folder:
+//! `Download/RustyAirSDR` ([`shared_dir`]), which each file manager opens.
+//! Android 11 and later let an app write there without a permission; on an
+//! older Android the app asks for it at the first recording or save. Without
+//! it, the folder is the files folder of the app
+//! (`Android/data/io.github.ruslanjan.rustyairsdr/files`, [`files_dir`]),
+//! which file managers cannot open on Android 11 and later. There:
 //! * "save" writes the file with the proposed name into that folder;
 //! * "choose a folder" gives that folder;
 //! * "open" gives nothing; the Source section lists the recordings of the
@@ -36,6 +38,156 @@ static NOTICE: Mutex<Option<String>> = Mutex::new(None);
 /// The folder that the dialogs use on Android (None on the desktop).
 pub fn files_dir() -> Option<PathBuf> {
     std::env::var_os(FILES_DIR_ENV).filter(|d| !d.is_empty()).map(PathBuf::from)
+}
+
+/// The shared folder, once the app may write there.
+static SHARED: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// The folder for the files that the user takes from the app (recordings,
+/// exports) on Android: `Download/RustyAirSDR`. `None` on the desktop, and
+/// while the app may not write there.
+pub fn shared_dir() -> Option<PathBuf> {
+    SHARED.lock().ok().and_then(|s| s.clone())
+}
+
+/// Why there is no shared folder (Android), for the message of a recording.
+static PROBLEM: Mutex<Option<&'static str>> = Mutex::new(None);
+
+/// Why the last [`ask_shared_dir`] gave no folder; `None` on the desktop.
+pub fn shared_problem() -> Option<&'static str> {
+    PROBLEM.lock().ok().and_then(|p| *p)
+}
+
+/// [`shared_dir`], for a recording or a save that starts now. On an older
+/// Android without the permission, Android asks the user for it, at most once
+/// per start of the app; a later call then gives the folder.
+pub fn ask_shared_dir() -> Option<PathBuf> {
+    #[cfg(target_os = "android")]
+    if shared_dir().is_none() {
+        static ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        find_shared_dir(!ASKED.swap(true, std::sync::atomic::Ordering::Relaxed));
+    }
+    shared_dir()
+}
+
+/// Looks for the shared folder; `ask`: with Android's dialog for the permission.
+#[cfg(target_os = "android")]
+fn find_shared_dir(ask: bool) {
+    let (dir, problem) = match crate::android::shared_dir(ask) {
+        Ok(d) => (Some(d), None),
+        Err(e) => (None, Some(e)),
+    };
+    if let (Ok(mut s), Ok(mut p)) = (SHARED.lock(), PROBLEM.lock()) {
+        (*s, *p) = (dir, problem);
+    }
+}
+
+/// How many times the old recordings were moved in this run (0 or 1): a list
+/// of files that was read before is read again when it changes.
+static MOVES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+pub fn moves_done() -> u32 {
+    MOVES.load(std::sync::atomic::Ordering::Acquire)
+}
+
+/// The start of the Android app, before its window: finds the shared folder
+/// and moves the recordings of an older version there, in the background.
+/// Only the start does this: later, a recording can be open in the old folder
+/// (an older Android before the user allows the access), and that one is moved
+/// at the next start.
+#[cfg(target_os = "android")]
+pub fn start_shared_dir() {
+    find_shared_dir(false);
+    let (Some(shared), Some(files)) = (shared_dir(), files_dir()) else { return };
+    let data = rusty_air_sdr_store::default_root();
+    let r = std::thread::Builder::new().name("move-recordings".into()).spawn(move || {
+        let (mut moved, mut failed) = (0, 0);
+        for (from, to) in old_folders(&files, &data, &shared) {
+            let (m, f) = crate::move_files::move_tree(&from, &to);
+            moved += m;
+            failed += f;
+        }
+        MOVES.fetch_add(1, std::sync::atomic::Ordering::Release);
+        if let Some(t) = moved_text(moved, failed, &shared, &files) {
+            log::info!("{t}");
+            set_notice(t);
+        }
+    });
+    if let Err(e) = r {
+        log::warn!("the recordings were not moved: {e}");
+    }
+}
+
+/// The folders with recordings of older versions on Android, and their new
+/// places. `files`: the files folder of the app; `data`: its data folder.
+#[cfg(any(target_os = "android", test))]
+fn old_folders(files: &Path, data: &Path, shared: &Path) -> Vec<(PathBuf, PathBuf)> {
+    let rec = shared.join("Recordings");
+    vec![
+        (files.join("Recordings"), rec.clone()),
+        (files.join("Clips"), shared.join("Clips")),
+        (files.join("Voice"), shared.join("Voice")),
+        (data.join("scan-recordings"), rec.join(SCAN)),
+        (data.join("ssb-conversations"), rec.join(SSB)),
+    ]
+}
+
+/// What the user is told after the move (`None`: there was nothing to move).
+#[cfg(any(target_os = "android", test))]
+fn moved_text(moved: usize, failed: usize, shared: &Path, files: &Path) -> Option<String> {
+    let ok = format!("{moved} recording files moved to {}", shared.display());
+    match (moved, failed) {
+        (0, 0) => None,
+        (_, 0) => Some(ok),
+        _ => Some(format!("{ok}. {failed} could not be moved (is the storage full?) and stay in {}; the next start tries again.", files.display())),
+    }
+}
+
+/// The sub-folders of `Recordings` for [`recordings_or`].
+pub const SCAN: &str = "Scan";
+pub const SSB: &str = "SSB conversations";
+
+/// The file at `path`, or where it is now when the start moved it to the
+/// shared folder (the IQ file that was the source before the update).
+pub fn moved_file(path: &str) -> String {
+    match (shared_dir(), files_dir()) {
+        (Some(shared), Some(files)) => moved_file_in(path, &files, &shared),
+        _ => path.to_owned(),
+    }
+}
+
+fn moved_file_in(path: &str, files: &Path, shared: &Path) -> String {
+    let p = Path::new(path);
+    match in_shared(p, files, shared) {
+        Some(new) if !p.exists() && new.exists() => new.to_string_lossy().into_owned(),
+        _ => path.to_owned(),
+    }
+}
+
+/// `dir`, a folder of the user's settings, in the shared folder when it was
+/// in the app's own folder `files` (a setting of an older version).
+pub fn in_shared(dir: &Path, files: &Path, shared: &Path) -> Option<PathBuf> {
+    dir.strip_prefix(files).ok().map(|rest| shared.join(rest))
+}
+
+/// The folder for the recordings of a tool: `Recordings/<sub>` of the shared
+/// folder on Android (of the app's files folder while there is none), else
+/// `other`. Call [`ask_shared_dir`] first when a recording starts.
+pub fn recordings_or(sub: &str, other: PathBuf) -> PathBuf {
+    let android = shared_dir().or_else(|| files_dir().filter(|_| cfg!(target_os = "android")));
+    android.map_or(other, |d| d.join("Recordings").join(sub))
+}
+
+/// Makes the folder `dir` and a file in it, to see that a recording can be
+/// saved there: Android makes some folders in which an app can write nothing.
+pub fn check_writable(dir: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let p = dir.join(format!("rustyairsdr-test-{}-{now}.tmp", std::process::id()));
+    let r = std::fs::write(&p, b"test");
+    // a folder in which files cannot be deleted is still good for a recording
+    let _ = std::fs::remove_file(&p);
+    r
 }
 
 /// The text that the last dialog left for the user (Android), taken once.
@@ -83,7 +235,7 @@ pub fn list_files(dir: &Path, extensions: &[&str], max: usize) -> Vec<PathBuf> {
 
 #[cfg(any(target_os = "android", test))]
 mod fallback {
-    use super::{files_dir, set_notice};
+    use super::{ask_shared_dir, files_dir, set_notice};
     use std::path::{Path, PathBuf};
 
     /// The part of `rfd::FileDialog` that the app uses, on one fixed folder.
@@ -124,7 +276,7 @@ mod fallback {
         }
 
         fn folder(&self) -> Option<PathBuf> {
-            let d = self.dir.clone().or_else(files_dir)?;
+            let d = self.dir.clone().or_else(ask_shared_dir).or_else(files_dir)?;
             std::fs::create_dir_all(&d).ok()?;
             Some(d)
         }
@@ -153,7 +305,11 @@ mod fallback {
             };
             // only the last part of the name: the file stays in the folder
             let name = self.file_name.as_deref().and_then(|n| Path::new(n).file_name()).map_or_else(|| "rustyairsdr-file".into(), |n| n.to_owned());
-            let p = d.join(name);
+            let mut p = d.join(name);
+            // a file of another app, or of this app before it was installed again: Android keeps it closed
+            if p.exists() && std::fs::OpenOptions::new().append(true).open(&p).is_err() {
+                p = crate::move_files::free_name(&p);
+            }
             set_notice(format!("Saved to {}", p.display()));
             Some(p)
         }
@@ -185,5 +341,35 @@ mod tests {
         assert_eq!(names, ["a.CU8", "b.cs8"]);
         assert_eq!(list_files(&dir, &[], 2).len(), 2);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_folder_of_the_app_becomes_one_of_the_shared_folder() {
+        let (files, shared) = (Path::new("/s/Android/data/x/files"), Path::new("/s/Download/RustyAirSDR"));
+        assert_eq!(in_shared(&files.join("Recordings"), files, shared), Some(shared.join("Recordings")));
+        assert_eq!(in_shared(Path::new("/s/Documents/mine"), files, shared), None);
+        assert_eq!(recordings_or("Scan", "/data/scan".into()), Path::new("/data/scan"));
+        // each folder that older versions wrote recordings to has a new place
+        let to: Vec<PathBuf> = old_folders(files, Path::new("/data/x"), shared).into_iter().map(|f| f.1).collect();
+        assert_eq!(to, ["Recordings", "Clips", "Voice", "Recordings/Scan", "Recordings/SSB conversations"].map(|s| shared.join(s)));
+        assert_eq!(moved_text(0, 0, shared, files), None);
+        assert!(moved_text(0, 2, shared, files).unwrap().contains("2 could not be moved"));
+    }
+
+    #[test]
+    fn a_moved_source_file_is_found_again() {
+        let t = std::env::temp_dir().join(format!("rasdr_moved_{}", std::process::id()));
+        let (files, shared) = (t.join("files"), t.join("shared"));
+        std::fs::create_dir_all(files.join("Recordings")).unwrap();
+        std::fs::create_dir_all(shared.join("Recordings")).unwrap();
+        let old = files.join("Recordings/a.cs8");
+        let find = || moved_file_in(&old.to_string_lossy(), &files, &shared);
+        assert_eq!(Path::new(&find()), old);
+        std::fs::write(shared.join("Recordings/a.cs8"), b"x").unwrap();
+        assert_eq!(Path::new(&find()), shared.join("Recordings/a.cs8"));
+        // a file that was not moved is used where it is
+        std::fs::write(&old, b"x").unwrap();
+        assert_eq!(Path::new(&find()), old);
+        let _ = std::fs::remove_dir_all(&t);
     }
 }
