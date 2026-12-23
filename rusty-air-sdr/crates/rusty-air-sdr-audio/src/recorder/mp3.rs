@@ -181,6 +181,12 @@ impl Mp3Writer {
     }
 
     /// Writes the last frames and closes the file.
+    /// Waits until the storage has the data (see [`crate::storage`]).
+    pub fn sync_file(&mut self) -> Result<()> {
+        self.out.flush()?;
+        self.out.get_ref().sync_data()
+    }
+
     pub fn finish(mut self) -> Result<u64> {
         self.buf.resize(7200, 0);
         // SAFETY: the buffer has the 7200 bytes that lame_encode_flush needs.

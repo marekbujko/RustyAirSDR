@@ -481,3 +481,15 @@ fn the_move_of_old_recordings_is_shown_while_it_runs() {
     h.step();
     assert!(h.query_by_label_contains("3 files done").is_none());
 }
+
+#[test]
+fn a_gap_in_a_recording_is_told_in_the_width_of_the_phone() {
+    let mut h = harness(new_app(), PHONE);
+    h.run();
+    crate::filedlg::set_notice(crate::panels::audio::pause_text(49.4));
+    h.step();
+    let r = h.get_by_label_contains("paused for 49 s").rect();
+    assert!(r.left() >= 0.0 && r.right() <= PHONE.x, "{r:?}");
+    let ok = h.get_by_label("OK").rect();
+    assert!(ok.right() <= PHONE.x && ok.bottom() <= PHONE.y, "{ok:?}");
+}

@@ -241,10 +241,17 @@ impl Extras {
 
     fn finish(&mut self, hit: u64) {
         if let Some((p, w)) = self.recs.remove(&hit) {
-            match w.finish() {
+            match w.finish().and_then(|_| Ok(rusty_air_sdr_audio::storage::check(&p)?)) {
                 Ok(_) => self.saved.push(p),
                 Err(e) => self.note = e.to_string(),
             }
+        }
+    }
+
+    /// Close every recording (a chunk that still comes is left out).
+    pub fn finish_all(&mut self) {
+        for hit in self.recs.keys().copied().collect::<Vec<_>>() {
+            self.finish(hit);
         }
     }
 

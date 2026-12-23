@@ -7,12 +7,14 @@
 //! `hit_<time>_<MHz>_<mode>.wav` in the scan recordings folder. The engine
 //! never waits: a full queue drops blocks.
 
-use crossbeam_channel::{Receiver, Sender, bounded};
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, bounded};
 use rusty_air_sdr_core::AudioBlock;
 use rusty_air_sdr_scan::hitlog::hit_file_name;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 /// Blocks waiting for the writer (a few seconds of sound).
 const QUEUE: usize = 256;
@@ -28,6 +30,8 @@ pub(super) struct ChannelRecorder {
     pub path: PathBuf,
     error: Arc<Mutex<String>>,
     thread: Option<JoinHandle<()>>,
+    /// The writer ends when the queue is empty (the engine can hold its sender longer).
+    stop: Arc<AtomicBool>,
 }
 
 impl ChannelRecorder {
@@ -37,9 +41,10 @@ impl ChannelRecorder {
         let path = dir.join(hit_file_name(at_ms, freq_hz, mode));
         let (tx, rx) = bounded(QUEUE);
         let error = Arc::new(Mutex::new(String::new()));
-        let (p, e) = (path.clone(), error.clone());
-        let thread = std::thread::Builder::new().name("scan-channel-rec".into()).spawn(move || write(&p, &rx, &e)).map_err(|e| e.to_string())?;
-        Ok(ChannelRecorder { tx: Some(tx), path, error, thread: Some(thread) })
+        let stop = Arc::new(AtomicBool::new(false));
+        let (p, e, s) = (path.clone(), error.clone(), stop.clone());
+        let thread = std::thread::Builder::new().name("scan-channel-rec".into()).spawn(move || write(&p, &rx, &e, &s)).map_err(|e| e.to_string())?;
+        Ok(ChannelRecorder { tx: Some(tx), path, error, thread: Some(thread), stop })
     }
 
     /// The queue for the engine.
@@ -54,6 +59,7 @@ impl ChannelRecorder {
     /// Close the file (waits for the writer: the queue is short).
     pub fn finish(mut self) {
         self.tx = None;
+        self.stop.store(true, Ordering::Release);
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
@@ -62,20 +68,27 @@ impl ChannelRecorder {
 
 impl Drop for ChannelRecorder {
     fn drop(&mut self) {
-        // the engine may still hold a sender: the thread ends when it lets go
         self.tx = None;
+        self.stop.store(true, Ordering::Release);
         drop(self.thread.take());
     }
 }
 
-fn write(path: &Path, rx: &Receiver<AudioBlock>, error: &Mutex<String>) {
+fn write(path: &Path, rx: &Receiver<AudioBlock>, error: &Mutex<String>, stop: &AtomicBool) {
     let mut w: Option<rusty_air_sdr_audio::wav::WavWriter> = None;
     let fail = |e: String| {
         if let Ok(mut x) = error.lock() {
             *x = e;
         }
     };
-    while let Ok(b) = rx.recv() {
+    loop {
+        // read before the queue: what came before the stop is still written
+        let stopping = stop.load(Ordering::Acquire);
+        let b = match rx.recv_timeout(Duration::from_millis(20)) {
+            Ok(b) => b,
+            Err(RecvTimeoutError::Timeout) if !stopping => continue,
+            Err(_) => break,
+        };
         if b.rate == 0 || !(1..=2).contains(&b.channels) {
             continue;
         }
@@ -98,7 +111,7 @@ fn write(path: &Path, rx: &Receiver<AudioBlock>, error: &Mutex<String>) {
             return;
         }
     }
-    if let Some(Err(e)) = w.map(|x| x.finish()) {
+    if let Some(Err(e)) = w.map(|x| x.finish().and_then(|_| Ok(rusty_air_sdr_audio::storage::check(path)?))) {
         fail(e.to_string());
     }
 }
@@ -116,7 +129,7 @@ mod tests {
             tx.send(AudioBlock { rate: 8000, channels: 1, samples: vec![0.25; 800] }).unwrap();
         }
         tx.send(AudioBlock { rate: 16000, channels: 1, samples: vec![0.25; 800] }).unwrap();
-        drop(tx);
+        // the engine still holds its sender: that must not keep the file open
         let path = r.path.clone();
         assert!(path.file_name().unwrap().to_string_lossy().contains("446.006"));
         r.finish();

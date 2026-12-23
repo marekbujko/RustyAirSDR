@@ -10,6 +10,7 @@
 //! clean-up chain first (`AudioRecOptions::cleanup`).
 
 use crate::cleanup::{CleanupChain, CleanupSettings};
+use crate::storage;
 use crate::wav::nth_path;
 use crossbeam_channel::{Receiver, Sender, TrySendError, bounded};
 use rusty_air_sdr_core::AudioBlock;
@@ -19,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Audio blocks the queue holds (about 10 s of 20 ms blocks).
 const QUEUE_BLOCKS: usize = 512;
@@ -65,6 +66,8 @@ pub struct AudioRecStats {
     pub gate_open: bool,
     /// Frames lost because the writer could not keep up.
     pub dropped: u64,
+    /// Seconds in which the app was paused, so that nothing was recorded.
+    pub paused: f64,
     /// Why it ended by itself.
     pub error: String,
 }
@@ -189,12 +192,19 @@ impl AudioRecorder {
         let th = std::thread::Builder::new()
             .name("rusty-air-sdr-rec".into())
             .spawn(move || {
+                let mut synced = Instant::now();
                 loop {
                     let stopping = stop.load(Ordering::Relaxed);
-                    match rx.recv_timeout(Duration::from_millis(20)) {
+                    let (got, paused) = crate::pause::recv(&rx, Duration::from_millis(20), crate::pause::now);
+                    w.paused += paused;
+                    match got {
                         Ok(b) => w.push(b.rate, &b.st),
                         Err(_) if stopping => break,
                         Err(_) => {}
+                    }
+                    if storage::LATE_ERRORS && synced.elapsed() >= storage::PERIOD {
+                        w.sync_file();
+                        synced = Instant::now();
                     }
                     w.publish(&shared);
                     if w.failed() {
@@ -267,6 +277,7 @@ pub struct RecWriter {
     error: String,
     cleanup: Option<CleanupChain>,
     scratch: Vec<f32>,
+    paused: f64,
 }
 
 impl RecWriter {
@@ -291,6 +302,7 @@ impl RecWriter {
             error: String::new(),
             cleanup: None,
             scratch: Vec::new(),
+            paused: 0.0,
         }
     }
 
@@ -443,12 +455,23 @@ impl RecWriter {
         }
     }
 
+    /// Asks the storage for the errors of what was written so far; one ends the recording.
+    fn sync_file(&mut self) {
+        if let Some(Err(e)) = self.file.as_mut().map(Sink::sync_file) {
+            self.error = format!("the disk is full or cannot be written: {e}");
+            self.file = None;
+        }
+    }
+
     /// Ends the current file (a short pending start is written too).
     pub fn close(&mut self) {
         if self.file.is_none() && !self.pend.is_empty() && !self.failed() {
             self.open();
         }
         self.flush_pend();
+        if storage::LATE_ERRORS {
+            self.sync_file();
+        }
         if let Some(f) = self.file.take() {
             let before = f.bytes();
             match f.finish() {
@@ -477,6 +500,7 @@ impl RecWriter {
             channels: self.channels,
             gate_open: self.gate_open,
             dropped: 0,
+            paused: self.paused,
             error: self.error.clone(),
         }
     }

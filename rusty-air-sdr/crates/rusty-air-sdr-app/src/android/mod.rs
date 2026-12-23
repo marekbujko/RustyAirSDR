@@ -10,15 +10,19 @@
 //!   internal storage of the app), because Android has no home folder;
 //! * USB radios come from the USB service of Android (`usb`);
 //! * the log also goes to `logcat` (tag `RustyAirSDR`);
+//! * a foreground service keeps the app running while it receives or records
+//!   and another app is on the screen (`service`);
 //! * the window is the whole screen, and the app starts with the phone
 //!   layout and the touch interface (`app::mobile`).
 
 mod insets;
 mod picker;
+mod service;
 mod storage;
 mod usb;
 
 pub(crate) use picker::{pick_file, take_picked};
+pub(crate) use service::AndroidService;
 pub(crate) use storage::{open_folder, shared_dir};
 
 pub use android_activity::AndroidApp;
@@ -194,7 +198,7 @@ pub fn android_main(app: AndroidApp) {
     if let Some(p) = native.persistence_path.as_ref().and_then(|p| p.parent()) {
         let _ = std::fs::create_dir_all(p);
     }
-    let code = crate::run_window(native, Options::default());
-    log::info!("the Android activity {number} closed ({code:?})");
+    let end = service::run_window(native, Options::default());
+    log::info!("the Android activity {number} closed ({end:?})");
     log::logger().flush();
 }

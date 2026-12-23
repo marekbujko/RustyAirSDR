@@ -242,6 +242,15 @@ impl Panel for ChannelsPanel {
             self.saved.set.remove(id);
         }
     }
+    fn stop_all(&mut self) {
+        let ids: Vec<u32> = self.saved.set.channels().iter().map(|c| c.id).collect();
+        for id in ids {
+            if let Some(c) = self.saved.set.find_mut(id) {
+                c.recording = false;
+            }
+        }
+        self.sync_recorders();
+    }
     fn recording(&self) -> bool {
         !self.recorders.is_empty()
     }

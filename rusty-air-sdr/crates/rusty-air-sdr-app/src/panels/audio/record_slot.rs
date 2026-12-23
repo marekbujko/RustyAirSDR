@@ -13,7 +13,28 @@ const TIP_CALLS: &str = "Digital voice modes (DMR, P25, NXDN, dPMR, TETRA ...): 
 pub(super) const STOPPED: &str = "Press Start first: a stopped receiver gives nothing to record.";
 const TIP_KEEP: &str = "Audio recording continues when you change the mode or the frequency, or stop the receiver. Off: it stops by itself then. The Stop button always works.";
 
+/// What the user is told when nothing was recorded for `seconds`, because the app did not run.
+pub(crate) fn pause_text(seconds: f64) -> String {
+    let who = if cfg!(target_os = "android") { "Android paused the app" } else { "The app or the computer was paused" };
+    format!("{who} for {seconds:.0} s: nothing was recorded in that time.")
+}
+
 impl RecorderPanel {
+    /// The seconds that miss in the last recording because the app was paused.
+    fn paused(&self) -> f64 {
+        self.iq.stats().paused.max(self.audio.stats().paused)
+    }
+
+    /// A pause is told once when it is over; the Record section keeps the line.
+    pub(super) fn tell_pause(&mut self) {
+        let p = self.paused();
+        if p > self.pause_told {
+            log::warn!("a recording has a gap: the app was paused for {:.1} s", p - self.pause_told);
+            crate::filedlg::set_notice(pause_text(p));
+        }
+        self.pause_told = p;
+    }
+
     /// Without "Keep recording", the audio recording ends when the mode or
     /// the frequency changes or the receiver stops (as in the C++ app).
     pub(super) fn keep_or_stop(&mut self, cx: &PanelCtx<'_>) {
@@ -30,6 +51,14 @@ impl RecorderPanel {
         let freq = cx.center + cx.offset;
         if !cx.snapshot.running || cx.mode.0 != self.started.0 || (freq - self.started.1).abs() > 1.0 {
             self.stop_audio();
+        }
+    }
+
+    /// "… paused …" until the next recording starts.
+    pub(super) fn pause_line(&self, ui: &mut Ui) {
+        let p = self.paused();
+        if p > 0.0 {
+            ui.add(egui::Label::new(egui::RichText::new(pause_text(p)).color(ui.visuals().warn_fg_color)).wrap());
         }
     }
 
@@ -117,6 +146,7 @@ impl RecorderPanel {
         if a.active {
             ui.weak(format!("audio {:.1} s, {} files", a.seconds, a.files));
         }
+        self.pause_line(ui);
         for e in [&q.error, &a.error, &self.error] {
             if !e.is_empty() {
                 ui.colored_label(egui::Color32::LIGHT_RED, e);

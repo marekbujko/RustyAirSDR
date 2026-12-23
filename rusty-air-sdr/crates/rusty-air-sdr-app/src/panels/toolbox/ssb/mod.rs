@@ -114,7 +114,7 @@ impl Core {
         let dir = self.folder();
         let path = dir.join(name);
         let _ = std::fs::create_dir_all(&dir);
-        if std::fs::write(&path, wav_bytes(&pcm, rate.round() as u32)).is_ok() {
+        if std::fs::write(&path, wav_bytes(&pcm, rate.round() as u32)).and_then(|()| rusty_air_sdr_audio::storage::check(&path)).is_ok() {
             self.clips.push(path);
         }
     }
@@ -436,6 +436,12 @@ impl Panel for SsbPanel {
             self.apply();
         }
         self.draw(ui, cx);
+    }
+    fn stop_all(&mut self) {
+        let mut c = lock(&self.core);
+        for id in c.rec.keys().copied().collect::<Vec<_>>() {
+            c.finish(id);
+        }
     }
     fn recording(&self) -> bool {
         !lock(&self.core).rec.is_empty()

@@ -7,6 +7,7 @@ import android.Manifest;
 import android.app.DownloadManager;
 import android.app.NativeActivity;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.net.Uri;
@@ -23,8 +24,9 @@ import java.io.OutputStream;
 
 /**
  * The activity of RustyAirSDR. All of the app is in the native library (NativeActivity loads it); this class adds
- * what native code cannot do: the file picker of the system, whose answer comes to onActivityResult, and the shared
- * folder of the recordings (sharedDir, openFolder).
+ * what native code cannot do: the file picker of the system, whose answer comes to onActivityResult, the shared
+ * folder of the recordings (sharedDir, openFolder), and the service that keeps the app running behind another app
+ * (keepRunning, ReceiverService).
  *
  * The native code calls pickFile() and then takePicked() once for each frame until the answer is there. The picked
  * file is copied into the files folder of the app ("picked"), because the native code reads files by their path.
@@ -33,6 +35,7 @@ import java.io.OutputStream;
 public class MainActivity extends NativeActivity {
     private static final int REQUEST_PICK = 0x5241;
     private static final int REQUEST_STORAGE = 0x5242;
+    private static final int REQUEST_NOTIFICATIONS = 0x5243;
     /** Most bytes of a picked file (a long IQ recording). */
     private static final long MAX_BYTES = 8L * 1024 * 1024 * 1024;
 
@@ -54,7 +57,58 @@ public class MainActivity extends NativeActivity {
     @Override
     protected void onDestroy() {
         // no super.onDestroy(): see above
+        endProcess();
+    }
+
+    /** Ends the process when the files of the recordings are closed (at once when nothing receives or records). */
+    static void endProcess() {
+        ReceiverService.finishFiles();
         Process.killProcess(Process.myPid());
+    }
+
+    /**
+     * The app receives or records: it must run on when another app is on the screen (ReceiverService). "radio": the
+     * samples come from USB or the network. Called from the native thread.
+     */
+    public void keepRunning(final String title, final String text, final boolean radio) {
+        runOnUiThread(new Runnable() {
+            @Override public void run() {
+                askNotifications();
+                ReceiverService.keep(MainActivity.this, title, text, radio);
+            }
+        });
+    }
+
+    /** The end of keepRunning(). Called from the native thread. */
+    public void stopRunning() {
+        runOnUiThread(new Runnable() {
+            @Override public void run() {
+                ReceiverService.release();
+            }
+        });
+    }
+
+    /** 1: the user pressed Stop in the notification; 2: the process ends, close the files; 0: nothing. Asked once. */
+    public int takeAsk() {
+        return ReceiverService.takeAsk();
+    }
+
+    /** The files are closed (after takeAsk() gave 2). */
+    public void filesClosed() {
+        ReceiverService.filesClosed();
+    }
+
+    /**
+     * Android 13 and later show the notification with its Stop button only with a permission. The app asks for it
+     * once, at the first start of the receiver. Without it the app runs on too, but shows no notification.
+     */
+    private void askNotifications() {
+        if (Build.VERSION.SDK_INT < 33 || !hasWindowFocus()) return;
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return;
+        SharedPreferences p = getPreferences(MODE_PRIVATE);
+        if (p.getBoolean("asked_notifications", false)) return;
+        p.edit().putBoolean("asked_notifications", true).apply();
+        requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, REQUEST_NOTIFICATIONS);
     }
 
     /**

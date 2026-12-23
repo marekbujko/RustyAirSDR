@@ -304,6 +304,11 @@ impl Panel for TxPanel {
     fn group(&self) -> PanelGroup {
         PanelGroup::Radio
     }
+    fn stop_all(&mut self) {
+        if self.sending() {
+            self.stop();
+        }
+    }
     fn tick(&mut self, cx: &mut PanelCtx<'_>) {
         if self.s.safety.callsign.is_empty() && !cx.station.callsign.is_empty() {
             self.s.safety.callsign = cx.station.callsign.clone();

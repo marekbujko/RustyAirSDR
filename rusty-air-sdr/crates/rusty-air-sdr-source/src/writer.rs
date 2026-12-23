@@ -25,6 +25,14 @@ impl IqWriter<BufWriter<File>> {
         let f = File::create(path)?;
         Ok(IqWriter::new(BufWriter::with_capacity(1 << 20, f), format))
     }
+
+    /// [`IqWriter::flush`], and waits until the storage has the data. A full
+    /// storage can be an error only here (see `rusty_air_sdr_audio::storage`).
+    pub fn sync(&mut self) -> Result<()> {
+        self.out.flush()?;
+        self.out.get_ref().sync_data()?;
+        Ok(())
+    }
 }
 
 impl<W: Write> IqWriter<W> {
@@ -54,6 +62,13 @@ impl<W: Write> IqWriter<W> {
         self.format.encode(samples, &mut self.buf);
         self.out.write_all(&self.buf)?;
         self.samples += samples.len() as u64;
+        Ok(())
+    }
+
+    /// Hands what is still buffered to the file, so that it stays when the
+    /// app is ended from outside (Android does that).
+    pub fn flush(&mut self) -> Result<()> {
+        self.out.flush()?;
         Ok(())
     }
 

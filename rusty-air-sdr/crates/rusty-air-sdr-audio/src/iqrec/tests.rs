@@ -182,3 +182,61 @@ fn sigmf_beside_raw_makes_no_second_file() {
     assert_eq!(data_path(&raw, false), raw);
     std::fs::remove_dir_all(d).ok();
 }
+
+/// Waits until `f` holds.
+fn until(what: &str, f: impl Fn() -> bool) {
+    let end = std::time::Instant::now() + Duration::from_secs(20);
+    while !f() {
+        assert!(std::time::Instant::now() < end, "{what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn a_running_recording_is_good_at_each_moment() {
+    let d = tmp("live");
+    let mut r = IqRecorder::new();
+    let mut tap = r.tap();
+    r.start(&d.join("live.cs8"), IqRecOptions::default()).unwrap();
+    // less than the buffer of the file, and no stop: as when Android ends the app
+    feed(&mut tap, &tuning(1e6), 10_000, 3);
+    let data = d.join("live.sigmf-data");
+    until("the samples are in the file", || std::fs::metadata(&data).is_ok_and(|m| m.len() == 60_000));
+    let info = rusty_air_sdr_source::probe(&d.join("live.sigmf-meta"), &Default::default()).unwrap();
+    assert_eq!((info.rate, info.center, info.total_samples()), (1e6, 100e6, Some(30_000)));
+    assert!(r.active());
+    r.stop();
+    assert!(!d.join("live.sigmf-meta.part").exists());
+    std::fs::remove_dir_all(d).ok();
+}
+
+#[test]
+fn a_pause_of_the_app_is_told_and_starts_a_capture() {
+    use std::sync::atomic::AtomicU64;
+    static SLEPT: AtomicU64 = AtomicU64::new(0);
+    fn clock() -> Duration {
+        crate::pause::now() + Duration::from_secs(SLEPT.load(Ordering::Relaxed))
+    }
+    let d = tmp("pause");
+    let mut r = IqRecorder::new();
+    r.clock = clock;
+    let mut tap = r.tap();
+    r.start(&d.join("p.cs8"), IqRecOptions::default()).unwrap();
+    feed(&mut tap, &tuning(1e6), 10_000, 2);
+    until("two blocks", || r.stats().seconds > 0.0199);
+    assert_eq!(r.stats().paused, 0.0);
+    // the jump can fall between two waits of the writer: then it is not seen, so jump until it is
+    until("the pause", || {
+        SLEPT.fetch_add(49, Ordering::Relaxed);
+        std::thread::sleep(Duration::from_millis(7));
+        r.stats().paused > 48.0
+    });
+    feed(&mut tap, &tuning(1e6), 10_000, 1);
+    until("the third block", || r.stats().seconds > 0.0299);
+    r.stop();
+    assert!(r.stats().paused > 48.0);
+    let meta: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(d.join("p.sigmf-meta")).unwrap()).unwrap();
+    assert_eq!(meta["captures"].as_array().unwrap().len(), 2, "{meta}");
+    assert_eq!(meta["captures"][1]["core:sample_start"], 20_000);
+    std::fs::remove_dir_all(d).ok();
+}
