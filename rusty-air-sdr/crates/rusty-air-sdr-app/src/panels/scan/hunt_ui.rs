@@ -120,12 +120,14 @@ impl ScannerPanel {
                 h.ranges.push(x);
                 self.run.range_text.clear();
             }
+            crate::widgets::phone_bar::keep_together(ui, 250.0);
             ui.label(RichText::new("Look for").weak());
             egui::ComboBox::from_id_salt("hunt-look-for").selected_text(look_for_label(&h.look_for)).width(170.0).show_ui(ui, |ui| {
                 for (id, label) in LOOK_FOR {
                     ui.selectable_value(&mut h.look_for, (*id).to_owned(), *label);
                 }
             });
+            crate::widgets::phone_bar::keep_together(ui, 150.0);
             ui.label(RichText::new("Width").weak());
             let w = |k: f64| if k > 0.0 { format!("{k} kHz") } else { "Auto".into() };
             egui::ComboBox::from_id_salt("hunt-width").selected_text(w(h.width_khz)).width(90.0).show_ui(ui, |ui| {

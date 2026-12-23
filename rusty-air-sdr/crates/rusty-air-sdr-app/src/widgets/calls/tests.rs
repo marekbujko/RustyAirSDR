@@ -435,3 +435,37 @@ fn a_long_dmr_call_lasts_until_its_end() {
     p.tick(t0 + Duration::from_secs(101) + VOICE_MAX);
     assert!(!p.calls().last().unwrap().active);
 }
+
+/// A finger-sized list: every call is one tappable row, the details take its place and give it back.
+#[test]
+fn on_a_phone_a_tap_opens_the_details_and_back_gives_the_list() {
+    use egui_kittest::{Harness, kittest::Queryable as _};
+    let mut p = CallsPanel::default();
+    for i in 0..12 {
+        p.push(&[Decode::new(ModeId("dmr"), "group call").field("kind", "group").field("source", 7).field("destination", 100 + i)]);
+    }
+    assert_eq!(p.len(), 12);
+    let mut h = Harness::builder().with_size(egui::vec2(374.0, 560.0)).build_ui_state(
+        |ui, p: &mut CallsPanel| {
+            crate::widgets::phone_bar::touch_sized(ui);
+            p.ui(ui, &ListenCaps::default(), &crate::widgets::empty::Empty::test());
+        },
+        p,
+    );
+    let rows = |h: &Harness<'_, CallsPanel>| {
+        let on = |n: &egui_kittest::Node<'_>| n.rect().bottom() <= 560.0 && n.rect().height() >= 44.0;
+        h.query_all_by_label_contains(" UTC, ").filter(on).count()
+    };
+    assert!(rows(&h) >= 8, "{} rows are on the screen", rows(&h));
+    h.query_all_by_label_contains(" UTC, ").next().unwrap().click();
+    h.run();
+    assert!(h.query_by_label("Keep (never delete)").is_some() && rows(&h) == 0);
+    h.get_by_label("Back to the calls").click();
+    h.run();
+    assert!(rows(&h) >= 8);
+    // the search is one tap away
+    assert!(h.query_by_label("Search calls").is_none());
+    h.get_by_label("Filter").click();
+    h.run();
+    assert!(h.query_by_label("Search calls").is_some());
+}

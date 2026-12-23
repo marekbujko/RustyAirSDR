@@ -23,7 +23,7 @@ const RESOLUTIONS: [f64; 10] = [0.0, 0.5, 1.0, 2.5, 5.0, 10.0, 25.0, 50.0, 100.0
 
 /// Wider than this (points): the options in two columns with the gains
 /// beside them, as SigDigger's window.
-const WIDE: f32 = 980.0;
+const WIDE: f32 = 1100.0;
 
 const HELP: &[&str] = &[
     "The radio hops over the range step by step; each step is one capture of the radio's sample rate. The steps are put side by side into one spectrum and one waterfall line.",

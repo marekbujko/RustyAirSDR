@@ -76,6 +76,18 @@ mod tests {
         assert!(of(ModeId("no such mode")).decodes);
     }
 
+    /// The sensitivity table was measured on decodes: a mode in it by that rule gives decodes, however long it takes.
+    #[test]
+    fn modes_measured_by_their_decodes_give_decodes() {
+        let rows = include_str!("../data/decode_thresholds.tsv").lines().filter(|l| !l.starts_with('#'));
+        let wrong: Vec<_> = rows
+            .map(|l| l.split('\t').collect::<Vec<_>>())
+            .filter(|c| c.get(3) == Some(&"decodes") && ALL.get(c[0]).is_some_and(|o| !o.decodes))
+            .map(|c| c[0])
+            .collect();
+        assert!(wrong.is_empty(), "no decodes in mode_outputs.tsv: {wrong:?}");
+    }
+
     /// A new mode needs its line, and a line needs its mode.
     #[cfg(feature = "all")]
     #[test]

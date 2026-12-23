@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-//! `ham_heard`: the Spots page. The stations heard in the last hour by the
+//! `ham_heard`: the Heard page. The stations heard in the last hour by the
 //! own WSJT decoders (FT8, FT4, WSPR ...), one row per call and band
 //! (`hamSpotsTab` of the C++ app). Nothing comes from the network; the DX
 //! cluster is the Cluster page.

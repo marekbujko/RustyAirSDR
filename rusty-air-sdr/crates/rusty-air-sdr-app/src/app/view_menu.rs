@@ -161,7 +161,7 @@ impl RustyAirSdrApp {
     /// "Clear all" of the C++ top bar: the decodes, the text, the peak hold
     /// and the waterfall. Files and memories are not touched.
     pub(super) fn clear_all(&mut self) {
-        self.decodes.clear();
+        self.decodes.clear_all();
         self.text.clear();
         self.decode_count = 0;
         self.spectrum.reset_peak();

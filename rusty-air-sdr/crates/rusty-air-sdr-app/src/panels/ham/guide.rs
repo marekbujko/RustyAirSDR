@@ -59,8 +59,8 @@ pub(super) const GUIDE: &[(&str, &str)] = &[
          multipliers, and Export Cabrillo writes the log for the contest robot.",
     ),
     (
-        "Spots and Cluster",
-        "Spots lists every station heard in the last hour by your own decoders; nothing is fetched from the network. Pick puts \
+        "Heard and Cluster",
+        "Heard lists every station heard in the last hour by your own decoders; nothing is fetched from the network. Pick puts \
          the station in the QSO box of the Operate page. Cluster is the DX cluster connection: it is off until you connect.",
     ),
     (

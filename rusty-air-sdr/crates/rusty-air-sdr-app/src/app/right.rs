@@ -120,7 +120,9 @@ impl RustyAirSdrApp {
     pub(super) fn right_panel(&mut self, ui: &mut Ui) {
         let snap = Arc::clone(&self.snap);
         let mode = snap.mode.unwrap_or(self.s.mode);
-        if let Some(info) = registry::info(mode) {
+        // a phone on its side has no height for it: the mode is in the top bar
+        let low = self.mobile.on && ui.available_height() < 400.0;
+        if let Some(info) = registry::info(mode).filter(|_| !low) {
             ui.label(RichText::new(info.name).strong()).on_hover_text(format!("id: {}", info.id));
             ui.add(egui::Label::new(RichText::new(info.blurb).weak().small()).wrap());
         }
@@ -248,6 +250,9 @@ impl RustyAirSdrApp {
             }
             Tab::Calls => {
                 let caps = crate::widgets::calls::ListenCaps::from_params(snap.mode.filter(|_| snap.running), &snap.params);
+                if self.mobile.on {
+                    crate::widgets::phone_bar::touch_sized(ui);
+                }
                 self.calls.ui(ui, &caps, &empty);
             }
             Tab::Reception => {

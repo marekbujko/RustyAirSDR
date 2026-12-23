@@ -67,7 +67,7 @@ pub(in crate::app) fn main_tab(mode: ModeId) -> Tab {
         Tab::Aircraft
     } else if has.calls {
         Tab::Calls
-    } else if has.images && (group == "TV" || group.starts_with("Weather Sats") || !has.decodes) {
+    } else if has.images && (group == "TV" || group.starts_with("Weather Sats") || matches!(mode.0, "sstv" | "weather_fax") || !has.decodes) {
         Tab::Images
     } else if sound && (group == "Broadcast Radio" || !(has.decodes || has.text || has.tables)) {
         // for listening: the bandwidth, the stereo and the station are what one changes

@@ -36,6 +36,13 @@ pub fn small_button(ui: &mut Ui, text: &str) -> egui::Response {
     if is_touch(ui) { ui.button(text) } else { ui.small_button(text) }
 }
 
+/// In a wrapping row: begins a new line when a name and its control (`width` together) do not fit on this one.
+pub fn keep_together(ui: &mut Ui, width: f32) {
+    if ui.available_size_before_wrap().x < width.min(ui.max_rect().width()) {
+        ui.end_row();
+    }
+}
+
 /// The tabs at the bottom of the phone layout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PhoneTab {

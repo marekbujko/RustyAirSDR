@@ -28,6 +28,7 @@
 
 pub mod desk;
 mod listen;
+mod phone;
 mod ui;
 mod view;
 
@@ -220,6 +221,9 @@ pub struct CallsPanel {
     /// The user's switch "All modes": also the calls of the modes before.
     pub all_modes: bool,
     pub selected: Option<u64>,
+    /// On a phone: the details of the picked call are open; the search and the other tools are.
+    pub phone_details: bool,
+    pub phone_tools: bool,
     pub message: Option<(String, bool)>,
     /// Shared with the call recorder: the Record / Save buttons of the rows (None: no buttons).
     pub desk: Option<desk::CallDesk>,

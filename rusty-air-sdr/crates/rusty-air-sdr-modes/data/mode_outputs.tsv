@@ -31,7 +31,7 @@ atis_inland_waterways	decodes tables
 atsc	decodes text images tables
 atsc_3_0	decodes tables
 auracast	decodes tables
-aurora_es_tep_beacons	images tables
+aurora_es_tep_beacons	decodes images tables
 autospec	decodes text
 aws_l_band	images
 ax100_mode_5	decodes tables
@@ -52,14 +52,14 @@ cis_12_ms5	decodes text tables
 cis_14	decodes text tables
 cis_3000	decodes tables
 cis_36_mfsk	decodes tables
-cis_bee	text tables
+cis_bee	decodes text tables
 cis_ofdm_hdr	decodes tables
 cmmb	decodes text images tables
 codar_hf_ocean_radar	decodes text images tables
 contestia	decodes text
 coquelet_8	decodes text
 cospas_sarsat_406_mhz	decodes tables
-cp16	text images
+cp16	decodes text images
 cquam	decodes tables
 crowd36	decodes tables
 cubesat_telemetry	decodes tables
@@ -69,11 +69,11 @@ cw_keying	text tables
 d_star	decodes calls
 dab	decodes text images tables
 darc	decodes tables
-datawell_buoy_hf_link	tables
+datawell_buoy_hf_link	decodes tables
 dcr	decodes tables
 dect_cordless_phones	decodes tables
 dect_nr	decodes tables
-dfcw_grabber	tables
+dfcw_grabber	text images tables
 dgps_beacon	decodes tables
 digital_voice_auto	decodes calls tables
 dji_drones	decodes tables
@@ -153,7 +153,7 @@ gk_2a_lrit	decodes text images
 gk_2a_uhrit	decodes tables
 glitch	text tables
 globalstar	decodes images tables
-gnss	images tables
+gnss	decodes images tables
 gnss_jam	text tables
 goes_cda	decodes tables
 goes_dcs	decodes tables
@@ -212,7 +212,7 @@ kait	decodes images
 kanopus_v	images tables
 kapp	decodes images tables
 kavb	decodes images tables
-kaws	-
+kaws	decodes tables
 kenwood_fleetsync	decodes tables
 klw	decodes tables
 landsat_8_9_s_band	decodes images tables
@@ -311,18 +311,18 @@ proba_v_x_band_dump	decodes images tables
 psk31	decodes text tables
 psk_demodulator_experimental	decodes tables
 ptt_log	text tables
-pulsar_folding	tables
+pulsar_folding	decodes images tables
 q65	decodes
 qi	decodes tables
 qo_100	decodes tables
-qrss_grabber	tables
+qrss_grabber	text images tables
 radar_pulse	text tables
 radio_astronomy	decodes images tables
 radio_jove	decodes images tables
 radiosonde	decodes tables
 rc_ppm	decodes tables
 reticulum_rnode	decodes tables
-riometer	tables
+riometer	images tables
 ros_hf	decodes
 rpr	decodes tables
 rtk	decodes tables
@@ -342,7 +342,7 @@ sigfox	decodes images tables
 signal_workbench	images tables
 simplex_fm	decodes
 sinad	text tables
-sitor	text
+sitor	decodes text
 space_station	decodes text tables
 spec_kurt	text images tables
 spectrum_analyser	images tables
@@ -354,7 +354,7 @@ spur_finder	text tables
 ssb_test	text tables
 ssdv_pictures	decodes images tables
 ssr_int	text tables
-sstv	images
+sstv	decodes images
 stanag_4285	decodes text
 stanag_4481_fsk	decodes text tables
 stanag_4539	decodes text tables
@@ -362,7 +362,7 @@ starlink_detector	decodes text tables
 stereo_high_rate	decodes images tables
 stl	text tables
 sub_ghz_sensors	decodes tables
-supersid_vlf	tables
+supersid_vlf	images tables
 tbs_crossfire	decodes tables
 td_scdma_cells	decodes tables
 tdcs	decodes tables
@@ -396,7 +396,7 @@ vdl4	decodes tables
 vlf_msk	text tables
 voice_inversion_scrambler	decodes
 vor	decodes tables
-weather_fax	images
+weather_fax	decodes images
 weather_radar	decodes tables
 wfb_ng_openhd	decodes tables
 whart	decodes tables

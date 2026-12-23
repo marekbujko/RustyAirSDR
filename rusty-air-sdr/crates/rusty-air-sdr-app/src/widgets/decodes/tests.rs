@@ -165,4 +165,7 @@ fn clear_of_one_mode_keeps_the_table_whole() {
     p.all_modes = false;
     p.mode = Some(ModeId("ais"));
     assert_eq!(shown(&mut p).len(), 4);
+    // "Clear all" is every mode
+    p.clear_all();
+    assert!(p.log.len() == 0 && shown(&mut p).is_empty());
 }

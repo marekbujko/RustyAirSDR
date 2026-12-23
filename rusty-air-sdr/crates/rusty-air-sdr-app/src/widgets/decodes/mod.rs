@@ -257,7 +257,12 @@ impl DecodePanel {
         }
     }
 
-    /// Empty the table.
+    /// Empties the table of every mode ("Clear all").
+    pub fn clear_all(&mut self) {
+        self.log.clear();
+        self.clear();
+    }
+
     /// Empties the list that is shown: the rows of the mode, or every row with "All modes".
     pub fn clear(&mut self) {
         match self.mode.filter(|_| !self.all_modes) {

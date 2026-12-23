@@ -35,6 +35,7 @@ impl PanoPanel {
             });
             let plans = self.plans();
             let s = &mut self.saved;
+            crate::widgets::phone_bar::keep_together(ui, 190.0);
             let name = ui.label("Palette");
             egui::ComboBox::from_id_salt("pano-colors")
                 .selected_text(s.colors.name())
@@ -46,6 +47,7 @@ impl PanoPanel {
                 .response
                 .labelled_by(name.id);
             let shown = plans.iter().find(|p| p.id == s.bandplan).map_or("(No band plan)".to_owned(), |p| p.name.clone());
+            crate::widgets::phone_bar::keep_together(ui, 250.0);
             let name = ui.label("Band plan");
             egui::ComboBox::from_id_salt("pano-bandplan")
                 .selected_text(shown)
@@ -59,6 +61,7 @@ impl PanoPanel {
                 .response
                 .on_hover_text("The bands of a plan over the spectrum (Data > Band plans has them, and your own)")
                 .labelled_by(name.id);
+            crate::widgets::phone_bar::keep_together(ui, 170.0);
             let name = ui.label("Show");
             egui::ComboBox::from_id_salt("pano-trace")
                 .selected_text(s.trace.name())
