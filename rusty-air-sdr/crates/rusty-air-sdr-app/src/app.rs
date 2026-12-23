@@ -17,12 +17,14 @@ mod docking;
 mod docking_menu;
 mod lessons;
 mod link;
+mod lost_mode;
 mod menu;
 mod mobile;
 mod mode_pick;
 mod more;
 mod options;
 mod palette;
+pub(crate) mod plugin_stop;
 mod pages;
 mod platform;
 mod plot_mouse;
@@ -241,6 +243,7 @@ impl RustyAirSdrApp {
         };
         // the first start of a new install: the tour opens by itself
         let fresh = saved.is_none() && storage.is_some() && shot.is_none() && rx_id == 1;
+        let lost_mode = lost_mode::of(saved.as_ref());
         let s = saved.unwrap_or_default().sanitized();
         let extra = (!s.codec_dir.trim().is_empty()).then(|| std::path::PathBuf::from(s.codec_dir.trim()));
         let codecs = rusty_air_sdr_codecs::install_system(extra);
@@ -316,6 +319,7 @@ impl RustyAirSdrApp {
         // each receiver has its own list of calls, so its own desk for the call recorder
         if let Some(desk) = app.calls.desk.clone() { app.panels.iter_mut().for_each(|p| p.share_calls(&desk)); }
         app.dock.load(&app.s.dock.tree);
+        app.extras.lost_mode = lost_mode;
         app.extras.band_scan.restore(app.s.band_scan.clone());
         app.tour_auto_start(&opts, fresh);
         if let Some(st) = storage
@@ -390,6 +394,7 @@ impl eframe::App for RustyAirSdrApp {
             ctx.set_zoom_factor(self.s.ui_scale);
         }
         self.poll();
+        self.mark_stopped_plugin();
         self.cpu.sample();
         self.shortcuts(&ctx);
 
@@ -419,6 +424,12 @@ impl eframe::App for RustyAirSdrApp {
             self.codecs_window.open = true;
         }
         self.codecs_window.show(&ctx, &self.codecs, &mut self.s.codec_dir);
+        if crate::widgets::plugins::take_open(&ctx) {
+            self.open_panel("toolbox_plugins");
+            // two sheets of the phone have the same place
+            self.codecs_window.open &= !self.mobile.on;
+        }
+        self.lost_mode_note(&ctx);
         self.run_panels(&ctx);
         self.palette_ui(&ctx);
         // one guide at a time: the lessons wait while a tour is open

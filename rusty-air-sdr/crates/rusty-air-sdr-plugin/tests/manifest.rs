@@ -68,7 +68,7 @@ fn a_field_that_is_not_known_gives_a_warning() {
     let t = TempDir::new("warn");
     t.plugin("a", &text, Some(&wat_plugin(r#"(func (export "rusty_air_sdr_mode_process") (param i32 i32))"#)));
     let set = PluginSet::load(vec![PluginDir { path: t.0.clone(), source: "test" }]);
-    let report = rusty_air_sdr_plugin::report(&set);
+    let report = rusty_air_sdr_plugin::report(&set, &[]);
     assert!(report.contains("    warning: plugin.toml: mode 1: the field \"Band_Width\""), "{report}");
     // when the misspelled field is necessary, the error names it
     let e = parse(&mode_manifest("a").replace("sample_rate", "samplerate")).unwrap_err();

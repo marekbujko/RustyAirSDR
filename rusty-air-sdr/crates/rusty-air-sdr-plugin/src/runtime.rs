@@ -108,6 +108,8 @@ pub struct Host {
     pub mode: ModeId,
     /// The decoders that the plugin opened with `rusty_air_sdr.codec_open`; the handle is the index + 1.
     pub decoders: Vec<Option<Box<dyn SpeechDecoder>>>,
+    /// The last log line of the level "error" in this call: the reason when the call fails.
+    pub last_error: String,
 }
 
 /// An argument of a function of the plugin.
@@ -163,6 +165,7 @@ impl Code {
     /// ([`Runtime::selected`]). `name` is the plugin id. When the JIT runtime cannot
     /// take the file, the interpreter is tried.
     pub fn new(name: &str, wasm: &[u8], memory_mb: u32) -> Result<Code, String> {
+        check_module(wasm)?;
         let first = Runtime::selected();
         match Code::with_runtime(name, wasm, memory_mb, first) {
             Err(e) if first == Runtime::Jit => {
@@ -224,6 +227,7 @@ impl Code {
 /// The interpreter (`wasmi`).
 mod interp {
     use wasmi as vm;
+    use wasmi::errors::LimiterError as LimitError;
 
     fn engine() -> Result<vm::Engine, String> {
         let mut config = vm::Config::default();
@@ -248,9 +252,13 @@ mod interp {
         match e.as_trap_code() {
             Some(vm::TrapCode::OutOfFuel) => super::TOO_LONG.into(),
             Some(vm::TrapCode::StackOverflow) => super::TOO_DEEP.into(),
-            Some(t) => format!("it stopped with a trap: {t}"),
+            Some(t) => super::trap_text(&t.to_string()),
             None => e.to_string(),
         }
+    }
+
+    fn is_trap(e: &vm::Error) -> bool {
+        e.as_trap_code().is_some()
     }
 
     fn val(a: &super::Arg) -> vm::Val {
@@ -272,6 +280,7 @@ mod interp {
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 mod jit {
     use wasmtime as vm;
+    use wasmtime::Error as LimitError;
 
     fn engine() -> Result<vm::Engine, String> {
         let mut config = vm::Config::new();
@@ -296,10 +305,14 @@ mod jit {
         match e.downcast_ref::<vm::Trap>() {
             Some(vm::Trap::OutOfFuel) => super::TOO_LONG.into(),
             Some(vm::Trap::StackOverflow) => super::TOO_DEEP.into(),
-            Some(t) => format!("it stopped with a trap: {t}"),
+            Some(t) => super::trap_text(&t.to_string()),
             // the first cause is the message; the rest is the call stack of the plugin
             None => e.root_cause().to_string(),
         }
+    }
+
+    fn is_trap(e: &vm::Error) -> bool {
+        e.is::<vm::Trap>()
     }
 
     fn val(a: &super::Arg) -> vm::Val {
@@ -315,6 +328,24 @@ mod jit {
 
     include!("vm_guest.rs");
     include!("vm_host.rs");
+}
+
+/// The text for a trap of the plugin code.
+fn trap_text(trap: &str) -> String {
+    format!("it stopped with a trap: {}", trap.trim_start_matches("wasm trap: "))
+}
+
+/// Refuses a file that is not a WebAssembly module, before a runtime gives a long error for it.
+fn check_module(wasm: &[u8]) -> Result<(), String> {
+    let why = match (wasm.starts_with(b"\0asm"), wasm.get(4..8)) {
+        (true, Some([1, 0, 0, 0])) => return Ok(()),
+        (true, Some([_, _, 1, 0])) => {
+            "it is a WebAssembly component, not a module. Build the plugin for the target wasm32-unknown-unknown"
+        }
+        (true, Some(_)) => "it is of a WebAssembly version that this program does not have",
+        _ => "it is not a WebAssembly module. Build the plugin again and copy the .wasm file that the build made",
+    };
+    Err(format!("the WebAssembly file is not valid: {why}"))
 }
 
 const TOO_LONG: &str = "it used too much processor time in one call (a loop without an end?)";

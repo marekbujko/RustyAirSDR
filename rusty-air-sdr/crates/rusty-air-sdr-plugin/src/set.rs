@@ -22,14 +22,42 @@ pub struct Plugin {
     pub manifest: Manifest,
     pub dir: PathBuf,
     /// The checked WebAssembly module; None for a plugin with signatures only.
-    code: Option<Code>,
+    pub(crate) code: Option<Code>,
+    /// The contents of its files when it was loaded, see [`Plugin::changed`].
+    stamp: u64,
+    /// The modes that the program did not take (id, reason).
+    pub(crate) no_slot: Vec<(String, String)>,
+}
+
+/// The most folders of one plugins folder that are looked at.
+pub(crate) const MAX_FOLDERS: usize = 256;
+
+/// What a folder that was not used is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// A plugin folder with an error.
+    Plugin,
+    /// A plugin at a wrong place.
+    Misplaced,
+    /// A folder without a plugin: not an error.
+    NoPlugin,
 }
 
 /// A plugin folder that was not used, and why.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rejected {
     pub dir: PathBuf,
+    /// The reason and what to do, on one line.
     pub why: String,
+    pub kind: Kind,
+    pub(crate) stamp: u64,
+}
+
+impl Rejected {
+    /// True when the files of the folder are not those that were refused: the next start can take them.
+    pub fn changed(&self) -> bool {
+        self.kind == Kind::Plugin && crate::manage::stamp(&self.dir) != self.stamp
+    }
 }
 
 /// A plugin folder that the user's state told the program not to load.
@@ -51,7 +79,7 @@ pub struct PluginSet {
     pub skipped: Vec<Skipped>,
     /// The state that was used for the load.
     pub state: State,
-    /// Notes for the user (for example a mode that the mode list refused).
+    /// Notes for the user that belong to no plugin.
     pub notes: Vec<String>,
 }
 
@@ -73,7 +101,7 @@ pub(crate) fn read_limited(path: &Path, max: u64) -> Result<Vec<u8>, String> {
 }
 
 /// Reads and checks the `plugin.toml` in the folder `dir`.
-pub(crate) fn read_manifest(dir: &Path) -> Result<Manifest, String> {
+pub fn read_manifest(dir: &Path) -> Result<Manifest, String> {
     let text = read_limited(&dir.join("plugin.toml"), MAX_MANIFEST)?;
     let text = String::from_utf8(text).map_err(|_| "plugin.toml is not UTF-8 text")?;
     manifest::parse(&text)
@@ -106,7 +134,15 @@ impl Plugin {
             manifest,
             dir: dir.to_path_buf(),
             code,
+            stamp: 0,
+            no_slot: Vec::new(),
         })
+    }
+
+    /// True when the files on the disk are not those that were loaded: another version, or another build
+    /// of the same version, was put in their place.
+    pub fn changed(&self) -> bool {
+        self.dir.join("plugin.toml").is_file() && crate::manage::stamp(&self.dir) != self.stamp
     }
 
     /// A new receiver of mode number `index` of the manifest.
@@ -138,11 +174,12 @@ impl PluginSet {
             ..PluginSet::default()
         };
         for d in set.dirs.clone() {
-            for dir in crate::manage::plugin_folders(&d.path).into_iter().take(256) {
+            for dir in crate::manage::plugin_folders(&d.path).into_iter().take(MAX_FOLDERS) {
                 if !set.skip(&dir) {
                     set.add(&dir);
                 }
             }
+            set.rejected.extend(crate::manage::misplaced(&d.path));
         }
         set
     }
@@ -172,17 +209,21 @@ impl PluginSet {
     }
 
     fn add(&mut self, dir: &Path) {
+        // before the load: a file that changes in between is a changed file
+        let stamp = crate::manage::stamp(dir);
         let reject = |why: String| Rejected {
             dir: dir.to_path_buf(),
-            why,
+            why: crate::output::one_line(&why),
+            kind: Kind::Plugin,
+            stamp,
         };
         let p = match Plugin::load(dir) {
-            Ok(p) => p,
+            Ok(p) => Plugin { stamp, ..p },
             Err(why) => return self.rejected.push(reject(why)),
         };
         if let Some(first) = self.plugins.iter().find(|x| x.manifest.id == p.manifest.id) {
             let why = format!(
-                "the plugin id \"{}\" was found before in {}",
+                "the plugin id \"{}\" was found before in {}. Delete one of the two folders",
                 p.manifest.id,
                 first.dir.display()
             );
@@ -194,7 +235,7 @@ impl PluginSet {
                 .any(|x| x.manifest.modes.iter().any(|m| m.id == id))
         };
         if let Some(m) = p.manifest.modes.iter().find(|m| taken(&m.id)) {
-            let why = format!("another plugin has the mode id \"{}\"", m.id);
+            let why = format!("another plugin has the mode id \"{}\". Give the mode another id in plugin.toml", m.id);
             return self.rejected.push(reject(why));
         }
         self.plugins.push(p);
@@ -203,16 +244,14 @@ impl PluginSet {
     /// The entries of the mode list for all plugin modes. Call it one time: each call uses new slots.
     pub fn mode_defs(&mut self) -> Vec<ModeDef> {
         let mut defs = Vec::new();
-        for p in &self.plugins {
+        for p in &mut self.plugins {
             let Some(code) = &p.code else { continue };
             for (i, m) in p.manifest.modes.iter().enumerate() {
                 match slots::mode_def(code, m, i) {
                     Some(d) => defs.push(d),
-                    None => self.notes.push(format!(
-                        "mode \"{}\" of plugin {} is not used: the program has room for {} plugin modes",
-                        m.id,
-                        p.manifest.id,
-                        slots::SLOTS
+                    None => p.no_slot.push((
+                        m.id.clone(),
+                        format!("the program has room for {} plugin modes. Disable another plugin", slots::SLOTS),
                     )),
                 }
             }
@@ -286,7 +325,11 @@ pub fn install_system() -> Arc<PluginSet> {
         }
     }
     for r in &set.rejected {
-        log::warn!("plugin {} not used: {}", r.dir.display(), r.why);
+        if r.kind == Kind::NoPlugin {
+            log::info!("{}: {}", r.dir.display(), r.why);
+        } else {
+            log::warn!("plugin {} not used: {}", r.dir.display(), r.why);
+        }
     }
     let set = Arc::new(set);
     rusty_air_sdr_core::codec::install_extra(set.clone());
@@ -299,68 +342,4 @@ static INSTALLED: RwLock<Option<Arc<PluginSet>>> = RwLock::new(None);
 /// The plugins that [`install_system`] loaded, for a status screen; None before it was called.
 pub fn installed() -> Option<Arc<PluginSet>> {
     INSTALLED.read().unwrap_or_else(|e| e.into_inner()).clone()
-}
-
-/// One line for `--list-codecs`: the codecs of the plugins.
-pub fn codec_line(set: &PluginSet) -> String {
-    let ids = set.codec_ids();
-    let ids = if ids.is_empty() { "none".to_owned() } else { ids.join(", ") };
-    format!("Codecs of plugins (see --list-plugins): {ids}\n")
-}
-
-/// Text for `--list-plugins`: the folders, the plugins and the folders that were refused.
-pub fn report(set: &PluginSet) -> String {
-    let mut s = String::from("Plugin folders (first wins):\n");
-    for d in &set.dirs {
-        let there = if d.path.is_dir() { "" } else { " - not there" };
-        s.push_str(&format!("  {} ({}){there}\n", d.path.display(), d.source));
-    }
-    s.push_str(if set.plugins.is_empty() {
-        "Plugins: none\n"
-    } else {
-        "Plugins:\n"
-    });
-    for p in &set.plugins {
-        let m = &p.manifest;
-        let runtime = p.code.as_ref().map_or("no code", |c| c.runtime().name());
-        s.push_str(&format!(
-            "  {} {} - {} ({}; {runtime})\n",
-            m.id,
-            m.version,
-            m.name,
-            p.dir.display()
-        ));
-        let list = |what: &str, ids: Vec<&str>| {
-            if ids.is_empty() {
-                String::new()
-            } else {
-                format!("    {what}: {}\n", ids.join(", "))
-            }
-        };
-        s.push_str(&list(
-            "modes",
-            m.modes.iter().map(|x| x.id.as_str()).collect(),
-        ));
-        s.push_str(&list(
-            "codecs",
-            m.codecs.iter().map(|x| x.id.as_str()).collect(),
-        ));
-        s.push_str(&list(
-            "signatures",
-            m.signatures.iter().map(|x| x.name.as_str()).collect(),
-        ));
-        for w in &m.warnings {
-            s.push_str(&format!("    warning: plugin.toml: {w}\n"));
-        }
-    }
-    for k in &set.skipped {
-        s.push_str(&format!("  not loaded ({}): {} ({})\n", k.why, k.manifest.id, k.dir.display()));
-    }
-    for r in &set.rejected {
-        s.push_str(&format!("  not used: {}: {}\n", r.dir.display(), r.why));
-    }
-    for n in &set.notes {
-        s.push_str(&format!("  note: {n}\n"));
-    }
-    s
 }

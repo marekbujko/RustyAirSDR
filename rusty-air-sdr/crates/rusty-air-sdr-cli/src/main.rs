@@ -116,7 +116,7 @@ fn main() -> ExitCode {
     // the plugins (docs/PLUGINS.md): before the first use of the mode list, so that it has their modes
     let plugins = rusty_air_sdr_plugin::install_system();
     if args.list_plugins {
-        print!("{}", rusty_air_sdr_plugin::report(&plugins));
+        print!("{}", rusty_air_sdr_plugin::report(&plugins, registry::refused_modes()));
         return ExitCode::SUCCESS;
     }
     if args.list_codecs {

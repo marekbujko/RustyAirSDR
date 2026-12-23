@@ -102,7 +102,9 @@ computer to build the file.
   adb push example_tone /sdcard/Android/data/io.github.ruslanjan.rustyairsdr/files/plugins/
   ```
 
-  Start the app one time before the copy, and again after it. The app does not look for plugins in
+  Start the app one time before the copy, and again after it. **More > Tools > Plugins** shows the folder, the state of
+  each plugin and the reason when one is not used. To delete a plugin that you copied, delete its folder in the same
+  way. The app does not look for plugins in
   `Download/RustyAirSDR`.
 - Native files, as the upstream Android app accepts them: `libmbe-neo.so` or `libmbe.so` (they give DMR, NXDN, dPMR,
   P25, D-STAR and Yaesu voice), and the plug-ins `rusty-air-sdr-codec-<id>.so`, built for 64-bit ARM Android with the NDK, or

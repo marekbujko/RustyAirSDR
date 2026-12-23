@@ -201,6 +201,8 @@ pub fn toolbar(ui: &mut Ui, s: &mut Settings, st: &ToolbarState<'_>, text: &mut 
             if st.running {
                 if st.status.locked {
                     ui.colored_label(ok, "locked");
+                } else if crate::app::plugin_stop::reason(st.status).is_some() {
+                    crate::widgets::tone::Tone::Error.label(ui, "Error");
                 } else {
                     ui.weak("searching");
                 }

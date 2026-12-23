@@ -36,6 +36,11 @@ pub fn clean(s: &str, max: usize) -> String {
         .collect()
 }
 
+/// The text of an error on one line, at most 1000 bytes: a library can give an error of many lines.
+pub fn one_line(s: &str) -> String {
+    clean(&s.split_whitespace().collect::<Vec<_>>().join(" "), 1000)
+}
+
 /// The output of a plugin instance that the receiver has not taken yet.
 #[derive(Default)]
 pub struct Pending {
@@ -56,8 +61,10 @@ pub struct Pending {
     log_lines: usize,
     /// The tables that got a row but have no definition: one warning for each.
     undefined: Vec<String>,
-    /// Items that were dropped because a limit was reached.
+    /// Items that were dropped because a limit was reached (docs/PLUGINS.md, section 9).
     pub dropped: u64,
+    /// The log has a warning about them.
+    told: bool,
 }
 
 impl Pending {
@@ -157,7 +164,6 @@ impl Pending {
     pub fn table_row(&mut self, key: &str, cells: &str) -> Option<String> {
         let key = clean(key, MAX_KEY);
         let Some(t) = self.tables.iter_mut().find(|t| t.key == key) else {
-            self.dropped += 1;
             if self.undefined.len() >= MAX_UNDEFINED || self.undefined.contains(&key) {
                 return None;
             }
@@ -224,6 +230,11 @@ impl Pending {
         });
     }
 
+    /// True one time for each instance: something was dropped.
+    pub fn tell_dropped(&mut self) -> bool {
+        self.dropped > 0 && !std::mem::replace(&mut self.told, true)
+    }
+
     /// True when the plugin can write one more log line in this call.
     pub fn log_ok(&mut self) -> bool {
         self.log_lines += 1;
@@ -243,6 +254,7 @@ impl Pending {
             tables,
             undefined: std::mem::take(&mut self.undefined),
             dropped: self.dropped,
+            told: self.told,
             ..Pending::default()
         };
     }

@@ -9,7 +9,7 @@ mod common;
 use common::{TempDir, codec_manifest, mode_manifest, wat_plugin};
 use rusty_air_sdr_core::codec::{SpeechCodecs, SpeechDecoder};
 use rusty_air_sdr_core::{Complex32, Receiver, RxOutput};
-use rusty_air_sdr_plugin::{Plugin, WasmReceiver};
+use rusty_air_sdr_plugin::{Kind, Plugin, WasmReceiver};
 use std::sync::Arc;
 
 fn receiver(body: &str) -> (TempDir, WasmReceiver) {
@@ -249,14 +249,15 @@ fn the_first_folder_wins_and_the_rest_is_reported() {
     assert_eq!(ids, ["one", "two"]);
     assert!(set.plugins[0].dir.starts_with(&a.0));
     let why: Vec<&str> = set.rejected.iter().map(|r| r.why.as_str()).collect();
-    assert_eq!(why.len(), 3, "{why:?}");
+    assert_eq!(why.len(), 4, "{why:?}");
+    assert_eq!((set.rejected[3].kind, why[3]), (Kind::NoPlugin, "there is no plugin.toml file in this folder"));
     assert!(
         why[0].contains("id:")
             && why[1].contains("found before")
             && why[2].contains("another plugin has the mode id"),
         "{why:?}"
     );
-    let text = rusty_air_sdr_plugin::report(&set);
+    let text = rusty_air_sdr_plugin::report(&set, &[]);
     assert!(
         text.contains("not used:") && text.contains("modes: two"),
         "{text}"

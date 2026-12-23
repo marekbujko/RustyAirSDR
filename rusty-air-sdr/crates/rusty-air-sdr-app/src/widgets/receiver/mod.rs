@@ -109,6 +109,7 @@ pub fn quality_ui(ui: &mut Ui, table: Option<&TableOut>, running: bool, status: 
             fallback = rows;
             let v = match (running, status.locked) {
                 (false, _) => "stopped",
+                _ if crate::app::plugin_stop::reason(status).is_some() => "the plugin stopped",
                 (true, true) => "locked",
                 (true, false) => "looking for a signal",
             };

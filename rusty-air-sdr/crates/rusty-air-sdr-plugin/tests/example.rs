@@ -239,7 +239,7 @@ fn set_gives_modes_codecs_and_signatures() {
             .len(),
         5
     );
-    let text = rusty_air_sdr_plugin::report(&set);
+    let text = rusty_air_sdr_plugin::report(&set, &[]);
     assert!(
         text.contains("example_tone 0.1.0") && text.contains("codecs: example_ulaw"),
         "{text}"

@@ -77,9 +77,17 @@ impl CodecsWindow {
     /// changes when the user sets another one (the codecs are searched again).
     pub fn show(&mut self, ctx: &Context, codecs: &Codecs, extra: &mut String) {
         let mut open = self.open;
-        let window = egui::Window::new("Voice codecs").id(Id::unique("voice-codecs-window")).open(&mut open).default_width(720.0);
+        // on the desktop not higher than the main window: what does not fit is reached with the scroll bar
+        let max = (ctx.content_rect().height() - 90.0).max(200.0);
+        let window = egui::Window::new("Voice codecs").id(Id::unique("voice-codecs-window")).open(&mut open).default_size([720.0, max.min(640.0)]);
         super::sheet::sheet(ctx, window)
-            .show(ctx, |ui| self.body(ui, codecs, extra));
+            .show(ctx, |ui| {
+                if super::sheet::area(ctx).is_some() {
+                    self.body(ui, codecs, extra);
+                } else {
+                    ScrollArea::vertical().id_salt("codecs-body").max_height(max).show(ui, |ui| self.body(ui, codecs, extra));
+                }
+            });
         self.open = open;
     }
 
@@ -225,7 +233,7 @@ impl CodecsWindow {
         ui.add_space(4.0);
         ui.label(RichText::new(rusty_air_sdr_codecs::NOTICE).italics());
         ui.separator();
-        super::plugins::section(ui, &mut self.message);
+        super::plugins::section(ui);
     }
 }
 

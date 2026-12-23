@@ -81,7 +81,7 @@ pub struct CodecEntry {
 #[derive(Deserialize, Default)]
 #[serde(default)]
 struct RawManifest {
-    abi: u32,
+    abi: Option<u32>,
     id: String,
     name: String,
     version: String,
@@ -200,6 +200,15 @@ fn numbers(what: &str, v: &[f64], hi: f64) -> Result<Vec<f64>, String> {
     v.iter().map(|x| finite(what, *x, 0.0, hi)).collect()
 }
 
+/// An error of the TOML reader on one line, with the number of the line of the file.
+pub(crate) fn toml_error(text: &str, e: &toml::de::Error) -> String {
+    let what = crate::output::one_line(e.message());
+    match e.span().and_then(|s| text.get(..s.start)) {
+        Some(before) => format!("line {}: {what}", before.matches('\n').count() + 1),
+        None => what,
+    }
+}
+
 /// Reads and checks the text of a `plugin.toml`.
 pub fn parse(text: &str) -> Result<Manifest, String> {
     let warnings = crate::known::unknown_fields(text);
@@ -212,12 +221,18 @@ pub fn parse(text: &str) -> Result<Manifest, String> {
 }
 
 fn checked(text: &str) -> Result<Manifest, String> {
-    let raw: RawManifest = toml::from_str(text).map_err(|e| format!("plugin.toml: {e}"))?;
-    if raw.abi != ABI {
-        return Err(format!(
-            "abi = {}: this program has plugin interface version {ABI}",
-            raw.abi
-        ));
+    let raw: RawManifest = toml::from_str(text).map_err(|e| format!("plugin.toml, {}", toml_error(text, &e)))?;
+    match raw.abi {
+        Some(ABI) => {}
+        None => {
+            return Err(format!("abi is missing. Write the line abi = {ABI} at the start of plugin.toml"));
+        }
+        Some(abi) => {
+            return Err(format!(
+                "abi = {abi}: this program has only the plugin interface version {ABI}. Get a newer version of the \
+                 program, or a version of the plugin with abi = {ABI}"
+            ));
+        }
     }
     if !is_id(&raw.id, 24) {
         return Err("id: use 1 to 24 lower-case letters, digits or _".into());
@@ -303,7 +318,11 @@ fn mode(r: &RawMode) -> Result<ModeEntry, String> {
     }
     let group = r.group.clone().unwrap_or_else(|| "Plugins".into());
     if !GROUPS.contains(&group.as_str()) {
-        return Err(format!("group \"{group}\" is not a group of the mode list"));
+        return Err(format!(
+            "group \"{}\" is not a group of the mode list. Use one of: {}",
+            line(&group, 64),
+            GROUPS.join(", ")
+        ));
     }
     let sample_rate = finite("sample_rate", r.sample_rate, 1000.0, 4_000_000.0)?;
     let source_rate = finite(

@@ -130,7 +130,9 @@ impl RustyAirSdrApp {
         // a reading moves to the next line whole, not cut in two
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
         let ok = Color32::from_rgb(110, 200, 120);
-        if snap.running {
+        if super::plugin_stop::reason(&snap.receiver_status).is_some() {
+            crate::widgets::tone::Tone::Error.label(ui, "Error");
+        } else if snap.running {
             ui.colored_label(ok, "Receiving");
         } else {
             ui.weak("Stopped");

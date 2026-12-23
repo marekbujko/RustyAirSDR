@@ -20,7 +20,7 @@ The result is `target/wasm32-unknown-unknown/release/example_tone.wasm`.
 
 ## Install
 
-In the app: open Tools > Plugins, push "Install from a folder...", choose this folder and start the program again. The
+In the app: open Tools > Plugins, push "Install from a folder…", choose this folder and start the program again. The
 mode "Example tone bursts" is in the group "Plugins".
 
 By hand:

@@ -37,11 +37,18 @@ fn the_state_file_keeps_safe_mode_and_the_disabled_plugins() {
     s.set_enabled("beta", true);
     s.safe_mode = true;
     s.save(&t.0).unwrap();
-    assert_eq!(State::load(&t.0), State { safe_mode: true, disabled: vec!["alpha".into()] });
+    assert_eq!(State::load(&t.0), State { safe_mode: true, disabled: vec!["alpha".into()], ..State::default() });
     assert!(s.is_disabled("alpha") && !s.is_disabled("beta"));
     // A file that is not correct gives safe mode: the disabled list is not known.
     std::fs::write(State::path(&t.0), "safe_mode = [").unwrap();
-    assert_eq!(State::load(&t.0), State { safe_mode: true, disabled: vec![] });
+    let mut s = State::load(&t.0);
+    assert!(s.safe_mode && s.disabled.is_empty());
+    assert!(s.damaged.contains("state.toml cannot be read: line 1: ") && !s.damaged.contains('\n'), "{}", s.damaged);
+    // The next change keeps the file for the user, then writes a correct one.
+    s.safe_mode = false;
+    s.save(&t.0).unwrap();
+    assert_eq!(std::fs::read_to_string(State::kept_path(&t.0)).unwrap(), "safe_mode = [");
+    assert_eq!(State::load(&t.0), State::default());
     // Ids that are not correct are ignored.
     std::fs::write(State::path(&t.0), "disabled = [\"ok_1\", \"../x\", \"\"]").unwrap();
     assert_eq!(State::load(&t.0).disabled, ["ok_1"]);
@@ -65,10 +72,10 @@ fn disabled_plugins_and_safe_mode_are_not_loaded() {
     assert_eq!(set.skipped.len(), 1);
     assert_eq!((set.skipped[0].manifest.id.as_str(), set.skipped[0].why), ("beta", "disabled"));
     assert_eq!(set.rejected.len(), 1, "a bad folder is still reported");
-    let text = rusty_air_sdr_plugin::report(&set);
+    let text = rusty_air_sdr_plugin::report(&set, &[]);
     assert!(text.contains("not loaded (disabled): beta"), "{text}");
 
-    let set = PluginSet::load_with(dirs(&t), State { safe_mode: true, disabled: vec![] });
+    let set = PluginSet::load_with(dirs(&t), State { safe_mode: true, ..State::default() });
     assert!(set.plugins.is_empty());
     assert_eq!(set.skipped.iter().map(|k| k.why).collect::<Vec<_>>(), ["safe mode", "safe mode"]);
 }

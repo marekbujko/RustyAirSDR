@@ -16,4 +16,4 @@ Build in this folder:
 clang --target=wasm32 -O2 -nostdlib -I ../sdk/c -Wl,--no-entry -Wl,--export-dynamic -o example_c.wasm example_c.c
 ```
 
-Install: open Tools > Plugins in the app, push "Install from a folder..." and choose this folder. Or copy `plugin.toml` and `example_c.wasm` into a folder `example_c` in the plugins folder, then start the program again.
+Install: open Tools > Plugins in the app, push "Install from a folder…" and choose this folder. Or copy `plugin.toml` and `example_c.wasm` into a folder `example_c` in the plugins folder, then start the program again.

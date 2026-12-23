@@ -96,7 +96,7 @@ cargo build --release --target wasm32-unknown-unknown
 
 Then install it in the app:
 
-1. Open Tools > Plugins and push "Install from a folder...".
+1. Open Tools > Plugins and push "Install from a folder…".
 2. Choose the folder `example-tone`: the folder that contains `plugin.toml`. The program finds the WebAssembly file
    that cargo made in the folder `target`.
 3. Start the program again. The mode "Example tone bursts" is in the group "Plugins".
@@ -131,17 +131,33 @@ Each plugin is a folder that contains `plugin.toml`. The program looks in these 
 When two folders contain the same plugin id, the first one is used and the other is reported as "not used".
 Plugins are loaded one time, when the program starts. After you add or change a plugin, start the program again.
 
+The program looks only one level deep: `plugins/example_tone/plugin.toml`. A `plugin.toml` directly in the plugins
+folder, or one folder deeper (`plugins/example/example_tone/plugin.toml`, as some archives make it), is not used, and
+the program tells you to move it. A folder without `plugin.toml` is only mentioned.
+
 ### The Plugins window, safe mode and disabled plugins
 
 Tools > Plugins shows the plugins of this run and their state. In this window you can:
 
-* install a plugin from a folder ("Install from a folder..."): the program checks the plugin and copies it into the user
+* install a plugin from a folder ("Install from a folder…"): the program checks the plugin and copies it into the user
   folder, with the plugin id as the folder name (see below);
-* remove a plugin of the user folder;
+* delete a plugin of the user folder;
 * disable or enable a plugin;
 * set safe mode: no plugin is loaded.
 
-Each change has an effect at the next start of the program. The window writes the file `state.toml` in the user folder:
+Each change has an effect at the next start of the program. The state of a plugin says what is so now and, when it is
+different, what the next start changes:
+
+| State | Meaning |
+|---|---|
+| "loaded" | It works, and nothing changes at the next start. |
+| "loaded with problems" | A part of the plugin is not used, or `plugin.toml` has a warning. The lines below the state say which part and why, for example a mode with the id of a built-in mode. |
+| "loaded, but it adds nothing" | The manifest has no mode, codec or signature, or the program uses none of them. |
+| "loaded; 1.3 loads at the next start" | You installed another version. The loaded one stays in use until the program stops. The window also sees a new build with the same version number. |
+| "loaded now; it does not load at the next start (disabled)" | You disabled it, or set safe mode. |
+| "not used: ..." | The program refused the plugin. The text is the reason. |
+
+The window writes the file `state.toml` in the user folder:
 
 ```toml
 safe_mode = false
@@ -159,8 +175,16 @@ Choose the folder that contains `plugin.toml`. Install copies only these files, 
 Install does not follow links. When you change the plugin, build it and install the folder again: the new copy replaces
 the old one.
 
-You can also change `state.toml` in a text editor. If the program cannot read the file, it loads no plugin.
+You can also change `state.toml` in a text editor. If the program cannot read the file, it loads no plugin
+(safe mode), and the Plugins window shows the file and the line with the error. Repair the file, or change something in
+the window: the program then writes a new file and keeps the damaged one as `state.toml.bad`. The list of the disabled
+plugins is not known in this case, so all plugins load after you turn safe mode off.
 `rustyairsdr-cli --list-plugins` shows the plugins that were not loaded.
+
+On Android there is no install button: copy the plugin folder with a computer ([`ANDROID.md`](ANDROID.md)).
+
+When the mode of the last run came from a plugin that is not loaded now, the app starts with its usual mode and tells
+you the id of the missing mode.
 
 ## 4. The manifest
 
@@ -366,7 +390,7 @@ Build it in the folder `acme-loud`:
 cargo build --release --target wasm32-unknown-unknown
 ```
 
-Then install the folder `acme-loud` with Tools > Plugins > "Install from a folder..." and start the program again. The
+Then install the folder `acme-loud` with Tools > Plugins > "Install from a folder…" and start the program again. The
 mode "ACME strong signals" is in the group "Plugins". [Section 11](#11-test-your-plugin) runs it on a recording.
 
 About the SDK line in `Cargo.toml`:
@@ -380,8 +404,11 @@ About the SDK line in `Cargo.toml`:
   Without it, cargo says that the plugin believes it is in the workspace of the program.
 
 The Rust standard library is available (`String`, `Vec`, `format!`). There are no files, no clock, no network and no
-threads. A panic stops the plugin (see [section 9](#9-limits-and-what-occurs-when-a-plugin-fails)).
-For a plugin with `#![no_std]`, set the feature `panic-handler` of the SDK.
+threads. A panic stops the plugin, and the user sees its message and its place in your code
+(see [section 9](#9-limits-and-what-occurs-when-a-plugin-fails)).
+
+For a plugin with `#![no_std]`, set the feature `panic-handler` of the SDK: it gives the panic handler. When you have a
+panic handler of your own, set `default-features = false`.
 
 One plugin can have more than one mode: `open` gets the number of the `[[mode]]` table. Make the type an `enum`, or
 keep the number in the struct.
@@ -495,6 +522,9 @@ Who uses the codec:
 
 The program makes a new instance for each call (each voice transmission), so a decoder starts with a clean state.
 
+Tools > Plugins shows the codecs of each plugin. Help > Voice codecs shows the native codec files, and below them the
+ids of the codecs that the loaded plugins give.
+
 RustyAirSDR does not include, download or ship a patented speech codec, and this repository does not accept one as
 a plugin. The legal note of [`CODECS.md`](CODECS.md) applies to codec plugins too. Broadcast sound (DAB+, TV, DRM, and HD Radio's HDC) is decoded
 inside the app and is not a plugin; see [`CODECS.md`](CODECS.md).
@@ -560,6 +590,8 @@ The program never trusts a plugin. Each limit below is checked by the program.
 
 Text from a plugin is cleaned: control characters become spaces.
 
+What is above a limit for one call is dropped, and the plugin continues. The log says so one time for each instance.
+
 When a plugin does one of these things, the program stops that instance only:
 
 - it uses more processor time than the limit (for example a loop without an end);
@@ -568,9 +600,15 @@ When a plugin does one of these things, the program stops that instance only:
 
 Then:
 
-- **A mode** shows `plugin stopped: <reason>` in its status and gives no more output. The radio, the audio and the
-  other receivers continue. When the user tunes again (a reset), the program starts a new instance.
+- **A mode** gives no more output. The app shows "Error" with the text `plugin stopped: <reason>` and the button
+  "Retry". The radio, the audio and the other receivers continue. When the user pushes "Retry" or tunes again (a reset),
+  the program starts a new instance.
 - **A codec** gives silence until the end of that call. The next call gets a new decoder.
+
+The reason says what occurred. For a Rust plugin with the SDK it has the message of the panic, for example
+`plugin stopped: it panicked at src/lib.rs:12: index out of bounds`. For other plugins, write a line with `log` and level
+0 before you stop: the program puts the last such line in the reason. When the plugin asked for more memory than
+`memory_mb`, the reason says that too.
 
 A plugin cannot read or write files, open a network connection, start a program, read the clock, or read the memory
 of the program. It gets only the samples and the settings that the program gives to it.
@@ -592,8 +630,8 @@ of the program. It gets only the samples and the settings that the program gives
 rustyairsdr-cli --list-plugins
 ```
 
-shows the folders, each loaded plugin with its modes, codecs and signatures and the warnings for its `plugin.toml`, and each
-folder that was refused with the reason.
+shows the folders, each loaded plugin with its modes, codecs and signatures, the parts that the program does not use, the
+warnings for its `plugin.toml`, and each folder that was refused with the reason.
 
 ```
 rustyairsdr-cli --mode acme_loud --file recording.cf32 --rate 2400000 --center 433920000 --offset 25000

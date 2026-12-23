@@ -55,6 +55,9 @@ fn define_module(l: &mut Linker<State>, m: &str) -> Result<(), Error> {
         |mut c: Ctx<'_>, level: i32, p: i32, n: i32| -> Result<(), Error> {
             let line = clean(&text(&mut c, p, n, MAX_CELL)?, MAX_CELL);
             let h = &mut c.data_mut().host;
+            if level == 0 {
+                h.last_error = line.trim().to_owned();
+            }
             if h.out.log_ok() {
                 let level = match level {
                     0 => log::Level::Error,

@@ -42,5 +42,5 @@ rustup target add wasm32-unknown-unknown
 cargo build --release --target wasm32-unknown-unknown
 ```
 
-Open Tools > Plugins in the app, push "Install from a folder..." and choose this folder. Or copy `plugin.toml` and `target/wasm32-unknown-unknown/release/example_dmr.wasm` into a folder `example_dmr` in the
+Open Tools > Plugins in the app, push "Install from a folder…" and choose this folder. Or copy `plugin.toml` and `target/wasm32-unknown-unknown/release/example_dmr.wasm` into a folder `example_dmr` in the
 plugins folder, then start the program again.

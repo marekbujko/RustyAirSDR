@@ -21,6 +21,9 @@ const BUF_IQ: usize = 0;
 const BUF_KEY: usize = 1;
 const BUF_VALUE: usize = 2;
 
+/// The start of the status text of a plugin mode that failed; the reason follows.
+pub const STOPPED: &str = "plugin stopped:";
+
 /// The receiver of one plugin mode.
 pub struct WasmReceiver {
     code: Code,
@@ -133,6 +136,14 @@ impl WasmReceiver {
     fn take_output(&mut self, out: &mut RxOutput) {
         if let Some(g) = &mut self.guest {
             self.decodes += g.host().out.drain_into(out);
+            if g.host().out.tell_dropped() {
+                log::warn!(
+                    target: crate::LOG_TARGET,
+                    "plugin mode {}: a part of its output is dropped, because it gives more in one call than the \
+                     program takes (docs/PLUGINS.md, section 9)",
+                    self.id
+                );
+            }
         }
     }
 }
@@ -197,7 +208,7 @@ impl Receiver for WasmReceiver {
     fn status(&self) -> RxStatus {
         let (text, locked, snr_db) = match (&self.guest, self.error.is_empty()) {
             (Some(g), true) => g_out(g),
-            _ => (format!("plugin stopped: {}", self.error), false, None),
+            _ => (format!("{STOPPED} {}", self.error), false, None),
         };
         RxStatus {
             locked,

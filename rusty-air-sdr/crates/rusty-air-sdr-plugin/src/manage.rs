@@ -16,7 +16,7 @@
 
 use crate::manifest::MAX_MANIFEST;
 use crate::runtime::MAX_WASM;
-use crate::set::{Plugin, read_limited, read_manifest};
+use crate::set::{Kind, MAX_FOLDERS, Plugin, Rejected, read_limited, read_manifest};
 use std::path::{Path, PathBuf};
 
 /// Where cargo puts the WebAssembly file, from the folder of the project.
@@ -180,7 +180,7 @@ pub fn install(src: &Path, user_dir: &Path) -> Result<Installed, String> {
             copy_limited(w, &part.join(&manifest.wasm), MAX_WASM)?;
         }
         // The copy must be a correct plugin before it replaces a plugin.
-        Plugin::load(&part)?;
+        Plugin::load(&part).map_err(|e| crate::output::one_line(&e))?;
         if target.exists() {
             std::fs::remove_dir_all(&target).map_err(|e| format!("{}: {e}", target.display()))?;
         }
@@ -214,11 +214,67 @@ pub fn remove(dir: &Path, user_dir: &Path) -> Result<(), String> {
     std::fs::remove_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))
 }
 
-/// The plugin folders directly in `dir`, sorted.
-pub fn plugin_folders(dir: &Path) -> Vec<PathBuf> {
+/// The folders directly in `dir`, sorted; not the hidden ones and the `.part` folders of an install.
+fn folders(dir: &Path) -> Vec<PathBuf> {
+    let hidden = |p: &Path| {
+        let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        name.starts_with('.') || name.ends_with(".part")
+    };
     let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
-        .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.join("plugin.toml").is_file()).collect())
+        .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.is_dir() && !hidden(p)).collect())
         .unwrap_or_default();
     v.sort();
     v
+}
+
+/// The plugin folders directly in `dir`, sorted.
+pub fn plugin_folders(dir: &Path) -> Vec<PathBuf> {
+    let mut v = folders(dir);
+    v.retain(|p| p.join("plugin.toml").is_file());
+    v
+}
+
+/// What is in the plugins folder `dir` at a wrong place, with what to do: a `plugin.toml` directly in it,
+/// a plugin one folder too deep, and a folder that is no plugin.
+pub fn misplaced(dir: &Path) -> Vec<Rejected> {
+    let mut v = Vec::new();
+    let mut add = |dir: PathBuf, why: String, kind: Kind| v.push(Rejected { dir, why, kind, stamp: 0 });
+    let direct = dir.join("plugin.toml");
+    if direct.is_file() {
+        let why = "it is directly in the plugins folder. Make a folder for the plugin in the plugins folder, and move \
+                   plugin.toml and the .wasm file into it";
+        add(direct, why.into(), Kind::Misplaced);
+    }
+    for d in folders(dir).into_iter().take(MAX_FOLDERS) {
+        if d.join("plugin.toml").is_file() {
+            continue;
+        }
+        match plugin_folders(&d).first() {
+            Some(deep) => {
+                let why = format!(
+                    "the plugin is one folder too deep. Move the folder {} into {}",
+                    deep.display(),
+                    dir.display()
+                );
+                add(d, why, Kind::Misplaced);
+            }
+            None => add(d, "there is no plugin.toml file in this folder".into(), Kind::NoPlugin),
+        }
+    }
+    v
+}
+
+/// A number that changes when `plugin.toml` or the WebAssembly file of the plugin folder changes.
+pub(crate) fn stamp(dir: &Path) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::hash::DefaultHasher::new();
+    let text = read_limited(&dir.join("plugin.toml"), MAX_MANIFEST);
+    let manifest = text.as_ref().ok().and_then(|t| std::str::from_utf8(t).ok()).map(crate::manifest::parse);
+    text.hash(&mut h);
+    if let Some(Ok(m)) = manifest
+        && !m.wasm.is_empty()
+    {
+        read_limited(&dir.join(&m.wasm), MAX_WASM).hash(&mut h);
+    }
+    h.finish()
 }
