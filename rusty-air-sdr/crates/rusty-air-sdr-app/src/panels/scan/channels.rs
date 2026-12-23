@@ -30,6 +30,8 @@ const USABLE: f64 = 0.9;
 const NARROW: f32 = 600.0;
 /// Width of the contents of a card on a wide page.
 const CARD_W: f32 = 280.0;
+/// A channel with no signal for this long (seconds) says when it closes.
+const SIGNAL_GONE: f64 = 0.3;
 /// The files of the recordings get this long to be closed when the app ends.
 const EXIT_WAIT: Duration = Duration::from_secs(3);
 
@@ -234,7 +236,8 @@ impl ChannelsPanel {
                         ui.colored_label(Color32::from_rgb(230, 80, 80), "rec");
                     }
                     let hang = ChannelSet::hang_left(c, now);
-                    if hang > 0.0 {
+                    // not while the signal is there: each report starts the hang again
+                    if hang > 0.0 && now - c.last_voice_s > SIGNAL_GONE {
                         ui.label(RichText::new(format!("closes in {hang:.1} s")).weak());
                     }
                 });

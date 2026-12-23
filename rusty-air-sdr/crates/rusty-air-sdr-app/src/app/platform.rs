@@ -203,7 +203,7 @@ impl RustyAirSdrApp {
     /// memories, or remove them when they are there (the Memory panel does
     /// it in the next frame).
     pub(super) fn toggle_star(&mut self) {
-        let (freq, mode) = (self.s.center + self.s.offset, self.s.mode);
+        let (freq, mode) = (self.panel_center() + self.s.offset, self.s.mode);
         if !freq.is_finite() || freq <= 0.0 {
             return;
         }

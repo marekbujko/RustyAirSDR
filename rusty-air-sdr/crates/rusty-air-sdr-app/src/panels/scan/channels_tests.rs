@@ -51,6 +51,13 @@ fn add_channels_open_by_level_and_mix_by_solo() {
     let last = listen_cmds(h.state()).last().unwrap().clone();
     assert!(last.iter().all(|s| s.play));
     assert!(h.query_by_label_contains("3 decodes").is_some());
+    assert!(h.query_by_label_contains("closes in").is_none(), "the signal is there");
+    h.state_mut().snap.listen[0].level_db = -90.0;
+    std::thread::sleep(Duration::from_millis(400));
+    h.step();
+    assert_eq!(h.query_all_by_label_contains("closes in").count(), 2, "both signals are gone");
+    h.state_mut().snap.listen[0].level_db = -20.0;
+    h.run();
     // solo on one channel: only that one plays
     h.get_all_by_label("S").next().unwrap().click();
     h.run();
