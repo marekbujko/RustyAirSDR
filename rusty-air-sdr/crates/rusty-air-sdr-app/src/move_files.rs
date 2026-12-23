@@ -39,10 +39,11 @@ pub struct Moved {
 /// Moves all files under `from` to the same place under `to`, and adds what it
 /// did to `done`. `progress` is called after each recording.
 pub fn move_tree(from: &Path, to: &Path, done: &mut Moved, progress: &mut dyn FnMut(&Moved)) {
+    // first: the app may have been stopped after the last old file was gone
+    remove_parts(to);
     let Ok(rd) = std::fs::read_dir(from) else {
         return;
     };
-    remove_parts(to);
     let mut taken: HashSet<String> = std::fs::read_dir(to).map(|d| d.flatten().map(|e| stem(&e.path())).collect()).unwrap_or_default();
     let mut recordings: BTreeMap<PathBuf, Vec<PathBuf>> = BTreeMap::new();
     let mut notes = false;
@@ -320,7 +321,10 @@ mod tests {
         assert_eq!(std::fs::read(new.join("a_2.wav")).unwrap(), b"old");
         assert_eq!(std::fs::read(new.join("Calls/2026-12-01/c.wav")).unwrap(), b"call");
         assert!(!old.exists());
+        // a part that was left is removed, also when the old folder is gone
+        write(&new, &[("c.wav.9.moving", "cut")]);
         assert_eq!(run(&old, &new), (0, 0));
+        assert_eq!(names(&new), ["Calls", "a.wav", "a_2.wav"]);
         let _ = std::fs::remove_dir_all(&t);
     }
 

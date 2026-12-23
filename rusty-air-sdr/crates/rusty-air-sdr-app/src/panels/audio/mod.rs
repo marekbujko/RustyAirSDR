@@ -104,9 +104,11 @@ fn default_dir(sub: &str) -> String {
 fn use_shared(dir: &mut String) {
     // the versions before the files folder saved a folder under `/`, where an app cannot write
     if crate::filedlg::shared_dir().is_some()
-        && let Some(sub) = dir.strip_prefix("/RustyAirSDR/")
+        && let Some(sub) = dir.strip_prefix("/RustyAirSDR")
+        && (sub.is_empty() || sub.starts_with('/'))
     {
-        *dir = default_dir(sub);
+        let sub = sub.trim_matches('/');
+        *dir = default_dir(if sub.is_empty() { "Recordings" } else { sub });
     }
     if let (Some(shared), Some(files)) = (crate::filedlg::shared_dir(), crate::filedlg::files_dir())
         && let Some(d) = crate::filedlg::in_shared(Path::new(&*dir), &files, &shared)
