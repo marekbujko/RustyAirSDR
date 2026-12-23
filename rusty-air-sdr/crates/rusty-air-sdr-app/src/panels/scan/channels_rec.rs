@@ -19,7 +19,7 @@ const QUEUE: usize = 256;
 
 /// The folder of the scan recordings.
 pub(super) fn scan_recordings_dir() -> PathBuf {
-    rusty_air_sdr_store::default_root().join("scan-recordings")
+    crate::filedlg::recordings_or("Scan", rusty_air_sdr_store::default_root().join("scan-recordings"))
 }
 
 pub(super) struct ChannelRecorder {

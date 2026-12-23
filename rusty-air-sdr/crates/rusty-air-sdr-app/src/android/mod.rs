@@ -15,9 +15,11 @@
 
 mod insets;
 mod picker;
+mod storage;
 mod usb;
 
 pub(crate) use picker::{pick_file, take_picked};
+pub(crate) use storage::{open_folder, shared_dir};
 
 pub use android_activity::AndroidApp;
 
@@ -182,6 +184,10 @@ pub fn android_main(app: AndroidApp) {
     forget_activity_state();
     let _end = ActivityEnd(number);
     log::info!("Android activity {number} started");
+    // before the window: the panels take their folders when they are made
+    if let Some(d) = shared_dir(false) {
+        crate::filedlg::use_shared_dir(d);
+    }
     let mut native = crate::native_options(false, None);
     // eframe has no default folder for its settings file on Android
     native.persistence_path = app.internal_data_path().map(|d| d.join("settings").join("app.ron"));

@@ -3,11 +3,17 @@
 
 package io.github.ruslanjan.rustyairsdr;
 
+import android.Manifest;
+import android.app.DownloadManager;
 import android.app.NativeActivity;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Build;
+import android.os.Environment;
 import android.os.Process;
+import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
 
 import java.io.File;
@@ -17,7 +23,8 @@ import java.io.OutputStream;
 
 /**
  * The activity of RustyAirSDR. All of the app is in the native library (NativeActivity loads it); this class adds
- * the one thing that native code cannot do: the file picker of the system, whose answer comes to onActivityResult.
+ * what native code cannot do: the file picker of the system, whose answer comes to onActivityResult, and the shared
+ * folder of the recordings (sharedDir, openFolder).
  *
  * The native code calls pickFile() and then takePicked() once for each frame until the answer is there. The picked
  * file is copied into the files folder of the app ("picked"), because the native code reads files by their path.
@@ -25,6 +32,7 @@ import java.io.OutputStream;
  */
 public class MainActivity extends NativeActivity {
     private static final int REQUEST_PICK = 0x5241;
+    private static final int REQUEST_STORAGE = 0x5242;
     /** Most bytes of a picked file (a long IQ recording). */
     private static final long MAX_BYTES = 8L * 1024 * 1024 * 1024;
 
@@ -47,6 +55,47 @@ public class MainActivity extends NativeActivity {
     protected void onDestroy() {
         // no super.onDestroy(): see above
         Process.killProcess(Process.myPid());
+    }
+
+    /**
+     * The folder for the recordings and the exports, Download/RustyAirSDR on the shared storage: each file manager
+     * opens it. Android 11 and later let an app write its own files there without a permission. Android 10 and
+     * earlier need the storage permission: without it the answer is null, and with "ask" Android shows its dialog.
+     * Called from the native thread.
+     */
+    public String sharedDir(boolean ask) {
+        if (Build.VERSION.SDK_INT < 30
+                && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+            if (ask) {
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        requestPermissions(new String[] { Manifest.permission.WRITE_EXTERNAL_STORAGE }, REQUEST_STORAGE);
+                    }
+                });
+            }
+            return null;
+        }
+        File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "RustyAirSDR");
+        return dir.isDirectory() || dir.mkdirs() ? dir.getAbsolutePath() : null;
+    }
+
+    /** Shows a folder of the shared storage in the file manager, else the downloads. False: nothing opened. */
+    public boolean openFolder(String path) {
+        String root = Environment.getExternalStorageDirectory().getAbsolutePath() + "/";
+        if (!path.startsWith(root) || path.startsWith(root + "Android/")) return false;
+        Intent folder = new Intent(Intent.ACTION_VIEW);
+        folder.setDataAndType(
+                DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:" + path.substring(root.length())),
+                DocumentsContract.Document.MIME_TYPE_DIR);
+        for (Intent i : new Intent[] { folder, new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS) }) {
+            try {
+                startActivity(i);
+                return true;
+            } catch (Exception e) {
+                // no app for it: try the next one
+            }
+        }
+        return false;
     }
 
     /** Opens the file picker. Returns false when a picker is open already. Called from the native thread. */

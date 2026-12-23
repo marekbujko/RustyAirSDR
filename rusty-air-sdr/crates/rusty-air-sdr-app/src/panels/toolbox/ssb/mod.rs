@@ -273,7 +273,7 @@ impl SsbPanel {
         SsbPanel {
             s: Saved::default(),
             v: View { timeline_hours: 1.0, ..View::default() },
-            core: Arc::new(Mutex::new(Core::new(data_dir.join("ssb-conversations")))),
+            core: Arc::new(Mutex::new(Core::new(crate::filedlg::recordings_or("SSB conversations", data_dir.join("ssb-conversations"))))),
             on: Arc::new(AtomicBool::new(false)),
             drawn: None,
             used: false,

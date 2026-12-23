@@ -223,6 +223,7 @@ impl VoicePanel {
         ui.horizontal(|ui| {
             for secs in [10.0, 30.0, 60.0] {
                 if ui.button(format!("Save last {secs:.0} s")).clicked() {
+                    let ready = ready_dir(&mut self.s.clip_dir, "Clips");
                     let now = now_unix();
                     let p = Path::new(&self.s.clip_dir)
                         .join(format!("audio_clip_{}.wav", Utc::from_unix(now).stamp()));
@@ -239,7 +240,7 @@ impl VoicePanel {
                                 pinned: false,
                             });
                             let _ = self.clips.prune(now);
-                            self.msg.clear();
+                            self.msg = ready.unwrap_or_else(Some).unwrap_or_default();
                         }
                         Err(e) => self.msg = e,
                     }
@@ -334,8 +335,14 @@ impl Panel for VoicePanel {
             self.ring.configure(self.s.clip_seconds);
         }
         self.clips.set_policy(self.s.clip_policy);
+        use_shared(&mut self.s.clip_dir);
         self.clips
             .scan_folder(Path::new(&self.s.clip_dir), "audio_clip_");
-        self.clips.load_pins(&self.s.clip_pins);
+        // the clips to keep have moved with their folder
+        for pin in self.s.clip_pins.lines().filter(|l| !l.is_empty()) {
+            let mut pin = pin.to_owned();
+            use_shared(&mut pin);
+            self.clips.set_pinned(Path::new(&pin), true);
+        }
     }
 }

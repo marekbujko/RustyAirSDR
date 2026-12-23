@@ -71,8 +71,8 @@ pub fn panels() -> Vec<Box<dyn Panel>> {
 /// The folder of the user's files of this package (recordings, clips,
 /// models): `~/RustyAirSDR` on the desktop. Android gives an app no home
 /// folder (HOME is unset or `/`, which is read-only), so there it is the
-/// files folder of the app on the shared storage ([`crate::filedlg::files_dir`]),
-/// which the user can open with a file manager.
+/// files folder of the app ([`crate::filedlg::files_dir`]). The recordings and
+/// clips go to the shared folder instead ([`default_dir`]).
 fn user_dir() -> PathBuf {
     user_dir_from(
         crate::filedlg::files_dir(),
@@ -89,27 +89,51 @@ fn user_dir_from(files: Option<PathBuf>, home: Option<std::ffi::OsString>) -> Pa
         .join("RustyAirSDR")
 }
 
+/// The default folder `sub` of the recordings or clips. On Android it is in
+/// `Download/RustyAirSDR`, which file managers open.
 fn default_dir(sub: &str) -> String {
-    user_dir().join(sub).to_string_lossy().into_owned()
+    crate::filedlg::shared_dir()
+        .unwrap_or_else(user_dir)
+        .join(sub)
+        .to_string_lossy()
+        .into_owned()
 }
 
-/// Makes the folder `dir` for a recording. When that fails (a folder saved
+/// Android: a saved folder in the app's own folder, which file managers
+/// cannot open, becomes the same folder of `Download/RustyAirSDR`.
+fn use_shared(dir: &mut String) {
+    if let (Some(shared), Some(files)) = (crate::filedlg::shared_dir(), crate::filedlg::files_dir())
+        && let Some(d) = crate::filedlg::in_shared(Path::new(&*dir), &files, &shared)
+    {
+        *dir = d.to_string_lossy().into_owned();
+    }
+}
+
+/// Makes the folder `dir` for a recording and tries to write there. When that fails (a folder saved
 /// by an older version on Android, a drive that is gone), the recording goes
 /// to the default folder `sub` instead and `dir` is set to it; the text then
 /// says so. Err: no folder can be made.
 fn ready_dir(dir: &mut String, sub: &str) -> Result<Option<String>, String> {
-    ready_dir_or(dir, default_dir(sub))
+    let shared = crate::filedlg::ask_shared_dir();
+    use_shared(dir);
+    let moved = ready_dir_or(dir, default_dir(sub))?;
+    if cfg!(target_os = "android") && shared.is_none() {
+        return Ok(Some(format!(
+            "The recording goes to {dir}, which a file manager may not open. Allow the storage access that Android asks for: the next recording then goes to Download/RustyAirSDR."
+        )));
+    }
+    Ok(moved)
 }
 
 fn ready_dir_or(dir: &mut String, def: String) -> Result<Option<String>, String> {
-    let Err(e) = std::fs::create_dir_all(&*dir) else {
+    let Err(e) = crate::filedlg::check_writable(Path::new(&*dir)) else {
         return Ok(None);
     };
     if def == *dir {
-        return Err(format!("cannot create the folder {dir}: {e}"));
+        return Err(format!("cannot write to the folder {dir}: {e}"));
     }
-    std::fs::create_dir_all(&def)
-        .map_err(|e2| format!("cannot create the folder {dir}: {e}; nor {def}: {e2}"))?;
+    crate::filedlg::check_writable(Path::new(&def))
+        .map_err(|e2| format!("cannot write to the folder {dir}: {e}; nor {def}: {e2}"))?;
     let text = format!("The folder {dir} cannot be used ({e}), so the recording goes to {def}.");
     log::warn!("{text}");
     *dir = def;
@@ -117,13 +141,15 @@ fn ready_dir_or(dir: &mut String, def: String) -> Result<Option<String>, String>
 }
 
 fn folder_row(ui: &mut Ui, label: &str, dir: &mut String) {
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         let name_lbl = ui.label(label);
         ui.text_edit_singleline(dir).labelled_by(name_lbl.id);
         if ui.button("Open").on_hover_text("Open this folder in the file manager").clicked() {
             crate::widgets::codecs::reveal(ui.ctx(), Path::new(&*dir));
         }
-        if ui.button("Select...").clicked()
+        // Android has no dialog that gives the path of a folder
+        if !cfg!(target_os = "android")
+            && ui.button("Select...").clicked()
             && let Some(p) = crate::filedlg::FileDialog::new().set_directory(&*dir).pick_folder()
         {
             *dir = p.to_string_lossy().into_owned();

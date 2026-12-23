@@ -21,6 +21,8 @@ mod engine_slot;
 pub mod codec_import;
 mod filedlg;
 mod logo;
+#[cfg(any(target_os = "android", test))]
+mod move_files;
 #[cfg(test)]
 mod hw_guard;
 #[cfg(test)]

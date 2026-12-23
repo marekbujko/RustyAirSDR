@@ -217,6 +217,9 @@ pub(super) fn call_path(dir: &Path, c: &Call, freq_hz: f64, ext: &str) -> PathBu
 /// cannot be made (a drive that is gone, a read-only folder of an older version on Android) or an empty field gives
 /// way to the default folder, as for the other recordings.
 fn ready(dir: &mut String, checked: &mut Option<String>, s: &Shared) {
+    if crate::filedlg::ask_shared_dir().is_some() {
+        super::use_shared(dir);
+    }
     ready_or(dir, checked, s, || super::default_dir("Recordings"));
 }
 
