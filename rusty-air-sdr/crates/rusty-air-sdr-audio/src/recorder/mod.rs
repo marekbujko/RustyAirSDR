@@ -13,7 +13,6 @@ use crate::cleanup::{CleanupChain, CleanupSettings};
 use crate::storage;
 use crate::wav::nth_path;
 use crossbeam_channel::{Receiver, Sender, TrySendError, bounded};
-use rusty_air_sdr_core::AudioBlock;
 use rusty_air_sdr_engine::{Tap, TapCtx, TapEvent, TapMask};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -107,26 +106,6 @@ impl Tap for AudioRecTap {
         let frames = (st.len() / 2) as u64;
         if let Err(TrySendError::Full(_)) = self.tx.try_send(Block { rate: a.rate, st }) {
             self.shared.dropped.fetch_add(frames, Ordering::Relaxed);
-        }
-    }
-}
-
-/// An audio block as interleaved stereo; NaN becomes 0.
-pub fn to_stereo(a: &AudioBlock) -> Vec<f32> {
-    let clean = |x: f32| if x.is_finite() { x } else { 0.0 };
-    match a.channels {
-        1 => a
-            .samples
-            .iter()
-            .flat_map(|&x| [clean(x), clean(x)])
-            .collect(),
-        2 => a.samples.iter().map(|&x| clean(x)).collect(),
-        n => {
-            let n = usize::from(n.max(1));
-            a.samples
-                .chunks_exact(n)
-                .flat_map(|f| [clean(f[0]), clean(f[1])])
-                .collect()
         }
     }
 }
@@ -515,9 +494,11 @@ impl RecWriter {
 mod mp3;
 mod options;
 mod sink;
+mod stereo;
 pub use options::audio_file_name;
 pub use mp3::{MP3_KBPS, Mp3Writer, mp3_available};
 pub use sink::AudioFormat;
+pub use stereo::to_stereo;
 use sink::Sink;
 #[cfg(test)]
 mod tests;
