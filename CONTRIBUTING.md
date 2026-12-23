@@ -86,6 +86,6 @@ By making a contribution to this project, I certify that:
 ## Making a release
 
 1. Set the version in `rusty-air-sdr/Cargo.toml` (workspace `version`) and commit it on `main`.
-2. Make and push a tag: `git tag v0.1.0 && git push origin v0.1.0`.
+2. Make and push a tag: `git tag v0.3.0 && git push origin v0.3.0`. Each part of the number is one digit: after `v0.3.9` comes `v0.4.0`. The next release after `v0.2.6` is `v0.3.0`: Android, the .deb and Arch packages and older programs still count `v0.2.48` as newer than any other `v0.2.x`.
 3. The workflow `.github/workflows/release.yml` builds Windows, Linux (x86_64 and aarch64) and macOS (Apple silicon) archives and uploads them to the GitHub release of that tag. It makes the release if it is not there.
 4. To build an existing tag again, run the "Release" workflow by hand (Actions > Release > Run workflow) and type the tag. Files with the same name are replaced.
