@@ -106,8 +106,8 @@ impl OperatePanel {
     /// What the other pages say while the station is armed or sends.
     pub(super) fn guard_text(&self) -> Option<String> {
         match &self.running {
-            Some(r) => Some(format!("TX {}: {}", r.to, r.msg)),
-            None => self.armed.then(|| format!("ARMED: {} (Ham page)", self.goes_to())),
+            Some(r) if !r.token.stopped() => Some(format!("TX {}: {}", r.to, r.msg)),
+            _ => self.armed.then(|| format!("ARMED: {} (Ham page)", self.goes_to())),
         }
     }
 

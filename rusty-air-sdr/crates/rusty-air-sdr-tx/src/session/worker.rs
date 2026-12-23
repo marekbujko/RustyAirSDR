@@ -107,6 +107,12 @@ impl TxSession {
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
+        // also after a panic of the thread
+        self.shared
+            .stats
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .running = false;
     }
 
     /// Wait until the session ends by itself (payload end or time limit) or `timeout` passes.

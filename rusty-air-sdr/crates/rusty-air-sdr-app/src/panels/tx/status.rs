@@ -5,6 +5,7 @@
 //! "Sent" list of `tx_panel.cpp`).
 
 use super::*;
+use std::sync::mpsc::TryRecvError;
 use state::target_name;
 
 /// The most lines of the TX log.
@@ -13,9 +14,12 @@ const MAX_LOG: usize = 200;
 impl TxPanel {
     /// Take a started session, and log the one that ended. Called each frame.
     pub(super) fn poll_session(&mut self) {
-        if let Some(rx) = &self.starting
-            && let Ok(r) = rx.try_recv()
-        {
+        let r = match self.starting.as_ref().map(Receiver::try_recv) {
+            Some(Ok(r)) => Some(r),
+            Some(Err(TryRecvError::Disconnected)) => Some(Err("the start failed".into())),
+            _ => None,
+        };
+        if let Some(r) = r {
             self.starting = None;
             match r {
                 Ok((s, entry)) => {

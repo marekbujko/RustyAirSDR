@@ -193,10 +193,10 @@ impl OperatePanel {
         self.chosen.clear();
         if let Some(r) = &mut self.running {
             r.token.cancel();
+            // `starting` stays until the worker let the radio go
             if let Some(s) = &mut r.session {
                 s.stop();
             }
-            r.starting = None;
         }
         self.status = "Halted".into();
     }
@@ -298,7 +298,8 @@ impl OperatePanel {
                     self.slots.insert(slot_index(slot + 0.01, self.period()), 'F');
                     return;
                 }
-                Err(_) => return,
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => r.starting = None,
             }
         }
         let Some(s) = &r.session else {
@@ -424,10 +425,13 @@ impl OperatePanel {
         self.take_events();
         self.end_of_burst();
         if !self.armed
-            && let Some(Running { session: Some(s), .. }) = &mut self.running
-            && s.running()
+            && let Some(r) = &mut self.running
         {
-            s.stop();
+            // also a burst that is still starting
+            r.token.cancel();
+            if let Some(s) = &mut r.session {
+                s.stop();
+            }
         }
         self.schedule(now);
         if !self.beacon.stop_reason().is_empty() && !self.beacon.active() {
