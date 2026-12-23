@@ -210,7 +210,7 @@ fn scheduler_and_trunking_follower_are_scan_tabs_on_the_phone() {
 /// channel can be recorded and removed; two channels are one column.
 #[test]
 fn channels_of_the_scan_page_fit_the_phone() {
-    for size in [PHONE, egui::vec2(320.0, 800.0)] {
+    for size in [PHONE, egui::vec2(320.0, 800.0), egui::vec2(800.0, 390.0)] {
         let mut app = new_app();
         app.s.workspace = Workspace::Scan;
         app.s.scan_tab = "Channels".into();
@@ -237,12 +237,15 @@ fn channels_of_the_scan_page_fit_the_phone() {
                 }
             }
         }
-        assert_eq!(lefts[0], lefts[1], "one column");
+        if size.x < 600.0 {
+            assert_eq!(lefts[0], lefts[1], "one column");
+        }
         for label in ["+ Channel", "Mute all", "Unmute all"] {
             let r = h.get_by_label(label).rect();
             assert!(r.right() <= size.x + 0.5 && r.height() >= 44.0, "{label} at {size}: {r:?}");
         }
-        h.get_all_by_label("Remove").next().unwrap().click();
+        // on its side the phone shows the card after a scroll: not a tap at a place on the screen
+        h.get_all_by_label("Remove").next().unwrap().click_accesskit();
         h.run();
         assert_eq!(h.get_all_by_label("Remove").count(), 1);
     }

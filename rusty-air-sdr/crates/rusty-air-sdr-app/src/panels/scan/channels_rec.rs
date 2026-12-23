@@ -62,10 +62,15 @@ impl ChannelRecorder {
         let thread = std::thread::Builder::new()
             .name("scan-channel-rec".into())
             .spawn(move || {
-                if let Err(e) = write(&path, &rx, &stopped, &w)
+                let mut file = None;
+                let r = write(&path, &rx, &stopped, &w, &mut file);
+                // also after an error: the header of what is on the disk
+                let closed = file.map_or(Ok(()), |f| f.finish().map(|_| ()));
+                if let Err(e) = r.and(closed)
                     && let Ok(mut w) = w.lock()
                 {
-                    w.error = format!("{}: {e}", path.display());
+                    let at = w.files.last().unwrap_or(&path).display().to_string();
+                    w.error = format!("{at}: {e}");
                 }
             })
             .map_err(|e| e.to_string())?;
@@ -100,7 +105,8 @@ impl ChannelRecorder {
         let w = self.written.lock().map(|w| w.clone()).unwrap_or_default();
         let files: Vec<String> = w.files.iter().map(|p| p.display().to_string()).collect();
         match (w.error.is_empty(), files.is_empty()) {
-            (false, _) => Err(format!("The recording ended: {}", w.error)),
+            (false, true) => Err(format!("The recording ended, nothing was saved: {}", w.error)),
+            (false, false) => Err(format!("The recording ended early: {}. What came before is in {}", w.error, files.join(", "))),
             (true, true) => Err("No file was saved: the channel gave no sound while it recorded.".into()),
             (true, false) => Ok(format!("Saved {}", files.join(", "))),
         }
@@ -127,8 +133,8 @@ fn create(path: &Path, b: &AudioBlock) -> CoreResult<(PathBuf, WavWriter)> {
     }
 }
 
-fn write(path: &Path, rx: &Receiver<AudioBlock>, stopped: &Receiver<()>, written: &Mutex<Written>) -> CoreResult<()> {
-    let mut file: Option<WavWriter> = None;
+/// Write what comes until the stop. The caller closes the last `file`.
+fn write(path: &Path, rx: &Receiver<AudioBlock>, stopped: &Receiver<()>, written: &Mutex<Written>, file: &mut Option<WavWriter>) -> CoreResult<()> {
     // the blocks still to write, once the user stopped the recording
     let mut left: Option<usize> = None;
     loop {
@@ -151,11 +157,11 @@ fn write(path: &Path, rx: &Receiver<AudioBlock>, stopped: &Receiver<()>, written
         if b.rate == 0 || !(1..=2).contains(&b.channels) {
             continue;
         }
-        // a WAV file has one format: the sound goes on in a new file when it changes (FM that turns stereo)
+        // a WAV file has one format: the sound goes on in a new file when it changes
         if let Some(w) = file.take_if(|w| w.rate() != b.rate || w.channels() != b.channels) {
             w.finish()?;
         }
-        let w = match &mut file {
+        let w = match file {
             Some(w) => w,
             None => {
                 let (p, w) = create(path, &b)?;
@@ -166,9 +172,6 @@ fn write(path: &Path, rx: &Receiver<AudioBlock>, stopped: &Receiver<()>, written
             }
         };
         w.write_f32(&b.samples)?;
-    }
-    if let Some(w) = file {
-        w.finish()?;
     }
     Ok(())
 }

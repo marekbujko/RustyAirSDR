@@ -84,7 +84,7 @@ impl RecorderPanel {
                     .on_hover_text(TIP_FORMAT);
             });
         });
-        rec_scope::line(ui, cx.snapshot);
+        rec_scope::line(ui, cx.snapshot, rec_scope::RECORD);
         ui.horizontal_wrapped(|ui| {
             ui.checkbox(&mut self.s.gated, "Skip silence").on_hover_text("Save only while there is signal");
             ui.add_enabled(self.s.gated, egui::Checkbox::new(&mut self.s.split, "Split")).on_hover_text("One file for each transmission");

@@ -16,7 +16,7 @@
 use super::super::{EngineHost, Panel, PanelCtx, PanelGroup};
 use super::channels_rec::{ChannelRecorder, scan_recordings_dir};
 use super::shared::Sh;
-use crate::widgets::phone_bar::touch_sized;
+use crate::widgets::phone_bar::{TOUCH_H, touch_sized};
 use egui::{Color32, RichText, Ui};
 use rusty_air_sdr_engine::{Command, ListenSpec, MAX_LISTEN};
 use rusty_air_sdr_scan::channels::{ChannelFilter, ChannelSet, DEFAULT_WIDTH_HZ, ListenChannel};
@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 
 /// The part of the captured band that a channel must be in.
 const USABLE: f64 = 0.9;
-/// Below this width (points) the page is one column with finger-sized controls (the phone).
+/// Below this width (points) the page is one column.
 const NARROW: f32 = 600.0;
 /// Width of the contents of a card on a wide page.
 const CARD_W: f32 = 280.0;
@@ -42,6 +42,17 @@ struct Saved {
     from_hunt: bool,
 }
 
+/// One line over the cards.
+struct Line {
+    freq_hz: f64,
+    /// A problem (not the name of a saved file).
+    bad: bool,
+    text: String,
+}
+
+/// The most lines over the cards.
+const LINES: usize = 4;
+
 pub(super) struct ChannelsPanel {
     sh: Sh,
     saved: Saved,
@@ -52,37 +63,29 @@ pub(super) struct ChannelsPanel {
     closing: Vec<(f64, ChannelRecorder)>,
     /// What the engine was told last (id, mode, freq, play, rec).
     sent: Vec<(u32, String, i64, bool, bool)>,
-    msg: String,
-    /// `msg` is a problem (not the name of a saved file).
-    msg_bad: bool,
+    /// What happened to the recordings and to "+ Channel", oldest first.
+    lines: Vec<Line>,
 }
 
 impl ChannelsPanel {
     pub(super) fn new(sh: Sh) -> Self {
-        let saved = Saved {
-            set: ChannelSet::new(0.0),
-            from_hunt: true,
-            ..Saved::default()
-        };
-        ChannelsPanel {
-            sh,
-            saved,
-            t0: Instant::now(),
-            recorders: HashMap::new(),
-            closing: Vec::new(),
-            sent: Vec::new(),
-            msg: String::new(),
-            msg_bad: false,
-        }
+        let saved = Saved { set: ChannelSet::new(0.0), from_hunt: true, ..Saved::default() };
+        ChannelsPanel { sh, saved, t0: Instant::now(), recorders: HashMap::new(), closing: Vec::new(), sent: Vec::new(), lines: Vec::new() }
     }
 
     fn now(&self) -> f64 {
         self.t0.elapsed().as_secs_f64()
     }
 
-    fn tell(&mut self, bad: bool, text: String) {
-        self.msg = text;
-        self.msg_bad = bad;
+    /// Show a line in place of the one of the same frequency. Lines of other frequencies stay.
+    fn tell(&mut self, freq_hz: f64, bad: bool, text: &str) {
+        self.lines.retain(|l| l.freq_hz != freq_hz);
+        self.lines.push(Line { freq_hz, bad, text: format!("{:.5} MHz: {text}", freq_hz / 1e6) });
+        if self.lines.len() > LINES {
+            // the oldest saved file goes first, a problem only when there is nothing else
+            let i = self.lines.iter().position(|l| !l.bad).unwrap_or(0);
+            self.lines.remove(i);
+        }
     }
 
     /// Start and stop the recorders to agree with the Rec switches. Never waits for a file: see `channels_rec`.
@@ -93,14 +96,8 @@ impl ChannelsPanel {
                 c.recording = false;
             }
         }
-        let want: Vec<(u32, f64, String)> = self
-            .saved
-            .set
-            .channels()
-            .iter()
-            .filter(|c| c.recording)
-            .map(|c| (c.id, c.freq_hz, c.mode.clone()))
-            .collect();
+        let want: Vec<(u32, f64, String)> =
+            self.saved.set.channels().iter().filter(|c| c.recording).map(|c| (c.id, c.freq_hz, c.mode.clone())).collect();
         for (id, (f, mut r)) in std::mem::take(&mut self.recorders) {
             if want.iter().any(|w| w.0 == id) {
                 self.recorders.insert(id, (f, r));
@@ -118,7 +115,7 @@ impl ChannelsPanel {
                 Ok(t) => (false, t),
                 Err(t) => (true, t),
             };
-            self.tell(bad, format!("{:.5} MHz: {text}", f / 1e6));
+            self.tell(f, bad, &text);
         }
         for (id, f, mode) in want {
             if self.recorders.contains_key(&id) {
@@ -126,11 +123,11 @@ impl ChannelsPanel {
             }
             match ChannelRecorder::start(&scan_recordings_dir(), f, &mode) {
                 Ok(r) => {
-                    self.msg.clear(); // the line of the recording before
+                    self.lines.retain(|l| l.bad && l.freq_hz != f); // the lines of the recordings before
                     self.recorders.insert(id, (f, r));
                 }
                 Err(e) => {
-                    self.tell(true, format!("Cannot record: {e}"));
+                    self.tell(f, true, &format!("Cannot record: {e}"));
                     if let Some(c) = self.saved.set.find_mut(id) {
                         c.recording = false;
                     }
@@ -162,31 +159,13 @@ impl ChannelsPanel {
     /// Tell the engine when the channels changed.
     fn send_specs(&mut self, cx: &mut PanelCtx<'_>) {
         let specs = self.specs();
-        let key: Vec<_> = specs
-            .iter()
-            .map(|s| {
-                (
-                    s.id,
-                    s.mode.0.to_owned(),
-                    s.freq.round() as i64,
-                    s.play,
-                    s.audio_out.is_some(),
-                )
-            })
-            .collect();
+        let key: Vec<_> = specs.iter().map(|s| (s.id, s.mode.0.to_owned(), s.freq.round() as i64, s.play, s.audio_out.is_some())).collect();
         if key != self.sent && cx.send(Command::SetListen(specs)) {
             self.sent = key;
         }
     }
 
-    fn card(
-        &mut self,
-        ui: &mut Ui,
-        c: &ListenChannel,
-        now: f64,
-        width: f32,
-        narrow: bool,
-    ) -> Option<u32> {
+    fn card(&mut self, ui: &mut Ui, c: &ListenChannel, now: f64, width: f32, touch: bool) -> Option<u32> {
         let mut remove = None;
         let set = &mut self.saved.set;
         let st = self.sh.get_listen(c.id);
@@ -196,14 +175,8 @@ impl ChannelsPanel {
                 ui.set_width(width);
                 ui.set_opacity(if c.muted { 0.62 } else { 1.0 });
                 ui.horizontal(|ui| {
-                    let f = RichText::new(format!("{:.5}", c.freq_hz / 1e6))
-                        .monospace()
-                        .strong();
-                    ui.label(if c.open {
-                        f.color(Color32::from_rgb(90, 200, 250))
-                    } else {
-                        f
-                    });
+                    let f = RichText::new(format!("{:.5}", c.freq_hz / 1e6)).monospace().strong();
+                    ui.label(if c.open { f.color(Color32::from_rgb(90, 200, 250)) } else { f });
                     ui.label(RichText::new(&c.mode).weak());
                     if c.recording {
                         ui.colored_label(Color32::from_rgb(230, 80, 80), "rec");
@@ -214,11 +187,7 @@ impl ChannelsPanel {
                     }
                 });
                 let frac = ((c.level_db + 90.0) / 90.0).clamp(0.0, 1.0) as f32;
-                ui.add(
-                    egui::ProgressBar::new(frac)
-                        .desired_width(width - 8.0)
-                        .desired_height(6.0),
-                );
+                ui.add(egui::ProgressBar::new(frac).desired_width(width - 8.0).desired_height(6.0));
                 let state = match &st {
                     Some(s) if !s.active => s.note.clone().unwrap_or_else(|| "not running".into()),
                     Some(s) if s.voice => format!("{:.0} dB, voice", c.level_db),
@@ -235,28 +204,15 @@ impl ChannelsPanel {
                 ui.horizontal_wrapped(|ui| {
                     let Some(m) = set.find_mut(c.id) else { return };
                     // a finger sees no hover text: the phone has the words
-                    let (mute, solo, squelch) = if narrow {
-                        ("Mute", "Solo", "Squelch ")
-                    } else {
-                        ("M", "S", "")
-                    };
-                    if narrow {
+                    let (mute, solo, squelch) = if touch { ("Mute", "Solo", "Squelch ") } else { ("M", "S", "") };
+                    if touch {
                         touch_sized(ui);
                     }
                     ui.toggle_value(&mut m.muted, mute).on_hover_text("Mute");
-                    ui.toggle_value(&mut m.solo, solo)
-                        .on_hover_text("Solo: only the soloed channels play");
-                    ui.toggle_value(&mut m.recording, "Rec").on_hover_text(
-                        "Record the sound of this channel (WAV, scan recordings folder)",
-                    );
-                    ui.add(
-                        egui::DragValue::new(&mut m.squelch_db)
-                            .range(-120.0..=0.0)
-                            .speed(0.5)
-                            .prefix(squelch)
-                            .suffix(" dB"),
-                    )
-                    .on_hover_text("Squelch: the channel opens over this level");
+                    ui.toggle_value(&mut m.solo, solo).on_hover_text("Solo: only the soloed channels play");
+                    ui.toggle_value(&mut m.recording, "Rec").on_hover_text("Record the sound of this channel (WAV, scan recordings folder)");
+                    ui.add(egui::DragValue::new(&mut m.squelch_db).range(-120.0..=0.0).speed(0.5).prefix(squelch).suffix(" dB"))
+                        .on_hover_text("Squelch: the channel opens over this level");
                     if ui.button("Remove").clicked() {
                         remove = Some(c.id);
                     }
@@ -290,11 +246,7 @@ impl Panel for ChannelsPanel {
         }
         let hunt = self.sh.get().hunt_open.clone();
         if let Some((f, mode)) = hunt {
-            let mode = if mode.is_empty() {
-                cx.mode.0.to_owned()
-            } else {
-                mode
-            };
+            let mode = if mode.is_empty() { cx.mode.0.to_owned() } else { mode };
             set.prove(f, &mode, now, self.saved.from_hunt, MAX_LISTEN);
         }
         set.tick(now);
@@ -308,14 +260,19 @@ impl Panel for ChannelsPanel {
         // read before anything is drawn: a row that is too long would widen it
         let width = ui.available_width();
         let narrow = width < NARROW;
+        // also a phone on its side, which is wide
+        let touch = narrow || crate::widgets::sheet::area(ui.ctx()).is_some();
         ui.horizontal_wrapped(|ui| {
-            if narrow {
+            if touch {
                 touch_sized(ui);
             }
             if ui.button("+ Channel").on_hover_text("Add a channel on the frequency of the RX tab").clicked() {
                 let mode = cx.mode.0.to_owned();
+                let n = self.saved.set.channels().len();
                 if self.saved.set.add(tuned, &mode, DEFAULT_WIDTH_HZ, MAX_LISTEN).is_none() {
-                    self.tell(true, format!("{:.5} MHz is not in the captured band, or the set is full ({MAX_LISTEN}).", tuned / 1e6));
+                    self.tell(tuned, true, &format!("not in the captured band, or the set is full ({MAX_LISTEN})."));
+                } else if self.saved.set.channels().len() == n {
+                    self.tell(tuned, false, "this channel is in the list already.");
                 }
             }
             egui::ComboBox::from_id_salt("scan-ch-filter").selected_text(self.saved.filter.name()).width(110.0).show_ui(ui, |ui| {
@@ -333,13 +290,15 @@ impl Panel for ChannelsPanel {
             }
             ui.checkbox(&mut self.saved.from_hunt, "add the catches of the hunt");
         });
-        if !self.msg.is_empty() {
-            let color = if self.msg_bad {
-                Color32::from_rgb(230, 170, 60)
-            } else {
-                ui.visuals().weak_text_color()
-            };
-            ui.add(egui::Label::new(RichText::new(&self.msg).color(color)).wrap());
+        for l in &self.lines {
+            let color = if l.bad { Color32::from_rgb(230, 170, 60) } else { ui.visuals().weak_text_color() };
+            ui.add(egui::Label::new(RichText::new(&l.text).color(color)).wrap());
+        }
+        if self.lines.iter().any(|l| l.bad) {
+            let h = if touch { TOUCH_H } else { 0.0 };
+            if ui.add(egui::Button::new("Hide messages").min_size(egui::vec2(0.0, h))).clicked() {
+                self.lines.clear();
+            }
         }
         ui.separator();
         if self.saved.set.channels().is_empty() {
@@ -348,27 +307,20 @@ impl Panel for ChannelsPanel {
         }
         let frame = egui::Frame::group(ui.style()).total_margin().sum().x;
         let gap = ui.spacing().item_spacing.x;
-        let (card_w, cols) = if narrow {
-            (width - frame, 1)
-        } else {
-            (
-                CARD_W,
-                (((width + gap) / (CARD_W + frame + gap)) as usize).max(1),
-            )
-        };
-        let list: Vec<ListenChannel> = self
-            .saved
-            .set
-            .channels()
-            .iter()
-            .filter(|c| self.saved.filter.passes(c))
-            .cloned()
-            .collect();
+        let (card_w, cols) = if narrow { (width - frame, 1) } else { (CARD_W, (((width + gap) / (CARD_W + frame + gap)) as usize).max(1)) };
+        let list: Vec<ListenChannel> = self.saved.set.channels().iter().filter(|c| self.saved.filter.passes(c)).cloned().collect();
+        if list.is_empty() {
+            ui.label(RichText::new(format!("No channel passes the filter \"{}\".", self.saved.filter.name())).weak());
+            let h = if touch { TOUCH_H } else { 0.0 };
+            if ui.add(egui::Button::new("Show all").min_size(egui::vec2(0.0, h))).clicked() {
+                self.saved.filter = ChannelFilter::All;
+            }
+        }
         let mut remove = Vec::new();
         for row in list.chunks(cols) {
             ui.horizontal_top(|ui| {
                 for c in row {
-                    if let Some(id) = self.card(ui, c, now, card_w, narrow) {
+                    if let Some(id) = self.card(ui, c, now, card_w, touch) {
                         remove.push(id);
                     }
                 }

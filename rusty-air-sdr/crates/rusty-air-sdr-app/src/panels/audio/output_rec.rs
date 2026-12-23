@@ -257,7 +257,7 @@ impl Panel for RecorderPanel {
                 ));
             }
         });
-        rec_scope::line(ui, cx.snapshot);
+        rec_scope::line(ui, cx.snapshot, rec_scope::RECORD);
         let a = self.audio.stats();
         if !a.error.is_empty() {
             ui.colored_label(egui::Color32::LIGHT_RED, a.error);
