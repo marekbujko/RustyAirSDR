@@ -252,6 +252,9 @@ impl Panel for TrunkingPanel {
             st.missed_denied,
             st.encrypted
         ));
+        if self.f.own_carrier > 0 {
+            ui.weak("A call on the control channel's own carrier plays in the main receiver. It is in the Calls tab, not in the call log here.");
+        }
         ui.horizontal(|ui| {
             let mut c = self.s.cfg.clone();
             let forced = by_top(cx);

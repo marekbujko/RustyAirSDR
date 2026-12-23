@@ -111,7 +111,7 @@ fn a_tetra_release_ends_the_call_and_the_own_carrier_is_left_to_the_main_receive
     assert!(closes(&f.step(&on, &[rel], 5.0)));
     let own = tetra(79, CC).field("this_carrier", "yes");
     assert!(f.step(&snap(CC, false), &[own], 10.0).is_empty());
-    assert_eq!(f.grants_seen, 2);
+    assert_eq!((f.grants_seen, f.own_carrier), (2, 1));
 }
 
 #[test]

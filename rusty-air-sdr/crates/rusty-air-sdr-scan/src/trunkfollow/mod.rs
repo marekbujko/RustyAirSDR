@@ -48,6 +48,8 @@ pub struct Follower {
     view: Arc<Mutex<SliceView>>,
     /// Grants read from the decodes since the start.
     pub grants_seen: u64,
+    /// Those of them for a call on the main receiver's own carrier (TETRA): it plays there, not through the follower.
+    pub own_carrier: u64,
     /// The channels of a DMR Tier III or NXDN network learnt while listening (learn.rs).
     pub learner: ChannelLearner,
     /// The last channel learnt, for the panel.
@@ -89,6 +91,7 @@ impl Follower {
             pool,
             view,
             grants_seen: 0,
+            own_carrier: 0,
             learner: ChannelLearner::default(),
             last_learnt: None,
             waiting: Default::default(),
@@ -234,6 +237,7 @@ impl Follower {
         let own = f("this_carrier") == Some("yes") && f("wide_freq_hz").is_none();
         if own {
             self.grants_seen += 1;
+            self.own_carrier += 1;
         }
         !own
     }
