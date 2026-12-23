@@ -101,12 +101,15 @@ pub fn quality_ui(ui: &mut Ui, table: Option<&TableOut>, running: bool, state: R
                 rows.push(vec!["decodes".into(), status.decodes.to_string()]);
             }
             fallback = rows;
-            (state.word(), &fallback)
+            ("", &fallback)
         }
     };
     ui.horizontal(|ui| {
-        ui.label("Why:");
-        ui.colored_label(verdict_color(ui, verdict), verdict);
+        state.label(ui);
+        if !verdict.is_empty() {
+            ui.label("Why:");
+            ui.colored_label(verdict_color(ui, verdict), verdict);
+        }
     });
     egui::Grid::new("quality-rows").num_columns(2).spacing([24.0, 2.0]).show(ui, |ui| {
         for r in rows {
@@ -163,8 +166,6 @@ impl ReceiverPanel {
         });
         if cx.running {
             ui.weak(format!("noise {:.1} dB, {} carriers, at most {}", self.carriers.noise_db(), list.len(), carriers::MAX_CARRIERS));
-        } else {
-            ui.weak("Stopped. Press Start to see the carriers.");
         }
         let half = 0.5 * cx.channel_width.abs().max(1.0);
         egui::ScrollArea::horizontal().id_salt("carriers-scroll").show(ui, |ui| {

@@ -17,7 +17,7 @@ impl RustyAirSdrApp {
     /// spectrum and the waterfall.
     pub(super) fn rx_page(&mut self, ui: &mut Ui) {
         let st = ToolbarState {
-            running: self.snap.running,
+            running: self.runs(),
             engine_ok: self.engine.is_ok(),
             state: self.rx_state(),
             recording: self.recording(),
@@ -57,8 +57,17 @@ impl RustyAirSdrApp {
         });
     }
 
+    /// The receiver runs, or its source is being opened: the button is Stop. After a Stop during the opening it is
+    /// Start again, although the engine can only stop once the radio is open.
+    pub(super) fn runs(&self) -> bool {
+        self.snap.running && !(self.snap.starting && self.stop_asked)
+    }
+
     /// The state of reception, for every place that shows it.
     pub(super) fn rx_state(&self) -> crate::widgets::rx_state::RxState {
+        if self.snap.starting && self.stop_asked {
+            return crate::widgets::rx_state::RxState::Stopped;
+        }
         crate::widgets::rx_state::RxState::of(&self.snap, self.engine.error().is_some() || (self.source_error.is_some() && !self.snap.running))
     }
 

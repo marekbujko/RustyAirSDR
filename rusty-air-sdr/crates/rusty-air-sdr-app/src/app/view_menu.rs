@@ -122,7 +122,7 @@ impl Cmd {
 impl RustyAirSdrApp {
     pub(super) fn run_cmd(&mut self, ctx: &egui::Context, cmd: Cmd) {
         match cmd {
-            Cmd::StartStop if self.snap.running => self.stop(),
+            Cmd::StartStop if self.runs() => self.stop(),
             Cmd::StartStop => self.start(),
             Cmd::OpenFile => self.open_file(),
             Cmd::Settings => self.settings_window.open = true,
@@ -210,7 +210,7 @@ impl RustyAirSdrApp {
 
     /// File > Start receiver / Stop receiver.
     pub(super) fn file_start_item(&mut self, ui: &mut Ui) {
-        let label = if self.snap.running { "Stop receiver" } else { "Start receiver" };
+        let label = if self.runs() { "Stop receiver" } else { "Start receiver" };
         if ui.add(egui::Button::new(label).shortcut_text(ui.ctx().format_shortcut(&KEY_START_STOP))).clicked() {
             ui.close();
             self.run_cmd(ui.ctx(), Cmd::StartStop);

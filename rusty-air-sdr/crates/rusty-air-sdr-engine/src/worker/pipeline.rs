@@ -252,6 +252,7 @@ impl Worker {
                 && self.source.is_none()
                 && self.retry_at.is_none_or(|t| Instant::now() >= t)
             {
+                self.publish(); // the open can block for seconds
                 self.open();
             }
             if self.running && self.source.is_some() {

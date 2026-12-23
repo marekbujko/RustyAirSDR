@@ -121,7 +121,7 @@ impl RustyAirSdrApp {
     pub(super) fn phone_ui(&mut self, ui: &mut Ui) {
         let snap = Arc::clone(&self.snap);
         let st = ToolbarState {
-            running: snap.running,
+            running: self.runs(),
             engine_ok: self.engine.is_ok(),
             state: self.rx_state(),
             recording: self.recording(),

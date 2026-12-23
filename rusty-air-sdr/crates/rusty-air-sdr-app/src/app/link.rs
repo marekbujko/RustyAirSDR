@@ -169,6 +169,7 @@ impl RustyAirSdrApp {
     }
 
     pub(super) fn start(&mut self) {
+        self.stop_asked = false;
         if !self.engine.is_ok() {
             self.spawn_engine(true);
             return;
@@ -189,6 +190,7 @@ impl RustyAirSdrApp {
     }
 
     pub(super) fn stop(&mut self) {
+        self.stop_asked = true;
         self.send(Command::Stop);
     }
 

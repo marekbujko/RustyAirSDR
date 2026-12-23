@@ -100,7 +100,7 @@ impl Receivers {
                 let (dot_rect, _) = ui.allocate_exact_size(vec2(14.0, 22.0), Sense::hover());
                 let dot = match state {
                     RxState::Receiving => Color32::from_rgb(110, 200, 120),
-                    RxState::Searching | RxState::Elsewhere => Color32::from_rgb(200, 200, 200),
+                    RxState::Starting | RxState::Searching | RxState::Elsewhere => Color32::from_rgb(200, 200, 200),
                     RxState::Error => Color32::from_rgb(255, 90, 80),
                     RxState::Stopped | RxState::EndOfFile => Color32::from_gray(110),
                 };

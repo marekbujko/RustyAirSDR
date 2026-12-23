@@ -375,3 +375,27 @@ fn auto_fft_size_follows_the_rate_and_gives_the_rbw() {
     assert!(e.send(Command::SetFftSize(1024)));
     wait_for(&e, 5.0, |s| !s.fft_auto && s.spectrum.len() == 1024);
 }
+
+/// A radio opens in seconds: the snapshot says so, and a Stop given meanwhile is not lost.
+#[test]
+fn a_slow_open_is_starting_and_a_stop_counts() {
+    let (mut f, counts) = factories(tone_src(1000.0), 1, None);
+    let open = f.open_source;
+    f.open_source = Box::new(move |k, r| {
+        std::thread::sleep(Duration::from_millis(400));
+        open(k, r)
+    });
+    let e = Engine::spawn_with(cfg(ModeId("ais"), 0.0, true), true, f);
+    let s = wait_for(&e, 5.0, |s| s.starting);
+    assert!(s.running && !s.failed);
+    wait_for(&e, 5.0, |s| s.running && !s.starting);
+    assert!(e.send(Command::Stop));
+    wait_for(&e, 5.0, |s| !s.running && !s.starting);
+    assert!(e.send(Command::Start));
+    wait_for(&e, 5.0, |s| s.starting);
+    assert!(e.send(Command::Stop));
+    wait_for(&e, 5.0, |s| !s.running && !s.starting);
+    std::thread::sleep(Duration::from_millis(600));
+    assert!(!e.snapshot().running, "it stays stopped");
+    assert_eq!(counts.opens.load(Ordering::SeqCst), 2);
+}

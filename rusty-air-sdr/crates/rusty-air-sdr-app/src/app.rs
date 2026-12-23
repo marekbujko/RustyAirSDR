@@ -115,6 +115,8 @@ pub struct RustyAirSdrApp {
     sent: Sent,
     poll_until: Option<Instant>,
     source_error: Option<String>,
+    /// Stop was the last thing asked for (`runs`).
+    stop_asked: bool,
     spectrum: SpectrumView,
     waterfall: Waterfall,
     decodes: DecodePanel,
@@ -250,6 +252,7 @@ impl RustyAirSdrApp {
             sent: Sent::default(),
             poll_until: None,
             source_error: None,
+            stop_asked: false,
             spectrum: SpectrumView::default(),
             waterfall: Waterfall::default(),
             decodes: DecodePanel::default(),

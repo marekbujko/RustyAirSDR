@@ -231,3 +231,34 @@ fn a_source_that_cannot_be_read_is_an_error() {
     assert!(!h.state().0.snap.running, "nothing plays");
     assert!(has(&h, "Error") && has(&h, "Retry") && !has(&h, "Receiving"));
 }
+
+/// A radio takes seconds to open. The button is Stop meanwhile, and Start again once it was pressed.
+#[test]
+fn a_radio_that_opens_is_starting_and_can_be_stopped() {
+    for size in [egui::vec2(1400.0, 860.0), egui::vec2(390.0, 800.0)] {
+        let mut h = harness(0);
+        in_mode(&mut h, "fm");
+        h.set_size(size);
+        let snap = Arc::make_mut(&mut h.state_mut().0.snap);
+        // the lock of the last run is still there
+        (snap.running, snap.starting, snap.receiver_status.locked) = (true, true, true);
+        h.run_steps(3);
+        assert!(has(&h, "Starting") && !has(&h, "Receiving") && !has(&h, "This mode has no settings."), "{size:?}");
+        h.get_by_label("Stop").click();
+        h.run_steps(3);
+        assert!(has(&h, "Stopped") && has(&h, "Start") && !has(&h, "Starting"), "{size:?}");
+    }
+}
+
+/// The error and its button are on the tabs that open first, also when they have something to show.
+#[test]
+fn the_settings_and_reception_say_the_error() {
+    for (params, tab) in [(0, Tab::Params), (3, Tab::Params), (0, Tab::Reception)] {
+        let mut h = harness(params);
+        h.state_mut().0.tab = tab;
+        let snap = Arc::make_mut(&mut h.state_mut().0.snap);
+        (snap.running, snap.failed, snap.error) = (true, true, Some("source: the radio is in use".into()));
+        h.run_steps(3);
+        assert!(h.query_by_label_contains("It cannot receive now. source: the radio is in use").is_some() && has(&h, "Retry"), "{params} {tab:?}");
+    }
+}

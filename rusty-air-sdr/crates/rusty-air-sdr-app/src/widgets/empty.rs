@@ -38,6 +38,7 @@ impl Empty {
         let on = format!("No {} signal on {}", self.mode, format_freq(self.channel));
         match self.rx {
             RxState::Stopped => "The receiver is stopped.".to_owned(),
+            RxState::Starting => "The receiver is starting. A radio can take a few seconds to open.".to_owned(),
             RxState::EndOfFile => "The recording was played to its end.".to_owned(),
             RxState::Error => format!("It cannot receive now. {}", self.error),
             RxState::Searching | RxState::Elsewhere if self.slots => format!(
@@ -53,6 +54,11 @@ impl Empty {
     pub fn show(&self, ui: &mut Ui) {
         ui.add_space(8.0);
         ui.add(egui::Label::new(&self.what).wrap());
+        self.show_why(ui);
+    }
+
+    /// Only why nothing comes and the button, above something that is not empty.
+    pub fn show_why(&self, ui: &mut Ui) {
         ui.add(egui::Label::new(egui::RichText::new(self.why()).weak()).wrap());
         let button = match self.rx {
             RxState::Stopped => "Start the receiver",

@@ -4,6 +4,7 @@
 //! The right panel: what the mode is, then a tab for each kind of result it gives (`right_tabs`), its reception and
 //! its settings. The mode's main tab opens when the mode is picked.
 
+use crate::widgets::rx_state::RxState;
 use super::RustyAirSdrApp;
 use crate::widgets::band_scan::{self, Action, Input, UiAction};
 use crate::widgets::outputs::tables_csv;
@@ -228,11 +229,14 @@ impl RustyAirSdrApp {
                     }
                 });
                 let limit = self.s.simple.then_some(SIMPLE_PARAMS);
-                if snap.params.is_empty() && !snap.running {
+                let known = here && snap.running && !snap.starting && !snap.failed;
+                if snap.params.is_empty() && !known {
                     // the engine reports the settings of a receiver it has built
                     empty.show(ui);
+                } else if empty.rx == RxState::Error {
+                    empty.show_why(ui);
                 }
-                for (k, v) in self.params.ui(ui, mode, &snap.params, here && snap.running, limit) {
+                for (k, v) in self.params.ui(ui, mode, &snap.params, known, limit) {
                     self.set_param(k, v);
                 }
             }
@@ -267,7 +271,10 @@ impl RustyAirSdrApp {
                 self.calls.ui(ui, &caps, &empty);
             }
             Tab::Reception => {
-                if snap.running {
+                if matches!(empty.rx, RxState::Stopped | RxState::Starting | RxState::EndOfFile | RxState::Error) {
+                    empty.show_why(ui);
+                    ui.separator();
+                } else {
                     crate::widgets::margin::section(ui, crate::widgets::margin::shown(&snap), mode);
                 }
                 let band = self.band();
@@ -279,8 +286,8 @@ impl RustyAirSdrApp {
                     rate: band.rate,
                     channel: band.center + self.s.offset + 0.5 * (lo + hi),
                     channel_width: hi - lo,
-                    running: snap.running,
-                    state: self.rx_state(),
+                    running: snap.running && !snap.starting && !snap.failed,
+                    state: empty.rx,
                     status: &snap.receiver_status,
                     quality,
                 };

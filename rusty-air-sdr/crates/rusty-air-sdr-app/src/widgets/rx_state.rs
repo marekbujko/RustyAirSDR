@@ -10,6 +10,8 @@ use rusty_air_sdr_engine::Snapshot;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RxState {
     Stopped,
+    /// The source is being opened.
+    Starting,
     /// No signal of the mode on the tuned channel.
     Searching,
     /// The same, and another channel of the span has one.
@@ -32,6 +34,9 @@ impl RxState {
         // first, because the receiver keeps its last lock when the radio is lost
         if failed || snap.failed {
             RxState::Error
+        } else if snap.starting {
+            // before the lock, which is still that of the last run
+            RxState::Starting
         } else if snap.running && (snap.receiver_status.locked || mono) {
             RxState::Receiving
         } else if snap.finished {
@@ -48,6 +53,7 @@ impl RxState {
     pub fn word(self) -> &'static str {
         match self {
             RxState::Stopped => "Stopped",
+            RxState::Starting => "Starting",
             RxState::Searching | RxState::Elsewhere => "Searching",
             RxState::Receiving => "Receiving",
             RxState::EndOfFile => "End of file",
@@ -72,6 +78,7 @@ impl RxState {
             _ => {
                 ui.weak(self.word()).on_hover_text(match self {
                     RxState::Elsewhere => ELSEWHERE,
+                    RxState::Starting => "The radio or the file is being opened",
                     RxState::Searching => "No signal of this mode on the channel",
                     _ => "The receiver does not run",
                 });
@@ -107,6 +114,9 @@ mod tests {
         assert_eq!(RxState::of(&s, false).text(), "Searching, another channel is active");
         s.receiver_status.locked = true;
         assert_eq!(RxState::of(&s, false), RxState::Receiving);
+        s.starting = true;
+        assert_eq!(RxState::of(&s, false), RxState::Starting, "the lock is of the last run");
+        s.starting = false;
         // the radio is unplugged: the last lock stays in the status, the engine tries to open it again
         (s.failed, s.error) = (true, Some("source: no such device".into()));
         assert_eq!(RxState::of(&s, false), RxState::Error);

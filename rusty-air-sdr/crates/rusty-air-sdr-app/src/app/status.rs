@@ -163,7 +163,7 @@ impl RustyAirSdrApp {
         ui.separator();
         // the readings of the tuned channel, as the margin beside them; `status` can be of another channel of the span
         let st = &snap.receiver_status;
-        if snap.running {
+        if snap.running && !snap.starting && !snap.failed {
             let off = snap.radio.dbm_offset();
             if off != 0.0 {
                 ui.monospace(format!("level {:.1} dBm", st.level_db + off))

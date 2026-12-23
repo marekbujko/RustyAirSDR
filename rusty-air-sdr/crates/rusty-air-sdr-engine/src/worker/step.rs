@@ -340,6 +340,7 @@ impl Worker {
             receiver_status: self.status.clone(),
             // a refused gain or channel can stay in `error` after Stop: that is no lost source
             failed: self.source_failed && self.source.is_none(),
+            starting: self.running && self.source.is_none() && !self.source_failed,
             error: self.error.clone().or_else(|| self.audio_error.clone()),
             dropped: self.shared.dropped.load(Ordering::Relaxed),
             finished: self.finished,

@@ -244,8 +244,7 @@ pub struct Snapshot {
     /// that the mode needs (None: the mode has no known threshold, or
     /// there is no SNR to compare).
     pub margin: Option<margin::Margin>,
-    /// Decodes since the last start, from all paths: the receiver, the
-    /// second mode and the injected ones (whole span, other threads).
+    /// Decodes since the last start: of the receiver, the second mode and the injected ones (whole span, other threads).
     pub decodes: u64,
     /// Of `decodes`: the injected ones.
     pub injected_decodes: u64,
@@ -254,8 +253,9 @@ pub struct Snapshot {
     pub error: Option<String>,
     /// `error` ended the reception (no source is open); another error, such as one of the sound card, does not.
     pub failed: bool,
-    /// Blocks or decodes dropped because a consumer was slow, since the last start, source or mode. A file waits
-    /// for the sound card (no sound is dropped).
+    /// It runs and the source is not open yet: a radio can take seconds.
+    pub starting: bool,
+    /// Blocks or decodes that a slow consumer lost since the last start, source or mode (a file waits for the sound card).
     pub dropped: u64,
     /// True when a file source reached its end (no loop).
     pub finished: bool,

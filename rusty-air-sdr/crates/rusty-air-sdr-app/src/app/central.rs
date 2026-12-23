@@ -409,8 +409,9 @@ impl RustyAirSdrApp {
         }
         paint_center_arrow(&painter, rect, axis.x(band.center));
         paint_scales(&painter, rect, self.s.colormap, out.wf_levels, rows_per_sec(look.row_rate, fps), ui.ctx().pixels_per_point(), self.waterfall.rows_since_speed_change());
-        if !snap.running {
+        if !snap.running || snap.starting {
             let msg = match self.rx_state() {
+                RxState::Starting => "Starting…",
                 RxState::Error => "Error. Press Start to try again.",
                 RxState::EndOfFile => "End of file. Press Start to play it again.",
                 _ => "Stopped. Press Start.",
