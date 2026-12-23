@@ -405,7 +405,7 @@ pub fn list_rtl_devices() -> Vec<(u32, String)> {
 
 fn open_error(name: &str, what: &str, e: &OpenError) -> Error {
     let hint = if cfg!(windows) && e.kind != Some(nusb::ErrorKind::Busy) {
-        "no access or wrong driver: install the WinUSB driver with Zadig (Options > List All Devices, pick \"Bulk-In, Interface (Interface 0)\" of the dongle)".to_owned()
+        "another program may have the dongle open: close it; if none has, install the WinUSB driver with Zadig (Options > List All Devices, pick \"Bulk-In, Interface (Interface 0)\" of the dongle)".to_owned()
     } else {
         usbhost::access_hint(e, "dongle")
     };

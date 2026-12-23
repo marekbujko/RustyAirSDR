@@ -182,6 +182,11 @@ impl eframe::App for Receivers {
         eframe::set_value(storage, OPEN_KEY, &mask);
     }
 
+    /// A screenshot run leaves the user's settings file alone, the places of windows and scroll bars too.
+    fn persist_egui_memory(&self) -> bool {
+        !self.shot
+    }
+
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
         for a in &mut self.apps {
             a.on_exit(gl);
@@ -200,6 +205,16 @@ mod tests {
     fn keys_of_the_receivers() {
         assert_eq!(rx_key("rusty-air-sdr-settings", 1), "rusty-air-sdr-settings");
         assert_eq!(rx_key("panel.memories", 3), "panel.memories.rx3");
+    }
+
+    #[test]
+    fn a_screenshot_run_leaves_the_settings_file_alone() {
+        for shot in [false, true] {
+            let cc = eframe::CreationContext::_new_kittest(egui::Context::default());
+            let screenshot = shot.then(|| "x.png".into());
+            let rx = Receivers::new(&cc, Options { no_engine: true, screenshot, ..Options::default() });
+            assert_eq!(rx.persist_egui_memory(), !shot);
+        }
     }
 
     #[test]
