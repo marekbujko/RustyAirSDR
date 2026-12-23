@@ -45,11 +45,13 @@ pub(super) struct VoicePanel {
     tab: VoiceTab,
     query: String,
     msg: String,
+    /// `filedlg::moves_done` when the clip folder was read.
+    moves: u32,
 }
 
 impl Default for VoicePanel {
     fn default() -> Self {
-        let m = Arc::new(Monitor::new("voice", &user_dir().join("Voice")));
+        let m = Arc::new(Monitor::new("voice", Path::new(&default_dir("Voice"))));
         #[cfg(test)]
         let seeded = std::env::var("AUDIT_SEED").is_ok().then(|| seed(&m));
         #[allow(unused_mut)]
@@ -62,6 +64,7 @@ impl Default for VoicePanel {
             tab: VoiceTab::default(),
             query: String::new(),
             msg: String::new(),
+            moves: 0,
         };
         #[cfg(test)]
         if let Some(dir) = seeded {
@@ -219,10 +222,16 @@ impl VoicePanel {
             }
             ui.label(format!("{:.0} s ready", self.ring.available_seconds()));
         });
+        // the clips of an older version have arrived in the folder (Android)
+        let moves = crate::filedlg::moves_done();
+        if std::mem::replace(&mut self.moves, moves) != moves {
+            self.clips.scan_folder(Path::new(&self.s.clip_dir), "audio_clip_");
+        }
         folder_row(ui, "Folder:", &mut self.s.clip_dir);
         ui.horizontal(|ui| {
             for secs in [10.0, 30.0, 60.0] {
                 if ui.button(format!("Save last {secs:.0} s")).clicked() {
+                    let ready = ready_dir(&mut self.s.clip_dir, "Clips");
                     let now = now_unix();
                     let p = Path::new(&self.s.clip_dir)
                         .join(format!("audio_clip_{}.wav", Utc::from_unix(now).stamp()));
@@ -239,7 +248,7 @@ impl VoicePanel {
                                 pinned: false,
                             });
                             let _ = self.clips.prune(now);
-                            self.msg.clear();
+                            self.msg = ready.unwrap_or_else(Some).unwrap_or_default();
                         }
                         Err(e) => self.msg = e,
                     }
@@ -330,12 +339,24 @@ impl Panel for VoicePanel {
         self.s.clip_policy = self.s.clip_policy.clamped();
         self.link.monitor().load_settings(&self.s.monitor);
         self.ms = self.link.monitor().settings();
+        let before = self.ms.record_dir.clone();
+        use_shared(&mut self.ms.record_dir);
+        if self.ms.record_dir != before {
+            self.link.monitor().set_settings(self.ms.clone());
+        }
         if v["clip_on"].as_bool() == Some(true) {
             self.ring.configure(self.s.clip_seconds);
         }
         self.clips.set_policy(self.s.clip_policy);
+        use_shared(&mut self.s.clip_dir);
+        self.moves = crate::filedlg::moves_done();
         self.clips
             .scan_folder(Path::new(&self.s.clip_dir), "audio_clip_");
-        self.clips.load_pins(&self.s.clip_pins);
+        // the clips to keep have moved with their folder
+        for pin in self.s.clip_pins.lines().filter(|l| !l.is_empty()) {
+            let mut pin = pin.to_owned();
+            use_shared(&mut pin);
+            self.clips.set_pinned(Path::new(&pin), true);
+        }
     }
 }
