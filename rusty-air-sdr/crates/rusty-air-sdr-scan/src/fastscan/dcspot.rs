@@ -40,11 +40,11 @@ pub(super) fn fill(pw: &mut [f32], d: i64, core: usize, most: usize) {
     let hi = d + grow(&|k| d + k);
     let (from, to) = (pw[lo - 1], pw[hi + 1]);
     let len = (hi - lo + 2) as f32;
-    for i in lo..=hi {
+    for (k, v) in pw[lo..=hi].iter_mut().enumerate() {
         // the core one by one, unless the spike goes on past it
-        let in_core = i + core >= d && i <= d + core;
-        if !in_core || pw[i] > limit {
-            pw[i] = from + (to - from) * (i - lo + 1) as f32 / len;
+        let in_core = (lo + k).abs_diff(d) <= core;
+        if !in_core || *v > limit {
+            *v = from + (to - from) * (k + 1) as f32 / len;
         }
     }
 }
