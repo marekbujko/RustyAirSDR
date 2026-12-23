@@ -14,7 +14,7 @@ use rusty_air_sdr_plugin::manifest::parse;
 use std::path::Path;
 
 const GUIDE: &str = include_str!("../../../docs/PLUGINS.md");
-const GIT: &str = "{ git = \"https://github.com/ruslanjan/RustyAirSDR\" }";
+const GIT: &str = "git = \"https://github.com/ruslanjan/RustyAirSDR\"";
 
 /// The code blocks of the guide of one language, with the last line of text before each.
 fn blocks(language: &str) -> Vec<(&'static str, &'static str)> {
@@ -46,6 +46,9 @@ fn the_manifests_of_the_guide_are_correct() {
         let head = if t.contains("abi = ") { "" } else { "abi = 1\nid = \"part\"\nwasm = \"p.wasm\"\n" };
         let m = parse(&format!("{head}{t}")).unwrap_or_else(|e| panic!("{e}\n{t}"));
         assert!(m.warnings.is_empty(), "{:?}", m.warnings);
+        // released programs of interface version 1 take a default only as text
+        let mut defaults = t.lines().filter_map(|l| l.strip_prefix("default = "));
+        assert!(defaults.all(|d| d.starts_with('"')), "{t}");
     }
 }
 
@@ -73,7 +76,7 @@ fn the_printed_plugin_builds_installs_and_runs() {
     let cargo = file("toml", "Cargo.toml");
     assert!(cargo.contains(GIT));
     let sdk = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/sdk/rust");
-    let cargo = cargo.replace(GIT, &format!("{{ path = '{}' }}", sdk.display()));
+    let cargo = cargo.replace(GIT, &format!("path = '{}'", sdk.display()));
     std::fs::write(dir.join("Cargo.toml"), cargo).unwrap();
     std::fs::write(dir.join("plugin.toml"), file("toml", "plugin.toml")).unwrap();
     std::fs::write(dir.join("src/lib.rs"), file("rust", "src/lib.rs")).unwrap();

@@ -150,6 +150,75 @@ fn the_state_follows_each_change() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// A folder that was copied by hand can come before the folder of install, in the same plugins folder.
+#[test]
+fn install_says_which_folder_wins() {
+    let root = temp_dir("plugins-order");
+    let (user, src) = (root.join("user"), root.join("src"));
+    let hand = plugin(&user, "a_copy", "acme");
+    let set = load(&[&user]);
+    let mut p = PluginsPanel::with_dir(Some(user.clone()));
+    p.refresh(Some(&set), &[]);
+    p.install(&plugin(&src, "p", "acme"));
+    let hand_text = hand.display().to_string();
+    assert!(p.note.contains("But it does not load") && p.note.ends_with(&format!("Delete the folder {hand_text}.")), "{}", p.note);
+    let state = |p: &mut PluginsPanel, dir: &Path| {
+        p.refresh(Some(&set), &[]);
+        p.list.iter().find(|r| r.dir == dir).unwrap().state_text(&p.state).0
+    };
+    let new = user.join("acme");
+    assert_eq!(state(&mut p, &hand), "loaded");
+    let text = state(&mut p, &new);
+    assert!(text.starts_with("not used: the plugin id \"acme\" is also in") && text.contains(&hand_text), "{text}");
+    // without the first one, the other is used
+    p.remove(&hand);
+    assert_eq!(state(&mut p, &new), "new: it loads at the next start");
+    assert_eq!(state(&mut p, &hand), format!("loaded; the copy in {} loads at the next start", new.display()));
+    // a refused double loads when the first one is gone
+    plugin(&user, "a_copy", "acme");
+    let set = load(&[&user]);
+    std::fs::remove_dir_all(&hand).unwrap();
+    p.refresh(Some(&set), &[]);
+    assert_eq!(p.list.iter().find(|r| r.dir == new).unwrap().now, Now::Skipped);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_project_in_the_plugins_folder_is_not_deleted_by_the_window() {
+    let user = temp_dir("plugins-project");
+    let dir = plugin(&user, "acme", "acme");
+    std::fs::write(dir.join("Cargo.toml"), "").unwrap();
+    let mut p = PluginsPanel::with_dir(Some(user.clone()));
+    p.refresh(None, &[]);
+    p.remove(&dir);
+    assert!(p.failed && p.note.contains("holds Cargo.toml") && dir.join("Cargo.toml").is_file(), "{}", p.note);
+    let _ = std::fs::remove_dir_all(user);
+}
+
+/// The folders are read when the window opens, and not in each frame.
+#[test]
+fn the_window_reads_the_folders_when_it_opens_again() {
+    use crate::panels::Panel;
+    let user = temp_dir("plugins-reopen");
+    let mut p = PluginsPanel::with_dir(Some(user.clone()));
+    let st = Station::default();
+    let frame = |p: &mut PluginsPanel, open: bool| {
+        super::tests::with_cx(&[], &st, 100e6, |cx| p.tick(cx));
+        if open {
+            draw(p, &st);
+        }
+        p.list.len()
+    };
+    assert_eq!(frame(&mut p, true), 0);
+    plugin(&user, "alpha", "alpha");
+    State { disabled: vec!["alpha".into()], ..State::default() }.save(&user).unwrap();
+    assert_eq!(frame(&mut p, true), 0, "not in each frame");
+    frame(&mut p, false);
+    assert_eq!(frame(&mut p, true), 1);
+    assert!(p.state.is_disabled("alpha"));
+    let _ = std::fs::remove_dir_all(user);
+}
+
 #[test]
 fn a_plugin_with_problems_does_not_look_fine() {
     let root = temp_dir("plugins-problems");

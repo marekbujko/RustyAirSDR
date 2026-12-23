@@ -151,6 +151,54 @@ fn length_and_frequency_are_correct() {
     }
 }
 
+/// Noise for 0.5 s before and after one carrier of `seconds`.
+fn one_burst(seconds: f64, noise: f32) -> Vec<rusty_air_sdr_core::Complex32> {
+    let mut rng = common::Rng(0x9E37_79B9_7F4A_7C15);
+    (0..((1.0 + seconds) * 48_000.0) as usize)
+        .map(|i| {
+            let t = i as f64 / 48_000.0;
+            let ph = std::f64::consts::TAU * 3000.0 * t;
+            let a = if (0.5..0.5 + seconds).contains(&t) { 1.0 } else { 0.0 };
+            rusty_air_sdr_core::Complex32::new(
+                (a * ph.cos()) as f32 + rng.next() * noise,
+                (a * ph.sin()) as f32 + rng.next() * noise,
+            )
+        })
+        .collect()
+}
+
+/// The noise estimate does not follow a long burst.
+fn long_bursts_have_the_correct_length_and_snr() {
+    let Some(p) = load() else { return };
+    for noise in [0.001f32, 0.01, 0.1, 0.2] {
+        for seconds in [0.06, 0.5, 1.0, 3.0] {
+            let mut rx = p.receiver(0).unwrap();
+            let out = run(&mut rx, &one_burst(seconds, noise), 4096);
+            assert_eq!(out.decodes.len(), 1, "{seconds} s, noise {noise}");
+            let ms: f64 = out.decodes[0].fields[0].1.parse().unwrap();
+            assert!((ms - seconds * 1e3).abs() <= 2.0, "{seconds} s, noise {noise}: {ms} ms");
+            // the power of uniform noise in I and in Q
+            let noise_power = 2.0 * noise * noise / 3.0;
+            let want = 10.0 * ((1.0 + noise_power) / noise_power).log10();
+            let snr = rx.status().snr_db.unwrap();
+            assert!((snr - want).abs() < 1.0, "{seconds} s, noise {noise}: SNR {snr}, not {want}");
+        }
+    }
+}
+
+/// A signal that does not end is no burst: its level becomes the noise, and the bursts above it are found.
+fn a_level_that_stays_is_the_new_noise() {
+    let Some(p) = load() else { return };
+    let mut rx = p.receiver(0).unwrap();
+    let steady = |seconds: f64, a: f32| vec![rusty_air_sdr_core::Complex32::new(a, 0.0); (seconds * 48_000.0) as usize];
+    let mut iq = steady(0.5, 0.001);
+    iq.extend(steady(10.5, 0.05));
+    assert_eq!(run(&mut rx, &iq, 4096).decodes.len(), 0);
+    let iq = [steady(0.1, 0.5), steady(0.1, 0.05)].concat();
+    let ms: Vec<_> = run(&mut rx, &iq, 4096).decodes.iter().map(|d| d.fields[0].1.clone()).collect();
+    assert_eq!(ms, ["100"]);
+}
+
 fn settings_are_checked_and_reach_the_plugin() {
     let Some(p) = load() else { return };
     let mut rx = p.receiver(0).unwrap();
@@ -291,6 +339,8 @@ on_each_runtime!(
     a_start_in_a_burst_does_no_harm
     the_noise_estimate_follows_a_new_level
     length_and_frequency_are_correct
+    long_bursts_have_the_correct_length_and_snr
+    a_level_that_stays_is_the_new_noise
     settings_are_checked_and_reach_the_plugin
     bad_samples_do_no_harm
     codec_decodes_mu_law

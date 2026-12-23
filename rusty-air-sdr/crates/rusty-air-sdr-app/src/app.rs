@@ -394,11 +394,11 @@ impl eframe::App for RustyAirSdrApp {
             ctx.set_zoom_factor(self.s.ui_scale);
         }
         self.poll();
-        self.mark_stopped_plugin();
         self.cpu.sample();
         self.shortcuts(&ctx);
 
         self.mobile.on = self.phone(&ctx);
+        self.mark_stopped_plugin();
         self.apply_touch(&ctx);
         if self.mobile.on {
             self.phone_ui(ui);
@@ -423,7 +423,8 @@ impl eframe::App for RustyAirSdrApp {
         if crate::widgets::receiver::take_open_codecs(&ctx) {
             self.codecs_window.open = true;
         }
-        self.codecs_window.show(&ctx, &self.codecs, &mut self.s.codec_dir);
+        let area = platform::below(ctx.content_rect(), self.extras.panel_top);
+        self.codecs_window.show(&ctx, area, &self.codecs, &mut self.s.codec_dir);
         if crate::widgets::plugins::take_open(&ctx) {
             self.open_panel("toolbox_plugins");
             // two sheets of the phone have the same place

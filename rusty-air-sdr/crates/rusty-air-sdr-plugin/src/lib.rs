@@ -34,6 +34,7 @@ mod known;
 pub mod mode;
 mod output;
 pub mod paths;
+mod replace;
 mod report;
 mod runtime;
 mod set;

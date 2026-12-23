@@ -103,7 +103,6 @@ impl PluginsPanel {
                 crate::widgets::codecs::reveal(ui.ctx(), self.copy_to.as_deref().unwrap_or(user));
             }
             if ui.button("Refresh").clicked() {
-                self.state = State::load(user);
                 self.stale = true;
                 crate::notice::show(ui.ctx(), "Read the plugins folder again");
             }
@@ -178,8 +177,14 @@ impl Panel for PluginsPanel {
     fn window_size(&self) -> [f32; 2] {
         [560.0, 460.0]
     }
+    fn tick(&mut self, _cx: &mut PanelCtx<'_>) {
+        // the window was closed: the folders can have changed when it opens again
+        self.stale |= !std::mem::take(&mut self.shown);
+    }
     fn ui(&mut self, ui: &mut Ui, _cx: &mut PanelCtx<'_>) {
+        self.shown = true;
         if self.stale {
+            self.state = self.user.as_deref().map(State::load).unwrap_or_default();
             let set = rusty_air_sdr_plugin::installed();
             self.refresh(set.as_deref(), rusty_air_sdr_modes::registry::refused_modes());
         }

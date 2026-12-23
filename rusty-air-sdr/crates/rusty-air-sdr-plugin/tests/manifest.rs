@@ -31,6 +31,21 @@ fn a_default_is_a_number_a_bool_or_text() {
     assert!(setting("kind = \"text\"\ndefault = [1]").unwrap_err().contains("give text, a number, true or false"));
 }
 
+/// The name must be a file of the plugin folder on each system.
+#[test]
+fn the_wasm_name_is_a_file_name_on_each_system() {
+    let with = |name: &str| parse(&mode_manifest("a").replace("p.wasm", name)).map(|m| m.wasm);
+    for ok in ["my plugin.wasm", "com.wasm", "com10.wasm", "console.wasm", "a.nul.wasm"] {
+        assert_eq!(with(ok).as_deref(), Ok(ok));
+    }
+    for bad in ["C:x.wasm", "p.wasm:stream", "a/b.wasm", "..", "."] {
+        assert!(with(bad).unwrap_err().contains("not a path"), "{bad}");
+    }
+    for bad in ["nul", "NUL.wasm", "con.x.wasm", "Aux .wasm", "com1.wasm", "LPT9.wasm"] {
+        assert!(with(bad).unwrap_err().contains("device on Windows"), "{bad}");
+    }
+}
+
 #[test]
 fn a_refused_value_says_what_is_permitted() {
     let why = |k: &ParamKind, v: &str| check_value(k, v).unwrap_err();

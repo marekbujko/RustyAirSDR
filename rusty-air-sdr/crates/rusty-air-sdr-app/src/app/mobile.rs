@@ -190,7 +190,7 @@ impl RustyAirSdrApp {
             for line in &lines {
                 match line {
                     PhoneStatus::Error(e) => {
-                        ui.add(egui::Label::new(RichText::new(e).color(ui.visuals().error_fg_color)).wrap());
+                        crate::widgets::tone::Tone::Error.label(ui, e);
                     }
                     PhoneStatus::EndOfFile => {
                         ui.label(RichText::new("End of file").strong());

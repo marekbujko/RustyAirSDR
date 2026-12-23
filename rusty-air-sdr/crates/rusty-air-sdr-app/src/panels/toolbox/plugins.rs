@@ -12,7 +12,7 @@
 //! server. This file has the list and the actions, `plugins_ui.rs` the window.
 
 use crate::widgets::tone::Tone;
-use rusty_air_sdr_plugin::manage::{install, is_user_plugin, misplaced, plugin_folders, remove};
+use rusty_air_sdr_plugin::manage::{Installed, install, is_user_plugin, load_order, misplaced, plugin_folders, remove, winner};
 use rusty_air_sdr_plugin::{Kind, Manifest, PluginSet, Refused, State, read_manifest};
 use std::path::{Path, PathBuf};
 
@@ -161,16 +161,44 @@ impl Row {
     }
 }
 
+/// The plugins folders in the order in which the program searches them: the user folder is first.
+fn search_dirs(set: Option<&PluginSet>, user: Option<&Path>) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = user.map(Path::to_path_buf).into_iter().collect();
+    for d in set.iter().flat_map(|s| &s.dirs) {
+        if !dirs.contains(&d.path) {
+            dirs.push(d.path.clone());
+        }
+    }
+    dirs
+}
+
+/// Two folders have the same plugin id: what the next start does with this row, when the order of the search says so.
+fn settle(r: &mut Row, order: &[(String, PathBuf)], set: Option<&PluginSet>) {
+    if r.id.is_empty() || order.iter().filter(|o| o.0 == r.id && o.1 != r.dir).count() == 0 {
+        // it was refused because of another folder that is not there any more
+        let other = |s: &PluginSet| s.plugins.iter().any(|p| p.manifest.id == r.id && p.dir != r.dir);
+        if matches!(r.now, Now::Rejected(_)) && set.is_some_and(other) && rusty_air_sdr_plugin::Plugin::load(&r.dir).is_ok() {
+            r.now = Now::Skipped;
+        }
+        return;
+    }
+    let Some(first) = winner(order, &r.id) else { return };
+    match &r.now {
+        _ if first == r.dir => {}
+        Now::Loaded { .. } => r.next = Next::Other(first.to_path_buf()),
+        Now::Skipped | Now::New | Now::Repaired => {
+            let why = format!("the plugin id \"{}\" is also in {}, which comes first. Delete one of the two folders", r.id, first.display());
+            r.now = Now::Rejected(why);
+        }
+        Now::Rejected(_) | Now::NoPlugin(_) => {}
+    }
+}
+
 /// The list: what this run did with each folder and what is on the disk now, the problems first.
 pub(super) fn rows(set: Option<&PluginSet>, refused: &[Refused], user: Option<&Path>) -> Vec<Row> {
     let mut v = Vec::new();
-    let mut dirs: Vec<PathBuf> = user.map(Path::to_path_buf).into_iter().collect();
+    let dirs = search_dirs(set, user);
     if let Some(set) = set {
-        for d in set.dirs.iter().map(|d| &d.path) {
-            if !dirs.contains(d) {
-                dirs.push(d.clone());
-            }
-        }
         for p in &set.plugins {
             let mut r = Row::new(&p.dir, Some(&p.manifest), Now::Loaded { nothing: set.adds_nothing(p, refused) }, user);
             r.problems = set.problems(p, refused);
@@ -199,35 +227,23 @@ pub(super) fn rows(set: Option<&PluginSet>, refused: &[Refused], user: Option<&P
             v.push(Row::new(&r.dir, m.ok().as_ref(), now, user));
         }
     }
-    for (n, d) in dirs.iter().enumerate() {
+    for d in &dirs {
         for dir in plugin_folders(d) {
             if v.iter().any(|r| r.dir == dir) {
                 continue;
             }
-            let m = match read_manifest(&dir) {
-                Ok(m) => m,
-                Err(why) => {
-                    v.push(Row::new(&dir, None, Now::Rejected(why), user));
-                    continue;
-                }
-            };
-            // the first folder with a plugin id wins at the next start
-            let place = |r: &Row| dirs.iter().position(|d| r.dir.parent() == Some(d)).unwrap_or(usize::MAX);
-            let mut now = Now::New;
-            if let Some(r) = v.iter_mut().find(|r| r.id == m.id && r.can_load()) {
-                if place(r) <= n {
-                    now = Now::Rejected(format!("the plugin id \"{}\" is also in {}, which comes first", m.id, r.dir.display()));
-                } else {
-                    r.next = Next::Other(dir.clone());
-                }
-            }
-            v.push(Row::new(&dir, Some(&m), now, user));
+            v.push(match read_manifest(&dir) {
+                Ok(m) => Row::new(&dir, Some(&m), Now::New, user),
+                Err(why) => Row::new(&dir, None, Now::Rejected(why), user),
+            });
         }
         for r in misplaced(d) {
             let now = if r.kind == Kind::NoPlugin { Now::NoPlugin(r.why) } else { Now::Rejected(r.why) };
             v.push(Row::new(&r.dir, None, now, user));
         }
     }
+    let order = load_order(&dirs);
+    v.iter_mut().for_each(|r| settle(r, &order, set));
     v.sort_by_key(Row::rank);
     v
 }
@@ -235,12 +251,16 @@ pub(super) fn rows(set: Option<&PluginSet>, refused: &[Refused], user: Option<&P
 pub(crate) struct PluginsPanel {
     /// The user plugin folder; None when the machine has none.
     pub(super) user: Option<PathBuf>,
+    /// All plugins folders, in the order of the search.
+    dirs: Vec<PathBuf>,
     pub(super) state: State,
     pub(super) list: Vec<Row>,
     /// Notes of the start that belong to no plugin.
     pub(super) notes: Vec<String>,
     /// Read the folders again before the next frame.
     pub(super) stale: bool,
+    /// The window was drawn after the last `tick`; without that it was closed.
+    pub(super) shown: bool,
     /// The result of the last action.
     pub(super) note: String,
     pub(super) failed: bool,
@@ -262,11 +282,13 @@ impl PluginsPanel {
     pub(super) fn with_dir(user: Option<PathBuf>) -> Self {
         let state = user.as_deref().map(State::load).unwrap_or_default();
         PluginsPanel {
+            dirs: search_dirs(None, user.as_deref()),
             user,
             state,
             list: Vec::new(),
             notes: Vec::new(),
             stale: true,
+            shown: false,
             note: String::new(),
             failed: false,
             confirm: None,
@@ -275,6 +297,7 @@ impl PluginsPanel {
     }
 
     pub(super) fn refresh(&mut self, set: Option<&PluginSet>, refused: &[Refused]) {
+        self.dirs = search_dirs(set, self.user.as_deref());
         self.list = rows(set, refused, self.user.as_deref());
         self.notes = set.map(|s| s.notes.clone()).unwrap_or_default();
         self.stale = false;
@@ -319,23 +342,33 @@ impl PluginsPanel {
         });
     }
 
+    /// What install did, and what the next start does with it.
+    fn installed_text(&self, i: &Installed, target: &Path) -> String {
+        let from = i.wasm.as_ref().map_or(String::new(), |w| format!(" with the file {}", w.display()));
+        let mut text = format!("Installed the plugin {}{from}.", i.id);
+        if i.source_newer {
+            text += " The source is newer than this build: run cargo build again, then install it again.";
+        }
+        let order = load_order(&self.dirs);
+        if let Some(first) = winner(&order, &i.id).filter(|f| *f != target) {
+            let first = first.display();
+            return format!("{text} But it does not load, because the folder {first} has the same plugin id and comes first. Delete the folder {first}.");
+        }
+        let loaded = self.list.iter().any(|r| r.id == i.id && matches!(r.now, Now::Loaded { .. }));
+        text + " It loads at the next start of the program"
+            + if self.state.safe_mode || self.state.is_disabled(&i.id) {
+                ", when it is enabled and Safe mode is off."
+            } else if loaded {
+                ". Until then the loaded one stays in use."
+            } else {
+                "."
+            }
+    }
+
     pub(super) fn install(&mut self, src: &Path) {
         let Some(dir) = &self.user else { return };
-        let r = install(src, dir);
-        let loaded = |id: &str| self.list.iter().any(|r| r.id == id && matches!(r.now, Now::Loaded { .. }));
-        let r = match r {
-            Ok(i) => Ok(format!(
-                "Installed the plugin {}{}. It loads at the next start of the program{}",
-                i.id,
-                i.wasm.as_ref().map_or(String::new(), |w| format!(" with the file {}", w.display())),
-                if self.state.safe_mode || self.state.is_disabled(&i.id) {
-                    ", when it is enabled and Safe mode is off."
-                } else if loaded(&i.id) {
-                    ". Until then the loaded one stays in use."
-                } else {
-                    "."
-                }
-            )),
+        let r = match install(src, dir) {
+            Ok(i) => Ok(self.installed_text(&i, &dir.join(&i.id))),
             Err(e) => Err(format!("Could not install the plugin: {e}")),
         };
         self.say(r);

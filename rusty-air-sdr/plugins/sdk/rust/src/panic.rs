@@ -28,7 +28,7 @@ impl Write for Line {
 }
 
 /// Writes "panicked at src/lib.rs:12: index out of bounds" to the log, as an error.
-#[allow(dead_code)] // not used with the feature `std` off and no `panic-handler`
+#[allow(dead_code)] // not used without the features `std` and `panic-handler`
 fn report(place: Option<&core::panic::Location<'_>>, message: &dyn Display) {
     let mut line = Line { text: [0; 400], len: 0 };
     let _ = match place {
@@ -47,7 +47,7 @@ pub fn report_panics() {
     }));
 }
 
-/// There is no hook without the standard library; the feature `panic-handler` reports by itself.
+/// There is no hook without the feature `std`; the feature `panic-handler` reports by itself.
 #[cfg(not(all(feature = "std", not(feature = "panic-handler"), target_arch = "wasm32")))]
 pub fn report_panics() {}
 

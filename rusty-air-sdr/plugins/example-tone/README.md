@@ -9,6 +9,16 @@ The full description of the plugin system is in [`rusty-air-sdr/docs/PLUGINS.md`
 | `src/lib.rs` | The mode `example_tone` |
 | `src/ulaw.rs` | The codec `example_ulaw` (G.711 mu-law) |
 
+## How the mode finds a burst
+
+It compares the power of the channel with the noise. The noise is the mean power between the bursts; during a burst the
+estimate does not change. Two rules let it work again when the noise became stronger, for example because the user
+changed the gain:
+
+- after a burst, the power that is left is the noise;
+- a signal that is longer than 10 seconds (`MAX_BURST` in `src/lib.rs`) is no burst: it is not reported, and its power is
+  the new noise. A mode for longer signals needs a larger value.
+
 ## Build
 
 ```
@@ -35,7 +45,7 @@ By hand:
 A copy outside this repository needs another SDK line in `Cargo.toml`, because the path `../sdk/rust` is not there:
 
 ```toml
-rusty-air-sdr-plugin-sdk = { git = "https://github.com/ruslanjan/RustyAirSDR" }
+rusty-air-sdr-plugin-sdk = { git = "https://github.com/ruslanjan/RustyAirSDR", features = ["std"] }
 ```
 
 Change the names and the ids too: see "Quick start" in [`PLUGINS.md`](../../docs/PLUGINS.md#2-quick-start).

@@ -52,6 +52,17 @@ fn a_loop_without_an_end_is_stopped() {
     assert!(!rx.error().is_empty());
 }
 
+/// The words for a plugin that stopped come from the program only.
+fn a_running_plugin_cannot_say_that_it_stopped() {
+    let (_t, mut rx) = receiver(
+        r#"(data (i32.const 16) "plugin stopped: no")
+           (func (export "rusty_air_sdr_mode_process") (param i32 i32)
+             (call $status (i32.const 16) (i32.const 18) (i32.const 1) (f32.const 9)))"#,
+    );
+    feed(&mut rx, 16);
+    assert_eq!((rx.error(), rx.status().text.as_str()), ("", "the plugin says: plugin stopped: no"));
+}
+
 fn a_trap_stops_only_the_plugin() {
     let (_t, mut rx) =
         receiver(r#"(func (export "rusty_air_sdr_mode_process") (param i32 i32) (unreachable))"#);
@@ -266,6 +277,7 @@ fn the_first_folder_wins_and_the_rest_is_reported() {
 
 on_each_runtime!(
     a_loop_without_an_end_is_stopped
+    a_running_plugin_cannot_say_that_it_stopped
     a_trap_stops_only_the_plugin
     a_bad_pointer_to_the_host_stops_the_plugin
     memory_and_output_have_limits

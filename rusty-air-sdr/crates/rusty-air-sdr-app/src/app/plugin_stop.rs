@@ -16,29 +16,38 @@ pub(crate) fn reason(st: &RxStatus) -> Option<&str> {
     st.text.strip_prefix(rusty_air_sdr_plugin::STOPPED).map(str::trim)
 }
 
+/// The reason while the receiver runs: after Stop it is no error any more.
+pub(super) fn now(snap: &Snapshot) -> Option<&str> {
+    if snap.running { reason(&snap.receiver_status) } else { None }
+}
+
+/// The path to the Plugins window in the layout of now.
+pub(super) fn plugins_path(phone: bool) -> &'static str {
+    if phone { "More > Tools > Plugins" } else { "Tools > Plugins" }
+}
+
 /// The snapshot with the failure of its plugin mode as its error. An error of the source stays.
-fn marked(mut snap: Arc<Snapshot>) -> Arc<Snapshot> {
-    if snap.running
-        && snap.error.is_none()
-        && let Some(why) = reason(&snap.receiver_status)
-    {
-        let name = snap.mode.map_or("The mode", rusty_air_sdr_modes::registry::name);
-        let error = format!("{name} stopped: {why}. Retry starts it again; Tools > Plugins shows the plugin.");
-        Arc::make_mut(&mut snap).error = Some(error);
-    }
+fn marked(mut snap: Arc<Snapshot>, phone: bool) -> Arc<Snapshot> {
+    let Some(why) = now(&snap) else { return snap };
+    let name = snap.mode.map_or("The mode", rusty_air_sdr_modes::registry::name);
+    let error = format!("{name} stopped: {why}. Retry starts it again; {} shows the plugin.", plugins_path(phone));
+    let s = Arc::make_mut(&mut snap);
+    s.error.get_or_insert(error);
+    // `status` can have the lock of another channel of the span: the state of this receiver is the failure
+    s.status = s.receiver_status.clone();
     snap
 }
 
 impl RustyAirSdrApp {
-    /// Called after each `poll`.
+    /// Called in each frame, after `poll` and when the layout is known.
     pub(super) fn mark_stopped_plugin(&mut self) {
-        self.snap = marked(std::mem::take(&mut self.snap));
+        self.snap = marked(std::mem::take(&mut self.snap), self.mobile.on);
     }
 
     /// Above the state line of the right panel: the error with Retry. The phone has the two in the line under its top
     /// bar. False: the plugin did not stop.
     pub(super) fn stopped_plugin_line(&mut self, ui: &mut Ui) -> bool {
-        let Some(e) = self.snap.error.clone().filter(|_| reason(&self.snap.receiver_status).is_some()) else {
+        let Some(e) = self.snap.error.clone().filter(|_| now(&self.snap).is_some()) else {
             return false;
         };
         if self.mobile.on {
@@ -62,14 +71,20 @@ mod tests {
     fn a_stopped_plugin_is_an_error_and_a_running_one_is_not() {
         let mut s = Snapshot { running: true, mode: Some(ModeId("acme")), ..Snapshot::default() };
         s.receiver_status.text = "waiting for a burst".into();
-        assert_eq!(marked(Arc::new(s.clone())).error, None);
+        assert_eq!(marked(Arc::new(s.clone()), false).error, None);
         s.receiver_status.text = "plugin stopped: it panicked at src/lib.rs:7: no table".into();
-        let e = marked(Arc::new(s.clone())).error.clone().unwrap();
+        let e = marked(Arc::new(s.clone()), false).error.clone().unwrap();
         assert!(e.starts_with("acme stopped: it panicked at src/lib.rs:7: no table. Retry"), "{e}");
+        let e = marked(Arc::new(s.clone()), true).error.clone().unwrap();
+        assert!(e.contains("; More > Tools > Plugins shows"), "{e}");
+        // another channel of the span is locked: this receiver is not
+        s.status.locked = true;
+        assert!(!marked(Arc::new(s.clone()), false).status.locked);
         // the source is the first cause
         s.error = Some("no such device".into());
-        assert_eq!(marked(Arc::new(s.clone())).error.as_deref(), Some("no such device"));
+        assert_eq!(marked(Arc::new(s.clone()), false).error.as_deref(), Some("no such device"));
         (s.error, s.running) = (None, false);
-        assert_eq!(marked(Arc::new(s)).error, None);
+        assert_eq!(now(&s), None, "after Stop");
+        assert_eq!(marked(Arc::new(s), false).error, None);
     }
 }

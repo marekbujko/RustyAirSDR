@@ -238,8 +238,11 @@ fn checked(text: &str) -> Result<Manifest, String> {
         return Err("id: use 1 to 24 lower-case letters, digits or _".into());
     }
     let wasm = raw.wasm.trim().to_owned();
-    if wasm.contains(['/', '\\']) || wasm == ".." || wasm.len() > 128 {
+    if wasm.contains(['/', '\\', ':']) || wasm == "." || wasm == ".." || wasm.len() > 128 {
         return Err("wasm: give a file name in the plugin folder, not a path".into());
+    }
+    if crate::paths::is_device(&wasm) {
+        return Err(format!("wasm: \"{wasm}\" is the name of a device on Windows. Give the file another name"));
     }
     if wasm.is_empty() && (!raw.mode.is_empty() || !raw.codec.is_empty()) {
         return Err("wasm: a plugin with a mode or a codec needs a WebAssembly file".into());

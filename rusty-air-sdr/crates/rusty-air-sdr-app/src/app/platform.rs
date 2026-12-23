@@ -292,7 +292,7 @@ impl RustyAirSdrApp {
 }
 
 /// `rect` without the part above `top` (when that leaves a usable area).
-fn below(rect: egui::Rect, top: f32) -> egui::Rect {
+pub(super) fn below(rect: egui::Rect, top: f32) -> egui::Rect {
     let mut r = rect;
     if top > r.top() && top < r.bottom() - 200.0 {
         r.min.y = top;

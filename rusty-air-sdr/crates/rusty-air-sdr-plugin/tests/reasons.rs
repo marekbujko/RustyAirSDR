@@ -165,10 +165,17 @@ impl Mode for P {
 export_mode!(P);
 ";
 
-/// The SDK gives the message of a Rust panic to the program, with the standard library and without it.
+/// The SDK gives the message of a Rust panic to the program, with the standard library and without it. A source
+/// that was made before the feature `std` builds as it is, also one with a panic handler of its own.
 fn a_rust_panic_gives_its_message() {
     let sdk = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/sdk/rust");
-    for (features, head) in [("", ""), (", features = ['panic-handler']", "#![no_std]\n")] {
+    let own = "#![no_std]\n#[panic_handler] fn stop(_: &core::panic::PanicInfo<'_>) -> ! { core::arch::wasm32::unreachable() }\n";
+    for (features, head, message) in [
+        (", features = ['std']", "", true),
+        (", features = ['panic-handler']", "#![no_std]\n", true),
+        ("", "", false),
+        ("", own, false),
+    ] {
         let t = TempDir::new("panic");
         std::fs::create_dir_all(t.0.join("src")).unwrap();
         let cargo = format!(
@@ -182,6 +189,10 @@ fn a_rust_panic_gives_its_message() {
             return;
         }
         let wasm = std::fs::read(t.0.join("target/wasm32-unknown-unknown/release/p.wasm")).unwrap();
+        if !message {
+            assert!(stop_reason(&mode_manifest("p"), &wasm).starts_with("it stopped with a trap"), "{head}");
+            continue;
+        }
         let line = if head.is_empty() { 6 } else { 7 };
         let place = Path::new("src").join("lib.rs");
         let want = format!("it panicked at {}:{line}: only 16 samples", place.display());

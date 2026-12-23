@@ -12,12 +12,15 @@
 //! folder of a Cargo project: then the WebAssembly file is taken from
 //! `target/wasm32-unknown-unknown/release`. Install never follows a link.
 //! [`Plugin::load`] checks the copy before it replaces an installed plugin.
+//! `replace.rs` keeps a project that is in the plugins folder from being deleted.
 //! A change has an effect at the next start of the program.
 
 use crate::manifest::MAX_MANIFEST;
 use crate::runtime::MAX_WASM;
+use crate::replace::{Place, foreign_item, is_text_name};
 use crate::set::{Kind, MAX_FOLDERS, Plugin, Rejected, read_limited, read_manifest};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 /// Where cargo puts the WebAssembly file, from the folder of the project.
 const RELEASE: [&str; 3] = ["target", "wasm32-unknown-unknown", "release"];
@@ -26,6 +29,10 @@ const BUILD: &str = "cargo build --release --target wasm32-unknown-unknown";
 const MAX_TEXTS: usize = 20;
 /// The largest text file that install copies, bytes.
 const MAX_TEXT: u64 = 1 << 20;
+/// The most entries of `src` whose time is compared with the time of the build.
+const MAX_SOURCES: usize = 1000;
+/// Some file systems keep times in steps of 2 s: a smaller difference says nothing.
+const TIME_STEP: Duration = Duration::from_secs(2);
 
 /// What [`install`] did.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,6 +41,8 @@ pub struct Installed {
     pub id: String,
     /// The WebAssembly file that was copied; None for a plugin with signatures only.
     pub wasm: Option<PathBuf>,
+    /// The source of the Cargo project is newer than the WebAssembly file: it was not built again.
+    pub source_newer: bool,
 }
 
 /// The size and the time of a file that is not a link.
@@ -111,7 +120,8 @@ fn no_wasm(root: &Path, name: &str, beside: &Path, release: Option<&Path>) -> St
     }
     format!(
         "the file {name} is not in {} and not in its folder {}. Run \"{BUILD}\" in this folder, then install \
-         it again.",
+         it again. For a member of a cargo workspace, or with CARGO_TARGET_DIR, cargo puts the file into another \
+         target folder: copy {name} from there beside plugin.toml.",
         root.display(),
         RELEASE.join("/")
     )
@@ -129,10 +139,7 @@ fn copy_limited(from: &Path, to: &Path, max: u64) -> Result<(), String> {
 fn copy_texts(root: &Path, dst: &Path) -> Result<(), String> {
     let entries = std::fs::read_dir(root).map_err(|e| format!("{}: {e}", root.display()))?;
     let mut names: Vec<_> = entries.flatten().map(|e| e.file_name()).collect();
-    names.retain(|n| {
-        let n = n.to_string_lossy().to_ascii_uppercase();
-        ["README", "LICENSE", "LICENCE", "COPYING"].iter().any(|w| n.starts_with(w))
-    });
+    names.retain(|n| is_text_name(&n.to_string_lossy()));
     names.sort();
     let mut left = MAX_TEXTS;
     for n in names {
@@ -150,50 +157,54 @@ fn copy_texts(root: &Path, dst: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// True when `Cargo.toml` or a file directly in `src` of the Cargo project `root` is newer than `wasm`.
+fn source_newer(root: &Path, wasm: &Path) -> bool {
+    let time = |p: &Path| plain_file(p).and_then(|m| m.modified().ok());
+    let (Some(built), Some(cargo)) = (time(wasm), time(&root.join("Cargo.toml"))) else { return false };
+    let newer = |t: SystemTime| t.duration_since(built).is_ok_and(|d| d > TIME_STEP);
+    let sources = std::fs::read_dir(root.join("src")).into_iter().flatten().flatten().take(MAX_SOURCES);
+    newer(cargo) || sources.map(|e| e.path()).any(|p| p.extension().is_some_and(|x| x == "rs") && time(&p).is_some_and(newer))
+}
+
 /// Checks the plugin in the folder `src` and installs it: see [`install`]. Returns the plugin id.
 pub fn install_from(src: &Path, user_dir: &Path) -> Result<String, String> {
     install(src, user_dir).map(|i| i.id)
 }
 
 /// Checks the plugin in the folder `src` and copies its files into `user_dir`, as the folder
-/// with the name of the plugin id. A plugin of the same id that is there is replaced.
+/// with the name of the plugin id. A plugin of the same id that is there is replaced; a folder
+/// that holds more than an installed plugin is not.
 pub fn install(src: &Path, user_dir: &Path) -> Result<Installed, String> {
     let src = &plugin_root(src)?;
     let manifest = read_manifest(src)?;
     let id = manifest.id;
-    let target = user_dir.join(&id);
-    let same = |a: &Path, b: &Path| matches!((a.canonicalize(), b.canonicalize()), (Ok(x), Ok(y)) if x == y);
-    if same(src, &target) {
-        return Err("this plugin folder is the installed plugin".into());
-    }
+    let place = Place::new(user_dir, &id);
+    place.prepare(src)?;
     let wasm = match manifest.wasm.as_str() {
         "" => None,
         name => Some(find_wasm(src, name)?),
     };
-    let part = user_dir.join(format!(".{id}.part"));
-    let _ = std::fs::remove_dir_all(&part);
+    let part = &place.part;
     let copy = || {
-        std::fs::create_dir_all(&part).map_err(|e| format!("{}: {e}", part.display()))?;
-        copy_texts(src, &part)?;
+        std::fs::create_dir_all(part).map_err(|e| format!("{}: {e}", part.display()))?;
+        copy_texts(src, part)?;
         copy_limited(&src.join("plugin.toml"), &part.join("plugin.toml"), MAX_MANIFEST)?;
         if let Some(w) = &wasm {
             copy_limited(w, &part.join(&manifest.wasm), MAX_WASM)?;
         }
         // The copy must be a correct plugin before it replaces a plugin.
-        Plugin::load(&part).map_err(|e| crate::output::one_line(&e))?;
-        if target.exists() {
-            std::fs::remove_dir_all(&target).map_err(|e| format!("{}: {e}", target.display()))?;
-        }
-        std::fs::rename(&part, &target).map_err(|e| format!("{}: {e}", target.display()))
+        Plugin::load(part).map_err(|e| crate::output::one_line(&e))?;
+        place.swap(|a, b| std::fs::rename(a, b))
     };
     if let Err(e) = copy() {
-        let _ = std::fs::remove_dir_all(&part);
+        let _ = std::fs::remove_dir_all(part);
         return Err(e);
     }
     if let Some(w) = &wasm {
         log::info!("plugin {id}: installed with the WebAssembly file {}", w.display());
     }
-    Ok(Installed { id, wasm })
+    let source_newer = wasm.as_ref().is_some_and(|w| source_newer(src, w));
+    Ok(Installed { id, wasm, source_newer })
 }
 
 /// True when `dir` is a plugin folder directly in `user_dir`: only such a
@@ -206,10 +217,18 @@ pub fn is_user_plugin(dir: &Path, user_dir: &Path) -> bool {
     direct && dir.symlink_metadata().is_ok_and(|m| m.is_dir()) && dir.join("plugin.toml").is_file()
 }
 
-/// Removes the plugin folder `dir`, which must be directly in `user_dir`.
+/// Removes the plugin folder `dir`, which must be directly in `user_dir` and hold nothing but
+/// the files of an installed plugin.
 pub fn remove(dir: &Path, user_dir: &Path) -> Result<(), String> {
     if !is_user_plugin(dir, user_dir) {
         return Err(format!("{} is not a plugin in the user plugin folder", dir.display()));
+    }
+    if let Some(item) = foreign_item(dir)? {
+        return Err(format!(
+            "the folder {} holds {item}, which is not a part of an installed plugin. Nothing was deleted. Move your \
+             files to another place, or delete the folder with a file manager",
+            dir.display()
+        ));
     }
     std::fs::remove_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))
 }
@@ -232,6 +251,22 @@ pub fn plugin_folders(dir: &Path) -> Vec<PathBuf> {
     let mut v = folders(dir);
     v.retain(|p| p.join("plugin.toml").is_file());
     v
+}
+
+/// The plugin folders of `dirs` in the order in which the program loads them, with their plugin ids.
+pub fn load_order(dirs: &[PathBuf]) -> Vec<(String, PathBuf)> {
+    let all = dirs.iter().flat_map(|d| plugin_folders(d).into_iter().take(MAX_FOLDERS));
+    all.filter_map(|dir| Some((read_manifest(&dir).ok()?.id, dir))).collect()
+}
+
+/// The folder that the program uses for the plugin `id` at the next start: the first one of [`load_order`]
+/// that it can load.
+pub fn winner<'a>(order: &'a [(String, PathBuf)], id: &str) -> Option<&'a Path> {
+    let mut same = order.iter().filter(|o| o.0 == id).map(|o| o.1.as_path());
+    let first = same.next()?;
+    let Some(second) = same.next() else { return Some(first) };
+    // more than one: a folder that does not load leaves its place to the next
+    [first, second].into_iter().chain(same).find(|d| Plugin::load(d).is_ok())
 }
 
 /// What is in the plugins folder `dir` at a wrong place, with what to do: a `plugin.toml` directly in it,

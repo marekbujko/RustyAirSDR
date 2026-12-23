@@ -6,6 +6,7 @@
 
 use super::RustyAirSdrApp;
 use crate::format::{format_freq, format_rate, time_of_day_utc};
+use crate::widgets::tone::Tone;
 use egui::{Color32, RichText, Ui};
 use rusty_air_sdr_modes::registry;
 use std::time::{Duration, Instant};
@@ -130,8 +131,9 @@ impl RustyAirSdrApp {
         // a reading moves to the next line whole, not cut in two
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
         let ok = Color32::from_rgb(110, 200, 120);
-        if super::plugin_stop::reason(&snap.receiver_status).is_some() {
-            crate::widgets::tone::Tone::Error.label(ui, "Error");
+        let stopped = super::plugin_stop::now(snap).is_some();
+        if stopped {
+            Tone::Error.label(ui, "Error");
         } else if snap.running {
             ui.colored_label(ok, "Receiving");
         } else {
@@ -197,7 +199,15 @@ impl RustyAirSdrApp {
         let err = self.engine.error().map(str::to_owned).or_else(|| snap.error.clone());
         if let Some(e) = err {
             ui.separator();
-            ui.add(egui::Label::new(RichText::new(e).color(ui.visuals().error_fg_color)).wrap());
+            if !stopped {
+                Tone::Error.label(ui, e);
+                return;
+            }
+            // one line, because the right panel has all of it; egui shows the whole text under the pointer
+            if ui.available_width() < 240.0 {
+                ui.end_row();
+            }
+            ui.add(egui::Label::new(RichText::new(e).color(Tone::Error.color(ui))).truncate());
         }
     }
 }

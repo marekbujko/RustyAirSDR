@@ -64,15 +64,13 @@ impl State {
     }
 
     fn read(path: &Path) -> Result<State, String> {
-        let meta = match std::fs::metadata(path) {
+        let data = match crate::set::read_max(path, MAX_STATE) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(State::default()),
             Err(e) => return Err(e.to_string()),
-            Ok(m) => m,
+            Ok(None) => return Err(format!("it is larger than {} KiB", MAX_STATE >> 10)),
+            Ok(Some(data)) => data,
         };
-        if meta.len() > MAX_STATE {
-            return Err(format!("it is larger than {} KiB", MAX_STATE >> 10));
-        }
-        let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+        let text = String::from_utf8(data).map_err(|_| "it is not UTF-8 text")?;
         toml::from_str(&text).map_err(|e| crate::manifest::toml_error(&text, &e))
     }
 

@@ -31,7 +31,8 @@ impl RustyAirSdrApp {
                 let now = rusty_air_sdr_modes::registry::name(self.s.mode);
                 ui.label(format!(
                     "The mode \"{lost}\" of the last run is not in the mode list, so the receiver is in {now}. If a plugin gave \
-                     that mode, the plugin is deleted, disabled or not used: see Tools > Plugins."
+                     that mode, the plugin is deleted, disabled or not used: see {}.",
+                    super::plugin_stop::plugins_path(self.mobile.on)
                 ));
                 ui.horizontal_wrapped(|ui| {
                     plugins = ui.button("Plugins…").clicked();

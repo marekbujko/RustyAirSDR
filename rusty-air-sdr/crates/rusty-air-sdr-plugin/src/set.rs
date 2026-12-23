@@ -83,6 +83,19 @@ pub struct PluginSet {
     pub notes: Vec<String>,
 }
 
+/// The bytes of a file; None when it is larger than `max`. Not more than that is read, also when the
+/// file grows at the same time.
+pub(crate) fn read_max(path: &Path, max: u64) -> std::io::Result<Option<Vec<u8>>> {
+    use std::io::Read;
+    // before the open: that would wait for ever at a pipe
+    if !std::fs::metadata(path)?.is_file() {
+        return Err(std::io::Error::other("it is not a file"));
+    }
+    let mut data = Vec::new();
+    std::fs::File::open(path)?.take(max + 1).read_to_end(&mut data)?;
+    Ok((data.len() as u64 <= max).then_some(data))
+}
+
 /// The bytes of a file that is not larger than `max`.
 pub(crate) fn read_limited(path: &Path, max: u64) -> Result<Vec<u8>, String> {
     let name = path
@@ -90,14 +103,12 @@ pub(crate) fn read_limited(path: &Path, max: u64) -> Result<Vec<u8>, String> {
         .unwrap_or_default()
         .to_string_lossy()
         .into_owned();
-    let meta = std::fs::metadata(path).map_err(|e| match e.kind() {
-        std::io::ErrorKind::NotFound => format!("the file {name} is not in the plugin folder"),
-        _ => format!("{name}: {e}"),
-    })?;
-    if meta.len() > max {
-        return Err(format!("{name} is larger than {max} bytes"));
+    match read_max(path, max) {
+        Ok(Some(data)) => Ok(data),
+        Ok(None) => Err(format!("{name} is larger than {max} bytes")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(format!("the file {name} is not in the plugin folder")),
+        Err(e) => Err(format!("{name}: {e}")),
     }
-    std::fs::read(path).map_err(|e| format!("{name}: {e}"))
 }
 
 /// Reads and checks the `plugin.toml` in the folder `dir`.
@@ -307,7 +318,11 @@ impl SpeechCodecs for PluginSet {
 /// Loads the plugins of this machine and gives their modes, signatures and codecs to the
 /// program. Call it one time at the start, before the mode list is used.
 pub fn install_system() -> Arc<PluginSet> {
-    let state = user_plugin_dir().map(|d| State::load(&d)).unwrap_or_default();
+    let user = user_plugin_dir();
+    if let Some(d) = &user {
+        crate::replace::recover(d);
+    }
+    let state = user.map(|d| State::load(&d)).unwrap_or_default();
     let mut set = PluginSet::load_with(system_dirs(), state);
     let defs = set.mode_defs();
     if !defs.is_empty() && !extend::add_modes(defs) {

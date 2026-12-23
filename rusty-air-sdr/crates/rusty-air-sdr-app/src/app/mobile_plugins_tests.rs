@@ -85,8 +85,9 @@ fn a_stopped_plugin_mode_is_an_error_with_retry() {
     for size in [PHONE, vec2(1400.0, 840.0)] {
         let mut app = new_app();
         let mut snap = Snapshot { running: true, mode: Some(ModeId("fm")), ..Default::default() };
-        snap.receiver_status.text = "plugin stopped: it panicked at src/lib.rs:7: no table".into();
-        snap.status = snap.receiver_status.clone();
+        snap.receiver_status.text = "plugin stopped: it panicked at src/lib.rs:7: no table".to_owned() + &" of the beacon".repeat(20);
+        // another channel of the span is locked
+        snap.status.locked = true;
         app.snap = Arc::new(snap);
         app.mobile.tab = PhoneTab::Decodes;
         let mut h = harness(app, size);
@@ -94,9 +95,23 @@ fn a_stopped_plugin_mode_is_an_error_with_retry() {
         assert!(h.query_all_by_label("Error").count() > 0, "{size:?}");
         assert!(h.query_all_by_label_contains("no table").count() > 0, "{size:?}");
         assert_eq!(h.query_all_by_label("Retry").count(), 1, "{size:?}");
-        for text in ["searching", "Looking for a signal", "Receiving"] {
+        if size != PHONE {
+            // the status bar has one line of it, the right panel all of it
+            let mut heights: Vec<f32> = h.query_all_by_label_contains("no table").map(|n| n.rect()).filter(|r| r.width() > 100.0).map(|r| r.height()).collect();
+            heights.sort_by(f32::total_cmp);
+            assert!(heights[0] < 24.0 && heights.last().is_some_and(|h| *h > 60.0), "{heights:?}");
+        }
+        for text in ["searching", "Looking for a signal", "Receiving", "locked", "Locked"] {
             assert_eq!(h.query_all_by_label_contains(text).count(), 0, "{text} {size:?}");
         }
+        assert_eq!(h.query_all_by_label_contains("More > Tools > Plugins").count() > 0, size == PHONE);
+        // after Stop there is no error
+        let app = &mut h.state_mut().0;
+        let mut snap = (*app.snap).clone();
+        (snap.running, snap.error) = (false, None);
+        app.snap = Arc::new(snap);
+        h.run();
+        assert_eq!(h.query_all_by_label_contains("Error").count(), 0, "{size:?}");
     }
 }
 
@@ -153,6 +168,9 @@ fn voice_codecs_stays_on_the_screen_and_leads_to_the_plugins() {
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
         let r = h.ctx.memory(|m| m.area_rect(egui::Id::unique("voice-codecs-window"))).unwrap();
         assert!(screen.contains_rect(r), "{r:?}");
+        let top = if size == PHONE { 0.0 } else { h.state().0.extras.panel_top };
+        assert!(size == PHONE || top > 40.0);
+        assert!(r.top() >= top, "not over the menu bar: {r:?}, {top}");
         // the part is at the end of the content: scroll to it
         h.get_by_label("Plugins…").scroll_to_me();
         h.run();

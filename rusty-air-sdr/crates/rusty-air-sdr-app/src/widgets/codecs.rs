@@ -74,12 +74,15 @@ pub fn status_text(s: &Status) -> String {
 
 impl CodecsWindow {
     /// Shows the window. `extra` is the extra folder of the settings; it
-    /// changes when the user sets another one (the codecs are searched again).
-    pub fn show(&mut self, ctx: &Context, codecs: &Codecs, extra: &mut String) {
+    /// changes when the user sets another one (the codecs are searched again). `area`: the part of the
+    /// desktop below the menu bar and the page tabs, which the window does not cover.
+    pub fn show(&mut self, ctx: &Context, area: egui::Rect, codecs: &Codecs, extra: &mut String) {
         let mut open = self.open;
-        // on the desktop not higher than the main window: what does not fit is reached with the scroll bar
-        let max = (ctx.content_rect().height() - 90.0).max(200.0);
-        let window = egui::Window::new("Voice codecs").id(Id::unique("voice-codecs-window")).open(&mut open).default_size([720.0, max.min(640.0)]);
+        // on the desktop not higher than that part: what does not fit is reached with the scroll bar
+        let max = (area.height() - 60.0).max(200.0);
+        let window = egui::Window::new("Voice codecs").id(Id::unique("voice-codecs-window")).open(&mut open).default_size([720.0, max.min(640.0)])
+            .default_pos([(area.center().x - 360.0).max(area.left()), area.top() + 8.0])
+            .constrain_to(area);
         super::sheet::sheet(ctx, window)
             .show(ctx, |ui| {
                 if super::sheet::area(ctx).is_some() {

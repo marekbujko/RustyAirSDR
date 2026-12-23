@@ -62,7 +62,9 @@ pub fn take_open_codecs(ctx: &egui::Context) -> bool {
 /// that is on the air now.
 pub fn badges(ui: &mut Ui, mode: ModeId, running: bool, status: &RxStatus, encrypted: Option<&str>) {
     ui.horizontal_wrapped(|ui| {
-        if running && status.locked {
+        if running && crate::app::plugin_stop::reason(status).is_some() {
+            badge(ui, "Error", crate::widgets::tone::Tone::Error.color(ui), "The plugin of this mode stopped");
+        } else if running && status.locked {
             badge(ui, "locked", GOOD, "The receiver has the frame sync of this mode");
         } else if running {
             badge(ui, "searching", Color32::from_gray(150), "The receiver looks for the frame sync of this mode");

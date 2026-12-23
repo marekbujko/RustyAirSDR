@@ -113,7 +113,7 @@ Your own plugin does not have to be in this repository. Make a new folder at any
 things in the copy:
 
 - in `Cargo.toml`: the `name`, and the SDK line (the path `../sdk/rust` is correct only in this repository):
-  `rusty-air-sdr-plugin-sdk = { git = "https://github.com/ruslanjan/RustyAirSDR" }`;
+  `rusty-air-sdr-plugin-sdk = { git = "https://github.com/ruslanjan/RustyAirSDR", features = ["std"] }`;
 - in `plugin.toml`: each `id`, the names, the `mode` of the signature, and `wasm`. Cargo names the file after the crate,
   with `_` for `-`: the crate `acme-beacon` gives `acme_beacon.wasm`.
 
@@ -128,7 +128,8 @@ Each plugin is a folder that contains `plugin.toml`. The program looks in these 
 2. The folder in the environment variable `RUSTYAIRSDR_PLUGIN_DIR`.
 3. The folder `plugins` next to the program.
 
-When two folders contain the same plugin id, the first one is used and the other is reported as "not used".
+When two folders contain the same plugin id, the first one is used and the other is reported as "not used". In one plugins
+folder, the folders are read in the order of their names: `a_copy` comes before `acme`.
 Plugins are loaded one time, when the program starts. After you add or change a plugin, start the program again.
 
 The program looks only one level deep: `plugins/example_tone/plugin.toml`. A `plugin.toml` directly in the plugins
@@ -173,7 +174,16 @@ Choose the folder that contains `plugin.toml`. Install copies only these files, 
   20 files of at most 1 MB each.
 
 Install does not follow links. When you change the plugin, build it and install the folder again: the new copy replaces
-the old one.
+the old one. When `Cargo.toml` or a file directly in `src` is newer than the WebAssembly file, the window tells you to
+build again.
+
+Cargo puts the WebAssembly file into another `target` folder when the crate is a member of a workspace (then it is in the
+folder of the workspace) or when `CARGO_TARGET_DIR` is set. Install does not look there: copy the file from there beside
+`plugin.toml`.
+
+Keep your project outside the plugins folder. Install replaces the folder with the plugin id, and Delete deletes a whole
+folder. Thus the two refuse a folder that holds more than the files above, for example `.git`, `Cargo.toml` or `src`,
+and tell you what they found.
 
 You can also change `state.toml` in a text editor. If the program cannot read the file, it loads no plugin
 (safe mode), and the Plugins window shows the file and the line with the error. Repair the file, or change something in
@@ -199,7 +209,7 @@ A manifest with an error is refused as a whole; `--list-plugins` shows the reaso
 | `abi` | Yes | The interface version. Must be `1`. |
 | `id` | Yes | The plugin id: 1 to 24 lower-case letters, digits or `_`. |
 | `name`, `version`, `author`, `license`, `description` | No | Text for the plugin list. |
-| `wasm` | For modes and codecs | The file name of the WebAssembly module in the plugin folder. Not a path. At most 16 MiB. |
+| `wasm` | For modes and codecs | The file name of the WebAssembly module in the plugin folder. Not a path, without `:`, and not the name of a device on Windows (`nul.wasm`). At most 16 MiB. |
 | `memory_mb` | No | The most memory that one instance of the plugin can use, 1 to 256 MiB. Default 32. |
 
 ### `[[mode]]`: one table for each mode (at most 16)
@@ -227,7 +237,7 @@ The program shows the settings, keeps their values and checks a new value before
 | `key` | The key: lower-case letters, digits or `_`. |
 | `label` | The label in the settings. |
 | `kind` | `"bool"`, `"int"`, `"float"`, `"choice"` or `"text"`. |
-| `default` | The default value: a number, `true` / `false` or text (`10`, `0.25`, `true`, `"10"`). For `choice`: one of the options. |
+| `default` | The default value, as text: `"10"`, `"0.25"`, `"true"`. For `choice`: one of the options. Programs newer than 0.2.48 also take `10`, `0.25` and `true` without the quotation marks; an older program refuses such a plugin. |
 | `min`, `max` | The limits for `int` and `float`. Without them there is no limit. |
 | `options` | The list of values for `choice`. |
 
@@ -321,7 +331,7 @@ edition = "2024"
 crate-type = ["cdylib"]
 
 [dependencies]
-rusty-air-sdr-plugin-sdk = { git = "https://github.com/ruslanjan/RustyAirSDR" }
+rusty-air-sdr-plugin-sdk = { git = "https://github.com/ruslanjan/RustyAirSDR", features = ["std"] }
 
 [profile.release]
 lto = true
@@ -348,7 +358,7 @@ bandwidth = 12500
 key = "threshold"
 label = "Power threshold"
 kind = "float"
-default = 0.25
+default = "0.25"
 min = 0
 max = 10
 ```
@@ -397,8 +407,10 @@ About the SDK line in `Cargo.toml`:
 
 - Cargo finds the crate by its name, at any place in the repository. The first build downloads the whole repository
   (about 150 MB, about 400 MB in the cargo folder). The next builds do not.
-- `Cargo.lock` keeps the commit that you got. `cargo update` gets the newest one. To select a version, write a tag or a
-  commit: `{ git = "https://github.com/ruslanjan/RustyAirSDR", tag = "v0.2.48" }` or `rev = "<commit>"`.
+- `Cargo.lock` keeps the commit that you got. `cargo update` gets the newest one. To stay at one version, add
+  `rev = "<commit>"` to the line, or a release tag, `tag = "<release>"`.
+- The feature `std` gives the message of a panic to the user. It needs an SDK newer than 0.2.48. The older SDK does not
+  have it: with such a tag or commit, delete `, features = ["std"]`. The plugin works, but without the messages.
 - For a plugin in the folder `rusty-air-sdr/plugins` of this repository, write
   `rusty-air-sdr-plugin-sdk = { path = "../sdk/rust" }` and put an empty table `[workspace]` at the end of `Cargo.toml`.
   Without it, cargo says that the plugin believes it is in the workspace of the program.
@@ -407,8 +419,8 @@ The Rust standard library is available (`String`, `Vec`, `format!`). There are n
 threads. A panic stops the plugin, and the user sees its message and its place in your code
 (see [section 9](#9-limits-and-what-occurs-when-a-plugin-fails)).
 
-For a plugin with `#![no_std]`, set the feature `panic-handler` of the SDK: it gives the panic handler. When you have a
-panic handler of your own, set `default-features = false`.
+A plugin with `#![no_std]` must not have the feature `std`. Set the feature `panic-handler` instead: it gives the panic
+handler, which reports the message too. When you have a panic handler of your own, set no feature.
 
 One plugin can have more than one mode: `open` gets the number of the `[[mode]]` table. Make the type an `enum`, or
 keep the number in the struct.
@@ -456,6 +468,8 @@ The program calls the reset at the start of a receiver and each time that the us
 - Define your tables in `open`. A reset removes the rows of all tables and keeps their titles and columns, so
   `table_row` continues to work.
 - A reset also removes the status text and all that the program has not taken yet. Set the first status again in `reset`.
+- When the plugin defines tables with other keys after a reset and there are 8 tables already, a new table takes the
+  place of the oldest one that the plugin did not define or write since that reset.
 - The settings stay. The program does not send them again after a reset.
 - After a failure the program starts a new instance: `open` runs, then each setting is sent.
 
@@ -579,18 +593,26 @@ The program never trusts a plugin. Each limit below is checked by the program.
 | Processor time of one `rusty_air_sdr_mode_process` call | 20 000 000 + 20 000 for each sample, in WebAssembly instructions |
 | Processor time of one `rusty_air_sdr_codec_decode` call | 100 000 000 instructions |
 | Processor time of the start and of `open` | 400 000 000 instructions; other calls 50 000 000 |
-| Decodes in one call | 256, each with at most 32 fields; a summary or a value is cut at 512 bytes |
+| Decodes in one call | 256, each with at most 32 fields |
 | Running text in one call | 64 KiB |
 | Audio in one call | 2 s |
 | Log lines in one call | 20 |
-| Tables | 8 tables, 24 columns, 2000 rows |
+| Tables | 8 |
 | Pictures | 4 keys; each at most 4096 pixels wide and high, and at most 4 MiB |
 | PCM of one coded frame | 16 000 samples |
 | Plugin modes in the program | 64 |
 
-Text from a plugin is cleaned: control characters become spaces.
+What is above one of these limits for the output (decodes, fields, text, audio, log lines, tables, pictures) is dropped,
+and the plugin continues. The log says so one time for each instance; it does not say which limit it was.
 
-What is above a limit for one call is dropped, and the plugin continues. The log says so one time for each instance.
+These things are cut, and the log does not say so:
+
+- a summary, a value or a table cell at 512 bytes, a key at 64 bytes, a status text at 200 bytes, and the text of one
+  `text` call at 4096 bytes;
+- a table with more than 24 columns. A table with 2000 rows loses its oldest row when a new one comes.
+
+Text from a plugin is cleaned: control characters become spaces. A status text that starts with `plugin stopped:` gets
+the words `the plugin says:` before it, because only the program says that a plugin stopped.
 
 When a plugin does one of these things, the program stops that instance only:
 
@@ -605,7 +627,7 @@ Then:
   the program starts a new instance.
 - **A codec** gives silence until the end of that call. The next call gets a new decoder.
 
-The reason says what occurred. For a Rust plugin with the SDK it has the message of the panic, for example
+The reason says what occurred. For a Rust plugin with the feature `std` of the SDK it has the message of the panic, for example
 `plugin stopped: it panicked at src/lib.rs:12: index out of bounds`. For other plugins, write a line with `log` and level
 0 before you stop: the program puts the last such line in the reason. When the plugin asked for more memory than
 `memory_mb`, the reason says that too.
@@ -620,6 +642,11 @@ of the program. It gets only the samples and the settings that the program gives
 - In version 1, the program can get **more** host functions and **more** optional exports and manifest fields.
   A host function is never removed and its parameters never change. A plugin that was built for version 1 continues to
   work with each later program that has version 1.
+- What is added needs a program that has it. A plugin that must run on older programs of version 1 too uses only what
+  those had. Newer than 0.2.48: a `default` value without quotation marks, tables that stay after a reset (define them
+  again in `reset` for an older program), and the message of a panic in the reason.
+- The SDK follows the same rule: a source that was made for an SDK of version 1 also builds with a later one. Thus a new
+  function that could stop an old source from building is a feature of the SDK that you set yourself, as `std` is.
 - A plugin that imports a function that the program does not have is refused when it is loaded ("did not start").
   This occurs when a new plugin is used with an old program.
 - A change that is not compatible gets version 2. The program can then have the two versions at the same time.

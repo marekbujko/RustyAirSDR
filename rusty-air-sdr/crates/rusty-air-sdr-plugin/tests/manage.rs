@@ -7,7 +7,7 @@
 mod common;
 
 use common::{TempDir, mode_manifest, wat_plugin};
-use rusty_air_sdr_plugin::manage::{install, install_from, is_user_plugin, plugin_folders, remove};
+use rusty_air_sdr_plugin::manage::{install, install_from, is_user_plugin, load_order, plugin_folders, remove, winner};
 use rusty_air_sdr_plugin::{PluginDir, PluginSet, State};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
@@ -162,11 +162,93 @@ fn install_takes_the_file_that_cargo_built() {
         let f = std::fs::File::options().write(true).open(p).unwrap();
         f.set_modified(UNIX_EPOCH + Duration::from_secs(1_700_000_000 + secs)).unwrap();
     };
+    set_time(&dir.join("Cargo.toml"), 0);
     for (a, b, want) in [(10, 20, &release.join("p.wasm")), (20, 10, &beside), (10, 10, &beside)] {
         set_time(&beside, a);
         set_time(&release.join("p.wasm"), b);
         assert_eq!(install(&dir, &user.0).unwrap().wasm.as_ref(), Some(want), "{a} {b}");
     }
+
+    // the source was changed after the build
+    std::fs::remove_file(&beside).unwrap();
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    for f in ["src/lib.rs", "src/notes.txt", "README.md"] {
+        std::fs::write(dir.join(f), "").unwrap();
+    }
+    let newer = |cargo: u64, lib: u64| {
+        set_time(&dir.join("Cargo.toml"), cargo);
+        set_time(&dir.join("src/lib.rs"), lib);
+        install(&dir, &user.0).unwrap().source_newer
+    };
+    set_time(&release.join("p.wasm"), 100);
+    assert_eq!((newer(90, 90), newer(101, 102), newer(90, 110), newer(110, 90)), (false, false, true, true));
+}
+
+/// Install replaces and delete deletes a whole folder: never one with the project of the user in it.
+#[test]
+fn a_project_in_the_plugins_folder_is_not_deleted() {
+    let user = TempDir::new("project-user");
+    let src = TempDir::new("project-src");
+    let good = src.plugin("p", &mode_manifest("acme"), Some(&ok_wasm()));
+    // the repository is plugins/acme, the crate plugins/acme/plugin
+    let git = user.0.join("acme/.git");
+    std::fs::create_dir_all(&git).unwrap();
+    let inside = user.plugin("acme/plugin", &mode_manifest("acme"), Some(&ok_wasm()));
+    for from in [&inside, &good] {
+        let e = install_from(from, &user.0).unwrap_err();
+        assert!(e.contains(&*user.0.join("acme").to_string_lossy()) && e.contains("Move"), "{e}");
+    }
+    assert!(git.is_dir() && inside.join("p.wasm").is_file());
+    // the plugins folder is in the project
+    let e = install_from(&good, &good.join("data/plugins")).unwrap_err();
+    assert!(e.contains("inside the other"), "{e}");
+    assert_eq!(names(&good), ["p.wasm", "plugin.toml"]);
+
+    // a folder that was copied by hand, with its source
+    let user = TempDir::new("project-hand");
+    let hand = user.plugin("acme", &mode_manifest("acme"), Some(b"old"));
+    std::fs::write(hand.join("Cargo.toml"), "").unwrap();
+    std::fs::create_dir_all(hand.join("src")).unwrap();
+    for e in [install_from(&good, &user.0).unwrap_err(), remove(&hand, &user.0).unwrap_err()] {
+        assert!(e.contains(&*hand.to_string_lossy()) && e.contains("holds Cargo.toml"), "{e}");
+    }
+    assert_eq!(names(&hand), ["Cargo.toml", "p.wasm", "plugin.toml", "src"]);
+    // a folder with the name of a text or of the WebAssembly file is a folder
+    std::fs::remove_file(hand.join("Cargo.toml")).unwrap();
+    std::fs::rename(hand.join("src"), hand.join("LICENSES")).unwrap();
+    assert!(remove(&hand, &user.0).unwrap_err().contains("holds LICENSES"));
+    std::fs::remove_dir(hand.join("LICENSES")).unwrap();
+    // the files of install and of a file manager: replaced, then deleted
+    std::fs::write(hand.join("README.md"), "").unwrap();
+    std::fs::write(hand.join(".DS_Store"), "").unwrap();
+    assert_eq!(install_from(&good, &user.0).unwrap(), "acme");
+    assert_eq!((names(&hand).len(), names(&user.0)), (2, vec!["acme".to_owned()]));
+    remove(&hand, &user.0).unwrap();
+    assert!(names(&user.0).is_empty());
+}
+
+/// The first folder with an id wins: the order of the names in one plugins folder counts too.
+#[test]
+fn the_winner_is_the_folder_that_the_program_loads() {
+    let (user, other) = (TempDir::new("order-user"), TempDir::new("order-other"));
+    let ok = ok_wasm();
+    let first = user.plugin("a_copy", &mode_manifest("acme"), Some(&ok));
+    let second = user.plugin("acme", &mode_manifest("acme"), Some(&ok));
+    let third = other.plugin("a", &mode_manifest("acme"), Some(&ok));
+    let dirs = [user.0.clone(), other.0.clone()];
+    let check = |want: &Path| {
+        let order = load_order(&dirs);
+        assert_eq!(winner(&order, "acme"), Some(want));
+        let set = PluginSet::load(dirs.iter().map(|d| PluginDir { path: d.clone(), source: "test" }).collect());
+        assert_eq!(set.plugins[0].dir, want);
+    };
+    check(&first);
+    // a folder that does not load leaves its place to the next
+    std::fs::write(first.join("p.wasm"), "no").unwrap();
+    check(&second);
+    std::fs::remove_dir_all(&second).unwrap();
+    check(&third);
+    assert_eq!(winner(&load_order(&dirs), "none"), None);
 }
 
 #[test]
@@ -187,7 +269,8 @@ fn a_failed_install_says_what_to_do() {
     let e = why(&dir);
     assert!(
         e.contains("target/wasm32-unknown-unknown/release")
-            && e.contains("cargo build --release --target wasm32-unknown-unknown"),
+            && e.contains("cargo build --release --target wasm32-unknown-unknown")
+            && e.contains("CARGO_TARGET_DIR"),
         "{e}"
     );
     // built, but the manifest has another name
