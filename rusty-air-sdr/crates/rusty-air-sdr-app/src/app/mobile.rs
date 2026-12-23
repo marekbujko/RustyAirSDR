@@ -41,6 +41,8 @@ pub(super) struct MobileUi {
     pub files: Option<(std::path::PathBuf, Vec<std::path::PathBuf>)>,
     /// The file list was opened or read again: show its top.
     pub files_top: bool,
+    /// When the copies of the earlier picks go (egui's clock).
+    pub discard_at: Option<f64>,
     /// Why the last pick gave no recording, for the file list.
     pub pick_error: String,
     /// A notice for the user (where a file went), and when it came.
@@ -57,6 +59,10 @@ pub(super) enum PhoneStatus {
     /// The recording was played to its end.
     EndOfFile,
 }
+
+/// The copy of the earlier pick stays this long after a good one, seconds: until the settings with
+/// the new file are saved, a stopped app would start with the old one.
+const DISCARD_AFTER: f64 = 60.0;
 
 fn copying_text(bytes: u64) -> String {
     format!("Copying the picked files: {:.0} MB…", bytes as f64 / 1e6)
@@ -101,6 +107,10 @@ impl RustyAirSdrApp {
             // the copy of the picked file ends without an event of the window
             ctx.request_repaint_after(std::time::Duration::from_millis(300));
         }
+        if self.mobile.discard_at.is_some_and(|t| ctx.input(|i| i.time) > t) {
+            self.mobile.discard_at = None;
+            crate::picker::discard_others(std::path::Path::new(&self.s.source.file_path));
+        }
         let Some((what, answer)) = crate::picker::poll() else {
             return;
         };
@@ -112,7 +122,7 @@ impl RustyAirSdrApp {
                 Ok((path, hint)) => {
                     self.mobile.files = None;
                     self.use_file(&path);
-                    crate::picker::discard_others(&path);
+                    self.mobile.discard_at = Some(ctx.input(|i| i.time) + DISCARD_AFTER);
                     self.show_phone_tab(PhoneTab::Spectrum);
                     crate::filedlg::set_notice(format!("Opened {}.{hint}", path.file_name().unwrap_or_default().to_string_lossy()));
                 }
@@ -431,11 +441,7 @@ impl RustyAirSdrApp {
                 scroll = scroll.vertical_scroll_offset(0.0);
             }
             scroll.show(ui, |ui| {
-                let shared = crate::filedlg::shared_dir();
-                ui.label(format!("Recordings in {}", shared.as_ref().unwrap_or(dir).display()));
-                // Android shows an app only its own files in the shared folder, and after a reinstall none of the old ones
-                ui.weak(if shared.is_some() { "Recordings from before a reinstall, from another app or from a computer are not in this list: pick them on the phone." } else { "Copy recordings to this folder with a file manager or from a computer." });
-                again = ui.button("Read the folder again").clicked();
+                // first: a low screen shows only a few lines
                 if cfg!(target_os = "android") {
                     pick = ui
                         .add_enabled(!crate::picker::pending(), egui::Button::new("Pick a file on the phone…"))
@@ -447,6 +453,11 @@ impl RustyAirSdrApp {
                 } else if !error.is_empty() {
                     ui.colored_label(ui.visuals().error_fg_color, error);
                 }
+                let shared = crate::filedlg::shared_dir();
+                ui.label(format!("Recordings in {}", shared.as_ref().unwrap_or(dir).display()));
+                // Android shows an app only its own files in the shared folder, and after a reinstall none of the old ones
+                ui.weak(if shared.is_some() { "Recordings from before a reinstall, from another app or from a computer are not in this list: pick them on the phone." } else { "Copy recordings to this folder with a file manager or from a computer." });
+                again = ui.button("Read the folder again").clicked();
                 if cfg!(target_os = "android") {
                     ui.weak(crate::picker::PICK_BOTH);
                 }

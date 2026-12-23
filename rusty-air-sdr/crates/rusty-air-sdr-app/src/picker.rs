@@ -90,7 +90,7 @@ pub fn discard(files: &[PathBuf]) {
     }
 }
 
-/// Deletes the copies of all other picks, now that `used` is the open recording.
+/// Deletes the copies of all other picks, once the saved settings name `used` as the open recording.
 pub fn discard_others(used: &Path) {
     if let Some(all) = used.ancestors().find(|d| d.file_name().is_some_and(|n| n == "picked")) {
         clean(all, used);
@@ -121,6 +121,9 @@ pub fn check(path: &Path) -> Result<&'static str, String> {
     use rusty_air_sdr_source::{FileOptions, probe};
     let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let alone = path.extension().is_some_and(|x| x.eq_ignore_ascii_case("sigmf-data")) && !path.with_extension("sigmf-meta").exists();
+    if crate::filedlg::is_audio_recording(&name) {
+        return Err(format!("{name} is a sound recording, not a radio recording. Play it in a music app."));
+    }
     let known = probe(path, &FileOptions::default());
     // the rate can be typed later, so a file without it is still a recording
     let info = known.as_ref().ok().cloned().map_or_else(|| probe(path, &FileOptions { rate: Some(1.0), ..Default::default() }), Ok);
@@ -128,11 +131,11 @@ pub fn check(path: &Path) -> Result<&'static str, String> {
         Err(_) if alone => Err(format!("the small .sigmf-meta file was not picked. {PICK_BOTH}")),
         Err(e) => {
             log::warn!("picked file: {e}");
-            Err(format!("{name} is not a recording that the app can play (SigMF, WAV, .cu8, .cs8, .cs16 or .cf32), or it is damaged."))
+            Err(format!("{name} is not a recording that the app can play (SigMF, WAV with I and Q as its two channels, .cu8, .cs8, .cs16 or .cf32), or it is damaged."))
         }
         Ok(i) if i.total_samples() == Some(0) => Err(format!("{name} has no samples.")),
         Ok(_) if alone => Ok(" Its small .sigmf-meta file, which has the frequency and the rate, was not picked."),
-        Ok(_) if known.is_err() => Ok(" Its sample rate is not known: type it on the Radio tab, under Source."),
+        Ok(_) if known.is_err() => Ok(" Its sample rate is not known: type it in Hz on the Radio tab, in the rate field under Source."),
         Ok(_) => Ok(""),
     }
 }
@@ -272,6 +275,7 @@ mod tests {
         assert_eq!(check(&put("x_98.000MHz_2.4Msps_1.cs8", &[1; 64])), Ok(""));
         assert!(check(&put("x.cs8", &[1; 64])).unwrap().contains("sample rate"));
         assert!(check(&put("e_2.4Msps_.cs8", b"")).unwrap_err().contains("no samples"));
+        assert!(check(&put("rusty_air_sdr_audio_nfm_145.500MHz_1.wav", b"RIFF")).unwrap_err().contains("sound"));
         for n in ["notes.txt", "a.zip", "bad.wav"] {
             assert!(check(&put(n, b"some text")).unwrap_err().contains(n));
         }
