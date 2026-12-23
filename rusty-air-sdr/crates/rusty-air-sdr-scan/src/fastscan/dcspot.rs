@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 //! The DC spot of one capture of a sweep: the bins that the spike of the
-//! radio covers are drawn over from the bins next to them. Only those: the
+//! radio stands on are drawn over from the bins next to them. Only those: the
 //! engine removes the mean of the samples, so on most captures nothing but
 //! noise and signals is left there, and a fixed wide patch is a flat, dark
 //! stripe in the middle of every step.
@@ -17,10 +17,11 @@ fn median(v: &mut [f32]) -> f32 {
     *v.select_nth_unstable_by(mid, f32::total_cmp).1
 }
 
-/// Fill the spot at bin `d` of `pw` (dB) with a line between its
-/// neighbours: always `core` bins on each side of `d`, and as far as
-/// `most` bins while the power stays over the level beside the spot.
-/// Nothing is done when the spot is not whole in `pw`.
+/// Take the spike at bin `d` of `pw` (dB) away: put a line between its
+/// neighbours over the bins that stand over the level beside the spot. The
+/// `core` bins on each side of `d` are looked at one by one; when the spike
+/// is wider, it is filled whole, as far as `most` bins. A spot without a
+/// spike keeps its noise. Nothing is done when it is not whole in `pw`.
 pub(super) fn fill(pw: &mut [f32], d: i64, core: usize, most: usize) {
     let most = most.max(core);
     let n = pw.len();
@@ -39,8 +40,12 @@ pub(super) fn fill(pw: &mut [f32], d: i64, core: usize, most: usize) {
     let hi = d + grow(&|k| d + k);
     let (from, to) = (pw[lo - 1], pw[hi + 1]);
     let len = (hi - lo + 2) as f32;
-    for (k, v) in pw[lo..=hi].iter_mut().enumerate() {
-        *v = from + (to - from) * (k + 1) as f32 / len;
+    for i in lo..=hi {
+        // the core one by one, unless the spike goes on past it
+        let in_core = i + core >= d && i <= d + core;
+        if !in_core || pw[i] > limit {
+            pw[i] = from + (to - from) * (i - lo + 1) as f32 / len;
+        }
     }
 }
 
@@ -68,8 +73,19 @@ mod tests {
         let x = noise(4096);
         let mut y = x.clone();
         fill(&mut y, 2048, 2, 41);
-        let c = changed(&x, &y);
-        assert!(c.iter().all(|&i| (2046..=2050).contains(&i)), "{c:?}");
+        assert_eq!(changed(&x, &y), Vec::<usize>::new());
+    }
+
+    #[test]
+    fn a_narrow_spike_is_taken_away_and_nothing_else() {
+        let mut x = noise(256);
+        for (k, up) in [(-1, 24.0), (0, 30.0), (1, 24.0)] {
+            x[(128 + k) as usize] += up;
+        }
+        let mut y = x.clone();
+        fill(&mut y, 128, 2, 3);
+        assert_eq!(changed(&x, &y), vec![127, 128, 129]);
+        assert!(y.iter().all(|&v| v < -87.0));
     }
 
     #[test]

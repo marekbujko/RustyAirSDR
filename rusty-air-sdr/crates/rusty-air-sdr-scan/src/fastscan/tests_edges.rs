@@ -181,7 +181,9 @@ fn the_tuned_beside_dc_spot_is_not_a_channel() {
 fn the_dc_spot_leaves_no_flat_stripe_in_noise() {
     // 2 % of the rate was drawn over with a straight line in the middle of
     // each step: a dark stripe of 66 kHz at 3.2 MS/s in the waterfall
-    for (rate_hz, bin_hz) in [(2.4e6, 300.0), (2.56e6, 1e3), (3.2e6, 1e3)] {
+    // (12.5 kHz: the Sweep page's own step, where even 5 bins are 47 kHz)
+    let cases = [(2.4e6, 300.0), (2.56e6, 1e3), (3.2e6, 1e3), (2.4e6, 12.5e3), (3.2e6, 12.5e3)];
+    for ((rate_hz, bin_hz), shift) in cases.into_iter().flat_map(|c| [(c, 0.0), (c, 125e3)]) {
         let r = RadioProfile {
             rate_hz,
             ..radio_profile("rtlsdr")
@@ -195,6 +197,7 @@ fn the_dc_spot_leaves_no_flat_stripe_in_noise() {
         );
         c.bin_hz = bin_hz;
         let mut sc = FastScanner::new(&c, &r).unwrap();
+        sc.set_lo_shift(shift);
         let hops = sc.plan().hops.clone();
         let mut seed = 7u32;
         let mut rnd = || {
@@ -215,6 +218,8 @@ fn the_dc_spot_leaves_no_flat_stripe_in_noise() {
             run = if straight { run + 1 } else { 0 };
             longest = longest.max(run);
         }
-        assert!(longest <= 8, "{rate_hz}: {longest} bins in a straight line");
+        // `longest` windows are `longest + 2` bins on one line
+        let most = if bin_hz > 5e3 { 2 } else { 8 };
+        assert!(longest <= most, "{rate_hz} {bin_hz} {shift}: {longest} bins in a straight line");
     }
 }
