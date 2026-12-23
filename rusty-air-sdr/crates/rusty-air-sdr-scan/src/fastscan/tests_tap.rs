@@ -21,6 +21,8 @@ pub(super) struct World {
     pub(super) keep: bool,
     pub(super) kept: Vec<Complex32>,
     tones: Vec<(f64, f32)>,
+    /// FM of the tones: deviation in Hz, by 1 kHz.
+    dev: f64,
     pub(super) centre: f64,
     offset: f64,
     /// The radio follows `SetCenter`.
@@ -47,6 +49,7 @@ impl World {
             keep: false,
             kept: Vec::new(),
             tones: tones.to_vec(),
+            dev: 0.0,
             centre,
             offset: 0.0,
             retunes,
@@ -97,7 +100,8 @@ impl World {
             for &(f, a) in &self.tones {
                 let d = f - c;
                 if d.abs() < self.rate / 2.0 {
-                    let ph = (std::f64::consts::TAU * d * t) % std::f64::consts::TAU;
+                    let fm = self.dev / 1e3 * (std::f64::consts::TAU * 1e3 * t).sin();
+                    let ph = (std::f64::consts::TAU * d * t + fm) % std::f64::consts::TAU;
                     x += Complex32::from_polar(a, ph as f32);
                 }
             }
@@ -337,6 +341,31 @@ fn a_radio_at_its_limit_is_not_a_fixed_source() {
     let s = h.snapshot();
     assert!(!s.fixed_source, "{}", s.note);
     assert!(s.channels.iter().any(|c| (c.hit.freq_hz - 110.3e6).abs() < 2e4));
+}
+
+/// A recording 240 kHz wide with three steady NFM carriers: at 12.5 kHz a bin it was 16 bins, all of them signal or
+/// skirt, and the list was empty. Then the floor climbed up to the carriers, and noise pulled the rows away.
+#[test]
+fn a_narrow_recording_lists_its_steady_carriers() {
+    for dev in [0.0, 2.5e3] {
+        for at in [[446.02e6, 446.1e6, 446.18e6], [446.05625e6, 446.10625e6, 446.15625e6]] {
+            let (c, t) = clock();
+            let (mut tap, h) = FastScanTap::with_clock(c);
+            let mut w = World::new(&at.map(|f| (f, 0.1)), 446.10625e6, false);
+            (w.rate, w.len, w.dev) = (240e3, 2048, dev);
+            let mut s = start("446.0-446.2", 0);
+            s.radio = radio_for_source(&rusty_air_sdr_core::SourceKind::TestSignal(ModeId("nfm")));
+            s.profile.min_dur_s = 0.1;
+            h.start(s);
+            run(&mut tap, &h, &mut w, &t, 940);
+            let s = h.snapshot();
+            let mut got: Vec<_> = s.channels.iter().map(|c| c.hit.freq_hz).collect();
+            got.sort_by(f64::total_cmp);
+            let near = |f: &f64, g: &f64| (f - g).abs() < 1e3;
+            assert!(got.len() == 3 && at.iter().zip(&got).all(|(f, g)| near(f, g)), "{dev} {at:?}: {got:?}");
+            assert!(s.channels.iter().all(|c| c.hit.active && c.presence > 0.9), "{:?}", s.channels);
+        }
+    }
 }
 
 #[test]
