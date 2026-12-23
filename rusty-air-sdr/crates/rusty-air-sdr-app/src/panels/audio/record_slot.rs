@@ -9,6 +9,8 @@ use super::*;
 
 const TIP_FORMAT: &str = "WAV: 16-bit, large. MP3: small (needs the LAME library, libmp3lame: see Troubleshooting). FM stereo stays stereo.";
 const TIP_CALLS: &str = "Digital voice modes (DMR, P25, NXDN, dPMR, TETRA ...): each call that is heard is saved as its own file (WAV, or MP3 when that is the audio format) with a JSON file of its details, in the folder Calls/<date> of the recordings folder. Calls at the same time (the two DMR time slots) each get their own file. The file name has the time (UTC), the mode, the frequency, the talkgroup and the source. Encrypted calls are not decoded, so not recorded. Without this, the Calls tab saves single calls: Record or Save on a row.";
+/// Why the record buttons are grey, and what the Record key says, while the receiver is stopped.
+pub(super) const STOPPED: &str = "Press Start first: a stopped receiver gives nothing to record.";
 const TIP_KEEP: &str = "Audio recording continues when you change the mode or the frequency, or stop the receiver. Off: it stops by itself then. The Stop button always works.";
 
 impl RecorderPanel {
@@ -33,10 +35,11 @@ impl RecorderPanel {
 
     pub(super) fn record_slot(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
         let red = egui::Color32::from_rgb(220, 60, 50);
+        let running = cx.snapshot.running;
         ui.horizontal(|ui| {
             let on = self.iq.active();
             let label = if on { egui::RichText::new("Stop IQ").color(red) } else { egui::RichText::new("Record IQ") };
-            if ui.add(egui::Button::new(label).selected(on)).on_hover_text("Record the radio's IQ samples to a file").clicked() {
+            if ui.add_enabled(on || running, egui::Button::new(label).selected(on)).on_disabled_hover_text(STOPPED).on_hover_text("Record the radio's IQ samples to a file").clicked() {
                 if on {
                     self.iq.stop();
                 } else {
@@ -55,7 +58,7 @@ impl RecorderPanel {
         ui.horizontal(|ui| {
             let on = self.audio.active();
             let label = if on { egui::RichText::new("Stop audio").color(red) } else { egui::RichText::new("Record audio") };
-            if ui.add(egui::Button::new(label).selected(on)).on_hover_text("Record the sound of the channel").clicked() {
+            if ui.add_enabled(on || running, egui::Button::new(label).selected(on)).on_disabled_hover_text(STOPPED).on_hover_text("Record the sound of the channel").clicked() {
                 if on {
                     self.stop_audio();
                 } else {
@@ -84,6 +87,10 @@ impl RecorderPanel {
                     .on_hover_text(TIP_FORMAT);
             });
         });
+        // as text too: a touch screen shows no hover text
+        if !running && !self.iq.active() && !self.audio.active() {
+            ui.weak(STOPPED);
+        }
         ui.horizontal_wrapped(|ui| {
             ui.checkbox(&mut self.s.gated, "Skip silence").on_hover_text("Save only while there is signal");
             ui.add_enabled(self.s.gated, egui::Checkbox::new(&mut self.s.split, "Split")).on_hover_text("One file for each transmission");

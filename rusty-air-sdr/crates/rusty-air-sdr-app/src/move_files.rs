@@ -379,18 +379,22 @@ mod tests {
     /// The state after a stop at each step of a move to the name `r_2` (`r` is another recording).
     #[test]
     fn a_move_that_was_stopped_goes_on_with_the_same_name() {
-        let (data, meta, number) = (("r.sigmf-data", "iq"), ("r.sigmf-meta", "meta"), ("r.move-number", "2"));
-        let (data2, meta2) = (("r_2.sigmf-data", "iq"), ("r_2.sigmf-meta", "meta"));
-        let states: [(&[(&str, &str)], &[(&str, &str)]); 6] = [
-            (&[data, meta, number], &[]),
+        const DATA: (&str, &str) = ("r.sigmf-data", "iq");
+        const META: (&str, &str) = ("r.sigmf-meta", "meta");
+        const NUM: (&str, &str) = ("r.move-number", "2");
+        const DATA2: (&str, &str) = ("r_2.sigmf-data", "iq");
+        const META2: (&str, &str) = ("r_2.sigmf-meta", "meta");
+        type Files = &'static [(&'static str, &'static str)];
+        let states: [(Files, Files); 6] = [
+            (&[DATA, META, NUM], &[]),
             // between the two renames
-            (&[meta, number], &[data2]),
+            (&[META, NUM], &[DATA2]),
             // between the copy and the names of the copies
-            (&[data, meta, number], &[("r_2.sigmf-data.7.moving", "i"), ("r_2.sigmf-meta.7.moving", "meta")]),
-            (&[data, meta, number], &[data2, ("r_2.sigmf-meta.7.moving", "meta")]),
+            (&[DATA, META, NUM], &[("r_2.sigmf-data.7.moving", "i"), ("r_2.sigmf-meta.7.moving", "meta")]),
+            (&[DATA, META, NUM], &[DATA2, ("r_2.sigmf-meta.7.moving", "meta")]),
             // between the two removals, and after them
-            (&[meta, number], &[data2, meta2]),
-            (&[number], &[data2, meta2]),
+            (&[META, NUM], &[DATA2, META2]),
+            (&[NUM], &[DATA2, META2]),
         ];
         for (i, (in_old, in_new)) in states.iter().enumerate() {
             let (t, old, new) = folders(&format!("stop{i}"));
