@@ -18,6 +18,7 @@ pub mod freq_entry;
 pub mod gain_stages;
 pub mod hexview;
 pub mod icons;
+pub mod long_menu;
 pub mod margin;
 pub mod mode_picker;
 pub mod outputs;

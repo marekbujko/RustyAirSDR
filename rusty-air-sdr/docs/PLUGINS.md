@@ -152,11 +152,15 @@ different, what the next start changes:
 | State | Meaning |
 |---|---|
 | "loaded" | It works, and nothing changes at the next start. |
-| "loaded with problems" | A part of the plugin is not used, or `plugin.toml` has a warning. The lines below the state say which part and why, for example a mode with the id of a built-in mode. |
+| "new: it loads at the next start" | You installed or copied it after the program started. When a mode of it cannot be used, or `plugin.toml` has a warning, the lines below the state say so now. |
+| "loaded with problems" | A part of the plugin is not used, `plugin.toml` has a warning, or a mode or codec of the plugin stopped in this run. The lines below the state say which part and why, for example a mode with the id of a built-in mode. Such a mode has "(not used)" in the list "Modes". |
 | "loaded, but it adds nothing" | The manifest has no mode, codec or signature, or the program uses none of them. |
 | "loaded; 1.3 loads at the next start" | You installed another version. The loaded one stays in use until the program stops. The window also sees a new build with the same version number. |
 | "loaded now; it does not load at the next start (disabled)" | You disabled it, or set safe mode. |
 | "not used: ..." | The program refused the plugin. The text is the reason. |
+
+The window shows the `version` of `plugin.toml`, not the one of `Cargo.toml`. Change it there for each version that you
+give to others.
 
 The window writes the file `state.toml` in the user folder:
 
@@ -222,7 +226,7 @@ A manifest with an error is refused as a whole; `--list-plugins` shows the reaso
 | `blurb` | No | One line below the mode selector. |
 | `sample_rate` | Yes | The rate of the complex samples that the mode gets, Hz (1000 to 4 000 000). The program resamples the channel to this rate. |
 | `source_rate` | No | The rate that a radio is set to for this mode, Hz. Default: 1 024 000, or `sample_rate` when that is more. |
-| `bandwidth` | No | The width of the channel marker, Hz. Default: 80 % of `sample_rate`. |
+| `bandwidth` | No | The width of the channel marker, Hz. Default: 80 % of `sample_rate`. It is only the marker: the program does not filter to this width, so the mode gets all of `sample_rate`, with the signals beside the channel. |
 | `band_center` | No | The centre of the marker from the tuned frequency, Hz. Default 0. |
 | `default_frequency` | No | A usual frequency of the signal, Hz. |
 | `audio` | No | `true` when the mode gives audio. |
@@ -278,7 +282,7 @@ Rules for all functions:
 | `rusty_air_sdr_abi() -> i32` | Yes | Returns `1`. |
 | `rusty_air_sdr_alloc(size: i32) -> i32` | Yes | Returns the address of a buffer of `size` bytes, aligned to 8 bytes, or 0. The program writes its input into such buffers (samples, coded frames, settings). It asks for a small number of buffers for each instance and never gives them back. |
 | `rusty_air_sdr_mode_open(index: i32, sample_rate: f64) -> i32` | For modes | Starts mode number `index` (the position of its `[[mode]]` table, from 0). Returns 0 when the mode started. |
-| `rusty_air_sdr_mode_process(iq: i32, count: i32)` | For modes | `count` complex samples at address `iq`: `count` pairs of `f32` (I, then Q). At most 4096 samples in one call. The values are always finite numbers. |
+| `rusty_air_sdr_mode_process(iq: i32, count: i32)` | For modes | `count` complex samples at address `iq`: `count` pairs of `f32` (I, then Q). Full scale is 1.0: a carrier of amplitude 1.0 has the power 1.0, which is 0 dBFS. At most 4096 samples in one call. The values are always finite numbers. |
 | `rusty_air_sdr_mode_param(key: i32, key_len: i32, value: i32, value_len: i32) -> i32` | No | A setting got a value. The program sends each setting after `rusty_air_sdr_mode_open` and after each change. Return 0 to accept the value. |
 | `rusty_air_sdr_mode_tuning(center_hz: f64, offset_hz: f64)` | No | The centre frequency of the radio and the offset of the channel. The channel is at `center_hz + offset_hz`. |
 | `rusty_air_sdr_mode_reset()` | No | The receiver was tuned to another signal: forget the state. The settings stay, and the tables keep their definition ([section 6](#tables-and-the-reset)). |
@@ -356,38 +360,48 @@ bandwidth = 12500
 
 [[mode.param]]
 key = "threshold"
-label = "Power threshold"
+label = "Threshold, dBFS"
 kind = "float"
-default = "0.25"
-min = 0
-max = 10
+default = "-30"
+min = -100
+max = 0
 ```
 
 `acme-loud/src/lib.rs`:
 
 ```rust
-use rusty_air_sdr_plugin_sdk::{Iq, Mode, decode, export_mode, status};
+use rusty_air_sdr_plugin_sdk::{Iq, Level, Mode, decode, export_mode, log, status};
 
-struct Loud { threshold: f32 }
+struct Loud { threshold_db: f32, on: bool }
 
 impl Mode for Loud {
-    fn open(_index: u32, _sample_rate: f64) -> Option<Self> {
-        Some(Loud { threshold: 0.25 })
+    fn open(_index: u32, sample_rate: f64) -> Option<Self> {
+        log(Level::Info, &format!("started with {sample_rate} samples in one second"));
+        Some(Loud { threshold_db: -30.0, on: false })
     }
 
     fn process(&mut self, iq: &[Iq]) {
+        // the mean power of these samples: a carrier of amplitude 1.0 (full scale) has 0 dBFS
         let power = iq.iter().map(|s| s.re * s.re + s.im * s.im).sum::<f32>() / iq.len().max(1) as f32;
-        if power > self.threshold {
-            decode("strong signal").field("power", &format!("{power:.3}")).send();
+        let level_db = 10.0 * power.max(1e-12).log10();
+        let on = level_db > self.threshold_db;
+        // one decode when the signal comes, not one for each block
+        if on && !self.on {
+            decode("signal on").field("level_dbfs", &format!("{level_db:.1}")).send();
         }
-        status(if power > self.threshold { "signal" } else { "no signal" }, power > self.threshold, None);
+        self.on = on;
+        status(if on { "signal" } else { "no signal" }, on, None);
     }
 
     fn param(&mut self, key: &str, value: &str) -> bool {
         match (key, value.parse()) {
-            ("threshold", Ok(v)) => { self.threshold = v; true }
+            ("threshold", Ok(v)) => { self.threshold_db = v; true }
             _ => false,
         }
+    }
+
+    fn reset(&mut self) {
+        self.on = false;
     }
 }
 
@@ -403,10 +417,36 @@ cargo build --release --target wasm32-unknown-unknown
 Then install the folder `acme-loud` with Tools > Plugins > "Install from a folder…" and start the program again. The
 mode "ACME strong signals" is in the group "Plugins". [Section 11](#11-test-your-plugin) runs it on a recording.
 
+The noise of a radio can be above -30 dBFS, for example with a high gain: the mode then shows "signal" all the time. Set
+the threshold higher, or compare the signal with the noise as `example-tone` does.
+
+The functions that report to the program:
+
+| Function of the SDK | What it does |
+|---|---|
+| `decode(summary: &str) -> Decode` | Starts a decode: one row of the decode table. Then add fields and call `send`. |
+| `Decode::field(self, key: &str, value: &str) -> Decode` | Adds a field, at most 32. |
+| `Decode::at(self, lat: f64, lon: f64) -> Decode` | Sets the position for the map, degrees. |
+| `Decode::send(self)` | Reports the decode. Without it nothing is reported. |
+| `status(text: &str, locked: bool, snr_db: Option<f32>)` | Sets the status line, the lock indicator and the SNR. |
+| `text(channel: &str, text: &str)` | Adds running text to the text pane `channel`. New lines are kept. |
+| `audio(samples: &[f32], rate: u32)` | Gives mono sound, -1 to 1. The mode needs `audio = true` in `plugin.toml`. |
+| `table_define(key: &str, title: &str, columns: &str)` | Makes a table. The column titles have a tab (`\t`) between them. |
+| `table_row(key: &str, cells: &str)` | Adds a row at the top. The cells have a tab between them. |
+| `table_clear(key: &str)` | Removes the rows of a table. |
+| `image(key: &str, title: &str, width: u32, height: u32, rgba: &[u8], partial: bool) -> bool` | Shows a picture, 4 bytes for each pixel. `partial`: more of it comes. False: `rgba` does not have the size. |
+| `log(level: Level, line: &str)` | Writes a line to the log. `Level` is `Error`, `Warn`, `Info` or `Debug`. |
+| `HostCodec::open(id: &str) -> Option<HostCodec>` | Opens a speech codec of the program. `None`: it is not installed. |
+| `HostCodec::sample_rate(&self) -> u32` | The rate of its sound, Hz. |
+| `HostCodec::decode(&mut self, coded: &[u8], pcm: &mut [i16]) -> usize` | Decodes one frame into `pcm`. Returns the count of samples. |
+
+`cargo doc -p rusty-air-sdr-plugin-sdk --open`, in the folder of your plugin, opens the full description of the SDK with
+the traits `Mode` and `SpeechCodec` in the browser.
+
 About the SDK line in `Cargo.toml`:
 
 - Cargo finds the crate by its name, at any place in the repository. The first build downloads the whole repository
-  (about 150 MB, about 400 MB in the cargo folder). The next builds do not.
+  (about 150 MB; it takes about 540 MB on the disk, in the cargo folder). The next builds do not.
 - `Cargo.lock` keeps the commit that you got. `cargo update` gets the newest one. To stay at one version, add
   `rev = "<commit>"` to the line, or a release tag, `tag = "<release>"`.
 - The feature `std` gives the message of a panic to the user. It needs an SDK newer than 0.2.48. The older SDK does not
@@ -428,7 +468,8 @@ keep the number in the struct.
 ### In C
 
 Include [`rusty_air_sdr_plugin.h`](../plugins/sdk/c/rusty_air_sdr_plugin.h) and write the exported functions.
-[`plugins/example-c/example_c.c`](../plugins/example-c/example_c.c) is a complete mode in 40 lines.
+[`plugins/example-c/example_c.c`](../plugins/example-c/example_c.c) is a complete mode in about 40 lines. Its threshold is a
+constant (0.001, which is -30 dBFS): to read a number from a setting you need a parser, and there is no C library.
 
 You need clang 11 or later with the linker `wasm-ld`:
 
@@ -467,6 +508,8 @@ The program calls the reset at the start of a receiver and each time that the us
 
 - Define your tables in `open`. A reset removes the rows of all tables and keeps their titles and columns, so
   `table_row` continues to work.
+- The text panes are different: the text that `text` gave stays in the app after a reset. When the text of a new signal
+  must not follow the old one, write a line that separates the two in `reset`.
 - A reset also removes the status text and all that the program has not taken yet. Set the first status again in `reset`.
 - When the plugin defines tables with other keys after a reset and there are 8 tables already, a new table takes the
   place of the oldest one that the plugin did not define or write since that reset.
@@ -573,7 +616,7 @@ note = "2FSK 1200 Bd beacon, one burst each 200 ms"
 | `modulation` | Necessary. The class that the signal usually shows as: `carrier`, `am`, `fm`, `fsk2`, `fsk4`, `gmsk`, `bpsk`, `qpsk`, `pi4dqpsk`, `psk8`, `qam`, `ofdm`, `chirp`, `pulse`. |
 | `also` | Other classes that the signal can show as. |
 | `rates` | Symbol rates, Bd. For `ofdm`: the useful symbol lengths in seconds. Identify looks for a spectral line at each rate. |
-| `bandwidth` | Usual occupied widths (99 %), Hz. For `am`, `fm` and `carrier`: an upper limit. |
+| `bandwidth` | Usual occupied widths (99 %), Hz. For `am`, `fm` and `carrier`: an upper limit, see below. |
 | `deviation` | The outer FSK deviation, Hz. |
 | `duty` | `"continuous"`, `"bursty"` or `"any"` (default). |
 | `burst_ms`, `period_ms` | The usual burst length, and the time from burst start to burst start. |
@@ -582,6 +625,35 @@ note = "2FSK 1200 Bd beacon, one burst each 200 ms"
 
 Identify scores a plugin row with the same rules as its built-in rows. Give only the values that you measured: a
 wrong value makes the result worse for this signal and for signals that look almost the same.
+
+### The width of a carrier
+
+A carrier has no width of its own. For `carrier`, `am` and `fm`, `bandwidth` is thus one number, the most that the signal
+can have (of a list, the largest one counts). A measured width of up to 1.5 times that number fits.
+
+Identify calls a signal a carrier when it is narrower than about 400 Hz. When one tone goes on and off in bursts of 20 ms
+or longer, Identify calls it "carrier, one tone keyed on and off" and gives the width of the tone, about 70 Hz, not the
+width of its clicks. Thus `bandwidth = [400]` is right for `example-tone`, and `[50]` would be too small. Set
+`duty = "bursty"` for such a signal: a row with `duty = "continuous"` loses points for the keying.
+
+### Read the list "Why"
+
+Select a signal in Identify and open "Why" below a candidate. Each line is one rule with its points:
+`width 70 Hz fits (+10 of 10)`, `433.945 MHz is outside its band (-8 of 12)`. The first number is what the row got, the
+second is the most that it can get. A rule for a field that you did not give is not in the list.
+
+- The score is the sum of the points divided by the sum of the most points (at least 70). A line with a minus is the field
+  to look at: is the value of `plugin.toml` wrong, or did Identify measure the signal badly? A capture of a second or more,
+  with only this signal in it, measures best.
+- The percentage compares the candidates. Rows that fit equally well share it: the bursts of `example-tone` are also
+  what Morse code (CW) looks like, so the two get about 40 % each. That is correct, because nothing in the signal
+  separates them. More exact values (`burst_ms`, `period_ms`, `rates`, `bands`) help only when the other row has other ones.
+- Identify also runs the mode of the best candidates on the capture. `its decoder read 5 frames from this capture` is
+  proof: the row gets 95 % or more. `its decoder read nothing` takes no points away.
+- `its receiver reports on this capture, and on its mirror too: no proof`: Identify also plays the capture backwards. A frame
+  with a sync word or a checksum is not there any more. A mode that only measures (a level, a burst, a tone) reports
+  backwards too, so its decodes say nothing. This line is normal for `example-tone`. To be proof, a mode must report only
+  what it has checked.
 
 ## 9. Limits, and what occurs when a plugin fails
 
@@ -660,11 +732,29 @@ rustyairsdr-cli --list-plugins
 shows the folders, each loaded plugin with its modes, codecs and signatures, the parts that the program does not use, the
 warnings for its `plugin.toml`, and each folder that was refused with the reason.
 
-```
-rustyairsdr-cli --mode acme_loud --file recording.cf32 --rate 2400000 --center 433920000 --offset 25000
+You need a recording. The option `--test-signal` works only for built-in modes, because a plugin cannot give a test signal.
+Record one with the button "Record IQ" of the app, or make one. This Python script writes 5 seconds with a
+carrier that is on for the last quarter of each second, 25 kHz above the centre, at -10 dBFS:
+
+```python
+import array, cmath, math
+rate, offset = 240000, 25000
+iq = array.array("f")
+for n in range(5 * rate):
+    on = n % rate >= rate * 3 // 4
+    s = 0.3 * cmath.exp(2j * math.pi * offset * n / rate) if on else 0j
+    iq.extend((s.real, s.imag))
+with open("recording.cf32", "wb") as f:
+    iq.tofile(f)
 ```
 
-runs the mode on a recording and prints one line for each decode.
+Then:
+
+```
+rustyairsdr-cli --mode acme_loud --file recording.cf32 --rate 240000 --center 433920000 --offset 25000
+```
+
+runs the mode on the recording and prints one line for each decode, here 5 of them.
 
 | Option | Contents |
 |---|---|
@@ -674,14 +764,20 @@ runs the mode on a recording and prints one line for each decode.
 | `--param key=value` | Sets a setting. Give it again for each setting. |
 | `--json` | Prints the decodes, the text and the tables as JSON lines. |
 
-The formats of a recording are `.cu8`, `.cs8`, `.ci16` and `.cf32` (pairs of I and Q).
+The formats of a recording are `.cu8`, `.cs8`, `.ci16` and `.cf32` (pairs of I and Q), `.wav` with two channels, and
+SigMF (`.sigmf-meta`, which has the rate). `--save-audio sound.wav` writes the sound of a mode with `audio = true`.
+
+The exit code is 0 when all went well. It is 1 when the file cannot be read or a plugin stopped, and 2 for a wrong
+argument: a setting that the mode refuses stops the run before the first decode.
 
 The log lines of a plugin and the warnings about its calls have the log target `rusty_air_sdr_plugin`. To see them,
 set the environment variable `RUST_LOG`:
 
 ```
-RUST_LOG=rusty_air_sdr_plugin=info rustyairsdr-cli --mode acme_loud --file recording.cf32 --rate 2400000
+RUST_LOG=rusty_air_sdr_plugin=info rustyairsdr-cli --mode acme_loud --file recording.cf32 --rate 240000 --offset 25000
 ```
+
+This shows the line that `acme_loud` writes in `open`.
 
 In PowerShell, write `$env:RUST_LOG = "rusty_air_sdr_plugin=info"` first and then the command.
 

@@ -7,6 +7,7 @@
 
 use super::RustyAirSdrApp;
 use super::palette::PaletteUi;
+use crate::widgets::long_menu::long_menu;
 use egui::{Key, KeyboardShortcut, Modifiers, RichText, Ui, ViewportCommand};
 
 /// The sizes of View > Text.
@@ -218,7 +219,7 @@ impl RustyAirSdrApp {
             self.run_cmd(ui.ctx(), Cmd::StartStop);
         }
         ui.separator();
-        ui.menu_button("Workspaces", |ui| {
+        long_menu(ui, "Workspaces", |ui| {
             ui.label(RichText::new("All the settings under a name: save, load, delete").weak().small());
             crate::workspaces::ui(ui, &mut self.s);
         });

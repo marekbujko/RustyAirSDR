@@ -3,7 +3,7 @@
 
 //! The window of Tools > Plugins (`plugins.rs` has the list and the actions).
 
-use super::plugins::{Now, PluginsPanel, Row};
+use super::plugins::{Next, Now, PluginsPanel, Row};
 use crate::panels::{Panel, PanelCtx, PanelGroup};
 use crate::widgets::phone_bar::{TOUCH_H, is_touch, touch_sized};
 use crate::widgets::tone::Tone;
@@ -48,7 +48,7 @@ impl PluginsPanel {
             ui.label(&r.detail);
         }
         ui.weak(r.dir.display().to_string());
-        if !r.removable && !r.id.is_empty() {
+        if !r.removable && !r.id.is_empty() && r.next != Next::Gone {
             ui.weak("It is not in your plugins folder: to delete it, delete this folder.");
         }
         if r.can_load() || r.removable {
@@ -183,7 +183,7 @@ impl Panel for PluginsPanel {
     }
     fn ui(&mut self, ui: &mut Ui, _cx: &mut PanelCtx<'_>) {
         self.shown = true;
-        if self.stale {
+        if self.stale || self.stops != rusty_air_sdr_plugin::stop_count() {
             self.state = self.user.as_deref().map(State::load).unwrap_or_default();
             let set = rusty_air_sdr_plugin::installed();
             self.refresh(set.as_deref(), rusty_air_sdr_modes::registry::refused_modes());

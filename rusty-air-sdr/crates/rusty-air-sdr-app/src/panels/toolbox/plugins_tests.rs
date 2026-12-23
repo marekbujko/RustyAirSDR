@@ -275,3 +275,49 @@ fn a_phone_without_a_folder_dialog_says_where_to_copy() {
     }
     let _ = std::fs::remove_dir_all(user);
 }
+
+/// Install knows what the next start will refuse: the note and the row say it at once.
+#[test]
+fn install_reports_the_problems_that_it_can_know() {
+    let root = temp_dir("plugins-early");
+    let (user, src) = (root.join("user"), root.join("src"));
+    std::fs::create_dir_all(&src).unwrap();
+    // the smallest module with the functions of a mode
+    let wasm = wat::parse_str(
+        r#"(module (memory (export "memory") 1)
+        (func (export "rusty_air_sdr_abi") (result i32) (i32.const 1))
+        (func (export "rusty_air_sdr_alloc") (param i32) (result i32) (i32.const 8))
+        (func (export "rusty_air_sdr_mode_open") (param i32 f64) (result i32) (i32.const 0))
+        (func (export "rusty_air_sdr_mode_process") (param i32 i32) unreachable))"#,
+    )
+    .unwrap();
+    std::fs::write(src.join("p.wasm"), wasm).unwrap();
+    // the stops are kept for the whole run: this id is only in this test
+    let toml = "abi = 1\nid = \"acme_early\"\nwasm = \"p.wasm\"\n[[mode]]\nid = \"nfm\"\nlable = \"x\"\nsample_rate = 48000\n[[mode]]\nid = \"acme_ok\"\nsample_rate = 48000\n";
+    std::fs::write(src.join("plugin.toml"), toml).unwrap();
+    let mut p = PluginsPanel::with_dir(Some(user.clone()));
+    p.install(&src);
+    for part in ["It has problems: ", "The mode \"nfm\" is not used: the program has a mode with this id", "\"lable\" is not known"] {
+        assert!(!p.failed && p.note.contains(part), "{}", p.note);
+    }
+    p.refresh(None, &[]);
+    let r = find(&p, "acme_early");
+    assert_eq!((r.now.clone(), r.problems.len()), (Now::New, 2), "{:?}", r.problems);
+    assert!(r.detail.contains("Modes: nfm (not used), acme_ok"), "{}", r.detail);
+
+    // after the start: the same, and the reason when a mode of it stops
+    let set = load(&[&user]);
+    let refused = [("nfm".to_owned(), "the program has a mode with this id".to_owned())];
+    p.refresh(Some(&set), &refused);
+    let r = find(&p, "acme_early");
+    assert!(r.detail.contains("Modes: nfm (not used), acme_ok") && r.problems.len() == 2, "{r:?}");
+    let before = p.stops;
+    let mut rx = set.plugins[0].receiver(1).unwrap();
+    rusty_air_sdr_core::Receiver::process(&mut rx, &[rusty_air_sdr_core::Complex32::default(); 64], &mut Default::default());
+    assert_ne!(rusty_air_sdr_plugin::stop_count(), before, "the open window reads the list again");
+    p.refresh(Some(&set), &refused);
+    let r = find(&p, "acme_early");
+    assert!(r.problems.iter().any(|t| t.starts_with("Its mode acme_ok stopped: ") && t.contains("unreachable")), "{:?}", r.problems);
+    assert_eq!(text(&p, "acme_early"), "loaded with problems");
+    let _ = std::fs::remove_dir_all(root);
+}

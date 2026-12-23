@@ -240,13 +240,12 @@ impl PluginSet {
             );
             return self.rejected.push(reject(why));
         }
-        let taken = |id: &str| {
-            self.plugins
-                .iter()
-                .any(|x| x.manifest.modes.iter().any(|m| m.id == id))
-        };
-        if let Some(m) = p.manifest.modes.iter().find(|m| taken(&m.id)) {
-            let why = format!("another plugin has the mode id \"{}\". Give the mode another id in plugin.toml", m.id);
+        let owner = |id: &str| self.plugins.iter().find(|x| x.manifest.modes.iter().any(|m| m.id == id));
+        if let Some((m, first)) = p.manifest.modes.iter().find_map(|m| Some((m, owner(&m.id)?))) {
+            let why = format!(
+                "the plugin {} has the mode id \"{}\" too. Give the mode another id in plugin.toml",
+                first.manifest.id, m.id
+            );
             return self.rejected.push(reject(why));
         }
         self.plugins.push(p);
@@ -305,6 +304,7 @@ impl SpeechCodecs for PluginSet {
             Ok(d) => Some(Box::new(d)),
             Err(e) => {
                 log::warn!("plugin codec {id}: {e}");
+                crate::stops::record(&p.manifest.id, &format!("codec {id}"), &e);
                 None
             }
         }

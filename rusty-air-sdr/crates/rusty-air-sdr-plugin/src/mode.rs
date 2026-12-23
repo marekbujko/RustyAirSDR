@@ -117,6 +117,7 @@ impl WasmReceiver {
 
     fn fail(&mut self, why: String) {
         log::warn!("plugin mode {}: {why}", self.id);
+        crate::stops::record(self.code.name(), &format!("mode {}", self.id), &why);
         self.error = why;
         self.process = false;
     }

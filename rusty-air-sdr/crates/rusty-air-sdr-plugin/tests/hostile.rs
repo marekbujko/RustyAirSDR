@@ -265,7 +265,7 @@ fn the_first_folder_wins_and_the_rest_is_reported() {
     assert!(
         why[0].contains("id:")
             && why[1].contains("found before")
-            && why[2].contains("another plugin has the mode id"),
+            && why[2].contains("has the mode id \""),
         "{why:?}"
     );
     let text = rusty_air_sdr_plugin::report(&set, &[]);

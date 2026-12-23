@@ -205,3 +205,50 @@ on_each_runtime!(
     the_last_error_line_and_the_memory_limit_are_in_the_reason
     a_rust_panic_gives_its_message
 );
+
+#[test]
+fn a_name_that_another_plugin_has_names_that_plugin() {
+    let t = TempDir::new("same-name");
+    let ok = ok_wasm();
+    let named = |id: &str| format!("{}name = \"My beacon\"\n", mode_manifest(id));
+    let first = t.plugin("a", &named("alpha"), Some(&ok));
+    t.plugin("b", &named("beta"), Some(&ok));
+    let set = load(&t.0);
+    let refused = [("beta".to_owned(), "a plugin has a mode with the name \"My beacon\"".to_owned())];
+    assert_eq!(set.problems(&set.plugins[0], &refused), [""; 0]);
+    let text = "The mode \"beta\" is not used: the plugin alpha has a mode with the name \"My beacon\". Give it another name in plugin.toml.";
+    assert_eq!(set.problems(&set.plugins[1], &refused), [text]);
+
+    // the same is known before the start, from the manifest
+    let coming = |text: &str, built_in: Option<&str>| {
+        let m = rusty_air_sdr_plugin::manifest::parse(text).unwrap();
+        rusty_air_sdr_plugin::expected_problems(&m, Some(&set), |id, _| (Some(id) == built_in).then(|| "the program has it".to_owned()))
+    };
+    assert!(coming(&named("new"), None)[0].starts_with("The plugin alpha has a mode with the name \"My beacon\" too"));
+    assert!(coming(&mode_manifest("alpha").replace("id = \"alpha\"\nwasm", "id = \"new\"\nwasm"), None)[0].starts_with("The plugin alpha has the mode id \"alpha\" too"));
+    assert_eq!(coming(&mode_manifest("dmr"), Some("dmr")), ["The mode \"dmr\" is not used: the program has it."]);
+    assert!(coming(&format!("{}lable = \"x\"\n", mode_manifest("fine")), None)[0].contains("\"lable\" is not known"));
+    // another version of the same plugin is no double
+    let same = std::fs::read_to_string(first.join("plugin.toml")).unwrap();
+    assert_eq!(coming(&same, None).len(), 1, "only beta has the name too");
+}
+
+#[test]
+fn the_last_stop_of_a_plugin_is_kept_for_this_run() {
+    let t = TempDir::new("stops");
+    let wasm = wat_plugin(r#"(func (export "rusty_air_sdr_mode_process") (param i32 i32) unreachable)"#);
+    t.plugin("a", &mode_manifest("stops_here"), Some(&wasm));
+    let set = load(&t.0);
+    let p = &set.plugins[0];
+    assert_eq!((rusty_air_sdr_plugin::last_stop("stops_here"), set.problems(p, &[]).len()), (None, 0));
+    let count = rusty_air_sdr_plugin::stop_count();
+    let mut rx = p.receiver(0).unwrap();
+    rx.process(&[Complex32::new(1.0, 0.0); 16], &mut RxOutput::default());
+    assert!(!rx.error().is_empty());
+    // a retry that starts does not remove it
+    rx.reset();
+    assert!(rx.error().is_empty() && rusty_air_sdr_plugin::stop_count() > count);
+    let stop = rusty_air_sdr_plugin::last_stop("stops_here").unwrap();
+    assert!(stop.starts_with("mode stops_here stopped: "), "{stop}");
+    assert!(set.problems(p, &[])[0].starts_with("Its mode stops_here stopped: "));
+}

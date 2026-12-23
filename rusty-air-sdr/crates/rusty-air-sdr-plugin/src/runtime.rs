@@ -158,6 +158,8 @@ pub trait CodeApi: Send + Sync {
 pub struct Code {
     inner: Arc<dyn CodeApi>,
     runtime: Runtime,
+    /// The plugin id.
+    name: Arc<str>,
 }
 
 impl Code {
@@ -193,7 +195,7 @@ impl Code {
             Runtime::Jit => return Err("this build has no JIT runtime".into()),
             Runtime::Interpreter => Arc::new(interp::VmCode::new(name, wasm, bytes)?),
         };
-        let code = Code { inner, runtime };
+        let code = Code { inner, runtime, name: name.into() };
         // An instance must start one time, else the file is of no use.
         let mut g = code.instance(ModeId("plugin"))?;
         let abi = g
@@ -206,6 +208,11 @@ impl Code {
             ));
         }
         Ok(code)
+    }
+
+    /// The id of the plugin.
+    pub fn name(&self) -> &str {
+        &self.name
     }
 
     /// The runtime that runs this module.

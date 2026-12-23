@@ -203,10 +203,14 @@ const LEGACY_IDS: &[(&str, &str)] = &[
 /// The mode list, and the plugin modes that are not in it (id, reason).
 type Built = (Vec<ModeDef>, Vec<(String, String)>);
 
+/// The modes of the program itself, without those of plugins.
+fn built_in() -> Vec<ModeDef> {
+    MODULES.iter().flat_map(|m| m.iter().copied()).collect()
+}
+
 static BUILT: LazyLock<Built> = LazyLock::new(|| {
-    let built_in: Vec<ModeDef> = MODULES.iter().flat_map(|m| m.iter().copied()).collect();
     // the modes of the plugins (docs/PLUGINS.md); the plugin loader put them there at the start of the program
-    let (mut v, refused) = crate::extra::merge(built_in, rusty_air_sdr_core::extend::take_modes());
+    let (mut v, refused) = crate::extra::merge(built_in(), rusty_air_sdr_core::extend::take_modes());
     for (id, why) in &refused {
         log::warn!("plugin mode \"{id}\" is not used: {why}");
     }
@@ -218,6 +222,12 @@ static BUILT: LazyLock<Built> = LazyLock::new(|| {
 /// The modes of plugins that are not in the list: the id and the reason. A built-in mode wins.
 pub fn refused_modes() -> &'static [(String, String)] {
     &BUILT.1
+}
+
+/// Why the program will not use a plugin mode with this id and name: a built-in mode has one of them. The user can know
+/// that when the plugin is installed, before the next start.
+pub fn built_in_clash(id: &str, name: &str) -> Option<String> {
+    crate::extra::clash(id, name, &built_in(), "the program")
 }
 
 /// Position of a group in [`GROUPS`] (unknown groups sort last).

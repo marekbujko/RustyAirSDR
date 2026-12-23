@@ -40,12 +40,14 @@ mod runtime;
 mod set;
 mod slots;
 pub mod state;
+mod stops;
 
 pub use codec::WasmDecoder;
 pub use manifest::{ABI, Manifest};
 pub use mode::{STOPPED, WasmReceiver};
 pub use paths::{PluginDir, system_dirs, user_plugin_dir};
 pub use runtime::{Code, RUNTIME_ENV, Runtime};
-pub use report::{Refused, codec_line, report};
+pub use report::{Refused, codec_line, expected_problems, report};
 pub use set::{Kind, Plugin, PluginSet, Rejected, Skipped, install_system, installed, read_manifest};
 pub use state::State;
+pub use stops::{last_stop, stop_count};

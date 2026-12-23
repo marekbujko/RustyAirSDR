@@ -13,7 +13,8 @@
 
 use crate::widgets::tone::Tone;
 use rusty_air_sdr_plugin::manage::{Installed, install, is_user_plugin, load_order, misplaced, plugin_folders, remove, winner};
-use rusty_air_sdr_plugin::{Kind, Manifest, PluginSet, Refused, State, read_manifest};
+use rusty_air_sdr_modes::registry::built_in_clash;
+use rusty_air_sdr_plugin::{Kind, Manifest, PluginSet, Refused, State, expected_problems, read_manifest};
 use std::path::{Path, PathBuf};
 
 /// What this run did with a folder.
@@ -66,7 +67,8 @@ pub(super) struct Row {
     pub(super) removable: bool,
 }
 
-fn detail(m: &Manifest) -> String {
+/// `used`: the mode list has, or will have, the mode with this number.
+fn detail(m: &Manifest, used: impl Fn(usize) -> bool) -> String {
     let mut lines = Vec::new();
     let by: Vec<&str> = [m.author.as_str(), m.license.as_str()].into_iter().filter(|s| !s.is_empty()).collect();
     if !by.is_empty() {
@@ -75,12 +77,16 @@ fn detail(m: &Manifest) -> String {
     if !m.description.is_empty() {
         lines.push(m.description.clone());
     }
+    let modes: Vec<String> =
+        m.modes.iter().enumerate().map(|(i, x)| if used(i) { x.id.clone() } else { format!("{} (not used)", x.id) }).collect();
+    if !modes.is_empty() {
+        lines.push(format!("Modes: {}", modes.join(", ")));
+    }
     let mut list = |what: &str, ids: Vec<&str>| {
         if !ids.is_empty() {
             lines.push(format!("{what}: {}", ids.join(", ")));
         }
     };
-    list("Modes", m.modes.iter().map(|x| x.id.as_str()).collect());
     list("Codecs", m.codecs.iter().map(|x| x.id.as_str()).collect());
     list("Signatures", m.signatures.iter().map(|x| x.name.as_str()).collect());
     lines.join("\n")
@@ -94,7 +100,7 @@ impl Row {
             id: m.map_or(String::new(), |m| m.id.clone()),
             name: m.map_or_else(folder, |m| m.name.clone()),
             version: m.map_or(String::new(), |m| m.version.clone()),
-            detail: m.map_or(String::new(), detail),
+            detail: m.map_or(String::new(), |m| detail(m, |i| built_in_clash(&m.modes[i].id, &m.modes[i].name).is_none())),
             now,
             next: Next::Same,
             problems: Vec::new(),
@@ -202,10 +208,19 @@ pub(super) fn rows(set: Option<&PluginSet>, refused: &[Refused], user: Option<&P
         for p in &set.plugins {
             let mut r = Row::new(&p.dir, Some(&p.manifest), Now::Loaded { nothing: set.adds_nothing(p, refused) }, user);
             r.problems = set.problems(p, refused);
+            r.detail = detail(&p.manifest, |i| PluginSet::mode_used(p, refused, &p.manifest.modes[i].id));
             if !p.dir.join("plugin.toml").is_file() {
                 r.next = Next::Gone;
             } else if p.changed() {
-                r.next = read_manifest(&p.dir).map_or_else(Next::Broken, |m| Next::Version(m.version));
+                r.next = match read_manifest(&p.dir) {
+                    Ok(m) => {
+                        let new = expected_problems(&m, Some(set), built_in_clash).into_iter().filter(|w| !r.problems.contains(w));
+                        let new: Vec<_> = new.map(|w| format!("The files for the next start: {w}")).collect();
+                        r.problems.extend(new);
+                        Next::Version(m.version)
+                    }
+                    Err(why) => Next::Broken(why),
+                };
             }
             v.push(r);
         }
@@ -213,7 +228,7 @@ pub(super) fn rows(set: Option<&PluginSet>, refused: &[Refused], user: Option<&P
         for k in set.skipped.iter().filter(|k| there(&k.dir)) {
             // its files can be others now
             v.push(match read_manifest(&k.dir) {
-                Ok(m) => Row::new(&k.dir, Some(&m), Now::Skipped, user),
+                Ok(m) => Row { problems: expected_problems(&m, Some(set), built_in_clash), ..Row::new(&k.dir, Some(&m), Now::Skipped, user) },
                 Err(why) => Row::new(&k.dir, None, Now::Rejected(why), user),
             });
         }
@@ -233,7 +248,7 @@ pub(super) fn rows(set: Option<&PluginSet>, refused: &[Refused], user: Option<&P
                 continue;
             }
             v.push(match read_manifest(&dir) {
-                Ok(m) => Row::new(&dir, Some(&m), Now::New, user),
+                Ok(m) => Row { problems: expected_problems(&m, set, built_in_clash), ..Row::new(&dir, Some(&m), Now::New, user) },
                 Err(why) => Row::new(&dir, None, Now::Rejected(why), user),
             });
         }
@@ -259,6 +274,8 @@ pub(crate) struct PluginsPanel {
     pub(super) notes: Vec<String>,
     /// Read the folders again before the next frame.
     pub(super) stale: bool,
+    /// `rusty_air_sdr_plugin::stop_count` when the list was made: a plugin that stops later makes it old.
+    pub(super) stops: u64,
     /// The window was drawn after the last `tick`; without that it was closed.
     pub(super) shown: bool,
     /// The result of the last action.
@@ -288,6 +305,7 @@ impl PluginsPanel {
             list: Vec::new(),
             notes: Vec::new(),
             stale: true,
+            stops: 0,
             shown: false,
             note: String::new(),
             failed: false,
@@ -297,6 +315,7 @@ impl PluginsPanel {
     }
 
     pub(super) fn refresh(&mut self, set: Option<&PluginSet>, refused: &[Refused]) {
+        self.stops = rusty_air_sdr_plugin::stop_count();
         self.dirs = search_dirs(set, self.user.as_deref());
         self.list = rows(set, refused, self.user.as_deref());
         self.notes = set.map(|s| s.notes.clone()).unwrap_or_default();
@@ -355,6 +374,8 @@ impl PluginsPanel {
             return format!("{text} But it does not load, because the folder {first} has the same plugin id and comes first. Delete the folder {first}.");
         }
         let loaded = self.list.iter().any(|r| r.id == i.id && matches!(r.now, Now::Loaded { .. }));
+        let problems = read_manifest(target).map(|m| expected_problems(&m, rusty_air_sdr_plugin::installed().as_deref(), built_in_clash)).unwrap_or_default();
+        let problems = if problems.is_empty() { String::new() } else { format!(" It has problems: {}", problems.join(" ")) };
         text + " It loads at the next start of the program"
             + if self.state.safe_mode || self.state.is_disabled(&i.id) {
                 ", when it is enabled and Safe mode is off."
@@ -363,6 +384,7 @@ impl PluginsPanel {
             } else {
                 "."
             }
+            + &problems
     }
 
     pub(super) fn install(&mut self, src: &Path) {

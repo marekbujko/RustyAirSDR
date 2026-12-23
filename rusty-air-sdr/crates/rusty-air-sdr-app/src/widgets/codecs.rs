@@ -2,9 +2,10 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 //! Help > Voice codecs (as the C++ app): the status of every speech codec
-//! plug-in, the folders searched, the extra folder of the settings, "Open
+//! file, the folders searched, the extra folder of the settings, "Open
 //! codecs folder", "Rescan" and the command line of the build helper.
-//! RustyAirSDR ships no patented codec: the user builds the plug-ins.
+//! RustyAirSDR ships no patented codec: the user builds the files. The
+//! window calls them "codec files": a plugin is another thing (Tools > Plugins).
 
 use egui::{Context, Grid, Id, RichText, ScrollArea};
 use rusty_air_sdr_codecs::{Codecs, IDS, Status};
@@ -58,7 +59,7 @@ pub fn reveal(ctx: &egui::Context, p: &Path) {
 }
 
 /// What the Build column means.
-const BUILD_HOVER: &str = "Rust: the Rust plug-in (rusty-air-sdr-codecs), its version and commit. C: a plug-in built from C \
+const BUILD_HOVER: &str = "Rust: the Rust codec file (rusty-air-sdr-codecs), its version and commit. C: a codec file built from C \
 (mbelib-neo). The build helper switches between them: --use c or --use rust (Windows: -Use c / -Use rust), see docs/CODECS.md.";
 
 /// The status text of one id for the table (also tested).
@@ -101,8 +102,8 @@ impl CodecsWindow {
             ui.set_max_width(ui.available_width());
         }
         ui.label(
-            "The digital voice modes play sound through speech codec plug-ins that you build yourself \
-             (rusty-air-sdr-codec-<id>, the same files as the C++ OnAir). OnAir does not include, download or ship them.",
+            "The digital voice modes play sound through codec files that you build yourself (rusty-air-sdr-codec-<id>). \
+             RustyAirSDR does not include, download or ship them.",
         );
         if cfg!(target_os = "android") {
             ui.label("On this phone: import libmbe-neo.so, libmbe.so or rusty-air-sdr-codec-<id>.so files that were built for Android (arm64-v8a), or a .zip of them. The app checks each file before it installs it.");
@@ -215,7 +216,7 @@ impl CodecsWindow {
             ui.label(m);
         }
         ui.separator();
-        ui.label(RichText::new("Install helper: build the plug-ins on your computer (outside RustyAirSDR)").strong());
+        ui.label(RichText::new("Install helper: build the codec files on your computer (outside RustyAirSDR)").strong());
         ui.label(
             "Run this in the RustyAirSDR source folder, with git, cmake and a C compiler (Windows: MSYS2 with gcc, cmake and ninja). \
              The helper shows a notice and asks before it downloads the codec source.",
@@ -231,7 +232,7 @@ impl CodecsWindow {
         }
         ui.label(
             "Read the notice, type yes, then press Rescan. The files go to the first folder above; add -Out <folder> (Windows) \
-             or --out <folder> for another one. Do not commit the plug-in files to a repository.",
+             or --out <folder> for another one. Do not commit the codec files to a repository.",
         );
         ui.add_space(4.0);
         ui.label(RichText::new(rusty_air_sdr_codecs::NOTICE).italics());

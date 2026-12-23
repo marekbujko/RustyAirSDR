@@ -8,8 +8,23 @@
 use crate::ModeDef;
 use rusty_air_sdr_core::GROUPS;
 
-/// Why a mode of a plugin cannot go into the list, or None when it can.
-fn problem(d: &ModeDef, list: &[ModeDef]) -> Option<String> {
+/// Why a mode with this id and name cannot go into `list`: a mode there has one of them. `who` has that mode.
+/// The registry also finds a mode by its name, thus the id must not be the name of another mode.
+pub fn clash(id: &str, name: &str, list: &[ModeDef], who: &str) -> Option<String> {
+    if list.iter().any(|x| x.info.id.0 == id) {
+        return Some(format!("{who} has a mode with this id. Give it another id in plugin.toml"));
+    }
+    let x = list.iter().find(|x| x.info.name.eq_ignore_ascii_case(name) || x.info.name.eq_ignore_ascii_case(id))?;
+    let (what, text) = if x.info.name.eq_ignore_ascii_case(name) { ("name", name) } else { ("id", id) };
+    Some(format!(
+        "{who} has a mode with the name \"{}\". Give it another {what} than \"{text}\" in plugin.toml",
+        x.info.name
+    ))
+}
+
+/// Why a mode of a plugin cannot go into the list, or None when it can. The first `built_in` modes of the list are
+/// those of the program.
+fn problem(d: &ModeDef, list: &[ModeDef], built_in: usize) -> Option<String> {
     let i = &d.info;
     let id_ok = !i.id.0.is_empty()
         && i.id.0.len() <= 32
@@ -20,18 +35,10 @@ fn problem(d: &ModeDef, list: &[ModeDef]) -> Option<String> {
     if !id_ok {
         return Some("the id must be 1 to 32 lower-case letters, digits or _".into());
     }
-    if list.iter().any(|x| x.info.id == i.id) {
-        return Some("the program has a mode with this id. Give it another id in plugin.toml".into());
-    }
-    // `registry::lookup` also finds a mode by its name
-    if let Some(x) = list.iter().find(|x| {
-        x.info.name.eq_ignore_ascii_case(i.name) || x.info.name.eq_ignore_ascii_case(i.id.0)
-    }) {
-        let (what, text) = if x.info.name.eq_ignore_ascii_case(i.name) { ("name", i.name) } else { ("id", i.id.0) };
-        return Some(format!(
-            "the program has a mode with the name \"{}\". Give it another {what} than \"{text}\" in plugin.toml",
-            x.info.name
-        ));
+    let (program, plugins) = list.split_at(built_in);
+    let why = clash(i.id.0, i.name, program, "the program").or_else(|| clash(i.id.0, i.name, plugins, "a plugin"));
+    if why.is_some() {
+        return why;
     }
     if i.name.is_empty() || !GROUPS.contains(&i.group) {
         return Some("the name is empty or the group is not a group of the list".into());
@@ -53,10 +60,11 @@ pub fn merge(
     built_in: Vec<ModeDef>,
     extra: Vec<ModeDef>,
 ) -> (Vec<ModeDef>, Vec<(String, String)>) {
+    let program = built_in.len();
     let mut list = built_in;
     let mut refused = Vec::new();
     for d in extra {
-        match problem(&d, &list) {
+        match problem(&d, &list, program) {
             None => list.push(d),
             Some(why) => refused.push((d.info.id.0.to_owned(), why)),
         }
@@ -117,6 +125,7 @@ mod tests {
         assert_eq!(list[0].info.name, "FM");
         // the reasons say what the author must change
         assert!(refused[0].1.contains("Give it another id"), "{}", refused[0].1);
+        assert!(refused[5].1.starts_with("a plugin has a mode with this id"), "{}", refused[5].1);
         assert!(refused[1].1.contains("the name \"FM\". Give it another name than \"fm\""), "{}", refused[1].1);
     }
 }

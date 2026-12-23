@@ -66,7 +66,8 @@ Android" below); [`ANDROID.md`](ANDROID.md) has the details.
 In each folder the app looks for the file directly, then in the subfolder of the operating system
 (`windows`, `macos` or `linux`).
 
-`rustyairsdr-cli --list-codecs` and Help > Voice codecs show the folders and the status of each id.
+`rustyairsdr-cli --list-codecs` and Help > Voice codecs show the folders and the status of each id. That window calls the plug-ins
+"codec files", because a plugin of the app is another thing ([`PLUGINS.md`](PLUGINS.md)).
 
 ## Build the plug-ins (Install helper)
 
