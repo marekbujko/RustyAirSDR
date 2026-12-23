@@ -78,6 +78,7 @@ impl TxPanel {
             (false, false, _) => "PUSH TO TALK (hold)",
             (false, true, _) => "Stopping",
             (true, true, _) => "Starting: wait to speak",
+            (true, false, true) if !self.on_air.0.is_rf() => "SENDING (no RF): release to stop",
             (true, false, true) => "ON AIR: release to stop",
             (true, false, false) => "NOT SENDING: see the message below",
         };

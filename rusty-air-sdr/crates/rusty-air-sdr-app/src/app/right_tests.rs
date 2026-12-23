@@ -168,7 +168,7 @@ fn receiving_is_said_of_the_own_channel() {
 fn a_stopped_mode_does_not_say_it_has_no_settings() {
     let mut h = harness(0);
     in_mode(&mut h, "fm");
-    assert!(has(&h, "The settings of this mode show once the receiver runs."));
+    assert!(h.query_by_label_contains("show here once the receiver runs").is_some() && has(&h, "Start the receiver"));
     Arc::make_mut(&mut h.state_mut().0.snap).running = true;
     h.run_steps(2);
     assert!(has(&h, "This mode has no settings."));

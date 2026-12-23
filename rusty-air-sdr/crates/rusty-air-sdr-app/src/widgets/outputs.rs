@@ -44,7 +44,9 @@ impl ParamsPanel {
         let mut changed = Vec::new();
         if params.is_empty() {
             // the engine reports the settings of a receiver it has built
-            ui.weak(if known { "This mode has no settings." } else { "The settings of this mode show once the receiver runs." });
+            if known {
+                ui.weak("This mode has no settings.");
+            }
             return changed;
         }
         egui::ScrollArea::vertical().id_salt("params-scroll").auto_shrink([false, false]).show(ui, |ui| {

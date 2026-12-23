@@ -329,7 +329,7 @@ impl RustyAirSdrApp {
             (app.s.center, app.s.offset) = (app.s.prefs.startup_hz, 0.0);
         }
         // the first start with saved settings: the lessons open by themselves
-        app.extras.lessons.open = storage.is_some() && app.shot.is_none() && !app.s.prefs.first_run_done;
+        app.extras.lessons.open = rx_id == 1 && storage.is_some() && app.shot.is_none() && !app.s.prefs.first_run_done;
         app.tab = right::right_tabs::main_tab(app.s.mode);
         app.apply_options(&opts);
         if !opts.no_engine {

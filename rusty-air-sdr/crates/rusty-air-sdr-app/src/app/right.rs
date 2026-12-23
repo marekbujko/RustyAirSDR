@@ -228,6 +228,10 @@ impl RustyAirSdrApp {
                     }
                 });
                 let limit = self.s.simple.then_some(SIMPLE_PARAMS);
+                if snap.params.is_empty() && !snap.running {
+                    // the engine reports the settings of a receiver it has built
+                    empty.show(ui);
+                }
                 for (k, v) in self.params.ui(ui, mode, &snap.params, here && snap.running, limit) {
                     self.set_param(k, v);
                 }

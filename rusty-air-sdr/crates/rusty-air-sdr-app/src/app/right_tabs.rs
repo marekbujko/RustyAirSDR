@@ -110,6 +110,7 @@ impl Tab {
             Tab::Text => format!("The text that {mode} receives runs here."),
             Tab::Images => format!("The pictures that {mode} receives appear here."),
             Tab::Tables => format!("The lists that {mode} builds from the signal appear here."),
+            Tab::Params => format!("The settings of {mode} show here once the receiver runs."),
             _ => format!("Each {mode} message appears here, the newest at the top."),
         }
     }
