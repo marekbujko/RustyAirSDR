@@ -485,9 +485,7 @@ fn details(ui: &mut Ui, row: &DecodeRow) {
         .auto_shrink([false, false])
         .show(ui, |ui| {
             ui.label(egui::RichText::new(&d.summary).strong());
-            egui::Grid::new(("decode-fields", row.id))
-                .num_columns(2)
-                .striped(true)
+            egui::Grid::new(("decode-fields", row.id)).num_columns(2).striped(true)
                 .show(ui, |ui| {
                     ui.weak("time");
                     ui.monospace(iso_utc(d.time));

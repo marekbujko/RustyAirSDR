@@ -185,7 +185,7 @@ fn all_modes_off_closes_a_row_of_another_mode() {
     p.log.push(dec(ModeId("ais"), "a ship"));
     p.log.push(dec(ModeId("pocsag"), "a page"));
     p.show_mode(ModeId("pocsag"));
-    (p.all_modes, p.selected) = (true, Some(0));
+    (p.all_modes, p.selected) = (true, Some(1));
     let mut h = Harness::new_ui_state(|ui, p: &mut DecodePanel| p.ui(ui, &crate::widgets::empty::Empty::test()), p);
     h.get_by_label("All modes").click();
     h.run();
@@ -198,7 +198,7 @@ fn on_a_phone_a_message_opens_in_place_of_the_list() {
     let mut p = DecodePanel::default();
     p.log.push(dec(ModeId("ais"), "a ship"));
     p.show_mode(ModeId("ais"));
-    p.selected = Some(0);
+    p.selected = Some(1);
     let mut h = Harness::builder().with_size(egui::vec2(828.0, 160.0)).build_ui_state(
         |ui, p: &mut DecodePanel| {
             crate::widgets::phone_bar::touch_sized(ui);
