@@ -5,7 +5,7 @@
 //! the app cannot save its own files or found its settings damaged. It stays
 //! until the save works or the user closes it.
 
-use egui::{Panel, RichText, Ui, vec2};
+use egui::{Align, Layout, Panel, RichText, Ui, Vec2, vec2};
 use rusty_air_sdr_store::saves::{self, Failure};
 use std::io::ErrorKind;
 use std::time::Duration;
@@ -74,25 +74,43 @@ impl SaveNote {
         }
         let size = if touch { vec2(72.0, TOUCH_H) } else { vec2(0.0, 0.0) };
         Panel::top("save-note").show(ui, |ui| {
-            if let Some(t) = &self.damaged {
-                ui.add(egui::Label::new(RichText::new(t).color(ui.visuals().warn_fg_color)).wrap());
+            // beside the text when there is room (also a phone on its side), else under it
+            if ui.available_width() >= 600.0 {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.set_max_height(size.y.max(20.0));
+                    self.buttons(ui, &failed, size);
+                    ui.with_layout(Layout::top_down(Align::Min), |ui| self.lines(ui, &failed));
+                });
+            } else {
+                self.lines(ui, &failed);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.set_max_height(size.y.max(20.0));
+                    self.buttons(ui, &failed, size);
+                });
             }
-            if let Some(t) = &failed {
-                ui.add(egui::Label::new(RichText::new(t).color(ui.visuals().error_fg_color)).wrap());
-            }
-            ui.horizontal(|ui| {
-                let button = |ui: &mut Ui, text: &str, tip: &str| ui.add(egui::Button::new(text).min_size(size)).on_hover_text(tip).clicked();
-                if failed.is_some() && button(ui, "Try again", "Save now") {
-                    saves::retry();
-                    ui.ctx().request_repaint_after(Duration::from_millis(500));
-                }
-                if button(ui, "Close", "Hide this message") {
-                    self.damaged = None;
-                    self.closed = failed.clone().unwrap_or_default();
-                }
-            });
             ui.add_space(2.0);
         });
+    }
+
+    fn lines(&self, ui: &mut Ui, failed: &Option<String>) {
+        for (t, color) in [(&self.damaged, ui.visuals().warn_fg_color), (failed, ui.visuals().error_fg_color)] {
+            if let Some(t) = t {
+                ui.add(egui::Label::new(RichText::new(t).color(color)).wrap());
+            }
+        }
+    }
+
+    /// From the right: Close, Try again.
+    fn buttons(&mut self, ui: &mut Ui, failed: &Option<String>, size: Vec2) {
+        let button = |ui: &mut Ui, text: &str, tip: &str| ui.add(egui::Button::new(text).min_size(size)).on_hover_text(tip).clicked();
+        if button(ui, "Close", "Hide this message") {
+            self.damaged = None;
+            self.closed = failed.clone().unwrap_or_default();
+        }
+        if failed.is_some() && button(ui, "Try again", "Save now") {
+            saves::retry();
+            ui.ctx().request_repaint_after(Duration::from_millis(500));
+        }
     }
 }
 

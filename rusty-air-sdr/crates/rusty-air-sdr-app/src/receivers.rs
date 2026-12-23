@@ -16,6 +16,8 @@ use rusty_air_sdr_store::saves;
 use std::time::Duration;
 
 pub const MAX_RECEIVERS: u8 = 4;
+/// The settings are saved this long after the last click, key or touch (seconds).
+const SAVE_AFTER: f64 = 0.5;
 /// Bit n: receiver n was open at exit (n = 2..=4).
 const OPEN_KEY: &str = "rusty-air-sdr-rx-open";
 
@@ -43,6 +45,8 @@ pub struct Receivers {
     /// The saved settings; eframe keeps only the place of the window.
     store: Option<SettingsFile>,
     save_note: SaveNote,
+    /// When the changes of the last click, key or touch are saved.
+    save_at: Option<f64>,
     ctx: egui::Context,
 }
 
@@ -58,7 +62,7 @@ impl Receivers {
             .and_then(|t| ron::from_str::<u32>(&t).ok())
             .unwrap_or(0);
         let save_note = SaveNote::new(store.as_mut().and_then(|s| s.note.take()));
-        let mut r = Receivers { apps: vec![first], shown: 1, heard: 1, no_engine, shot, store, save_note, ctx };
+        let mut r = Receivers { apps: vec![first], shown: 1, heard: 1, no_engine, shot, store, save_note, save_at: None, ctx };
         for id in 2..=MAX_RECEIVERS {
             if mask & (1 << id) != 0 {
                 r.open(id);
@@ -97,6 +101,48 @@ impl Receivers {
         }
         if self.heard == id {
             self.heard = self.shown;
+        }
+    }
+
+    /// Saves what changed. `eframe`: its own file, when it is at hand.
+    fn save_settings(&mut self, eframe: Option<&dyn eframe::Storage>) {
+        let Some(store) = &mut self.store else {
+            return;
+        };
+        for a in &mut self.apps {
+            eframe::App::save(a, store);
+        }
+        let mask = self.apps.iter().filter(|a| a.rx_id > 1).fold(0u32, |m, a| m | 1 << a.rx_id);
+        eframe::set_value(store, OPEN_KEY, &mask);
+        if let Some(e) = eframe {
+            store.take_window(e);
+        }
+        eframe::Storage::flush(store);
+    }
+
+    /// Saves soon after a click, a key or a touch. The save of eframe comes
+    /// every half minute and only when something draws, and Android can end
+    /// the app a second after the user leaves it.
+    fn save_soon(&mut self, ctx: &egui::Context) {
+        use egui::Event;
+        if self.store.is_none() {
+            return;
+        }
+        let (now, used) = ctx.input(|i| {
+            let used = |e: &Event| !matches!(e, Event::PointerMoved(_) | Event::MouseMoved(_) | Event::PointerGone);
+            (i.time, i.events.iter().any(used))
+        });
+        if used {
+            self.save_at = Some(now + SAVE_AFTER);
+        }
+        let Some(at) = self.save_at else { return };
+        if now >= at {
+            self.save_at = None;
+            self.save_settings(None);
+            // a failure shows without a touch
+            ctx.request_repaint_after(Duration::from_secs(1));
+        } else {
+            ctx.request_repaint_after(Duration::from_secs_f64(at - now));
         }
     }
 
@@ -177,6 +223,7 @@ impl eframe::App for Receivers {
             Some(Act::Add) => self.add(),
             None => {}
         }
+        self.save_soon(&ctx);
         if busy {
             // the receivers in the background give their data to the panels
             ctx.request_repaint_after(Duration::from_millis(100));
@@ -189,16 +236,7 @@ impl eframe::App for Receivers {
     fn save(&mut self, eframe: &mut dyn eframe::Storage) {
         // the saves that failed before (a full storage)
         saves::retry();
-        let Some(store) = &mut self.store else {
-            return;
-        };
-        for a in &mut self.apps {
-            a.save(store);
-        }
-        let mask = self.apps.iter().filter(|a| a.rx_id > 1).fold(0u32, |m, a| m | 1 << a.rx_id);
-        eframe::set_value(store, OPEN_KEY, &mask);
-        store.take_window(eframe);
-        eframe::Storage::flush(store);
+        self.save_settings(Some(eframe));
         // a failure shows without a touch
         self.ctx.request_repaint_after(Duration::from_secs(1));
     }
@@ -228,6 +266,24 @@ mod tests {
     fn keys_of_the_receivers() {
         assert_eq!(rx_key("rusty-air-sdr-settings", 1), "rusty-air-sdr-settings");
         assert_eq!(rx_key("panel.memories", 3), "panel.memories.rx3");
+    }
+
+    #[test]
+    fn a_change_is_saved_soon_and_without_the_save_of_eframe() {
+        let dir = std::env::temp_dir().join(format!("rusty-air-sdr-soon-{}", std::process::id()));
+        let path = dir.join("app.ron");
+        let store = Some(SettingsFile::open(path.clone()));
+        let cc = eframe::CreationContext::_new_kittest(egui::Context::default());
+        let mut rx = Receivers::new(&cc, Options { no_engine: true, store, ..Options::default() });
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut h = Harness::builder().with_size(vec2(1400.0, 840.0)).with_max_steps(60).with_accessibility_check(false).build_ui(move |ui| rx.ui(ui, &mut frame));
+        h.run_steps(4);
+        assert!(!path.exists(), "nothing was changed");
+        h.key_press(egui::Key::F24);
+        h.run_steps(8);
+        assert!(saves::wait(Duration::from_secs(60)));
+        assert!(path.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

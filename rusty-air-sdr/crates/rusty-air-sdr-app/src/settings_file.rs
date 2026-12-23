@@ -68,18 +68,34 @@ fn read_patiently(path: &Path) -> std::io::Result<Vec<u8>> {
     std::fs::read(path)
 }
 
-/// Removes the temporary files of saves that a crash or a power cut ended
-/// (`app.ron.<process>-<n>.tmp`), but not those of a running save.
-fn remove_old_temporary(path: &Path) {
-    let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else { return };
+/// The temporary files of saves that did not get their name
+/// (`app.ron.<process>-<n>.tmp`): a crash, a power cut, or Android ended the
+/// app first. Gives the newest that is whole and newer than the file, and
+/// removes those that no running save can still use.
+fn unfinished(path: &Path) -> Option<Values> {
+    let (dir, name) = (path.parent()?, path.file_name()?);
     let start = format!("{}.", name.to_string_lossy());
-    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        let n = e.file_name().to_string_lossy().into_owned();
-        let old = || e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|a| a > Duration::from_secs(3600)));
-        if n.starts_with(&start) && n.ends_with(".tmp") && old() {
-            let _ = std::fs::remove_file(e.path());
+    let time = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    let mut newest = time(path)?;
+    let mut found = None;
+    for e in std::fs::read_dir(dir).ok()?.flatten() {
+        let (n, p) = (e.file_name().to_string_lossy().into_owned(), e.path());
+        if !(n.starts_with(&start) && n.ends_with(".tmp")) {
+            continue;
+        }
+        let Some(t) = time(&p) else { continue };
+        // the text ends with the bracket that closes it, so a cut file does not read
+        if t > newest
+            && let Some(v) = read(&p)
+        {
+            newest = t;
+            found = Some(v);
+        }
+        if t.elapsed().is_ok_and(|a| a > Duration::from_secs(60)) {
+            let _ = std::fs::remove_file(&p);
         }
     }
+    found
 }
 
 impl SettingsFile {
@@ -97,7 +113,7 @@ impl SettingsFile {
             f.changed = true;
             return f;
         }
-        remove_old_temporary(&f.path);
+        let newer = unfinished(&f.path);
         match read_patiently(&f.path) {
             Err(e) if e.kind() == ErrorKind::NotFound => {
                 // a new install, or the user removed the settings to start again
@@ -132,6 +148,11 @@ impl SettingsFile {
                     f.note = Some(format!("The saved settings were damaged. {now}{kept}"));
                 }
             },
+        }
+        if let Some(v) = newer.filter(|_| !f.unread) {
+            f.values = v;
+            f.changed = true;
+            f.note = None;
         }
         if read(&window).is_none() {
             let v = f.values.iter().filter(|(k, _)| WINDOW_KEYS.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect();
@@ -242,6 +263,28 @@ mod tests {
         std::fs::write(&p, "").unwrap();
         let f = SettingsFile::open(p);
         assert!(f.values.is_empty() && f.note.unwrap().contains("standard settings"));
+    }
+
+    #[test]
+    fn a_save_that_did_not_get_its_name_is_used() {
+        let t = Dir::new("unfinished");
+        let p = t.0.join("app.ron");
+        std::fs::write(&p, "{\"a\": \"old\"}").unwrap();
+        let later = |n: &str, text: &str, s: u64| {
+            let f = std::fs::File::create(t.0.join(n)).unwrap();
+            std::io::Write::write_all(&mut &f, text.as_bytes()).unwrap();
+            f.set_modified(std::fs::metadata(&p).unwrap().modified().unwrap() + Duration::from_secs(s)).unwrap();
+        };
+        later("app.ron.7-1.tmp", "{\"a\": \"new\"}", 1);
+        later("app.ron.7-2.tmp", "{\"a\": \"cut", 2);
+        let mut f = SettingsFile::open(p.clone());
+        assert_eq!(f.get_string("a").as_deref(), Some("new"));
+        saved(&mut f);
+        // the file is newer than the left ones now
+        f.set_string("a", "newest".into());
+        std::fs::write(&p, text(&f.values).unwrap()).unwrap();
+        std::fs::File::options().write(true).open(&p).unwrap().set_modified(std::time::SystemTime::now() + Duration::from_secs(9)).unwrap();
+        assert_eq!(SettingsFile::open(p).get_string("a").as_deref(), Some("newest"));
     }
 
     #[test]
