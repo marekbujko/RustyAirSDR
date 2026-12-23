@@ -106,7 +106,11 @@ impl DynamicFloor {
             }
             let dt = (now - self.last[b]).clamp(0.0, self.p.max_dt_s);
             self.last[b] = now;
-            let mut f = self.floor[b] + shift;
+            // a bin that is at its floor already (the noise beside a wide
+            // signal that ended) does not go away from it with the others
+            let d0 = f64::from(v - self.floor[b]);
+            let leaves = d0.abs() <= self.p.outlier_db && (d0 - f64::from(shift)).abs() > d0.abs();
+            let mut f = self.floor[b] + if leaves { 0.0 } else { shift };
             let d = f64::from(v - f);
             if d < -self.p.fast_fall_db {
                 f += (d * 0.5) as f32;
@@ -180,6 +184,20 @@ impl HopCalibration {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A wide signal is on, then off: the shift down of the whole step took the bins beside it, which were at the noise
+    /// already, far under it, and they stayed a false signal.
+    #[test]
+    fn the_floor_beside_a_wide_signal_stays_when_it_ends() {
+        let mut f = DynamicFloor::default();
+        f.configure(64, FloorParams::default());
+        for k in 0..300 {
+            let wide = (100..200).contains(&k);
+            let look: Vec<f32> = (0..64).map(|i| if wide && i < 40 { -40.0 } else { -80.0 }).collect();
+            f.update(0, &look, f64::from(k) * 0.02, -80.0);
+        }
+        assert!(f.floors().iter().all(|v| (-84.0..-76.0).contains(v)), "{:?}", f.floors());
+    }
 
     /// Short looks: the median of the noise jumps by more than `jump_db` now and then, and the whole step with it.
     /// Under a steady signal those jumps added up until the floor stood at its top.

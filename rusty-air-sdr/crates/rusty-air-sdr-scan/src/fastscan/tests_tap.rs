@@ -368,6 +368,24 @@ fn a_narrow_recording_lists_its_steady_carriers() {
     }
 }
 
+/// Two bands with a gap, and a carrier in the gap close to one in the band: the row of the band ends with its signal.
+#[test]
+fn a_carrier_between_two_bands_keeps_no_row() {
+    let (c, t) = clock();
+    let (mut tap, h) = FastScanTap::with_clock(c);
+    let mut w = World::new(&[(446.046e6, 0.005), (446.0565e6, 0.005)], 446.075e6, false);
+    (w.rate, w.len) = (240e3, 2048);
+    let mut s = start("446-446.05, 446.1-446.15", 0);
+    s.radio = radio_for_source(&rusty_air_sdr_core::SourceKind::TestSignal(ModeId("nfm")));
+    h.start(s);
+    let rows = |h: &FastScanHandle| h.snapshot().channels.iter().filter(|c| c.hit.active).count();
+    run(&mut tap, &h, &mut w, &t, 500);
+    assert_eq!(rows(&h), 1);
+    w.tones.remove(0);
+    run(&mut tap, &h, &mut w, &t, 1000);
+    assert_eq!(rows(&h), 0);
+}
+
 #[test]
 fn identify_collects_a_full_capture_at_radio_speed() {
     let (c, t) = clock();

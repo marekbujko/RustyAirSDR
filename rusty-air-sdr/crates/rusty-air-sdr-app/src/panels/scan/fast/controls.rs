@@ -279,7 +279,9 @@ pub(super) fn engine_lines(s: &FastScanSnapshot, auto_params: bool) -> Vec<Strin
     line.push_str(&format!(", {} active hits", s.stats.active_hits));
     let mut line2 = format!("pass {}, step {}/{} at {:.3} MHz, {phase}; {} confirmed of {} channels", s.pass, s.hop + 1, s.hops, s.center_hz / 1e6, s.stats.confirmed, s.channels.len());
     if let Some(p) = &s.profile {
-        line2.push_str(&format!("; step {:.1} kHz, dwell {:.1} ms{}", p.step_khz, p.dwell_ms, if auto_params { " (automatic)" } else { "" }));
+        // the plan's: a narrow recording is looked at for longer than the profile says
+        let dwell = s.plan.as_ref().map_or(p.dwell_ms, |q| q.dwell_s * 1e3);
+        line2.push_str(&format!("; step {:.1} kHz, dwell {dwell:.1} ms{}", p.step_khz, if auto_params { " (automatic)" } else { "" }));
     }
     if s.fixed_source {
         line2.push_str("; the source does not retune");

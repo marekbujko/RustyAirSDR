@@ -347,6 +347,10 @@ impl FastScanner {
         for c in &mut cands {
             c.freq_hz += beside;
         }
+        // between two bands no step measures: a signal there is nobody's
+        let half = 0.5 * bin;
+        let hops = &self.plan.hops;
+        cands.retain(|c| hops.iter().any(|h| c.freq_hz >= h.lo_hz - half && c.freq_hz < h.hi_hz + half));
         self.tracker.observe(t, lo, hi, &cands, &mut ev);
         self.qual.look(&h, bin, self.pass, t, self.tracker.hits());
         let dt = if self.last_t[hop] > 0.0 {
