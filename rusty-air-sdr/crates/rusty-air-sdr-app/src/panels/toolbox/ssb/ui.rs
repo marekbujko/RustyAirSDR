@@ -246,7 +246,7 @@ impl SsbPanel {
         if dirty {
             self.apply();
         }
-        let dir = self.data_dir().join("ssb-conversations");
+        let dir = lock(&self.core).folder();
         ui.weak(format!("Recorded conversations go to {} as WAV files.", dir.display()));
         ui.horizontal(|ui| {
             for (label, ext) in [("Export list (CSV)", "csv"), ("Export list (JSON)", "json")] {
@@ -266,14 +266,16 @@ impl SsbPanel {
         }
     }
 
-    /// Write the list to the data folder; the result text.
+    /// Write the list to the folder of the conversations; the result text.
     pub(super) fn export(&self, ext: &str) -> String {
         let text = {
             let c = lock(&self.core);
             if ext == "csv" { c.book.to_csv() } else { c.book.to_json() }
         };
-        let path = self.data_dir().join("ssb-conversations").join(format!("conversations.{ext}"));
-        let _ = std::fs::create_dir_all(path.parent().unwrap_or(self.data_dir()));
+        crate::filedlg::ask_shared_dir();
+        let dir = lock(&self.core).folder();
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join(format!("conversations.{ext}"));
         match std::fs::write(&path, text) {
             Ok(()) => format!("Saved {}", path.display()),
             Err(e) => format!("Could not save {}: {e}", path.display()),

@@ -22,9 +22,18 @@ pub struct CodecsWindow {
 /// Opens a folder in the file manager of the OS (makes it first when it is missing).
 pub fn open_folder(p: &Path) -> Result<(), String> {
     std::fs::create_dir_all(p).map_err(|e| format!("cannot make {}: {e}", p.display()))?;
-    if cfg!(target_os = "android") {
-        return Err(format!("The folder is {} (no file manager on this phone opened it).", p.display()));
+    #[cfg(target_os = "android")]
+    if let Err(e) = crate::android::open_folder(p) {
+        return Err(format!("The folder is {} ({e}).", p.display()));
     }
+    #[cfg(target_os = "android")]
+    return Ok(());
+    #[cfg(not(target_os = "android"))]
+    open_desktop(p)
+}
+
+#[cfg(not(target_os = "android"))]
+fn open_desktop(p: &Path) -> Result<(), String> {
     let prog = if cfg!(windows) {
         "explorer"
     } else if cfg!(target_os = "macos") {
@@ -38,14 +47,6 @@ pub fn open_folder(p: &Path) -> Result<(), String> {
 /// Opens a folder in the file manager of the OS, from a button. Where that cannot be done (a phone without one) the path is
 /// copied, and shown with the reason.
 pub fn reveal(ctx: &egui::Context, p: &Path) {
-    #[cfg(target_os = "android")]
-    {
-        let _ = std::fs::create_dir_all(p);
-        match crate::android::open_folder(p) {
-            Ok(()) => return,
-            Err(e) => log::warn!("{}: {e}", p.display()),
-        }
-    }
     if let Err(e) = open_folder(p) {
         if cfg!(target_os = "android") {
             ctx.copy_text(p.display().to_string());

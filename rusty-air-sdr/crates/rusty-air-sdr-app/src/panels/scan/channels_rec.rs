@@ -17,9 +17,10 @@ use std::thread::JoinHandle;
 /// Blocks waiting for the writer (a few seconds of sound).
 const QUEUE: usize = 256;
 
-/// The folder of the scan recordings.
+/// The folder of the scan recordings, for one that starts now.
 pub(super) fn scan_recordings_dir() -> PathBuf {
-    crate::filedlg::recordings_or("Scan", rusty_air_sdr_store::default_root().join("scan-recordings"))
+    crate::filedlg::ask_shared_dir();
+    crate::filedlg::recordings_or(crate::filedlg::SCAN, rusty_air_sdr_store::default_root().join("scan-recordings"))
 }
 
 pub(super) struct ChannelRecorder {

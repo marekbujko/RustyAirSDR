@@ -61,6 +61,7 @@ public class MainActivity extends NativeActivity {
      * The folder for the recordings and the exports, Download/RustyAirSDR on the shared storage: each file manager
      * opens it. Android 11 and later let an app write its own files there without a permission. Android 10 and
      * earlier need the storage permission: without it the answer is null, and with "ask" Android shows its dialog.
+     * The answer is "" when the folder cannot be made.
      * Called from the native thread.
      */
     public String sharedDir(boolean ask) {
@@ -76,7 +77,7 @@ public class MainActivity extends NativeActivity {
             return null;
         }
         File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "RustyAirSDR");
-        return dir.isDirectory() || dir.mkdirs() ? dir.getAbsolutePath() : null;
+        return dir.isDirectory() || dir.mkdirs() ? dir.getAbsolutePath() : "";
     }
 
     /** Shows a folder of the shared storage in the file manager, else the downloads. False: nothing opened. */

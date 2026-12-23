@@ -114,15 +114,13 @@ fn use_shared(dir: &mut String) {
 /// to the default folder `sub` instead and `dir` is set to it; the text then
 /// says so. Err: no folder can be made.
 fn ready_dir(dir: &mut String, sub: &str) -> Result<Option<String>, String> {
-    let shared = crate::filedlg::ask_shared_dir();
+    crate::filedlg::ask_shared_dir();
     use_shared(dir);
     let moved = ready_dir_or(dir, default_dir(sub))?;
-    if cfg!(target_os = "android") && shared.is_none() {
-        return Ok(Some(format!(
-            "The recording goes to {dir}, which a file manager may not open. Allow the storage access that Android asks for: the next recording then goes to Download/RustyAirSDR."
-        )));
-    }
-    Ok(moved)
+    Ok(match crate::filedlg::shared_problem() {
+        Some(why) => Some(format!("The recording goes to {dir}, which a file manager may not open. {why}")),
+        None => moved,
+    })
 }
 
 fn ready_dir_or(dir: &mut String, def: String) -> Result<Option<String>, String> {

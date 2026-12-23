@@ -185,9 +185,8 @@ pub fn android_main(app: AndroidApp) {
     let _end = ActivityEnd(number);
     log::info!("Android activity {number} started");
     // before the window: the panels take their folders when they are made
-    if let Some(d) = shared_dir(false) {
-        crate::filedlg::use_shared_dir(d);
-    }
+    static SHARED: std::sync::Once = std::sync::Once::new();
+    SHARED.call_once(crate::filedlg::start_shared_dir);
     let mut native = crate::native_options(false, None);
     // eframe has no default folder for its settings file on Android
     native.persistence_path = app.internal_data_path().map(|d| d.join("settings").join("app.ron"));

@@ -9,23 +9,30 @@ use jni::objects::{JString, JValue};
 use jni::{jni_sig, jni_str};
 use std::path::{Path, PathBuf};
 
-/// `activity.sharedDir(ask)`: the folder `Download/RustyAirSDR`, or `None`
-/// while the app may not write there (Android 10 and earlier need a
-/// permission). `ask`: show Android's dialog for that permission.
-pub(crate) fn shared_dir(ask: bool) -> Option<PathBuf> {
-    with_env(|env, activity| {
+/// `activity.sharedDir(ask)`: the folder `Download/RustyAirSDR`. The error is
+/// the reason for the user: the app may not write there yet (Android 10 and
+/// earlier need a permission; `ask` shows Android's dialog for it), or the
+/// folder cannot be made.
+pub(crate) fn shared_dir(ask: bool) -> Result<PathBuf, &'static str> {
+    const NOT_MADE: &str = "The folder Download/RustyAirSDR cannot be used on this phone.";
+    let answer = with_env(|env, activity| {
         let o = env.call_method(activity, jni_str!("sharedDir"), jni_sig!("(Z)Ljava/lang/String;"), &[JValue::Bool(ask)])?.l()?;
         if o.is_null() {
             return Ok(None);
         }
         // SAFETY: the method returns a java.lang.String.
         let s = unsafe { JString::from_raw(env, o.into_raw()) };
-        Ok(s.try_to_string(env).ok().map(PathBuf::from))
-    })
-    .unwrap_or_else(|e| {
-        log::warn!("shared folder: {e}");
-        None
-    })
+        s.try_to_string(env).map(Some)
+    });
+    match answer {
+        Ok(Some(d)) if !d.is_empty() => Ok(PathBuf::from(d)),
+        Ok(Some(_)) => Err(NOT_MADE),
+        Ok(None) => Err("To save in Download/RustyAirSDR, allow the storage access: in Android's dialog, or in the phone's Settings > Apps > RustyAirSDR > Permissions."),
+        Err(e) => {
+            log::warn!("shared folder: {e}");
+            Err(NOT_MADE)
+        }
+    }
 }
 
 /// `activity.openFolder(path)`: shows the folder in the file manager.
