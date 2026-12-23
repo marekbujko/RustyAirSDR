@@ -203,7 +203,7 @@ impl PanoPanel {
             ui.label("");
             ui.vertical(|ui| {
                 ui.set_max_width(ui.available_width().min(KEEP_NOTE_W));
-                ui.label(format!("Over {own:.0} % the steps reach the weak edge of this radio's band: dark stripes can show where they meet."));
+                ui.label(format!("Over {own:.0} % dark stripes can show where the steps meet, mostly on busy bands. Set {own:.0} % or less to avoid them."));
             });
             ui.end_row();
         }
