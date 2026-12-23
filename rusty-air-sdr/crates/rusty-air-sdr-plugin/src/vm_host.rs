@@ -62,7 +62,7 @@ fn define_module(l: &mut Linker<State>, m: &str) -> Result<(), Error> {
                     2 => log::Level::Info,
                     _ => log::Level::Debug,
                 };
-                log::log!(level, "plugin {}: {line}", h.name);
+                log::log!(target: crate::LOG_TARGET, level, "plugin {}: {line}", h.name);
             }
             Ok(())
         },
@@ -164,7 +164,10 @@ fn define_module(l: &mut Linker<State>, m: &str) -> Result<(), Error> {
                 text(&mut c, kp, kn, MAX_KEY)?,
                 text(&mut c, p, n, 16 << 10)?,
             );
-            c.data_mut().host.out.table_row(&k, &cells);
+            let h = &mut c.data_mut().host;
+            if let Some(why) = h.out.table_row(&k, &cells) {
+                log::warn!(target: crate::LOG_TARGET, "plugin {}: {why}", h.name);
+            }
             Ok(())
         },
     )?;

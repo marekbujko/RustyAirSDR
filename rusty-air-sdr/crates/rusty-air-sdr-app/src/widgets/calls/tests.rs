@@ -435,3 +435,24 @@ fn a_long_dmr_call_lasts_until_its_end() {
     p.tick(t0 + Duration::from_secs(101) + VOICE_MAX);
     assert!(!p.calls().last().unwrap().active);
 }
+
+/// The fields that `docs/PLUGINS.md` ("Voice calls") gives to the author of a plugin are enough for each mode.
+#[test]
+fn a_plugin_mode_fills_the_list_with_the_fields_of_the_guide() {
+    let mut p = CallsPanel::default();
+    let t0 = UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+    p.scope(true, Some(ModeId("acme_voice")), 433.92e6);
+    let call = |src: u32| Decode::new(ModeId("acme_voice"), "call").field("source", src).field("talkgroup", 9);
+    p.push(&[at(0, call(7).field("voice", "on"))]);
+    p.push(&[at(2, Decode::new(ModeId("acme_voice"), "text message").field("kind", "data").field("source", 7).field("destination", 8))]);
+    p.tick(t0 + Duration::from_secs(20));
+    let c = p.calls().next().unwrap();
+    assert_eq!((p.len(), c.active, c.group, c.from.as_str(), c.to.as_str()), (1, true, true, "7", "9"));
+    p.push(&[at(21, call(7).field("duration_s", "20.5"))]);
+    let c = p.calls().next().unwrap();
+    assert_eq!((p.len(), c.active, c.end, c.duration_s), (1, false, End::Done, Some(20.5)));
+    // without `voice` the list ends the call itself
+    p.push(&[at(40, call(5))]);
+    p.tick(t0 + Duration::from_secs(46));
+    assert_eq!(p.calls().map(|c| c.active).collect::<Vec<_>>(), [false, false]);
+}

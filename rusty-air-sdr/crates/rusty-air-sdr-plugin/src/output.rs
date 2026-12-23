@@ -7,7 +7,6 @@
 //! that are not finite are dropped.
 
 use rusty_air_sdr_core::{AudioBlock, Decode, ImageOut, ModeId, RxOutput, TableOut, TextOut};
-use std::collections::BTreeMap;
 
 pub const MAX_DECODES: usize = 256;
 pub const MAX_FIELDS: usize = 32;
@@ -22,6 +21,8 @@ const MAX_IMAGES: usize = 4;
 const MAX_IMAGE_SIDE: u32 = 4096;
 pub const MAX_IMAGE_BYTES: usize = 4 << 20;
 const MAX_LOG_LINES: usize = 20;
+/// The most tables without a definition that one instance is warned about.
+const MAX_UNDEFINED: usize = 8;
 
 /// At most `max` bytes (on a character boundary), control characters as spaces.
 pub fn clean(s: &str, max: usize) -> String {
@@ -44,7 +45,8 @@ pub struct Pending {
     text_bytes: usize,
     audio: Vec<f32>,
     audio_rate: u32,
-    tables: BTreeMap<String, TableOut>,
+    /// In the order in which the plugin defined them.
+    tables: Vec<TableOut>,
     changed: Vec<String>,
     images: Vec<ImageOut>,
     image_keys: Vec<String>,
@@ -52,6 +54,8 @@ pub struct Pending {
     pub locked: bool,
     pub snr_db: Option<f32>,
     log_lines: usize,
+    /// The tables that got a row but have no definition: one warning for each.
+    undefined: Vec<String>,
     /// Items that were dropped because a limit was reached.
     pub dropped: u64,
 }
@@ -125,7 +129,8 @@ impl Pending {
 
     pub fn table_define(&mut self, key: &str, title: &str, columns: &str) {
         let key = clean(key, MAX_KEY);
-        if !self.tables.contains_key(&key) && self.tables.len() >= MAX_TABLES {
+        let at = self.tables.iter().position(|t| t.key == key);
+        if at.is_none() && self.tables.len() >= MAX_TABLES {
             self.dropped += 1;
             return;
         }
@@ -140,16 +145,28 @@ impl Pending {
             columns,
             rows: Vec::new(),
         };
-        self.tables.insert(key.clone(), t);
+        match at {
+            Some(i) => self.tables[i] = t,
+            None => self.tables.push(t),
+        }
         self.changed.push(key);
     }
 
-    /// A new row at the top of a table that was defined before.
-    pub fn table_row(&mut self, key: &str, cells: &str) {
+    /// A new row at the top of a table that was defined before. A table that was not
+    /// defined drops the row; the first time for each key, the text of a warning comes back.
+    pub fn table_row(&mut self, key: &str, cells: &str) -> Option<String> {
         let key = clean(key, MAX_KEY);
-        let Some(t) = self.tables.get_mut(&key) else {
+        let Some(t) = self.tables.iter_mut().find(|t| t.key == key) else {
             self.dropped += 1;
-            return;
+            if self.undefined.len() >= MAX_UNDEFINED || self.undefined.contains(&key) {
+                return None;
+            }
+            let why = format!(
+                "the rows of the table \"{key}\" are dropped: call table_define for it first \
+                 (at most {MAX_TABLES} tables)"
+            );
+            self.undefined.push(key);
+            return Some(why);
         };
         let mut row: Vec<String> = cells
             .split('\t')
@@ -160,11 +177,12 @@ impl Pending {
         t.rows.insert(0, row);
         t.rows.truncate(MAX_ROWS);
         self.changed.push(key);
+        None
     }
 
     pub fn table_clear(&mut self, key: &str) {
         let key = clean(key, MAX_KEY);
-        if let Some(t) = self.tables.get_mut(&key) {
+        if let Some(t) = self.tables.iter_mut().find(|t| t.key == key) {
             t.rows.clear();
             self.changed.push(key);
         }
@@ -212,9 +230,18 @@ impl Pending {
         self.log_lines <= MAX_LOG_LINES
     }
 
-    /// Forgets the tables and the status (after a reset or a new start of the plugin).
+    /// After a reset: forgets the status and what the receiver has not taken. The plugin
+    /// defines its tables in `open`, which does not run again: a table keeps its definition,
+    /// loses its rows and is reported empty.
     pub fn forget(&mut self) {
+        let mut tables = std::mem::take(&mut self.tables);
+        for t in &mut tables {
+            t.rows.clear();
+        }
         *self = Pending {
+            changed: tables.iter().map(|t| t.key.clone()).collect(),
+            tables,
+            undefined: std::mem::take(&mut self.undefined),
             dropped: self.dropped,
             ..Pending::default()
         };
@@ -248,7 +275,7 @@ impl Pending {
         let changed = std::mem::take(&mut self.changed);
         for (i, key) in changed.iter().enumerate() {
             if !changed[..i].contains(key)
-                && let Some(t) = self.tables.get(key)
+                && let Some(t) = self.tables.iter().find(|t| t.key == *key)
             {
                 out.tables.push(t.clone());
             }

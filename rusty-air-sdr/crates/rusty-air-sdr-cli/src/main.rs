@@ -120,7 +120,7 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     if args.list_codecs {
-        print!("{}", rusty_air_sdr_codecs::report(&codecs));
+        print!("{}{}", rusty_air_sdr_codecs::report(&codecs), rusty_air_sdr_plugin::codec_line(&plugins));
         return ExitCode::SUCCESS;
     }
     if args.list_modes {

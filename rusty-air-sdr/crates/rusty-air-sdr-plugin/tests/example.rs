@@ -94,15 +94,70 @@ fn mode_finds_the_bursts_and_their_frequency() {
     );
 }
 
+/// The tables of a plugin stay after a reset (the app resets at the start and at each retune).
+fn tables_stay_after_a_reset() {
+    let Some(p) = load() else { return };
+    let mut rx = p.receiver(0).unwrap();
+    let iq = bursts(1.0, 3000.0, 0.1);
+    rx.reset(); // before the first samples: the table of `open` is not lost
+    let mut out = RxOutput::default();
+    rx.process(&iq[..100], &mut out);
+    assert_eq!((out.tables.len(), out.tables[0].rows.len()), (1, 0));
+    assert_eq!((out.tables[0].key.as_str(), out.tables[0].columns.len()), ("bursts", 4));
+    let rows = |out: &RxOutput| out.tables.last().unwrap().rows.len();
+    assert_eq!(rows(&run(&mut rx, &iq, 4096)), 5);
+    // a retune: the table is reported empty, then it gets the new rows only
+    rx.reset();
+    let mut out = RxOutput::default();
+    rx.process(&iq[..100], &mut out);
+    assert_eq!((out.tables.len(), rows(&out)), (1, 0));
+    assert_eq!(rows(&run(&mut rx, &iq, 4096)), 5);
+}
+
+/// A receiver starts at any time, also in the middle of a burst: it finds all bursts after that one.
+fn a_start_in_a_burst_does_no_harm() {
+    let Some(p) = load() else { return };
+    for noise in [0.0, 0.001, 0.1, 0.2] {
+        let iq = bursts(2.0, 3000.0, noise);
+        // a burst is from 100 to 160 ms
+        for start_ms in [0, 50, 95, 99, 100, 101, 105, 120, 150, 158, 160, 170] {
+            let mut rx = p.receiver(0).unwrap();
+            let n = run(&mut rx, &iq[start_ms * 48..], 4096).decodes.len();
+            assert!((9..=10).contains(&n), "{n} bursts: noise {noise}, start at {start_ms} ms");
+        }
+    }
+}
+
+/// The noise can change, for example with the gain: the mode finds the bursts again after a short time.
+fn the_noise_estimate_follows_a_new_level() {
+    let Some(p) = load() else { return };
+    let mut iq = bursts(2.0, 3000.0, 0.001);
+    iq.extend(bursts(4.0, 3000.0, 0.2));
+    let n = run(&mut p.receiver(0).unwrap(), &iq, 4096).decodes.len();
+    assert!(n >= 10 + 10, "{n} bursts");
+}
+
+fn length_and_frequency_are_correct() {
+    let Some(p) = load() else { return };
+    let text = |d: &rusty_air_sdr_core::Decode, key: &str| d.fields.iter().find(|f| f.0 == key).unwrap().1.clone();
+    for noise in [0.0, 0.001, 0.01, 0.1] {
+        let out = run(&mut p.receiver(0).unwrap(), &bursts(2.0, -0.2, noise), 4096);
+        assert_eq!(out.decodes.len(), 10, "noise {noise}");
+        for d in &out.decodes {
+            let ms: f64 = text(d, "length_ms").parse().unwrap();
+            assert!((ms - 60.0).abs() <= 1.0, "noise {noise}: {}", d.summary);
+            assert_ne!(text(d, "offset_hz"), "-0");
+        }
+    }
+}
+
 fn settings_are_checked_and_reach_the_plugin() {
     let Some(p) = load() else { return };
     let mut rx = p.receiver(0).unwrap();
     assert_eq!(rx.params()[0].value, "10");
     assert!(rx.set_param("threshold_db", "abc").is_err());
-    assert!(
-        rx.set_param("threshold_db", "99").is_err(),
-        "above the maximum of the manifest"
-    );
+    let above = rx.set_param("threshold_db", "99").unwrap_err().to_string();
+    assert!(above.ends_with("\"99\" is not permitted. Give a number from 3 to 60"), "{above}");
     assert!(rx.set_param("no_such", "1").is_err());
     assert_eq!(rx.params()[0].value, "10");
     // 40 dB above the noise: the 20 dB bursts are not reported
@@ -232,6 +287,10 @@ fn speed_of_the_example_mode() {
 on_each_runtime!(
     manifest_of_the_example
     mode_finds_the_bursts_and_their_frequency
+    tables_stay_after_a_reset
+    a_start_in_a_burst_does_no_harm
+    the_noise_estimate_follows_a_new_level
+    length_and_frequency_are_correct
     settings_are_checked_and_reach_the_plugin
     bad_samples_do_no_harm
     codec_decodes_mu_law

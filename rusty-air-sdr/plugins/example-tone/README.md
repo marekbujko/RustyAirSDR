@@ -20,7 +20,22 @@ The result is `target/wasm32-unknown-unknown/release/example_tone.wasm`.
 
 ## Install
 
+In the app: open Tools > Plugins, push "Install from a folder...", choose this folder and start the program again. The
+mode "Example tone bursts" is in the group "Plugins".
+
+By hand:
+
 1. Make the folder `example_tone` in the plugins folder of the program
    (`rustyairsdr-cli --list-plugins` shows the plugins folders).
 2. Copy `plugin.toml` and `example_tone.wasm` into that folder.
-3. Start the program again. The mode "Example tone bursts" is in the group "Plugins".
+3. Start the program again.
+
+## Make your own plugin from it
+
+A copy outside this repository needs another SDK line in `Cargo.toml`, because the path `../sdk/rust` is not there:
+
+```toml
+rusty-air-sdr-plugin-sdk = { git = "https://github.com/ruslanjan/RustyAirSDR" }
+```
+
+Change the names and the ids too: see "Quick start" in [`PLUGINS.md`](../../docs/PLUGINS.md#2-quick-start).

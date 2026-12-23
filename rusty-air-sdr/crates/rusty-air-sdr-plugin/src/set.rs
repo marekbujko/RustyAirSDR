@@ -55,25 +55,34 @@ pub struct PluginSet {
     pub notes: Vec<String>,
 }
 
-fn read_limited(path: &Path, max: u64) -> Result<Vec<u8>, String> {
+/// The bytes of a file that is not larger than `max`.
+pub(crate) fn read_limited(path: &Path, max: u64) -> Result<Vec<u8>, String> {
     let name = path
         .file_name()
         .unwrap_or_default()
         .to_string_lossy()
         .into_owned();
-    let meta = std::fs::metadata(path).map_err(|e| format!("{name}: {e}"))?;
+    let meta = std::fs::metadata(path).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => format!("the file {name} is not in the plugin folder"),
+        _ => format!("{name}: {e}"),
+    })?;
     if meta.len() > max {
         return Err(format!("{name} is larger than {max} bytes"));
     }
     std::fs::read(path).map_err(|e| format!("{name}: {e}"))
 }
 
+/// Reads and checks the `plugin.toml` in the folder `dir`.
+pub(crate) fn read_manifest(dir: &Path) -> Result<Manifest, String> {
+    let text = read_limited(&dir.join("plugin.toml"), MAX_MANIFEST)?;
+    let text = String::from_utf8(text).map_err(|_| "plugin.toml is not UTF-8 text")?;
+    manifest::parse(&text)
+}
+
 impl Plugin {
     /// Loads the plugin in the folder `dir`.
     pub fn load(dir: &Path) -> Result<Plugin, String> {
-        let text = read_limited(&dir.join("plugin.toml"), MAX_MANIFEST)?;
-        let text = String::from_utf8(text).map_err(|_| "plugin.toml is not UTF-8 text")?;
-        let manifest = manifest::parse(&text)?;
+        let manifest = read_manifest(dir)?;
         let code = if manifest.wasm.is_empty() {
             None
         } else {
@@ -144,11 +153,7 @@ impl PluginSet {
             return false;
         }
         // A manifest that cannot be read goes to `add`, which gives the reason.
-        let Some(manifest) = read_limited(&dir.join("plugin.toml"), MAX_MANIFEST)
-            .ok()
-            .and_then(|b| String::from_utf8(b).ok())
-            .and_then(|t| manifest::parse(&t).ok())
-        else {
+        let Ok(manifest) = read_manifest(dir) else {
             return false;
         };
         let why = if self.state.safe_mode {
@@ -275,6 +280,11 @@ pub fn install_system() -> Arc<PluginSet> {
         set.notes
             .push("the plugin signatures were not added: the table was built before".into());
     }
+    for p in &set.plugins {
+        for w in &p.manifest.warnings {
+            log::warn!("plugin {}: plugin.toml: {w}", p.manifest.id);
+        }
+    }
     for r in &set.rejected {
         log::warn!("plugin {} not used: {}", r.dir.display(), r.why);
     }
@@ -289,6 +299,13 @@ static INSTALLED: RwLock<Option<Arc<PluginSet>>> = RwLock::new(None);
 /// The plugins that [`install_system`] loaded, for a status screen; None before it was called.
 pub fn installed() -> Option<Arc<PluginSet>> {
     INSTALLED.read().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// One line for `--list-codecs`: the codecs of the plugins.
+pub fn codec_line(set: &PluginSet) -> String {
+    let ids = set.codec_ids();
+    let ids = if ids.is_empty() { "none".to_owned() } else { ids.join(", ") };
+    format!("Codecs of plugins (see --list-plugins): {ids}\n")
 }
 
 /// Text for `--list-plugins`: the folders, the plugins and the folders that were refused.
@@ -332,6 +349,9 @@ pub fn report(set: &PluginSet) -> String {
             "signatures",
             m.signatures.iter().map(|x| x.name.as_str()).collect(),
         ));
+        for w in &m.warnings {
+            s.push_str(&format!("    warning: plugin.toml: {w}\n"));
+        }
     }
     for k in &set.skipped {
         s.push_str(&format!("  not loaded ({}): {} ({})\n", k.why, k.manifest.id, k.dir.display()));

@@ -86,21 +86,36 @@ codec, one signature. [`rusty-air-sdr/plugins/example-c`](../plugins/example-c) 
 [`rusty-air-sdr/plugins/example-dmr`](../plugins/example-dmr) is the DMR receiver of the program as a plugin: a full digital
 voice mode that uses a speech codec of the program.
 
+You need Rust 1.95 or later ([rustup.rs](https://rustup.rs)). Build the example:
+
 ```
 rustup target add wasm32-unknown-unknown
 cd rusty-air-sdr/plugins/example-tone
 cargo build --release --target wasm32-unknown-unknown
 ```
 
-Then install it:
+Then install it in the app:
+
+1. Open Tools > Plugins and push "Install from a folder...".
+2. Choose the folder `example-tone`: the folder that contains `plugin.toml`. The program finds the WebAssembly file
+   that cargo made in the folder `target`.
+3. Start the program again. The mode "Example tone bursts" is in the group "Plugins".
+
+You can also install it by hand, for example on a computer without a screen:
 
 1. Find the plugins folder: `rustyairsdr-cli --list-plugins` shows the folders.
 2. Make the folder `example_tone` in it.
 3. Copy `plugin.toml` and `target/wasm32-unknown-unknown/release/example_tone.wasm` into that folder.
-4. Start the program again. `rustyairsdr-cli --list-plugins` shows the plugin. The mode "Example tone bursts" is in
-   the group "Plugins". Help > Voice codecs shows the same list in the app.
+4. Start the program again. `rustyairsdr-cli --list-plugins` shows the plugin.
 
-To start your own plugin, copy the example folder, change `id` and the names in `plugin.toml`, and change the code.
+Your own plugin does not have to be in this repository. Make a new folder at any place and put three files in it:
+[section 6](#6-write-a-mode) prints them complete. When you prefer to start from a copy of `example-tone`, change these
+things in the copy:
+
+- in `Cargo.toml`: the `name`, and the SDK line (the path `../sdk/rust` is correct only in this repository):
+  `rusty-air-sdr-plugin-sdk = { git = "https://github.com/ruslanjan/RustyAirSDR" }`;
+- in `plugin.toml`: each `id`, the names, the `mode` of the signature, and `wasm`. Cargo names the file after the crate,
+  with `_` for `-`: the crate `acme-beacon` gives `acme_beacon.wasm`.
 
 ## 3. Where the program looks for plugins
 
@@ -120,9 +135,8 @@ Plugins are loaded one time, when the program starts. After you add or change a 
 
 Tools > Plugins shows the plugins of this run and their state. In this window you can:
 
-* install a plugin from a folder ("Install from a folder..."): the program checks the folder and copies it into the user
-  folder, with the plugin id as the folder name. A copy has limits (500 files, 64 MB, 4 folder levels) and does not
-  follow links;
+* install a plugin from a folder ("Install from a folder..."): the program checks the plugin and copies it into the user
+  folder, with the plugin id as the folder name (see below);
 * remove a plugin of the user folder;
 * disable or enable a plugin;
 * set safe mode: no plugin is loaded.
@@ -134,12 +148,24 @@ safe_mode = false
 disabled = ["example_tone"]
 ```
 
-You can also change this file in a text editor. If the program cannot read the file, it loads no plugin.
+Choose the folder that contains `plugin.toml`. Install copies only these files, because a plugin cannot read files:
+
+* `plugin.toml`;
+* the WebAssembly file that `plugin.toml` names. The program looks for it beside `plugin.toml` and in
+  `target/wasm32-unknown-unknown/release` (where cargo puts it). When the two are there, it takes the newer one;
+* the text files beside `plugin.toml` with a name that starts with `README`, `LICENSE`, `LICENCE` or `COPYING`: at most
+  20 files of at most 1 MB each.
+
+Install does not follow links. When you change the plugin, build it and install the folder again: the new copy replaces
+the old one.
+
+You can also change `state.toml` in a text editor. If the program cannot read the file, it loads no plugin.
 `rustyairsdr-cli --list-plugins` shows the plugins that were not loaded.
 
 ## 4. The manifest
 
-`plugin.toml` is a [TOML](https://toml.io) file. A field that the program does not know is ignored.
+`plugin.toml` is a [TOML](https://toml.io) file. A field that the program does not know is ignored, with a warning in
+`--list-plugins`: most of the time it is a spelling mistake (`samplerate` for `sample_rate`, `[[modes]]` for `[[mode]]`).
 A manifest with an error is refused as a whole; `--list-plugins` shows the reason.
 
 ### Plugin fields
@@ -177,8 +203,8 @@ The program shows the settings, keeps their values and checks a new value before
 | `key` | The key: lower-case letters, digits or `_`. |
 | `label` | The label in the settings. |
 | `kind` | `"bool"`, `"int"`, `"float"`, `"choice"` or `"text"`. |
-| `default` | The default value, as text (`"10"`, `"true"`). |
-| `min`, `max` | The limits for `int` and `float`. |
+| `default` | The default value: a number, `true` / `false` or text (`10`, `0.25`, `true`, `"10"`). For `choice`: one of the options. |
+| `min`, `max` | The limits for `int` and `float`. Without them there is no limit. |
 | `options` | The list of values for `choice`. |
 
 ### `[[codec]]`: one table for each speech codec (at most 16)
@@ -221,7 +247,7 @@ Rules for all functions:
 | `rusty_air_sdr_mode_process(iq: i32, count: i32)` | For modes | `count` complex samples at address `iq`: `count` pairs of `f32` (I, then Q). At most 4096 samples in one call. The values are always finite numbers. |
 | `rusty_air_sdr_mode_param(key: i32, key_len: i32, value: i32, value_len: i32) -> i32` | No | A setting got a value. The program sends each setting after `rusty_air_sdr_mode_open` and after each change. Return 0 to accept the value. |
 | `rusty_air_sdr_mode_tuning(center_hz: f64, offset_hz: f64)` | No | The centre frequency of the radio and the offset of the channel. The channel is at `center_hz + offset_hz`. |
-| `rusty_air_sdr_mode_reset()` | No | The receiver was tuned to another signal: forget the state. |
+| `rusty_air_sdr_mode_reset()` | No | The receiver was tuned to another signal: forget the state. The settings stay, and the tables keep their definition ([section 6](#tables-and-the-reset)). |
 | `rusty_air_sdr_mode_flush()` | No | The input ended (the end of a file): report what is held back. |
 | `rusty_air_sdr_codec_open(index: i32) -> i32` | For codecs | Starts codec number `index`. Returns 0 when the decoder started. |
 | `rusty_air_sdr_codec_decode(coded: i32, len: i32, pcm: i32, max_samples: i32) -> i32` | For codecs | Decodes one coded frame of `len` bytes (at most 4096). Writes signed 16-bit samples at `pcm` and returns their count (at most `max_samples`). Returns 0 for a bad frame. |
@@ -238,8 +264,8 @@ Rules for all functions:
 | `decode_end()` | Reports the decode. |
 | `text(channel: i32, channel_len: i32, text: i32, len: i32)` | Adds running text to a text pane. New lines are kept. |
 | `audio(samples: i32, count: i32, rate: i32)` | Gives `count` mono `f32` samples (-1 to 1) at `rate` Hz. |
-| `table_define(key: i32, key_len: i32, title: i32, title_len: i32, columns: i32, columns_len: i32)` | Makes or replaces a table. `columns`: the column titles with a tab character between them. |
-| `table_row(key: i32, key_len: i32, cells: i32, cells_len: i32)` | Adds a row at the top of a table. `cells`: the cells with a tab between them. |
+| `table_define(key: i32, key_len: i32, title: i32, title_len: i32, columns: i32, columns_len: i32)` | Makes or replaces a table. `columns`: the column titles with a tab character between them. A table that is made again has no rows. |
+| `table_row(key: i32, key_len: i32, cells: i32, cells_len: i32)` | Adds a row at the top of a table. `cells`: the cells with a tab between them. Call `table_define` first: a row for a table that is not defined is dropped, with one warning in the log. |
 | `table_clear(key: i32, key_len: i32)` | Removes the rows of a table. |
 | `image(key: i32, key_len: i32, title: i32, title_len: i32, width: i32, height: i32, rgba: i32, partial: i32)` | Shows a picture of `width * height` pixels, 4 bytes each (R, G, B, A). A new picture with the same key replaces the old one. |
 | `codec_open(id: i32, len: i32) -> i32` | Opens a speech codec of the program by its id (`"ambe2"`, `"imbe"`, or a codec of a plugin). Returns a handle (more than 0), or 0 when the codec is not installed. At most 8 open codecs. |
@@ -257,14 +283,21 @@ The same lists are in [`plugins/sdk/c/rusty_air_sdr_plugin.h`](../plugins/sdk/c/
 Use the SDK crate [`plugins/sdk/rust`](../plugins/sdk/rust) (`rusty-air-sdr-plugin-sdk`). It gives `rusty_air_sdr_abi` and
 `rusty_air_sdr_alloc`, the trait `Mode`, and safe functions for the host functions.
 
-`Cargo.toml`:
+This is a complete plugin with one mode. Make a new folder `acme-loud` outside this repository, with these three files.
+
+`acme-loud/Cargo.toml`:
 
 ```toml
+[package]
+name = "acme-loud"
+version = "0.1.0"
+edition = "2024"
+
 [lib]
 crate-type = ["cdylib"]
 
 [dependencies]
-rusty-air-sdr-plugin-sdk = { path = "../sdk/rust" }
+rusty-air-sdr-plugin-sdk = { git = "https://github.com/ruslanjan/RustyAirSDR" }
 
 [profile.release]
 lto = true
@@ -272,7 +305,31 @@ strip = true
 panic = "abort"
 ```
 
-`src/lib.rs`:
+`acme-loud/plugin.toml`:
+
+```toml
+abi = 1
+id = "acme_loud"
+name = "ACME strong signals"
+version = "0.1.0"
+wasm = "acme_loud.wasm"
+
+[[mode]]
+id = "acme_loud"
+name = "ACME strong signals"
+sample_rate = 48000
+bandwidth = 12500
+
+[[mode.param]]
+key = "threshold"
+label = "Power threshold"
+kind = "float"
+default = 0.25
+min = 0
+max = 10
+```
+
+`acme-loud/src/lib.rs`:
 
 ```rust
 use rusty_air_sdr_plugin_sdk::{Iq, Mode, decode, export_mode, status};
@@ -303,6 +360,25 @@ impl Mode for Loud {
 export_mode!(Loud);
 ```
 
+Build it in the folder `acme-loud`:
+
+```
+cargo build --release --target wasm32-unknown-unknown
+```
+
+Then install the folder `acme-loud` with Tools > Plugins > "Install from a folder..." and start the program again. The
+mode "ACME strong signals" is in the group "Plugins". [Section 11](#11-test-your-plugin) runs it on a recording.
+
+About the SDK line in `Cargo.toml`:
+
+- Cargo finds the crate by its name, at any place in the repository. The first build downloads the whole repository
+  (about 150 MB, about 400 MB in the cargo folder). The next builds do not.
+- `Cargo.lock` keeps the commit that you got. `cargo update` gets the newest one. To select a version, write a tag or a
+  commit: `{ git = "https://github.com/ruslanjan/RustyAirSDR", tag = "v0.2.48" }` or `rev = "<commit>"`.
+- For a plugin in the folder `rusty-air-sdr/plugins` of this repository, write
+  `rusty-air-sdr-plugin-sdk = { path = "../sdk/rust" }` and put an empty table `[workspace]` at the end of `Cargo.toml`.
+  Without it, cargo says that the plugin believes it is in the workspace of the program.
+
 The Rust standard library is available (`String`, `Vec`, `format!`). There are no files, no clock, no network and no
 threads. A panic stops the plugin (see [section 9](#9-limits-and-what-occurs-when-a-plugin-fails)).
 For a plugin with `#![no_std]`, set the feature `panic-handler` of the SDK.
@@ -313,11 +389,26 @@ keep the number in the struct.
 ### In C
 
 Include [`rusty_air_sdr_plugin.h`](../plugins/sdk/c/rusty_air_sdr_plugin.h) and write the exported functions.
-[`plugins/example-c/example_c.c`](../plugins/example-c/example_c.c) is a complete mode in 40 lines. Build it with:
+[`plugins/example-c/example_c.c`](../plugins/example-c/example_c.c) is a complete mode in 40 lines.
+
+You need clang 11 or later with the linker `wasm-ld`:
+
+| System | How to get it |
+|---|---|
+| Windows | `winget install LLVM.LLVM`, then add `C:\Program Files\LLVM\bin` to `PATH` |
+| Linux (Debian, Ubuntu) | `sudo apt install clang lld` |
+| macOS | `brew install llvm lld`, then use `$(brew --prefix llvm)/bin/clang`: the clang of Xcode cannot build WebAssembly |
+| Android NDK | Its clang works too: `<ndk>/toolchains/llvm/prebuilt/<system>/bin/clang` |
+
+`wasm-ld --version` must show a version. If not, clang stops with an error about `wasm-ld`. Build in the folder
+`rusty-air-sdr/plugins/example-c`:
 
 ```
 clang --target=wasm32 -O2 -nostdlib -I ../sdk/c -Wl,--no-entry -Wl,--export-dynamic -o example_c.wasm example_c.c
 ```
+
+The file `example_c.wasm` is then beside `plugin.toml`, and you can install the folder. For a plugin of your own, copy
+the header file into your folder and use `-I .`.
 
 `-nostdlib` means that there is no C library: no `malloc`, no `printf`, no `sin`. For a plugin that needs them, link
 a C library for WebAssembly that does not need WASI, or write the small parts that you need.
@@ -330,6 +421,40 @@ a C library for WebAssembly that does not need WASI, or write the small parts th
    reported.
 4. The user tunes to another signal: `rusty_air_sdr_mode_reset`. A setting changes: `rusty_air_sdr_mode_param`.
 5. The receiver stops: the instance is deleted. There is no close function.
+
+### Tables and the reset
+
+The program calls the reset at the start of a receiver and each time that the user tunes. `open` does not run again.
+
+- Define your tables in `open`. A reset removes the rows of all tables and keeps their titles and columns, so
+  `table_row` continues to work.
+- A reset also removes the status text and all that the program has not taken yet. Set the first status again in `reset`.
+- The settings stay. The program does not send them again after a reset.
+- After a failure the program starts a new instance: `open` runs, then each setting is sent.
+
+### Voice calls
+
+The Calls tab of the app works for each mode, also for a mode of a plugin. It reads the decodes. The tab comes when the
+mode reports its first call.
+
+| Field of the decode | Meaning |
+|---|---|
+| `source` | Who speaks. |
+| `destination` or `talkgroup` | Who is called. `talkgroup` also says that it is a group. |
+| `slot` | The time slot, when the signal has more than one. |
+| `call_id` | The number of the call in the network, when there is one. |
+| `encrypted`, `emergency` | `yes` or `no`. |
+| `voice` | `on`: the voice of the call is heard now, and the plugin will report the end. |
+| `duration_s` | The length in seconds. This decode ends the call. |
+| `kind` | `control` or `data`: the decode names two ends, but it is not a call. |
+
+Report one decode at the start of the call, with `source`, `destination` or `talkgroup`, and `voice` = `on`. Report one
+at the end, with the same fields and `duration_s`, and without `voice`. When a decode has none of `source`,
+`destination`, `talkgroup` and `call_id`, it does not start a call. A call without `voice` = `on` ends when no decode of
+it comes for 5 seconds.
+
+A table with the key `quality` and the two columns `Item` and `Value` is not in the Tables tab: the Receiver tab shows
+it. Its title is the verdict: `decoding well`, `decoding with errors` or `not decoding`.
 
 ## 7. Write a speech codec
 
@@ -467,15 +592,33 @@ of the program. It gets only the samples and the settings that the program gives
 rustyairsdr-cli --list-plugins
 ```
 
-shows the folders, each loaded plugin with its modes, codecs and signatures, and each folder that was refused with
-the reason.
+shows the folders, each loaded plugin with its modes, codecs and signatures and the warnings for its `plugin.toml`, and each
+folder that was refused with the reason.
 
 ```
-rustyairsdr-cli --mode acme_beacon --file recording.cf32
+rustyairsdr-cli --mode acme_loud --file recording.cf32 --rate 2400000 --center 433920000 --offset 25000
 ```
 
-runs the mode on a recording and prints the decodes as JSON lines. `--param key=value` sets a setting.
-Start the program with `RUST_LOG=info` to see the log lines of the plugin (`rusty_air_sdr.log`).
+runs the mode on a recording and prints one line for each decode.
+
+| Option | Contents |
+|---|---|
+| `--rate` | The sample rate of the recording, samples in one second. Necessary, but not when the file name has it (`beacon_433.92MHz_2.4Msps_.cf32`). |
+| `--center` | The centre frequency of the recording, Hz. The plugin gets it in `tuning`. |
+| `--offset` | The channel of the signal from the centre, Hz. Default 0: the signal is in the centre. |
+| `--param key=value` | Sets a setting. Give it again for each setting. |
+| `--json` | Prints the decodes, the text and the tables as JSON lines. |
+
+The formats of a recording are `.cu8`, `.cs8`, `.ci16` and `.cf32` (pairs of I and Q).
+
+The log lines of a plugin and the warnings about its calls have the log target `rusty_air_sdr_plugin`. To see them,
+set the environment variable `RUST_LOG`:
+
+```
+RUST_LOG=rusty_air_sdr_plugin=info rustyairsdr-cli --mode acme_loud --file recording.cf32 --rate 2400000
+```
+
+In PowerShell, write `$env:RUST_LOG = "rusty_air_sdr_plugin=info"` first and then the command.
 
 For automatic tests, the host is a library: see [`crates/rusty-air-sdr-plugin/tests/example.rs`](../crates/rusty-air-sdr-plugin/tests/example.rs).
 `Plugin::load(folder)` loads a plugin, `plugin.receiver(0)` gives its first mode as a `Receiver`, and
@@ -495,6 +638,11 @@ The program has two older methods. They stay, and they are not the plugin system
 
 These items are not in interface version 1. They can come as new optional functions (section 10).
 
+- Show a voice mode in all the places where the app shows a built-in one. The Calls tab works
+  ([section 6](#voice-calls)), and the sound of a call can be recorded there. These parts are only for the built-in
+  modes: the badge that says if the speech codec is there, Follow calls and the trunking follower, the voice monitor,
+  and the voice profile of the sound cleanup. The Calls tab is there after the first call, not from the start. Write
+  the necessary codec in the `blurb`, and say in the status when `codec_open` gives 0.
 - Transmit, or tune the radio.
 - Add a panel or a window to the app.
 - Add code to Identify (a frame sync search). Signatures are data only.
