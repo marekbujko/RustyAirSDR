@@ -284,7 +284,7 @@ fn a_call_on_the_own_carrier_is_explained() {
                 with_snap(&Snapshot::default(), &[], &Station::default(), 390e6, |cx| p.ui(ui, cx));
             });
             h.run_steps(3);
-            let note = h.query_by_label_contains("own carrier plays in the main receiver").map(|n| n.rect());
+            let note = h.query_by_label_contains("own carrier is left to the main receiver").map(|n| n.rect());
             assert_eq!(note.is_some(), own);
             assert!(note.is_none_or(|r| r.right() <= width), "{note:?}");
         }

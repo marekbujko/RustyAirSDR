@@ -467,6 +467,9 @@ impl FastScanTap {
                     self.tune_failed(at, now, out);
                 } else {
                     // the radio tuned somewhere near (a limit): measure there
+                    if from.is_finite() {
+                        self.tuned();
+                    }
                     self.centre = at;
                     self.st = St::Settling {
                         left: self.settle_samples(),

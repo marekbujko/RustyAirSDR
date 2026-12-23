@@ -27,6 +27,8 @@ pub(super) struct World {
     retunes: bool,
     /// These `SetCenter`s (counted from 0) fail, as after a USB error.
     fails: std::ops::Range<usize>,
+    /// The lowest frequency the radio tunes to.
+    lowest: f64,
     /// Samples after a retune that are still of the old centre.
     pub(super) lag: usize,
     old: f64,
@@ -49,6 +51,7 @@ impl World {
             offset: 0.0,
             retunes,
             fails: 0..0,
+            lowest: 0.0,
             lag: 20_000,
             old: centre,
             lag_left: 0,
@@ -111,6 +114,7 @@ impl World {
                 Command::SetCenter(f) => {
                     let fails = self.fails.contains(&self.centres.len());
                     self.centres.push(f);
+                    let f = f.max(self.lowest);
                     if self.retunes && !fails && f != self.centre {
                         self.old = self.centre;
                         self.centre = f;
@@ -319,6 +323,20 @@ fn a_failed_tune_costs_one_step() {
         }
         assert_eq!(w.centre, 98.0e6, "tuned back");
     }
+}
+
+/// The first steps lie under the lowest frequency of the radio: it stands at its limit for them and follows the others.
+#[test]
+fn a_radio_at_its_limit_is_not_a_fixed_source() {
+    let (c, t) = clock();
+    let (mut tap, h) = FastScanTap::with_clock(c);
+    let mut w = World::new(&[(110.3e6, 0.05)], 120.0e6, true);
+    w.lowest = 103.9e6;
+    h.start(start("100-112", 4));
+    run(&mut tap, &h, &mut w, &t, 4000);
+    let s = h.snapshot();
+    assert!(!s.fixed_source, "{}", s.note);
+    assert!(s.channels.iter().any(|c| (c.hit.freq_hz - 110.3e6).abs() < 2e4));
 }
 
 #[test]

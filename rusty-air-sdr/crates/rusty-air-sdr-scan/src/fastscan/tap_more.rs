@@ -32,7 +32,7 @@ impl FastScanTap {
     }
 
     /// A retune timed out and the source is still at `at`. One that never
-    /// followed a retune, asked twice, has a fixed centre. One that did is a
+    /// followed a retune, asked for two steps, has a fixed centre. One that did is a
     /// radio with a failed tune: the scan leaves this step out and goes on.
     pub(super) fn tune_failed(&mut self, at: f64, now: f64, out: &mut Vec<Command>) {
         self.failed += 1;
@@ -42,8 +42,13 @@ impl FastScanTap {
                 self.stop(out);
                 return;
             }
-        } else if self.failed > 1 {
+        } else if self.failed == 1 {
+            // the driver may refuse this one step only
+            let n = self.sc.as_ref().map_or(1, |s| s.plan().order.len());
+            self.pos = (self.pos + 1) % n;
+        } else {
             self.fixed = true;
+            self.pos = 0;
             self.centre = at;
             self.snap.note = "the source does not retune: only the part of the range \
                               in its capture is scanned"

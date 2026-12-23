@@ -94,8 +94,8 @@ pub(super) fn gsm_plateau(x: &[Complex32], fs: f64, r: &Region) -> bool {
     repeats(&y, rate).is_some()
 }
 
-/// The time [`gsm_plateau`] looks at: 108 frames.
-const PLATEAU_SEC: f64 = 0.5;
+/// The time [`gsm_plateau`] looks at: 54 frames.
+const PLATEAU_SEC: f64 = 0.25;
 
 /// The correlation of `y` one frame and one slot later, when it is GSM's.
 fn repeats(y: &[Complex32], fs: f64) -> Option<(f64, f64)> {

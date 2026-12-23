@@ -366,9 +366,10 @@ pub(super) fn score(
                     ),
                 );
             } else {
-                // HamDRM (HF) was the first name for pieces of GSM carriers
+                // HamDRM (HF) was the first name for pieces of GSM carriers. Ten times: the lists of the amateur
+                // modes have no VHF and UHF bands, and RTTY at 144 MHz or FT8 at 1296 MHz is right
                 let edge = k.bands.iter().copied().min_by(|a, b| (rf / a).ln().abs().total_cmp(&(rf / b).ln().abs()));
-                let far = edge.is_some_and(|e| (rf / e).max(e / rf) > 4.0);
+                let far = edge.is_some_and(|e| (rf / e).max(e / rf) > 10.0);
                 rule(
                     &mut c,
                     if far { -20.0 } else { -8.0 },
