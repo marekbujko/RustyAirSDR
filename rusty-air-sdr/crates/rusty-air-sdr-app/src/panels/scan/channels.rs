@@ -235,7 +235,7 @@ impl ChannelsPanel {
                     let f = RichText::new(format!("{:.5}", c.freq_hz / 1e6)).monospace().strong();
                     ui.label(if c.open { f.color(Color32::from_rgb(90, 200, 250)) } else { f });
                     ui.label(RichText::new(&c.mode).weak());
-                    if c.recording {
+                    if c.recording && running {
                         ui.colored_label(Color32::from_rgb(230, 80, 80), "rec");
                     }
                     let hang = ChannelSet::hang_left(c, now);
@@ -296,10 +296,12 @@ impl ChannelsPanel {
 fn squelch_buttons(ui: &mut Ui, db: &mut f64) {
     const STEP: f64 = 2.0;
     let mut step = |ui: &mut Ui, text: &str, name: &str, by: f64| {
-        let r = ui.add(egui::Button::new(text).min_size(egui::vec2(TOUCH_H, TOUCH_H)));
-        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
+        let next = (*db + by).clamp(*SQUELCH.start(), *SQUELCH.end());
+        let more = next != *db; // greyed at the end of the range
+        let r = ui.add_enabled(more, egui::Button::new(text).min_size(egui::vec2(TOUCH_H, TOUCH_H)));
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, more, name));
         if r.clicked() {
-            *db = (*db + by).clamp(*SQUELCH.start(), *SQUELCH.end());
+            *db = next;
         }
     };
     // as high as the buttons, or it stands at their upper edge

@@ -263,7 +263,7 @@ fn channels_of_the_scan_page_fit_the_phone() {
 /// A message makes the page longer than the screen, so a scroll bar comes: no button moves, whatever the height of the phone.
 #[test]
 fn the_scroll_bar_of_a_scan_page_moves_no_button() {
-    for height in (640..=880).step_by(40) {
+    for height in (640..=1040).step_by(20) {
         let mut h = harness(app_with_two_channels(), egui::vec2(390.0, height as f32));
         h.run();
         let rects = |h: &Harness<'_, State>| -> Vec<egui::Rect> {
@@ -274,5 +274,36 @@ fn the_scroll_bar_of_a_scan_page_moves_no_button() {
         h.run();
         assert!(h.query_by_label_contains("not in the captured band").is_some());
         assert_eq!(rects(&h), before, "{height}");
+    }
+}
+
+/// The squelch of a card on a phone: a swipe over it leaves it alone, and at the end of the range the button is grey.
+#[test]
+fn a_swipe_leaves_the_squelch_of_a_channel_alone() {
+    let mut h = harness(app_with_two_channels(), PHONE);
+    h.run();
+    for label in ["Lower the squelch", "Raise the squelch"] {
+        let from = h.get_all_by_label(label).next().unwrap().rect().center();
+        let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        h.event(egui::Event::PointerMoved(from));
+        h.event(button(from, true));
+        h.run();
+        for i in 1..=6 {
+            h.event(egui::Event::PointerMoved(from - egui::vec2(0.0, 20.0 * i as f32)));
+            h.run();
+        }
+        h.event(button(from - egui::vec2(0.0, 120.0), false));
+        h.run();
+        assert_eq!(h.query_all_by_label("-40 dB").count(), 2, "{label}");
+    }
+    for (label, end, taps) in [("Raise the squelch", "0 dB", 20), ("Lower the squelch", "-120 dB", 60)] {
+        for _ in 0..taps {
+            let b = h.get_all_by_label(label).next().unwrap();
+            assert!(!b.accesskit_node().is_disabled());
+            b.click_accesskit();
+            h.run();
+        }
+        assert!(h.query_by_label(end).is_some(), "{end}");
+        assert!(h.get_all_by_label(label).next().unwrap().accesskit_node().is_disabled(), "{end}");
     }
 }
