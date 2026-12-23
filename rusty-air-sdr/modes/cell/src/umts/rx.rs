@@ -277,6 +277,7 @@ impl Receiver for UmtsReceiver {
     }
 
     fn reset(&mut self) {
+        self.lock_hold.reset();
         self.buf.clear();
         self.skip = 0;
         self.offset = 0.0;

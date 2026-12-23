@@ -55,9 +55,6 @@ pub(super) struct Cell {
     pub blocks_bad: u64,
 }
 
-/// A call PDU that comes again after this long is of another call with the same identifier, s.
-const CALL_ID_S: f64 = 60.0;
-
 pub struct TetraReceiver {
     pub(super) buf: Vec<Complex32>,
     pub(super) buf_start: u64,
@@ -231,16 +228,6 @@ impl TetraReceiver {
         Ok(())
     }
 
-    /// Show a call PDU once per call. The network uses an identifier again, and its release is often not heard (it goes
-    /// out on the traffic channel): after [`CALL_ID_S`] without this PDU the identifier is another call.
-    pub(super) fn emit_call(&mut self, key: (i32, i32, i32), d: Decode, now: f64) {
-        self.call_seen
-            .retain(|_, t| now >= *t && now - *t <= CALL_ID_S);
-        if self.call_seen.insert(key, now).is_none() {
-            self.emit(d);
-        }
-    }
-
     pub(super) fn emit_once(&mut self, key: String, d: Decode) {
         if self.seen.len() > 4096 {
             self.seen.clear();
@@ -250,7 +237,7 @@ impl TetraReceiver {
         }
     }
 
-    fn emit(&mut self, d: Decode) {
+    pub(super) fn emit(&mut self, d: Decode) {
         self.decodes += 1;
         let d = if d.raw.is_empty() && !self.raw.is_empty() {
             d.with_raw(self.raw.clone())
