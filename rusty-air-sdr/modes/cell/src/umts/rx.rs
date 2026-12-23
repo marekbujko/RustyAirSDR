@@ -83,6 +83,22 @@ impl UmtsReceiver {
                 self.offset += off;
             }
         }
+        // a cell at the edge of that search shows, but its broadcast channel cannot be read there (a carrier 10 to
+        // 17 kHz beside the dial): the wide search is taken when it reads it
+        if !found.is_empty()
+            && found.iter().all(|c| c.bch_blocks == 0)
+            && (self.scans < 3 || self.scans.is_multiple_of(5))
+            && let Some(off) = carrier_offset(&self.buf)
+            && off.abs() > 5000.0
+        {
+            let mut moved = self.buf.clone();
+            mix_down(&mut moved, off, UMTS_RATE, 0.0);
+            let better = cell_search(&moved, 7500.0, 8);
+            if better.iter().any(|c| c.bch_blocks > 0) {
+                found = better;
+                self.offset += off;
+            }
+        }
         if found.is_empty() {
             self.misses += 1;
             if self.misses == 3 {
