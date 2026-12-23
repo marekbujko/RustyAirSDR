@@ -150,12 +150,13 @@ fn ready_dir_or(dir: &mut String, def: String) -> Result<Option<String>, String>
     Ok(Some(text))
 }
 
-fn folder_row(ui: &mut Ui, label: &str, dir: &mut String) {
+/// `default`: the folder that an empty field stands for.
+fn folder_row(ui: &mut Ui, label: &str, dir: &mut String, default: &str) {
     ui.horizontal_wrapped(|ui| {
         let name_lbl = ui.label(label);
-        ui.text_edit_singleline(dir).labelled_by(name_lbl.id);
+        ui.add(egui::TextEdit::singleline(dir).hint_text(default)).labelled_by(name_lbl.id);
         if ui.button("Open").on_hover_text("Open this folder in the file manager").clicked() {
-            crate::widgets::codecs::reveal(ui.ctx(), Path::new(&*dir));
+            crate::widgets::codecs::reveal(ui.ctx(), Path::new(if dir.trim().is_empty() { default } else { dir }));
         }
         // Android has no dialog that gives the path of a folder
         if !cfg!(target_os = "android")

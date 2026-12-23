@@ -148,7 +148,8 @@ impl RecorderPanel {
         }
         // a touch screen shows no hover text, so the phone app tells the folder here
         if crate::filedlg::files_dir().is_some() {
-            ui.weak(format!("Saved in {}", self.folder()));
+            let calls = if self.s.calls { ", each call in its folder Calls" } else { "" };
+            ui.weak(format!("Saved in {}{calls}", self.folder()));
         }
         ui.horizontal_wrapped(|ui| {
             use crate::widgets::phone_bar::small_button;

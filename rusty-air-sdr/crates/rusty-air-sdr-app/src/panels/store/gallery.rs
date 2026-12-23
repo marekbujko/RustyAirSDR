@@ -4,14 +4,14 @@
 //! `store_gallery`: the Images window, as the C++ picture gallery
 //! (app/panels/gallery_ui.cpp). Each picture that a receiver finishes
 //! (weather satellite, fax, SSTV, HamDRM ...) goes to `<data folder>/images/`
-//! with an index, and the oldest pictures go when the folder is larger than
+//! with an index (on Android the pictures go to `Download/RustyAirSDR/Images`), and the oldest pictures go when the folder is larger than
 //! the limit. The window shows the list with thumbnails and one picture
 //! with simple corrections.
 //!
 //! All file work is on one thread (`gallery_io`). The check for finished
 //! pictures runs two times per second and compares pointers only.
 
-use super::gallery_io::{Done, Job, Pixels, Worker};
+use super::gallery_io::{Dirs, Done, Job, Pixels, Worker};
 use super::*;
 use egui::{TextureHandle, TextureOptions, vec2};
 use rusty_air_sdr_core::ImageOut;
@@ -51,6 +51,10 @@ struct View {
 
 pub(super) struct GalleryPanel {
     sh: Sh,
+    /// Tests: the shared folder.
+    pub(super) shared: Option<PathBuf>,
+    /// The pictures of an older version were sent to the shared folder.
+    moved: bool,
     pub(super) index: Option<Index>,
     tracker: Tracker,
     last_check: Option<Instant>,
@@ -72,6 +76,8 @@ impl GalleryPanel {
     pub(super) fn new(sh: Sh) -> Self {
         GalleryPanel {
             sh,
+            shared: None,
+            moved: false,
             index: None,
             tracker: Tracker::default(),
             last_check: None,
@@ -90,13 +96,20 @@ impl GalleryPanel {
         }
     }
 
-    fn dir(&self) -> PathBuf {
-        self.sh.borrow_mut().root().join("images")
+    pub(super) fn dir(&self) -> Dirs {
+        let shared = self.shared.clone().or_else(crate::filedlg::shared_dir);
+        Dirs { own: self.sh.borrow_mut().root().join("images"), shared: shared.map(|d| d.join("Images")) }
     }
 
     pub(super) fn index(&mut self) -> &mut Index {
         if self.index.is_none() {
-            self.index = Some(Index::load(&self.dir()));
+            self.index = Some(Index::load(&self.dir().own));
+        }
+        // once there is a shared folder: at the first look, or later when the user allows the access
+        if !self.moved && self.dir().shared.is_some() {
+            self.moved = true;
+            let (dir, items) = (self.dir(), self.index.as_ref().map_or(Vec::new(), |i| i.items.clone()));
+            self.worker.send(Job::Share { dir, items });
         }
         self.index.get_or_insert_with(Index::default)
     }
@@ -108,6 +121,7 @@ impl GalleryPanel {
 
     /// Keep a finished picture of a receiver.
     pub(super) fn keep(&mut self, img: &Arc<ImageOut>, how: Keep, source: &str, now_ms: i64) {
+        crate::filedlg::ask_shared_dir();
         let dir = self.dir();
         let ix = self.index();
         let old = match &how {
@@ -227,7 +241,7 @@ impl GalleryPanel {
             };
             ui.label(format!("{n} pictures, {:.1} MB", total as f64 / 1_048_576.0));
             if ui.small_button("Open folder").clicked()
-                && let Err(e) = crate::widgets::codecs::open_folder(&self.dir())
+                && let Err(e) = crate::widgets::codecs::open_folder(self.dir().pictures())
             {
                 self.status = e;
             }
@@ -341,7 +355,7 @@ impl GalleryPanel {
             if ui.small_button("Save original…").on_hover_text("The picture file as received, in full size").clicked()
                 && let Some(to) = crate::filedlg::FileDialog::new().set_title("Save the picture").set_file_name(&name).add_filter("PNG", &["png"]).save_file()
             {
-                let from = self.dir().join(it.file());
+                let from = self.dir().picture(it);
                 self.worker.send(Job::Copy { from, to });
             }
             if ui.small_button("Delete").on_hover_text("Delete this picture (Undo for a few seconds)").clicked() {

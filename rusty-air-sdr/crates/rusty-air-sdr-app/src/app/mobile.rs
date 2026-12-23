@@ -96,21 +96,26 @@ impl RustyAirSdrApp {
             return;
         };
         match (what, answer) {
-            (_, Ok(None)) => {}
+            (_, Ok(files)) if files.is_empty() => {}
             (_, Err(why)) => crate::filedlg::set_notice(format!("The file could not be read: {why}.")),
-            (PickFor::IqFile, Ok(Some(path))) => {
-                self.mobile.files = None;
-                self.use_file(&path);
-                self.show_phone_tab(PhoneTab::Spectrum);
-            }
-            (PickFor::Codecs, Ok(Some(path))) => {
+            (PickFor::IqFile, Ok(files)) => match crate::picker::recording(&files) {
+                Ok(path) => {
+                    self.mobile.files = None;
+                    self.use_file(&path);
+                    self.show_phone_tab(PhoneTab::Spectrum);
+                }
+                // the list stays open, to pick again
+                Err(why) => crate::filedlg::set_notice(format!("The recording was not opened: {why}")),
+            },
+            (PickFor::Codecs, Ok(files)) => {
+                let path = &files[0];
                 let mut report = crate::codec_import::Report::default();
                 match rusty_air_sdr_codecs::paths::user_codec_dir() {
-                    Some(to) => crate::codec_import::import_file(&path, &to, &mut report),
+                    Some(to) => crate::codec_import::import_file(path, &to, &mut report),
                     None => report.refused.push((path.display().to_string(), "no codecs folder".into())),
                 }
                 // the copy in the files folder is not necessary after the import
-                let _ = std::fs::remove_file(&path);
+                let _ = std::fs::remove_file(path);
                 self.codecs.rescan();
                 crate::filedlg::set_notice(report.text().unwrap_or_else(|| "These codecs are installed already.".to_owned()));
             }
@@ -387,18 +392,23 @@ impl RustyAirSdrApp {
         egui::Window::new("Open IQ file").open(&mut open).collapsible(false).anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0)).show(ctx, |ui| {
             let shared = crate::filedlg::shared_dir();
             ui.label(format!("Recordings in {}", shared.as_ref().unwrap_or(dir).display()));
-            // Android shows an app only its own files in the shared folder
-            ui.weak(if shared.is_some() { "For a file from another app or a computer, pick it on the phone." } else { "Copy recordings to this folder with a file manager or from a computer." });
+            // Android shows an app only its own files in the shared folder, and after a reinstall none of the old ones
+            ui.weak(if shared.is_some() { "Recordings from before a reinstall, from another app or from a computer are not in this list: pick them on the phone." } else { "Copy recordings to this folder with a file manager or from a computer." });
             again = ui.button("Read the folder again").clicked();
-            if cfg!(target_os = "android") && ui.button("Pick a file on the phone…").on_hover_text("Opens the file picker of Android. The file is copied into the folder of the app.").clicked() {
+            if cfg!(target_os = "android") && ui.button("Pick a file on the phone…").on_hover_text("Opens the file picker of Android. The files are copied into the folder of the app.").clicked() {
                 // an error is shown as a notice (`picker::start`)
                 let _ = crate::picker::start(crate::picker::PickFor::IqFile);
+            }
+            if cfg!(target_os = "android") {
+                ui.weak(crate::picker::PICK_BOTH);
             }
             ui.separator();
             if files.is_empty() {
                 ui.label("No recordings in this folder.");
             }
-            egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+            // on a low screen the text and the buttons above keep their room
+            let list_h = (ui.ctx().content_rect().height() - 330.0).clamp(120.0, 360.0);
+            egui::ScrollArea::vertical().max_height(list_h).show(ui, |ui| {
                 for p in files {
                     let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                     if ui.add(egui::Button::new(name).min_size(vec2(ui.available_width(), 38.0))).clicked() {

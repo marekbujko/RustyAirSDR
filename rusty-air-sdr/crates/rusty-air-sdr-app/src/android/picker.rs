@@ -8,9 +8,9 @@ use super::usb::with_env;
 use jni::objects::JString;
 use jni::{jni_sig, jni_str};
 
-/// `activity.pickFile()`: opens the picker. An error says why it did not open.
-pub(crate) fn pick_file() -> Result<(), String> {
-    match with_env(|env, activity| env.call_method(activity, jni_str!("pickFile"), jni_sig!("()Z"), &[])?.z()) {
+/// `activity.pickFile(pair)`: opens the picker, with `pair` for two files together. An error says why it did not open.
+pub(crate) fn pick_file(pair: bool) -> Result<(), String> {
+    match with_env(|env, activity| env.call_method(activity, jni_str!("pickFile"), jni_sig!("(Z)Z"), &[pair.into()])?.z()) {
         Ok(true) => Ok(()),
         Ok(false) => Err("a file picker is open already".to_owned()),
         Err(e) => {
