@@ -23,6 +23,35 @@ impl FastScanTap {
         d as f64 * p.bin_hz
     }
 
+    /// The source followed a retune.
+    pub(super) fn tuned(&mut self) {
+        self.moved = true;
+        if std::mem::take(&mut self.failed) > 0 {
+            self.snap.note.clear();
+        }
+    }
+
+    /// A retune timed out and the source is still at `at`. One that never
+    /// followed a retune, asked twice, has a fixed centre. One that did is a
+    /// radio with a failed tune: the scan leaves this step out and goes on.
+    pub(super) fn tune_failed(&mut self, at: f64, now: f64, out: &mut Vec<Command>) {
+        self.failed += 1;
+        if self.moved {
+            self.snap.note = "the radio did not retune: this step is left out".into();
+            if self.next_pos(now) && !self.new_pass() {
+                self.stop(out);
+                return;
+            }
+        } else if self.failed > 1 {
+            self.fixed = true;
+            self.centre = at;
+            self.snap.note = "the source does not retune: only the part of the range \
+                              in its capture is scanned"
+                .into();
+        }
+        self.enter_hop(now, out);
+    }
+
     pub(super) fn send_captures(&self, caps: Vec<Capture>) {
         for c in caps {
             let _ = self.ev_tx.try_send(FastScanEvent::Capture(Box::new(c)));

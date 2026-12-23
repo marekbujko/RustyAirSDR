@@ -39,8 +39,8 @@ pub(super) fn merge_wide(x: &[Complex32], fs: f64, fine: &Psd, threshold_db: f64
             continue;
         }
         // a low rise of the floor (a filter's hump, a skirt) is no signal
-        // of the strength that was asked for
-        if n == 0 && w.snr_db < threshold_db {
+        // of the strength that was asked for, unless it is a weak GSM cell
+        if n == 0 && w.snr_db < threshold_db && !gsm_plateau(x, fs, &w) {
             continue;
         }
         if n > 0 && !filled(fine, &w) {

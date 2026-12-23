@@ -48,7 +48,7 @@ use features::{
     smooth, snap,
 };
 pub use features::{find_regions, identify, region_at};
-use gsm::{GSM_RATE, gsm_test};
+use gsm::{GSM_RATE, gsm_plateau, gsm_test};
 use hf_rules::{hf_rules, hf_speech, mfsk_row};
 use identify::identify_impl;
 use plateau::{merge_wide, whole_span};

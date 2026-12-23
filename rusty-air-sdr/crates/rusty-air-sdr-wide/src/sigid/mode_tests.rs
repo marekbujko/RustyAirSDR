@@ -239,6 +239,37 @@ fn a_weak_gsm_cell_is_one_gsm_signal() {
     );
 }
 
+/// Cells 5 to 8 dB over the floor, as on the air at 947 and 949 MHz: no lines in the fine bins and under the threshold, still GSM.
+/// A hump of the noise as high is no signal.
+#[test]
+fn a_gsm_cell_under_the_threshold_is_found() {
+    let fs = 2e6;
+    let near = |r: &&Region| r.centre_hz.abs() < 60e3 && r.bw_hz > 120e3;
+    let mut found = 0;
+    for snr in [-13.0, -11.0, -9.0] {
+        let regs = find_regions(&in_span("gsmr", fs, 594e3, snr, 1.0), fs, 12, 8.0);
+        found += usize::from(regs.iter().any(|r| near(&r) && r.snr_db < 8.0));
+    }
+    assert_eq!(found, 3);
+    let hump = super::tests::shaped_noise(1 << 21, fs, 200e3, 5.0);
+    let regs = find_regions(&hump, fs, 12, 8.0);
+    assert!(regs.is_empty(), "{regs:?}");
+}
+
+/// HamDRM (HF only) was the first name for pieces of GSM carriers at 925 and 955 MHz.
+#[test]
+fn an_hf_mode_is_not_named_at_900_mhz() {
+    let score_at = |mhz: f64| {
+        let f = Features { valid: true, module: Mod::Ofdm, obw_hz: 2.5e3, duty: 1.0, rf_hz: mhz * 1e6, ..Features::default() };
+        let mut r = IdResult { f, ..IdResult::default() };
+        score(&mut r, signatures(), &Options { rf_hz: mhz * 1e6, ..Options::default() }, None, None, false);
+        calibrate(&mut r);
+        r.cands.iter().find(|c| c.name == "HamDRM").map_or((0.0, 0.0), |c| (c.score, c.confidence))
+    };
+    let (near, far) = (score_at(14.233), score_at(925.8));
+    assert!(near.0 > 60.0 && far.0 < near.0 - 25.0 && far.1 < 0.3, "{near:?} {far:?}");
+}
+
 #[test]
 fn quiet_stereo_broadcast_keeps_its_pilot_below_80_khz() {
     let fs = 240_000.0;
