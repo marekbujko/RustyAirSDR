@@ -293,7 +293,11 @@ impl RustyAirSdrApp {
                 self.sent.offset = Some(snap.offset);
             }
             self.follow_amp(&snap);
+            // the text and the decodes of this frame can still be of the mode before
+            let was = self.snap.mode;
             self.snap = snap;
+            let mode = self.snap.mode.unwrap_or(self.s.mode);
+            let switched = was.is_some_and(|m| m != mode);
             if self.sent.server.as_mut().is_some_and(|p| p.heard(&self.snap))
                 && self.sent.server.take().is_some_and(|p| p.is_in(&self.s.source))
             {
@@ -317,8 +321,16 @@ impl RustyAirSdrApp {
             self.band_scan_tick(&d);
             self.decode_count += d.len() as u64;
             self.decodes.log.set_cap(self.s.prefs.decode_rows());
-            self.decodes.log.extend(d);
-            self.text.push(t);
+            for d in d {
+                let late = switched && was == Some(d.mode);
+                let heard_in = if late { d.mode } else { mode };
+                self.decodes.log.push_in(d, heard_in);
+            }
+            if switched {
+                self.text.clear();
+            } else {
+                self.text.push(t);
+            }
         } else if had_engine {
             // the engine failed just now: show it as stopped
             self.snap = Arc::new(Snapshot::default());

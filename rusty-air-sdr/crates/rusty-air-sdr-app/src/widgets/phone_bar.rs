@@ -46,21 +46,21 @@ pub enum PhoneTab {
     Radio,
     /// The mode list.
     Modes,
-    /// What the mode decodes.
-    Decodes,
+    /// What the mode gives: the right panel of the desktop.
+    Results,
     /// The other pages, the menus and the settings.
     More,
 }
 
 impl PhoneTab {
-    pub const ALL: [PhoneTab; 5] = [PhoneTab::Spectrum, PhoneTab::Radio, PhoneTab::Modes, PhoneTab::Decodes, PhoneTab::More];
+    pub const ALL: [PhoneTab; 5] = [PhoneTab::Spectrum, PhoneTab::Radio, PhoneTab::Modes, PhoneTab::Results, PhoneTab::More];
 
     pub fn name(self) -> &'static str {
         match self {
             PhoneTab::Spectrum => "Spectrum",
             PhoneTab::Radio => "Radio",
             PhoneTab::Modes => "Modes",
-            PhoneTab::Decodes => "Decodes",
+            PhoneTab::Results => "Results",
             PhoneTab::More => "More",
         }
     }
@@ -70,7 +70,7 @@ impl PhoneTab {
             PhoneTab::Spectrum => "The spectrum and the waterfall",
             PhoneTab::Radio => "The radio: source, gain, tuner and display",
             PhoneTab::Modes => "Choose the mode",
-            PhoneTab::Decodes => "What the mode decodes",
+            PhoneTab::Results => "What the mode receives (calls, decodes, text, pictures), its reception and its settings",
             PhoneTab::More => "Transmit, Ham, Scan, the menus and the settings",
         }
     }

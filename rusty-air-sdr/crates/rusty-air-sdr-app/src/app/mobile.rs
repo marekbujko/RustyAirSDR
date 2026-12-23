@@ -9,7 +9,7 @@
 //!   frequency, the mode and the volume;
 //! * in the middle, the page of the selected tab;
 //! * at the bottom, the tabs: Spectrum (the spectrum and the waterfall),
-//!   Radio (the left panel), Modes (the mode list), Decodes (the right
+//!   Radio (the left panel), Modes (the mode list), Results (the right
 //!   panel) and More (Transmit, Ham, Scan, the menus, the settings).
 //!
 //! The menu bar, the status bar and the docking are not on the screen; the
@@ -160,7 +160,7 @@ impl RustyAirSdrApp {
                 PhoneTab::Spectrum => self.central(ui),
                 PhoneTab::Radio => self.left_panel(ui),
                 PhoneTab::Modes => self.phone_modes(ui),
-                PhoneTab::Decodes => self.right_panel(ui),
+                PhoneTab::Results => self.right_panel(ui),
                 PhoneTab::More => self.phone_more(ui),
             }
         });

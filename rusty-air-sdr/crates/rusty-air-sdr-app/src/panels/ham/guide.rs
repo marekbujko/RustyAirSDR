@@ -11,7 +11,7 @@ use super::*;
 pub(super) const GUIDE: &[(&str, &str)] = &[
     (
         "Getting started",
-        "1. Station setup (Setup in the header): callsign, grid, licence class and where the transmissions go.\n\
+        "1. Station setup (Setup on the Operate page): callsign, grid, licence class and where the transmissions go.\n\
          2. Receive: choose the radio source in the toolbar and start the receiver, then a mode and a band in the header. \
          The decodes appear on the Operate page after the first slot.\n\
          3. Answer a CQ: double click it, press Call on the picked station, or Answer best CQ (F7). Calling CQ yourself: CQ or F6.\n\

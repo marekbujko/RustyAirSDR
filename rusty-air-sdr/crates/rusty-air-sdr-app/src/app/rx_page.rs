@@ -8,6 +8,10 @@ use crate::tour::{self, Anchor};
 use crate::widgets::toolbar::{ToolbarOut, ToolbarState, toolbar};
 use egui::{Panel, Ui};
 
+/// The width the spectrum keeps between the panels, points, and the narrowest panel.
+const SPECTRUM_MIN: f32 = 420.0;
+const PANEL_MIN: f32 = 260.0;
+
 impl RustyAirSdrApp {
     /// The RX tab: the top bar, the left panel, the mode's right panel, the
     /// spectrum and the waterfall.
@@ -34,11 +38,13 @@ impl RustyAirSdrApp {
             egui::CentralPanel::default().frame(frame).show(ui, |ui| self.dock_space(ui));
             return;
         }
+        // a narrow window: the panels give way before the spectrum does
+        let side_max = ((ui.available_width() - SPECTRUM_MIN) / 2.0).max(PANEL_MIN);
         if self.s.show_left {
-            Panel::left("left-panel").resizable(true).default_size(330.0).min_size(240.0).show(ui, |ui| self.left_panel(ui));
+            Panel::left("left-panel").resizable(true).default_size(330.0).size_range(240.0..=side_max).show(ui, |ui| self.left_panel(ui));
         }
         if self.s.show_decodes {
-            let r = Panel::right("decode-panel").resizable(true).default_size(400.0).min_size(260.0).show(ui, |ui| self.right_panel(ui));
+            let r = Panel::right("decode-panel").resizable(true).default_size(400.0).size_range(PANEL_MIN..=side_max).show(ui, |ui| self.right_panel(ui));
             tour::mark(ui.ctx(), Anchor::Panel, r.response.rect);
         }
         egui::CentralPanel::default().show(ui, |ui| {

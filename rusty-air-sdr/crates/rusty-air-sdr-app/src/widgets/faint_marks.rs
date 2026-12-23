@@ -60,7 +60,7 @@ pub fn paint(painter: &Painter, rect: Rect, view: (f64, f64), center: f64, finds
 pub fn note(faint: usize, all: usize, seconds: f64) -> String {
     let s = seconds.min(FAINT_SECONDS).round();
     if all == 0 {
-        format!("No signals in {s:.0} s of average")
+        format!("No faint signals ({s:.0} s average)")
     } else {
         format!("{faint} faint of {all} signals ({s:.0} s average)")
     }
@@ -72,7 +72,7 @@ mod tests {
 
     #[test]
     fn the_note() {
-        assert_eq!(note(0, 0, 3.2), "No signals in 3 s of average");
+        assert_eq!(note(0, 0, 3.2), "No faint signals (3 s average)");
         assert_eq!(note(2, 5, 25.0), "2 faint of 5 signals (10 s average)");
     }
 }

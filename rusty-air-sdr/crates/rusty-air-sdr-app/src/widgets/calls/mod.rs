@@ -83,6 +83,8 @@ pub enum End {
 pub struct Call {
     pub id: u64,
     pub mode: ModeId,
+    /// The mode the receiver was in when the call came.
+    pub heard_in: ModeId,
     pub start: SystemTime,
     pub last: SystemTime,
     /// The length the receiver gave at the end of the call, seconds.
@@ -213,6 +215,10 @@ pub struct CallsPanel {
     pub only_active: bool,
     pub only_kept: bool,
     pub sort: Sort,
+    /// The mode whose calls are shown (None: every call).
+    pub mode: Option<ModeId>,
+    /// The user's switch "All modes": also the calls of the modes before.
+    pub all_modes: bool,
     pub selected: Option<u64>,
     pub message: Option<(String, bool)>,
     /// Shared with the call recorder: the Record / Save buttons of the rows (None: no buttons).
@@ -232,8 +238,14 @@ impl CallsPanel {
         self.calls.len()
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.calls.is_empty()
+    /// The call belongs to the list the tab shows.
+    fn in_view(&self, c: &Call) -> bool {
+        self.all_modes || self.mode.is_none_or(|m| c.heard_in == m)
+    }
+
+    /// How many calls the tab shows without a filter: the number in its name.
+    pub fn count(&self) -> usize {
+        self.calls.iter().filter(|c| self.in_view(c)).count()
     }
 
     pub fn calls(&self) -> impl Iterator<Item = &Call> {
@@ -246,7 +258,8 @@ impl CallsPanel {
     }
 
     pub fn clear(&mut self) {
-        self.calls.retain(|c| c.keep);
+        let (mode, all) = (self.mode, self.all_modes);
+        self.calls.retain(|c| c.keep || !(all || mode.is_none_or(|m| c.heard_in == m)));
         self.selected = None;
     }
 
@@ -317,6 +330,10 @@ impl CallsPanel {
             return;
         }
         let grant = get(d, "type") == Some("grant");
+        // a data mode names two ends too (a VDL2 aircraft and its ground station): a message is no call
+        if !(rusty_air_sdr_modes::outputs::of(d.mode).calls || voice_on || grant || get(d, "voice_frames").is_some()) {
+            return;
+        }
         let from_v = from.map_or("", |f| f.1);
         let to_v = to.map_or("", |f| f.1);
         let slot = field(d, &SLOT_KEYS).map_or("", |f| f.1).to_owned();
@@ -362,6 +379,7 @@ impl CallsPanel {
                 self.calls.push_back(Call {
                     id: self.next_id,
                     mode: d.mode,
+                    heard_in: self.tuned.and_then(|t| t.0).unwrap_or(d.mode),
                     start: d.time,
                     last: d.time,
                     duration_s: None,

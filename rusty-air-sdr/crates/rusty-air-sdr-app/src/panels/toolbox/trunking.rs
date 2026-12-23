@@ -300,16 +300,22 @@ impl Panel for TrunkingPanel {
         });
         let head = ["Start", "Protocol", "TG", "Source", "MHz", "s", "State", "Follow", "Note"];
         ui.label(RichText::new("Now talking").strong());
-        Grid::new("trunk-now").striped(true).show(ui, |ui| {
-            for h in head {
-                ui.strong(h);
-            }
-            ui.end_row();
-            for r in self.f.pool.now_talking() {
-                call_row(ui, r);
-                ui.end_row();
-            }
-        });
+        if self.f.pool.now_talking().is_empty() {
+            ui.weak("No call now");
+        } else {
+            egui::ScrollArea::horizontal().id_salt("trunk-now-scroll").show(ui, |ui| {
+                Grid::new("trunk-now").striped(true).show(ui, |ui| {
+                    for h in head {
+                        ui.strong(h);
+                    }
+                    ui.end_row();
+                    for r in self.f.pool.now_talking() {
+                        call_row(ui, r);
+                        ui.end_row();
+                    }
+                });
+            });
+        }
         ui.horizontal(|ui| {
             ui.label(RichText::new("Call log").strong());
             if ui.button("Save CSV").clicked() {
@@ -322,18 +328,22 @@ impl Panel for TrunkingPanel {
                 self.f.pool.clear();
             }
         });
-        egui::ScrollArea::vertical().id_salt("trunk-log").max_height(220.0).show(ui, |ui| {
-            Grid::new("trunk-log-grid").striped(true).show(ui, |ui| {
-                for h in head {
-                    ui.strong(h);
-                }
-                ui.end_row();
-                for r in self.f.pool.calls().iter().rev().take(SHOWN_CALLS) {
-                    call_row(ui, r);
+        if self.f.pool.calls().is_empty() {
+            ui.weak("No calls yet");
+        } else {
+            egui::ScrollArea::both().id_salt("trunk-log").max_height(220.0).show(ui, |ui| {
+                Grid::new("trunk-log-grid").striped(true).show(ui, |ui| {
+                    for h in head {
+                        ui.strong(h);
+                    }
                     ui.end_row();
-                }
+                    for r in self.f.pool.calls().iter().rev().take(SHOWN_CALLS) {
+                        call_row(ui, r);
+                        ui.end_row();
+                    }
+                });
             });
-        });
+        }
         egui::CollapsingHeader::new("Channel plan and access list").id_salt("trunk-plan").show(ui, |ui| {
             ui.label(format!(
                 "{} identifier rows, {} channels, {} access rules",

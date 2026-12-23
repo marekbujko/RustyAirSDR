@@ -216,7 +216,9 @@ impl RustyAirSdrApp {
             } else {
                 "stopped".to_owned()
             };
-            ui.label(text);
+            // a long state (the calls of both DMR slots) is cut at the edge and shown whole under the pointer: it must
+            // not make the spectrum wider than its room
+            ui.add(egui::Label::new(text).truncate());
         });
     }
 

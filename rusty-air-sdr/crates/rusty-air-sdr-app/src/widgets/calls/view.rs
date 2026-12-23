@@ -12,7 +12,7 @@ impl CallsPanel {
         let mut v: Vec<&Call> = self
             .calls
             .iter()
-            .filter(|c| (!self.only_active || c.active) && (!self.only_kept || c.keep))
+            .filter(|c| self.in_view(c) && (!self.only_active || c.active) && (!self.only_kept || c.keep))
             .filter(|c| {
                 tokens.is_empty() || {
                     let t = c.search_text();

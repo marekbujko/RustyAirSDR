@@ -91,7 +91,7 @@ impl TxPanel {
     }
 
     fn log_ui(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.strong("Log");
             if crate::widgets::act_small_button(ui, "Copy as CSV", !self.log.is_empty(), crate::widgets::NOTHING_YET).clicked() {
                 let mut t = String::from("utc,mode,what,target,mhz,seconds,ended\n");

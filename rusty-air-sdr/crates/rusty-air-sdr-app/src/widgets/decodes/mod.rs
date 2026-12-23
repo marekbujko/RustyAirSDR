@@ -10,8 +10,9 @@
 
 use crate::format::{iso_utc, time_of_day_utc};
 use egui::{Align2, Color32, FontId, Rect, Sense, TextStyle, Ui, pos2, vec2};
-use rusty_air_sdr_core::Decode;
-use std::collections::VecDeque;
+use crate::widgets::empty::Empty;
+use rusty_air_sdr_core::{Decode, ModeId};
+use std::collections::{HashMap, VecDeque};
 
 mod colors;
 mod export;
@@ -33,6 +34,9 @@ pub struct DecodeRow {
     pub id: u64,
     pub decode: Decode,
     pub time: String,
+    /// The mode the receiver was in when the decode came: a decode of another mode belongs to it too (the second
+    /// mode, Monitor all, a mode that runs several receivers).
+    pub heard_in: ModeId,
     /// Lower-case text that the filter searches.
     search: String,
 }
@@ -44,6 +48,8 @@ pub struct DecodeLog {
     next_id: u64,
     /// Rows dropped because the log was full.
     pub dropped: u64,
+    /// Rows per `heard_in`.
+    counts: HashMap<&'static str, usize>,
 }
 
 impl DecodeLog {
@@ -53,6 +59,7 @@ impl DecodeLog {
             cap: cap.max(1),
             next_id: 1,
             dropped: 0,
+            counts: HashMap::new(),
         }
     }
 
@@ -65,16 +72,37 @@ impl DecodeLog {
         self.cap = cap.max(1);
         if self.rows.len() > self.cap {
             let extra = self.rows.len() - self.cap;
-            self.rows.drain(..extra);
-            self.dropped += extra as u64;
+            (0..extra).for_each(|_| self.pop());
         }
     }
 
-    pub fn push(&mut self, decode: Decode) {
-        if self.rows.len() >= self.cap {
-            self.rows.pop_front();
+    /// The oldest row goes.
+    fn pop(&mut self) {
+        if let Some(r) = self.rows.pop_front() {
             self.dropped += 1;
+            if let Some(n) = self.counts.get_mut(r.heard_in.0) {
+                *n -= 1;
+            }
         }
+    }
+
+    /// The rows that came while the receiver was in `mode`.
+    pub fn count_in(&self, mode: ModeId) -> usize {
+        self.counts.get(mode.0).copied().unwrap_or(0)
+    }
+
+    #[cfg(test)]
+    pub fn push(&mut self, decode: Decode) {
+        let mode = decode.mode;
+        self.push_in(decode, mode);
+    }
+
+    /// Add a decode that came while the receiver was in `heard_in`.
+    pub fn push_in(&mut self, decode: Decode, heard_in: ModeId) {
+        if self.rows.len() >= self.cap {
+            self.pop();
+        }
+        *self.counts.entry(heard_in.0).or_default() += 1;
         let mut search = format!(
             "{} {}",
             rusty_air_sdr_modes::registry::name(decode.mode),
@@ -89,6 +117,7 @@ impl DecodeLog {
         let row = DecodeRow {
             id: self.next_id,
             time: time_of_day_utc(decode.time),
+            heard_in,
             search: search.to_lowercase(),
             decode,
         };
@@ -96,6 +125,7 @@ impl DecodeLog {
         self.rows.push_back(row);
     }
 
+    #[cfg(test)]
     pub fn extend(&mut self, decodes: impl IntoIterator<Item = Decode>) {
         for d in decodes {
             self.push(d);
@@ -104,15 +134,17 @@ impl DecodeLog {
 
     pub fn clear(&mut self) {
         self.rows.clear();
+        self.counts.clear();
         self.dropped = 0;
+    }
+
+    fn clear_mode(&mut self, mode: ModeId) {
+        self.rows.retain(|r| r.heard_in != mode);
+        self.counts.remove(mode.0);
     }
 
     pub fn len(&self) -> usize {
         self.rows.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.rows.is_empty()
     }
 
     #[cfg(test)]
@@ -145,21 +177,23 @@ pub fn matches(search: &str, tokens: &[String]) -> bool {
     tokens.iter().all(|t| search.contains(t.as_str()))
 }
 
-/// The ids of the rows that match a filter, kept up to date one new row at
+/// The ids of the rows that match a filter and a mode, kept up to date one new row at
 /// a time (a full scan only when the filter changes or the log is cleared).
 #[derive(Debug, Default)]
 struct Matches {
     filter: String,
+    mode: Option<ModeId>,
     /// The id of the next row to look at.
     next: u64,
     ids: VecDeque<u64>,
 }
 
 impl Matches {
-    fn update(&mut self, log: &DecodeLog, filter: &str) {
+    fn update(&mut self, log: &DecodeLog, filter: &str, mode: Option<ModeId>) {
         // ids only grow (also over a clear): rows that left are at the front
-        if self.filter != filter {
+        if self.filter != filter || self.mode != mode {
             self.filter = filter.to_owned();
+            self.mode = mode;
             self.next = 0;
             self.ids.clear();
         }
@@ -169,7 +203,7 @@ impl Matches {
         }
         let tokens = filter_tokens(filter);
         for r in log.rows.iter().skip(self.next.saturating_sub(first) as usize) {
-            if matches(&r.search, &tokens) {
+            if mode.is_none_or(|m| r.heard_in == m) && matches(&r.search, &tokens) {
                 self.ids.push_back(r.id);
             }
         }
@@ -187,8 +221,10 @@ pub struct DecodePanel {
     pub message: Option<(String, bool)>,
     /// Set when the user asks to open the decode history (the app opens it).
     pub open_history: bool,
-    /// The export also writes each decode's raw bytes as hex (`raw_hex`).
-    pub export_raw: bool,
+    /// The mode whose rows are shown (None: every row).
+    pub mode: Option<ModeId>,
+    /// The user's switch "All modes": also the rows of the modes before.
+    pub all_modes: bool,
 }
 
 impl Default for DecodePanel {
@@ -200,7 +236,8 @@ impl Default for DecodePanel {
             cache: Matches::default(),
             message: None,
             open_history: false,
-            export_raw: false,
+            mode: None,
+            all_modes: false,
         }
     }
 }
@@ -208,56 +245,61 @@ impl Default for DecodePanel {
 impl DecodePanel {
     /// The ids of the rows that the filter shows, oldest first.
     fn visible(&mut self) -> &VecDeque<u64> {
-        self.cache.update(&self.log, &self.filter);
+        let mode = self.mode.filter(|_| !self.all_modes);
+        self.cache.update(&self.log, &self.filter, mode);
         &self.cache.ids
     }
 
+    /// How many rows the tab shows without a filter: the number in its name.
+    pub fn count(&self) -> usize {
+        match self.mode.filter(|_| !self.all_modes) {
+            Some(m) => self.log.count_in(m),
+            None => self.log.len(),
+        }
+    }
+
     /// Empty the table.
+    /// Empties the list that is shown: the rows of the mode, or every row with "All modes".
     pub fn clear(&mut self) {
-        self.log.clear();
+        match self.mode.filter(|_| !self.all_modes) {
+            Some(m) => self.log.clear_mode(m),
+            None => self.log.clear(),
+        }
         self.selected = None;
         self.message = None;
     }
 
-    pub fn ui(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            ui.heading("Decodes");
-            ui.label(format!("{}", self.log.len()));
-            if self.log.dropped > 0 {
-                ui.weak(format!("(newest {}; older ones are in History)", self.log.cap()))
-                    .on_hover_text(
-                        "The table keeps the newest decodes only (Settings > Decoding sets how many). \
-                         History keeps every decode on disk while \"Keep history\" is on.",
-                    );
-            }
-            if ui
-                .small_button("History")
-                .on_hover_text("Every decode, kept on disk: search, sessions and export")
-                .clicked()
-            {
-                self.open_history = true;
-            }
-        });
-        ui.horizontal(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.filter)
-                    .id_salt("decode-filter")
-                    .hint_text("filter")
-                    .desired_width(ui.available_width() - 190.0),
-            );
-            if ui.add_enabled(!self.log.is_empty(), egui::Button::new("Clear")).clicked() {
+    /// Draw the tab. `empty`: what to say while there is no row.
+    pub fn ui(&mut self, ui: &mut Ui, empty: &Empty) {
+        let rows = self.count();
+        let others = self.log.len() - self.mode.map_or(self.log.len(), |m| self.log.count_in(m));
+        ui.horizontal_wrapped(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut self.filter).id_salt("decode-filter").hint_text("Filter").desired_width(140.0))
+                .widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Filter decodes"));
+            if ui.add_enabled(rows > 0, egui::Button::new("Clear")).on_hover_text("Empty this list: the rows shown, not those of other modes. History keeps every decode.").clicked() {
                 self.clear();
             }
-            if ui
-                .add_enabled(!self.log.is_empty(), egui::Button::new("Export"))
-                .on_hover_text("Save the shown rows as JSON lines")
-                .clicked()
-            {
-                self.export();
+            ui.add_enabled_ui(rows > 0, |ui| {
+                ui.menu_button("Export…", |ui| {
+                    ui.weak("The rows shown, as JSON lines");
+                    for (text, raw) in [("Decodes", false), ("Decodes with their raw bytes (hex)", true)] {
+                        if ui.button(text).clicked() {
+                            ui.close();
+                            self.export(raw);
+                        }
+                    }
+                });
+            });
+            if ui.button("History…").on_hover_text("Every decode of every mode, kept on disk: search, sessions and export").clicked() {
+                self.open_history = true;
             }
-            ui.checkbox(&mut self.export_raw, "raw hex")
-                .on_hover_text("Also export each decode's raw bytes as hex (raw_hex), where the mode gives them");
+            if others > 0 || self.all_modes {
+                ui.checkbox(&mut self.all_modes, "All modes").on_hover_text(format!("Also show the {others} decodes that came in other modes"));
+            }
         });
+        if self.log.dropped > 0 {
+            ui.weak(format!("The newest {} rows. Older ones are in History.", self.log.cap()));
+        }
         if let Some((m, err)) = &self.message {
             let c = if *err {
                 ui.visuals().error_fg_color
@@ -265,6 +307,10 @@ impl DecodePanel {
                 ui.visuals().weak_text_color()
             };
             ui.colored_label(c, m);
+        }
+        if rows == 0 {
+            empty.show(ui);
+            return;
         }
         ui.separator();
 
@@ -337,11 +383,7 @@ fn table(
     }
 
     if idx.is_empty() {
-        ui.weak(if log.is_empty() {
-            "No decodes yet."
-        } else {
-            "No row matches the filter."
-        });
+        ui.weak("No row matches the filter.");
         return;
     }
     let n = idx.len();

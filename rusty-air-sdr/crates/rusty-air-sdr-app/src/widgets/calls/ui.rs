@@ -6,6 +6,7 @@
 use super::desk::RowAudio;
 use super::{Call, CallsPanel, Listen, ListenCaps, Sort, known};
 use crate::format::iso_utc;
+use crate::widgets::empty::Empty;
 use egui::{Color32, RichText, Ui};
 use std::time::SystemTime;
 
@@ -57,8 +58,10 @@ impl CallsPanel {
     }
 
     /// Show the tab. `caps`: the listen settings of the running receiver; the picks go out through `take_params`.
-    pub fn ui(&mut self, ui: &mut Ui, caps: &ListenCaps) {
+    pub fn ui(&mut self, ui: &mut Ui, caps: &ListenCaps, empty: &Empty) {
         self.tick(SystemTime::now());
+        let count = self.count();
+        let others = self.len() - self.mode.map_or(self.len(), |m| self.calls().filter(|c| c.heard_in == m).count());
         ui.horizontal_wrapped(|ui| {
             ui.add(egui::TextEdit::singleline(&mut self.search).id_salt("calls-search").hint_text("Search").desired_width(160.0))
                 .widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Search calls"));
@@ -76,11 +79,14 @@ impl CallsPanel {
             });
             // the box has no label of its own: name it for screen readers
             sort.response.on_hover_text("Order of the calls").widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "Sort"));
-            if ui.add_enabled(!self.is_empty(), egui::Button::new("Export…")).on_hover_text("Save the shown calls as CSV").clicked() {
+            if ui.add_enabled(count > 0, egui::Button::new("Export…")).on_hover_text("Save the shown calls as CSV").clicked() {
                 self.export();
             }
-            if ui.add_enabled(!self.is_empty(), egui::Button::new("Clear")).on_hover_text("Remove the calls that are not marked Keep").clicked() {
+            if ui.add_enabled(count > 0, egui::Button::new("Clear")).on_hover_text("Remove the calls shown that are not marked Keep. The calls of other modes stay.").clicked() {
                 self.clear();
+            }
+            if others > 0 || self.all_modes {
+                ui.checkbox(&mut self.all_modes, "All modes").on_hover_text(format!("Also show the {others} calls that came in other modes"));
             }
             self.recorder_tools(ui);
         });
@@ -89,7 +95,9 @@ impl CallsPanel {
         }
         let shown = self.visible();
         ui.horizontal(|ui| {
-            ui.weak(if shown.len() == self.len() { format!("{} calls", self.len()) } else { format!("{} of {} calls", shown.len(), self.len()) });
+            if shown.len() < count {
+                ui.weak(format!("{} of {count} calls", shown.len()));
+            }
             if let Some((m, err)) = &self.message {
                 if *err {
                     ui.colored_label(ui.visuals().error_fg_color, m);
@@ -98,8 +106,8 @@ impl CallsPanel {
                 }
             }
         });
-        if self.is_empty() {
-            ui.weak("No calls yet. The digital voice modes (P25, DMR, NXDN, TETRA ...) list each call here: who talks to whom, for how long, and whether it is encrypted.");
+        if count == 0 {
+            empty.show(ui);
             return;
         }
         if self.selected.is_none_or(|id| self.find(id).is_none()) {

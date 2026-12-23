@@ -7,7 +7,7 @@ use super::*;
 use eframe::App as _;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
-use rusty_air_sdr_core::{Param, ParamKind};
+use rusty_air_sdr_core::{ModeId, Param, ParamKind, TableOut, TextOut};
 
 type State = (RustyAirSdrApp, eframe::Frame);
 
@@ -39,7 +39,7 @@ fn simple_and_advanced_are_shown_only_when_they_change_the_settings() {
     // another tab: the choice has nothing to act on
     let mut h = harness(right::SIMPLE_PARAMS + 3);
     assert!(has(&h, "Simple") && has(&h, "Advanced"));
-    h.state_mut().0.tab = Tab::Decodes;
+    h.state_mut().0.tab = Tab::Reception;
     h.run();
     assert!(!has(&h, "Simple") && !has(&h, "Advanced"));
 }
@@ -59,39 +59,104 @@ fn simple_and_advanced_change_the_settings_shown() {
     assert!(h.state().0.s.simple && !has(&h, &last));
 }
 
+/// The harness with the receiver in `mode`.
+fn in_mode(h: &mut Harness<'_, State>, id: &'static str) {
+    let app = &mut h.state_mut().0;
+    app.s.mode = ModeId(id);
+    app.mode_picked(false);
+    Arc::make_mut(&mut app.snap).mode = Some(ModeId(id));
+    h.run();
+}
+
 #[test]
 fn the_tabs_are_those_the_mode_fills() {
-    use rusty_air_sdr_core::{ModeId, TableOut};
     let mut h = harness(0);
-    let fm = ModeId("fm");
-    h.state_mut().0.s.mode = fm;
-    h.state_mut().0.tab = Tab::Calls;
-    h.run();
-    // FM broadcast: no calls, no pictures, no tables yet; a hidden tab gives way to Decodes
-    for t in ["Settings", "Receiver", "Decodes"] {
+    // AM makes sound only; it opens on its settings, the last tab
+    in_mode(&mut h, "am");
+    for t in ["Reception", "Settings"] {
         assert!(has(&h, t), "{t}");
     }
-    for t in ["Calls", "Text", "Images", "Tables"] {
+    for t in ["Calls", "Decodes", "Text", "Images", "Tables"] {
         assert!(!has(&h, t), "{t}");
     }
-    assert_eq!(h.state().0.tab, Tab::Decodes);
-    // a table of the mode brings the Tables tab, which stays when the table goes
-    let snap = Arc::make_mut(&mut h.state_mut().0.snap);
-    snap.mode = Some(fm);
-    snap.tables = Arc::new(vec![Arc::new(TableOut { key: "rds".into(), title: "RDS".into(), columns: vec!["PI".into()], rows: vec![] })]);
+    assert_eq!(h.state().0.tab, Tab::Params);
+    // something it was not known to make brings its tab, which stays when the thing goes
+    let table = TableOut { key: "x".into(), title: "X".into(), columns: vec!["a".into()], rows: vec![] };
+    Arc::make_mut(&mut h.state_mut().0.snap).tables = Arc::new(vec![Arc::new(table)]);
     h.run();
     assert!(has(&h, "Tables (1)"));
     Arc::make_mut(&mut h.state_mut().0.snap).tables = Arc::new(vec![]);
     h.run();
     assert!(has(&h, "Tables"));
-    // a voice mode has Calls from the start, a weather satellite Images
-    h.state_mut().0.s.mode = ModeId("dmr");
-    Arc::make_mut(&mut h.state_mut().0.snap).mode = Some(ModeId("dmr"));
+    // each mode opens on what it is picked for, before any signal
+    for (id, tab, there, not) in [
+        ("dmr", Tab::Calls, "Calls", "Images"),
+        ("noaa_apt", Tab::Images, "Images", "Calls"),
+        ("navtex", Tab::Text, "Decodes", "Images"),
+        ("cw", Tab::Text, "Tables", "Images"),
+        ("ft8", Tab::Decodes, "Decodes", "Text"),
+        ("ais", Tab::Decodes, "Decodes", "Calls"),
+        ("adsb", Tab::Aircraft, "Aircraft", "Images"),
+        ("vdl2", Tab::Aircraft, "Tables", "Calls"),
+    ] {
+        in_mode(&mut h, id);
+        assert_eq!(h.state().0.tab, tab, "{id}");
+        assert!(has(&h, there) && !has(&h, not), "{id}");
+    }
+}
+
+#[test]
+fn a_tab_holds_only_its_mode() {
+    use rusty_air_sdr_core::Decode;
+    let mut h = harness(0);
+    in_mode(&mut h, "ais");
+    let app = &mut h.state_mut().0;
+    app.decodes.log.push(Decode::new(ModeId("ais"), "ship one"));
+    app.text.push(vec![TextOut { channel: "rx".into(), text: "old".into() }]);
     h.run();
-    assert!(has(&h, "Calls") && !has(&h, "Tables"));
-    let wx = rusty_air_sdr_modes::registry::all().iter().find(|d| d.info.group.starts_with("Weather Sats")).unwrap().info.id;
-    h.state_mut().0.s.mode = wx;
-    Arc::make_mut(&mut h.state_mut().0.snap).mode = Some(wx);
+    assert!(has(&h, "Decodes (1)"));
+    // another mode: its list is empty and says why; the switch shows the rows of before
+    in_mode(&mut h, "pocsag");
+    assert!(has(&h, "Decodes") && !has(&h, "Decodes (1)") && !has(&h, "Text"));
+    assert!(has(&h, "The receiver is stopped.") && has(&h, "Start the receiver"));
+    h.get_by_label("All modes").click();
     h.run();
-    assert!(has(&h, "Images") && !has(&h, "Calls"));
+    assert!(has(&h, "Decodes (1)"));
+    h.get_by_label("All modes").click();
+    // Clear takes the rows of this mode only: those of the other mode are not on the screen
+    h.state_mut().0.decodes.log.push(Decode::new(ModeId("pocsag"), "a page"));
+    h.run();
+    h.get_by_label("Clear").click();
+    h.run();
+    assert_eq!(h.state().0.decodes.count(), 0);
+    in_mode(&mut h, "ais");
+    assert!(has(&h, "Decodes (1)"));
+}
+
+/// Two ends in a decode are no call in a data mode: VDL2, AIS and Z-Wave had a Calls tab with their messages.
+#[test]
+fn a_data_message_is_no_call() {
+    use rusty_air_sdr_core::Decode;
+    let mut calls = crate::widgets::calls::CallsPanel::default();
+    let two_ends = |m| Decode::new(ModeId(m), "x").field("source", 1).field("destination", 2);
+    calls.push(&[two_ends("vdl2"), two_ends("ais")]);
+    assert_eq!(calls.len(), 0);
+    calls.push(&[two_ends("p25")]);
+    assert_eq!(calls.len(), 1);
+}
+
+/// Trunk following visits the mode of the voice channel: the user's tab comes back with the control channel.
+#[test]
+fn a_followed_call_does_not_move_the_tab() {
+    let mut h = harness(0);
+    in_mode(&mut h, "mpt1327_trunking");
+    assert_eq!(h.state().0.tab, Tab::Calls);
+    let app = &mut h.state_mut().0;
+    app.s.follow_calls = true;
+    app.s.mode = ModeId("nfm");
+    app.mode_changed();
+    Arc::make_mut(&mut app.snap).mode = Some(ModeId("nfm"));
+    h.run();
+    assert!(!has(&h, "Calls"));
+    assert_eq!(h.state().0.tab, Tab::Calls);
 }

@@ -159,7 +159,7 @@ fn the_names_the_other_voice_modes_give_the_two_ends() {
     assert_eq!(one(d("nxdn").field("src", 5).field("dst", 9).field("call_type", "group")), got("5", "9", true));
     // and here it is the group
     assert_eq!(one(d("tetrapol").field("group", 4021).field("talker", 88)), got("88", "4021", true));
-    assert_eq!(one(d("dstar").field("my", "SP5ABC").field("ur", "CQCQCQ")), got("SP5ABC", "CQCQCQ", false));
+    assert_eq!(one(d("d_star").field("my", "SP5ABC").field("ur", "CQCQCQ")), got("SP5ABC", "CQCQCQ", false));
     assert_eq!(one(d("mpt1327_trunking").field("caller", "20/301").field("called", "20/400")), got("20/301", "20/400", false));
 }
 
@@ -268,7 +268,7 @@ fn dmr_grants_join_their_voice_and_signalling_is_no_call() {
     let aloha = Decode::new(ModeId("dmr"), "aloha").field("slot", 1).field("kind", "control");
     let sms = Decode::new(ModeId("dmr"), "text").field("slot", 1).field("source", 5).field("destination", 6).field("kind", "data");
     p.push(&[at(0, aloha), at(0, sms)]);
-    assert!(p.is_empty(), "signalling and messages are no calls");
+    assert!(p.len() == 0, "signalling and messages are no calls");
     let grant = |src: u32, slot: u8, ch: u32| {
         Decode::new(ModeId("dmr"), "grant")
             .field("slot", 1)

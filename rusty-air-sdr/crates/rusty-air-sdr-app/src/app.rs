@@ -122,8 +122,6 @@ pub struct RustyAirSdrApp {
     calls: crate::widgets::calls::CallsPanel,
     /// The Aircraft tab (every aviation decode feeds it, whatever the tab).
     aircraft: crate::widgets::aircraft::AircraftPanel,
-    /// The mode the right panel last showed (a new aviation mode opens the Aircraft tab).
-    tab_mode: Option<rusty_air_sdr_core::ModeId>,
     receiver: crate::widgets::receiver::ReceiverPanel,
     text: TextPanel,
     images: ImagesPanel,
@@ -184,7 +182,7 @@ pub struct RustyAirSdrApp {
     zoom_option: Option<f32>,
     #[cfg(test)]
     geom: central::Geom,
-    /// Last result of "Save results".
+    /// Last result of the export of the tables.
     save_message: Option<(String, bool)>,
     /// The panels that the page of the workspace tab drew this frame (they get no window).
     page_panels: Vec<&'static str>,
@@ -258,7 +256,6 @@ impl RustyAirSdrApp {
             params: ParamsPanel::default(),
             calls: crate::widgets::calls::CallsPanel::with_desk(crate::widgets::calls::desk::CallDesk::default()),
             aircraft: Default::default(),
-            tab_mode: None,
             receiver: Default::default(),
             text: TextPanel::default(),
             images: ImagesPanel::default(),
@@ -332,6 +329,7 @@ impl RustyAirSdrApp {
         }
         // the first start with saved settings: the lessons open by themselves
         app.extras.lessons.open = storage.is_some() && app.shot.is_none() && !app.s.prefs.first_run_done;
+        app.tab = right::right_tabs::main_tab(app.s.mode);
         app.apply_options(&opts);
         if !opts.no_engine {
             let start = opts.autostart || (app.shot.is_none() && app.s.start_on_launch);
@@ -373,6 +371,10 @@ impl RustyAirSdrApp {
         self.decode_count = 0;
         self.spectrum.reset_peak();
         self.text.clear();
+        // the new mode opens on its main tab; a followed call only visits its mode, so the tab stays
+        if !self.s.follow_calls {
+            self.tab = right::right_tabs::main_tab(self.s.mode);
+        }
         if self.s.source.kind == SourceType::TestSignal && self.s.source.test_follows_mode {
             self.s.center = default_frequency(self.s.mode);
             self.s.offset = 0.0;
@@ -484,5 +486,7 @@ mod off_state_tests;
 mod page_tests;
 #[cfg(test)]
 mod right_tests;
+#[cfg(test)]
+mod tab_survey;
 #[cfg(test)]
 mod tests;

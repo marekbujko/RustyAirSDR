@@ -43,8 +43,6 @@ pub(super) struct OperateSaved {
     pub beacon: WsprBeaconConfig,
     pub out: TxOut,
     pub macros: Vec<String>,
-    /// The station setup was finished once.
-    pub setup_done: bool,
 }
 
 impl Default for OperateSaved {
@@ -56,7 +54,6 @@ impl Default for OperateSaved {
             beacon: WsprBeaconConfig::default(),
             out: TxOut::default(),
             macros: vec!["TNX 73 GL".into(), "{CALL} {MYCALL} {RST}".into()],
-            setup_done: false,
         }
     }
 }
@@ -462,10 +459,16 @@ impl Panel for OperatePanel {
         self.step(now_utc(), cx, decodes);
     }
     fn section_ui(&mut self, section: &str, ui: &mut Ui, cx: &mut PanelCtx<'_>) -> bool {
-        if section != "header" {
-            return false;
+        match section {
+            "header" => self.header_ui(ui, cx),
+            "station" => {
+                self.station_ui(ui, cx);
+                self.guard_ui(ui);
+            }
+            "guard" => self.guard_ui(ui),
+            _ => return false,
         }
-        self.header_ui(ui, cx);
+        self.wizard_ui(ui, cx);
         true
     }
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {

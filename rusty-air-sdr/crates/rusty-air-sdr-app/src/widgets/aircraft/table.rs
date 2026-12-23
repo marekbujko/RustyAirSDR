@@ -119,7 +119,7 @@ impl AircraftPanel {
             });
             ui.separator();
             if rows.is_empty() {
-                ui.weak(if self.store.is_empty() { "No aircraft yet. Start the receiver on an aviation mode." } else { "No aircraft match the search." });
+                ui.weak(if self.store.is_empty() { self.why_empty.as_str() } else { "No aircraft match the search." });
                 return;
             }
             egui::ScrollArea::vertical().id_salt("ac_table_v").auto_shrink([false, false]).show_rows(ui, row_h, rows.len(), |ui, range| {

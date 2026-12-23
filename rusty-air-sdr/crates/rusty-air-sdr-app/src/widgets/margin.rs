@@ -3,7 +3,7 @@
 
 //! The decode margin readout: how many dB the signal has to spare over the
 //! point where the mode stops decoding (`Snapshot::margin` of the engine).
-//! The status bar shows the number; the Receiver tab says it in a sentence.
+//! The status bar shows the number; the Reception tab says it in a sentence.
 
 use egui::{Color32, RichText, Ui};
 use rusty_air_sdr_core::ModeId;
@@ -78,7 +78,7 @@ fn width_text(hz: f64) -> String {
     }
 }
 
-/// What the number means, for the hover text and the Receiver tab.
+/// What the number means, for the hover text and the Reception tab.
 pub fn explain(m: Option<&Margin>, mode: ModeId) -> String {
     let name = registry::name(mode);
     let Some(m) = m else {
@@ -124,7 +124,7 @@ pub fn label(ui: &mut Ui, m: Option<&Margin>, mode: ModeId) {
     ui.label(text).on_hover_text(explain(m, mode));
 }
 
-/// The Receiver tab: the number and the explanation in full.
+/// The Reception tab: the number and the explanation in full.
 pub fn section(ui: &mut Ui, m: Option<&Margin>, mode: ModeId) {
     ui.horizontal(|ui| {
         ui.label("Decode margin:");

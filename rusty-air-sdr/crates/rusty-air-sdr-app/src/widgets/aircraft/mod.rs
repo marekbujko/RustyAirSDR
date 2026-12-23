@@ -232,6 +232,8 @@ pub struct AircraftPanel {
     pub phone: bool,
     phone_view: AcView,
     phone_options: bool,
+    /// Why no aircraft is there now (the app says it).
+    pub why_empty: String,
 }
 
 impl Default for AircraftPanel {
@@ -250,6 +252,7 @@ impl Default for AircraftPanel {
             phone: false,
             phone_view: AcView::Map,
             phone_options: false,
+            why_empty: String::new(),
         }
     }
 }

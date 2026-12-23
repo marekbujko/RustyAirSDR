@@ -269,7 +269,7 @@ impl TxPanel {
 
     /// The top row: the stop that always works, the start, the state.
     fn top_ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let stop = egui::Button::new(RichText::new("STOP").strong().color(Color32::WHITE)).fill(Color32::DARK_RED);
             if ui.add(stop).on_hover_text("Stops every transmission at once (also Esc)").clicked() {
                 self.stop();

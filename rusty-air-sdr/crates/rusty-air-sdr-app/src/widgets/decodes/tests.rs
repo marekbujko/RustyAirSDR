@@ -28,7 +28,7 @@ fn ring_drops_oldest() {
     assert_eq!(log.find(3).unwrap().decode.summary, "ship 2");
     assert!(log.find(1).is_none());
     log.clear();
-    assert!(log.is_empty());
+    assert_eq!(log.len(), 0);
 }
 
 #[test]
@@ -126,7 +126,7 @@ fn selected_row_shows_the_raw_bytes() {
     panel.log.push(dec(ModeId("ais"), "ship").with_raw(b"\x14\xABhello".to_vec()));
     panel.log.push(dec(ModeId("nfm"), "no bytes"));
     panel.selected = Some(1);
-    let mut harness = Harness::builder().with_size(egui::vec2(900.0, 700.0)).build_ui_state(|ui, p: &mut DecodePanel| p.ui(ui), panel);
+    let mut harness = Harness::builder().with_size(egui::vec2(900.0, 700.0)).build_ui_state(|ui, p: &mut DecodePanel| p.ui(ui, &Empty::test()), panel);
     harness.run();
     harness.get_by_label("Raw bytes (7)");
     harness.get_by_label("Copy hex");

@@ -230,8 +230,8 @@ fn panel_gain_follows_into_settings() {
     assert_eq!(app.s.gain(), Some(35.0));
 }
 
-/// The Calls and Receiver tabs of a voice mode: the quality table goes to the
-/// Receiver tab (not to Tables), the calls come from the decodes, and Tune
+/// The Calls and Reception tabs of a voice mode: the quality table goes to the
+/// Reception tab (not to Tables), the calls come from the decodes, and Tune
 /// in the carrier list moves the channel.
 #[test]
 fn voice_tabs_draw_and_the_marker_follows_the_bandwidth() {
@@ -262,7 +262,7 @@ fn voice_tabs_draw_and_the_marker_follows_the_bandwidth() {
         .field("destination", 141)
         .field("encrypted", "yes");
     app.calls.push(&[call]);
-    for tab in [Tab::Calls, Tab::Receiver, Tab::Tables, Tab::Params] {
+    for tab in [Tab::Calls, Tab::Reception, Tab::Tables, Tab::Params] {
         app.tab = tab;
         for _ in 0..12 {
             Arc::make_mut(&mut app.snap).spectrum_seq += 1;

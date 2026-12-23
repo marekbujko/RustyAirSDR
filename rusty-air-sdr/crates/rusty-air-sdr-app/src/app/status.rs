@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 //! The status bar, as in the C++ app: the state, the frequency, the mode,
-//! the receiver, the CPU use, the receiver's stage timings and the UTC clock.
+//! the receiver, the CPU use and the clock.
 
 use super::RustyAirSdrApp;
 use crate::format::{format_freq, format_rate, time_of_day_utc};
@@ -176,8 +176,11 @@ impl RustyAirSdrApp {
             crate::widgets::margin::label(ui, snap.margin.as_ref(), self.s.mode);
             ui.separator();
         }
-        // a receiver that does not count its frames: the decodes it gave since the mode was chosen
-        ui.label(format!("decodes {}", st.decodes.max(self.decode_count)));
+        // a receiver that does not count its frames: the decodes it gave since the mode was chosen. A picture or a
+        // sound mode has none, and its count of lines or blocks is no count of decodes
+        if self.decode_count > 0 || rusty_air_sdr_modes::outputs::of(self.s.mode).decodes {
+            ui.label(format!("decodes {}", st.decodes.max(self.decode_count)));
+        }
         // rows that leave the Decodes table are not lost (History keeps them): not counted here
         if snap.dropped > 0 {
             ui.separator();
@@ -188,10 +191,6 @@ impl RustyAirSdrApp {
             ui.separator();
             ui.weak("end of file");
         }
-        ui.separator();
-        ui.weak("receiver stages: --").on_hover_text(
-            "The engine does not report the time of each receiver stage yet (the C++ app shows resampler, search, symbols...).",
-        );
         let err = self.engine.error().map(str::to_owned).or_else(|| snap.error.clone());
         if let Some(e) = err {
             ui.separator();

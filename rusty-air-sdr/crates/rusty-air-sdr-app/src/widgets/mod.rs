@@ -13,6 +13,7 @@ pub mod codecs;
 mod plugins;
 pub mod decodes;
 pub mod display_settings;
+pub mod empty;
 pub mod faint_marks;
 pub mod freq_entry;
 pub mod gain_stages;

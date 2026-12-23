@@ -234,8 +234,6 @@ fn recording_and_memory(ui: &mut Ui, recording: bool, out: &mut ToolbarOut) {
     let red = Color32::from_rgb(220, 60, 50);
     if recording {
         ui.colored_label(red, RichText::new("REC").strong()).on_hover_text("A recording is on (see the Record section)");
-    } else {
-        ui.weak("rec").on_hover_text("No recording");
     }
     let memory = ui.button("Memory").on_hover_text("The memories (stored frequencies)");
     tour::mark(ui.ctx(), Anchor::Memory, memory.rect);

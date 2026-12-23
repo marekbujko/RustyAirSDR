@@ -4,7 +4,7 @@
 //! Tests of the workspace tabs: each tab and each sub-tab draws, and the
 //! Sweep finds the channels of the simulated radio ("bandsim").
 
-use super::pages::{HAM_TABS, SCAN_TABS, Show};
+use super::pages::{HAM_TABS, SCAN_TABS, Show, ham_header};
 use super::*;
 use eframe::App as _;
 use egui_kittest::Harness;
@@ -155,4 +155,25 @@ fn sweep_on_the_simulated_radio_fills_the_channel_list() {
         panic!("the sweep did not stop: {labels:?} snap center {} err {:?} running {}", h.state().0.snap.center, h.state().0.snap.error, h.state().0.snap.running);
     }
     h.state_mut().0.engine.shutdown();
+}
+
+/// The mode, band and transmit rows are over the tabs that operate only; a map or an antenna page has its room, and
+/// nothing opens by itself over a page that was picked.
+#[test]
+fn the_ham_header_is_there_where_it_is_used() {
+    let full: Vec<_> = HAM_TABS.iter().filter(|t| ham_header(t.0) == "header").map(|t| t.0).collect();
+    assert_eq!(full, ["Operate", "Contest"]);
+    for size in [egui::vec2(1400.0, 860.0), egui::vec2(390.0, 800.0)] {
+        for (tab, call, arm) in [("Operate", true, true), ("Log", true, false), ("Map", false, false), ("Antenna", false, false)] {
+            let mut app = new_app();
+            (app.s.workspace, app.s.ham_tab) = (Workspace::Ham, tab.into());
+            app.mobile.tab = crate::widgets::phone_bar::PhoneTab::More;
+            let mut h = harness(app);
+            h.set_size(size);
+            h.run_steps(4);
+            let has = |l: &str| h.query_all_by_label(l).next().is_some();
+            assert_eq!((has("Callsign"), has("Arm TX")), (call, arm), "{tab} at {size:?}");
+            assert!(!has("Station setup"), "{tab}: no window by itself");
+        }
+    }
 }
