@@ -82,21 +82,58 @@ pub fn copied() -> Option<u64> {
 
 /// Deletes the copies of a pick that is not used. The copies of one pick are in their own folder.
 pub fn discard(files: &[PathBuf]) {
-    for f in files {
-        let _ = std::fs::remove_file(f);
-    }
-    if let Some(d) = files.first().and_then(|f| f.parent()) {
-        let _ = std::fs::remove_dir(d);
+    for d in files.iter().filter_map(|f| f.parent()) {
+        // only a folder that a pick made
+        if d.parent().and_then(Path::file_name).is_some_and(|n| n == "picked") {
+            let _ = std::fs::remove_dir_all(d);
+        }
     }
 }
 
-/// Deletes the copies of all earlier picks, now that `used` is the open recording.
+/// Deletes the copies of all other picks, now that `used` is the open recording.
 pub fn discard_others(used: &Path) {
-    let Some(keep) = used.parent() else { return };
-    let Some(all) = keep.parent().filter(|d| d.file_name().is_some_and(|n| n == "picked")) else { return };
-    for p in std::fs::read_dir(all).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p != keep) {
+    if let Some(all) = used.ancestors().find(|d| d.file_name().is_some_and(|n| n == "picked")) {
+        clean(all, used);
+    }
+}
+
+/// Once, at the start of the app: deletes the copies that a stopped copy or an earlier pick left, but
+/// not `used`, the recording of the settings.
+pub fn clean_at_start(used: &Path) {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        if let Some(files) = crate::filedlg::files_dir() {
+            clean(&files.join("picked"), used);
+        }
+    });
+}
+
+fn clean(all: &Path, used: &Path) {
+    for p in std::fs::read_dir(all).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| !used.starts_with(p)) {
         // a file: a copy of an older version of the app
         let _ = if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) };
+    }
+}
+
+/// Reads the header of a picked recording, before it takes the place of the open one. Gives what the
+/// user still has to do. Err: the app cannot play the file.
+pub fn check(path: &Path) -> Result<&'static str, String> {
+    use rusty_air_sdr_source::{FileOptions, probe};
+    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let alone = path.extension().is_some_and(|x| x.eq_ignore_ascii_case("sigmf-data")) && !path.with_extension("sigmf-meta").exists();
+    let known = probe(path, &FileOptions::default());
+    // the rate can be typed later, so a file without it is still a recording
+    let info = known.as_ref().ok().cloned().map_or_else(|| probe(path, &FileOptions { rate: Some(1.0), ..Default::default() }), Ok);
+    match info {
+        Err(_) if alone => Err(format!("the small .sigmf-meta file was not picked. {PICK_BOTH}")),
+        Err(e) => {
+            log::warn!("picked file: {e}");
+            Err(format!("{name} is not a recording that the app can play (SigMF, WAV, .cu8, .cs8, .cs16 or .cf32), or it is damaged."))
+        }
+        Ok(i) if i.total_samples() == Some(0) => Err(format!("{name} has no samples.")),
+        Ok(_) if alone => Ok(" Its small .sigmf-meta file, which has the frequency and the rate, was not picked."),
+        Ok(_) if known.is_err() => Ok(" Its sample rate is not known: type it on the Radio tab, under Source."),
+        Ok(_) => Ok(""),
     }
 }
 
@@ -222,5 +259,38 @@ mod tests {
         discard_others(&other);
         assert!(dir.join("Recordings/y").exists() && new.exists());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn only_a_recording_takes_the_place_of_the_open_one() {
+        let dir = std::env::temp_dir().join(format!("rasdr_check_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let put = |n: &str, b: &[u8]| {
+            std::fs::write(dir.join(n), b).unwrap();
+            dir.join(n)
+        };
+        assert_eq!(check(&put("x_98.000MHz_2.4Msps_1.cs8", &[1; 64])), Ok(""));
+        assert!(check(&put("x.cs8", &[1; 64])).unwrap().contains("sample rate"));
+        assert!(check(&put("e_2.4Msps_.cs8", b"")).unwrap_err().contains("no samples"));
+        for n in ["notes.txt", "a.zip", "bad.wav"] {
+            assert!(check(&put(n, b"some text")).unwrap_err().contains(n));
+        }
+        put("b.sigmf-data", &[1; 64]);
+        assert!(check(&put("b.sigmf-meta", b"{ broken")).is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_start_keeps_the_copy_of_the_open_recording() {
+        let all = std::env::temp_dir().join(format!("rasdr_start_{}", std::process::id())).join("picked");
+        for d in ["1", "2"] {
+            std::fs::create_dir_all(all.join(d)).unwrap();
+            std::fs::write(all.join(d).join("a.cs8"), b"x").unwrap();
+        }
+        clean(&all, &all.join("1/a.cs8"));
+        assert!(all.join("1/a.cs8").exists() && !all.join("2").exists());
+        clean(&all, Path::new("/other/a.cs8"));
+        assert!(!all.join("1").exists());
+        let _ = std::fs::remove_dir_all(all.parent().unwrap());
     }
 }

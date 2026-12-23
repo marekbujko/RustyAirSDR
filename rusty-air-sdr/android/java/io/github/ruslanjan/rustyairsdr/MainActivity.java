@@ -187,7 +187,7 @@ public class MainActivity extends NativeActivity {
                 try {
                     r = copy(uris);
                 } catch (Exception e) {
-                    r = String.valueOf(e.getMessage()).contains("ENOSPC") ? "!the storage of the phone is full" : "!" + e;
+                    r = String.valueOf(e.getMessage()).contains("ENOSPC") ? "!the storage of the phone is full. The app copies a picked file, and keeps the copy of the last one until a new one is open" : "!" + e;
                 }
                 answer(r);
             }
