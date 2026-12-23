@@ -107,7 +107,8 @@ impl RustyAirSdrApp {
             // the copy of the picked file ends without an event of the window
             ctx.request_repaint_after(std::time::Duration::from_millis(300));
         }
-        if self.mobile.discard_at.is_some_and(|t| ctx.input(|i| i.time) > t) {
+        // not during a pick: its unfinished copy is in the same folder
+        if !crate::picker::pending() && self.mobile.discard_at.is_some_and(|t| ctx.input(|i| i.time) > t) {
             self.mobile.discard_at = None;
             crate::picker::discard_others(std::path::Path::new(&self.s.source.file_path));
         }
