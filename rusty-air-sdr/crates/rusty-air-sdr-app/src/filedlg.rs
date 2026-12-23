@@ -100,9 +100,14 @@ pub fn start_shared_dir() {
     find_shared_dir(false);
     let (Some(shared), Some(files)) = (shared_dir(), files_dir()) else { return };
     let data = rusty_air_sdr_store::default_root();
+    let old = old_folders(&files, &data, &shared);
+    // before the first frame, so that the window draws by itself until the end; an old folder is gone after its move
+    if old.iter().any(|(from, _)| from.exists()) {
+        set_moving(Some(format!("Moving the recordings to {}…", shared.display())));
+    }
     let r = std::thread::Builder::new().name("move-recordings".into()).spawn(move || {
         let mut done = crate::move_files::Moved::default();
-        for (from, to) in old_folders(&files, &data, &shared) {
+        for (from, to) in old {
             crate::move_files::move_tree(&from, &to, &mut done, &mut |d| {
                 set_moving(Some(format!("Moving the recordings to {}: {} files done…", shared.display(), d.moved)));
             });
@@ -116,6 +121,7 @@ pub fn start_shared_dir() {
         set_moving(None);
     });
     if let Err(e) = r {
+        set_moving(None);
         log::warn!("the recordings were not moved: {e}");
     }
 }
