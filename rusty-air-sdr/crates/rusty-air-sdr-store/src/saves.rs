@@ -8,8 +8,12 @@
 //! in the other order. A save that failed (a full storage) is kept: the
 //! window shows it ([`failures`]) and tries it again ([`retry`]). At the end
 //! of the program [`wait`] lets the last saves finish.
+//!
+//! Read such a file with [`load`]. A file that is there but cannot be read
+//! (another program holds it) is not an empty one: it is not written in this
+//! run, and the window says so.
 
-use rusty_air_sdr_core::files::write_atomic;
+use rusty_air_sdr_core::files::{read_patiently, write_atomic};
 use std::collections::HashMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -44,6 +48,8 @@ struct State {
     /// The newest save that was started, for each file.
     newest: HashMap<PathBuf, u64>,
     failed: Vec<(Job, Failure)>,
+    /// Files that are there but could not be read.
+    unread: Vec<Failure>,
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -59,9 +65,48 @@ fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
     f(lock(&STATE).get_or_insert_with(State::default))
 }
 
+/// Read a file of the app. None when there is none, and when it cannot be
+/// read: it is then not written in this run ([`check`]).
+pub fn load(path: &Path, what: &'static str) -> Option<Vec<u8>> {
+    match read_patiently(path) {
+        Ok(b) => Some(b),
+        Err(e) if e.kind() == ErrorKind::NotFound => None,
+        Err(e) => {
+            log::warn!("cannot read the {what} ({}): {e}", path.display());
+            // it stays so until the end of the run: what the app shows is not what the file holds
+            with(|s| {
+                if s.unread.iter().all(|f| f.path != path) {
+                    s.unread.push(Failure { path: path.to_owned(), what, kind: e.kind(), error: e.to_string() });
+                }
+            });
+            None
+        }
+    }
+}
+
+/// An error when `path` could not be read in this run and so must not be
+/// written.
+pub fn check(path: &Path) -> std::io::Result<()> {
+    match with(|s| s.unread.iter().find(|f| f.path == path).map(|f| f.error.clone())) {
+        Some(e) => Err(std::io::Error::other(format!("the file could not be read ({e}), so it is not replaced"))),
+        None => Ok(()),
+    }
+}
+
+/// The files that could not be read.
+pub fn unread() -> Vec<Failure> {
+    with(|s| s.unread.clone())
+}
+
 /// Save `data` as `path` on a thread. `what`: the word for the user when it
 /// fails. The result also comes on the receiver, which may be dropped.
 pub fn later(path: PathBuf, what: &'static str, data: Vec<u8>) -> Receiver<Result<(), String>> {
+    if let Err(e) = check(&path) {
+        // the window says it already
+        let (tx, rx) = channel();
+        let _ = tx.send(Err(e.to_string()));
+        return rx;
+    }
     let job = with(|s| {
         s.count += 1;
         Job { path, what, data: Arc::new(data), n: s.count }
@@ -161,6 +206,22 @@ mod tests {
         }
         assert!(wait(Duration::from_secs(60)));
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "199");
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_not_replaced() {
+        let t = TempDir::new("saves-unread");
+        assert!(load(&t.path().join("none"), "test").is_none() && check(&t.path().join("none")).is_ok());
+        // a folder cannot be read as a file
+        let p = t.path().join("memories.json");
+        std::fs::create_dir_all(&p).unwrap();
+        assert!(load(&p, "memories").is_none());
+        // the other program lets it go, but the app does not know what it holds
+        std::fs::remove_dir(&p).unwrap();
+        std::fs::write(&p, "5000 memories").unwrap();
+        assert!(later(p.clone(), "memories", b"one".to_vec()).recv().unwrap().is_err());
+        assert_eq!(std::fs::read(&p).unwrap(), b"5000 memories");
+        assert!(unread().iter().any(|f| f.path == p && f.what == "memories"));
     }
 
     #[test]

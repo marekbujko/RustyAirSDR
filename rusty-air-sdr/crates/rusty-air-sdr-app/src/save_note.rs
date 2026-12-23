@@ -32,7 +32,7 @@ fn reason(f: &Failure) -> (String, String) {
 }
 
 /// What failed, why, and what to do next.
-fn text(f: &[Failure]) -> Option<String> {
+fn text(f: &[Failure], unread: &[Failure]) -> Option<String> {
     // the files with the same reason together
     let mut groups: Vec<((String, String), Vec<&str>)> = Vec::new();
     for x in f {
@@ -42,16 +42,29 @@ fn text(f: &[Failure]) -> Option<String> {
             None => groups.push((r, vec![x.what])),
         }
     }
-    if groups.is_empty() {
-        return None;
-    }
     let mut t = String::new();
+    if !unread.is_empty() {
+        let mut what: Vec<&str> = unread.iter().map(|f| f.what).collect();
+        what.sort_unstable();
+        what.dedup();
+        let one = &unread[0];
+        t += &format!(
+            "Cannot be read: {} ({}: {}). Changes to them are not saved in this run, so that nothing is lost. Close the program that uses the file, then start the app again. ",
+            what.join(", "),
+            one.path.display(),
+            one.error
+        );
+    }
+    let failed = !groups.is_empty();
     for ((why, todo), mut what) in groups {
         what.sort_unstable();
         what.dedup();
         t += &format!("Not saved: {} ({why}). {todo}. ", what.join(", "));
     }
-    Some(t + "The app tries again every half minute. Changes that are not saved are lost when it closes.")
+    if failed {
+        t += "The app tries again every half minute. Changes that are not saved are lost when it closes.";
+    }
+    Some(t.trim_end().to_owned()).filter(|t| !t.is_empty())
 }
 
 impl SaveNote {
@@ -61,7 +74,8 @@ impl SaveNote {
 
     /// `touch`: the phone layout.
     pub fn ui(&mut self, ui: &mut Ui, touch: bool) {
-        let failed = text(&saves::failures());
+        let failures = saves::failures();
+        let failed = text(&failures, &saves::unread());
         match &failed {
             // eframe saves only when it draws: draw for the next try, also when the line is closed
             Some(_) => ui.ctx().request_repaint_after(Duration::from_secs(31)),
@@ -78,14 +92,14 @@ impl SaveNote {
             if ui.available_width() >= 600.0 {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.set_max_height(size.y.max(20.0));
-                    self.buttons(ui, &failed, size);
+                    self.buttons(ui, &failed, !failures.is_empty(), size);
                     ui.with_layout(Layout::top_down(Align::Min), |ui| self.lines(ui, &failed));
                 });
             } else {
                 self.lines(ui, &failed);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.set_max_height(size.y.max(20.0));
-                    self.buttons(ui, &failed, size);
+                    self.buttons(ui, &failed, !failures.is_empty(), size);
                 });
             }
             ui.add_space(2.0);
@@ -101,13 +115,13 @@ impl SaveNote {
     }
 
     /// From the right: Close, Try again.
-    fn buttons(&mut self, ui: &mut Ui, failed: &Option<String>, size: Vec2) {
+    fn buttons(&mut self, ui: &mut Ui, failed: &Option<String>, retry: bool, size: Vec2) {
         let button = |ui: &mut Ui, text: &str, tip: &str| ui.add(egui::Button::new(text).min_size(size)).on_hover_text(tip).clicked();
         if button(ui, "Close", "Hide this message") {
             self.damaged = None;
             self.closed = failed.clone().unwrap_or_default();
         }
-        if failed.is_some() && button(ui, "Try again", "Save now") {
+        if retry && button(ui, "Try again", "Save now") {
             saves::retry();
             ui.ctx().request_repaint_after(Duration::from_millis(500));
         }
@@ -120,13 +134,15 @@ mod tests {
 
     #[test]
     fn the_text_says_what_why_and_what_next() {
-        assert_eq!(text(&[]), None);
+        assert_eq!(text(&[], &[]), None);
         let f = |what, kind| Failure { path: "/data/x.json".into(), what, kind, error: "odd error".into() };
-        let t = text(&[f("settings", ErrorKind::StorageFull), f("presets", ErrorKind::StorageFull), f("presets", ErrorKind::StorageFull)]).unwrap();
+        let t = text(&[f("settings", ErrorKind::StorageFull), f("presets", ErrorKind::StorageFull), f("presets", ErrorKind::StorageFull)], &[]).unwrap();
         assert!(t.starts_with("Not saved: presets, settings (the storage is full). Free some space. "), "{t}");
-        let t = text(&[f("settings", ErrorKind::StorageFull), f("presets", ErrorKind::PermissionDenied)]).unwrap();
+        let t = text(&[f("settings", ErrorKind::StorageFull), f("presets", ErrorKind::PermissionDenied)], &[]).unwrap();
         assert!(t.contains("settings (the storage is full)") && t.contains("presets (the app may not write there)"), "{t}");
-        assert!(text(&[f("settings", ErrorKind::PermissionDenied)]).unwrap().contains("Allow writing in /data"));
-        assert!(text(&[f("settings", ErrorKind::Other)]).unwrap().contains("odd error"));
+        assert!(text(&[f("settings", ErrorKind::PermissionDenied)], &[]).unwrap().contains("Allow writing in /data"));
+        assert!(text(&[f("settings", ErrorKind::Other)], &[]).unwrap().contains("odd error"));
+        let t = text(&[], &[f("memories", ErrorKind::Other)]).unwrap();
+        assert!(t.starts_with("Cannot be read: memories (/data/x.json: odd error).") && !t.contains("tries again"), "{t}");
     }
 }

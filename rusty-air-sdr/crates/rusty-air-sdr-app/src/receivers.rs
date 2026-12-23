@@ -13,11 +13,11 @@ use crate::settings_file::SettingsFile;
 use crate::widgets::icons::{Icon, icon_button};
 use egui::{Color32, Panel, Sense, Ui, vec2};
 use rusty_air_sdr_store::saves;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub const MAX_RECEIVERS: u8 = 4;
-/// The settings are saved this long after the last click, key or touch (seconds).
-const SAVE_AFTER: f64 = 0.5;
+/// The settings are saved this long after the click, key or touch.
+const SAVE_AFTER: Duration = Duration::from_millis(500);
 /// Bit n: receiver n was open at exit (n = 2..=4).
 const OPEN_KEY: &str = "rusty-air-sdr-rx-open";
 
@@ -45,8 +45,8 @@ pub struct Receivers {
     /// The saved settings; eframe keeps only the place of the window.
     store: Option<SettingsFile>,
     save_note: SaveNote,
-    /// When the changes of the last click, key or touch are saved.
-    save_at: Option<f64>,
+    /// When the changes of a click, key or touch are saved.
+    save_at: Option<Instant>,
     ctx: egui::Context,
 }
 
@@ -120,29 +120,38 @@ impl Receivers {
         eframe::Storage::flush(store);
     }
 
-    /// Saves soon after a click, a key or a touch. The save of eframe comes
-    /// every half minute and only when something draws, and Android can end
-    /// the app a second after the user leaves it.
-    fn save_soon(&mut self, ctx: &egui::Context) {
+    /// The changes of a click, a key or a touch are saved soon. The save of
+    /// eframe comes every half minute and only when something draws, and
+    /// Android can end the app a second after the user leaves it.
+    fn note_input(&mut self, ctx: &egui::Context) {
         use egui::Event;
         if self.store.is_none() {
             return;
         }
-        let (now, used) = ctx.input(|i| {
+        let (used, left) = ctx.input(|i| {
             let used = |e: &Event| !matches!(e, Event::PointerMoved(_) | Event::MouseMoved(_) | Event::PointerGone);
-            (i.time, i.events.iter().any(used))
+            (i.events.iter().any(used), i.events.contains(&Event::WindowFocused(false)))
         });
-        if used {
-            self.save_at = Some(now + SAVE_AFTER);
+        if left {
+            self.save_at = None;
+            self.save_settings(None);
+        } else if used && self.save_at.is_none() {
+            // the first event counts: a key that is held does not put it off
+            self.save_at = Some(Instant::now() + SAVE_AFTER);
         }
+        self.save_when_due(ctx);
+    }
+
+    fn save_when_due(&mut self, ctx: &egui::Context) {
         let Some(at) = self.save_at else { return };
+        let now = Instant::now();
         if now >= at {
             self.save_at = None;
             self.save_settings(None);
             // a failure shows without a touch
             ctx.request_repaint_after(Duration::from_secs(1));
         } else {
-            ctx.request_repaint_after(Duration::from_secs_f64(at - now));
+            ctx.request_repaint_after(at - now);
         }
     }
 
@@ -190,6 +199,11 @@ impl Receivers {
 }
 
 impl eframe::App for Receivers {
+    /// Also runs while the window is hidden, where `ui` does not.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.save_when_due(ctx);
+    }
+
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let mut busy = false;
@@ -223,7 +237,7 @@ impl eframe::App for Receivers {
             Some(Act::Add) => self.add(),
             None => {}
         }
-        self.save_soon(&ctx);
+        self.note_input(&ctx);
         if busy {
             // the receivers in the background give their data to the panels
             ctx.request_repaint_after(Duration::from_millis(100));
@@ -280,7 +294,9 @@ mod tests {
         h.run_steps(4);
         assert!(!path.exists(), "nothing was changed");
         h.key_press(egui::Key::F24);
-        h.run_steps(8);
+        h.run_steps(2);
+        std::thread::sleep(SAVE_AFTER);
+        h.run_steps(2);
         assert!(saves::wait(Duration::from_secs(60)));
         assert!(path.exists());
         std::fs::remove_dir_all(&dir).unwrap();

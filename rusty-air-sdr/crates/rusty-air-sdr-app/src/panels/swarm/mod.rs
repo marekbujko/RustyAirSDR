@@ -87,11 +87,10 @@ impl Book {
 
     /// Read the file; a missing or bad node id is made new and saved.
     fn load(path: &Path) -> Book {
-        let read = std::fs::read(path);
-        let there = read.as_ref().map_or_else(|e| e.kind() != std::io::ErrorKind::NotFound, |b| !b.is_empty());
-        let mut b = Book::parse(&String::from_utf8_lossy(&read.unwrap_or_default()));
+        let bytes = saves::load(path, "swarm pairings").unwrap_or_default();
+        let mut b = Book::parse(&String::from_utf8_lossy(&bytes));
         if !is_id(&b.own_id) {
-            if there {
+            if !bytes.is_empty() {
                 log::warn!("the file of the swarm pairings is damaged");
                 rusty_air_sdr_store::util::set_aside(path);
             }

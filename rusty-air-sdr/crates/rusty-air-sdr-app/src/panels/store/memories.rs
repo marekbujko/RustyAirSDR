@@ -66,7 +66,7 @@ impl MemoriesPanel {
                 self.status = format!("The memories file was damaged: {} memories were read. The damaged file is kept as {}.", rep.loaded, c.display());
             }
             let lists = self.path("memory-lists.json");
-            if let Ok(b) = std::fs::read(&lists) {
+            if let Some(b) = saves::load(&lists, "memory lists") {
                 let t = String::from_utf8_lossy(&b);
                 self.lists.from_json(&t);
                 if serde_json::from_str::<serde_json::Value>(&t).is_err() {

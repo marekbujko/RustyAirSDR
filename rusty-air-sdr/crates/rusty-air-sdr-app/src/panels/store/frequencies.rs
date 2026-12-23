@@ -78,7 +78,7 @@ impl FrequenciesPanel {
         self.all = freqdb::builtin().to_vec();
         self.n_builtin = self.all.len();
         let path = self.path();
-        if let Ok(bytes) = std::fs::read(&path) {
+        if let Some(bytes) = saves::load(&path, "frequencies") {
             let text = String::from_utf8_lossy(&bytes);
             let mut mine = Vec::new();
             for l in user::import_text(&text, &mut mine).log {

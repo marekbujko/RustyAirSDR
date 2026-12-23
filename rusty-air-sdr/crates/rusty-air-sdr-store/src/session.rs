@@ -82,7 +82,7 @@ impl SessionBook {
             lines: 0,
             damaged: 0,
         };
-        if let Ok(text) = std::fs::read(path) {
+        if let Some(text) = crate::saves::load(path, "sessions") {
             for line in text.split(|c| *c == b'\n') {
                 if line.iter().all(u8::is_ascii_whitespace) {
                     continue;
@@ -149,7 +149,8 @@ impl SessionBook {
         }
         util::append_line(&self.path, line)?;
         self.lines += 1;
-        if self.lines > self.map.len() * 2 + 64 {
+        // lines can be added to a file that could not be read, but it is not written again
+        if self.lines > self.map.len() * 2 + 64 && crate::saves::check(&self.path).is_ok() {
             self.compact()?;
         }
         Ok(())
@@ -204,6 +205,7 @@ impl SessionBook {
 
     /// Write the file again with one line per session.
     pub fn compact(&mut self) -> std::io::Result<()> {
+        crate::saves::check(&self.path)?;
         let mut out = Vec::new();
         for s in self.map.values() {
             out.extend(serde_json::to_vec(s).map_err(std::io::Error::other)?);

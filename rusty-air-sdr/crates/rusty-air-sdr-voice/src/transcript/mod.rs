@@ -7,7 +7,7 @@
 //! (TXT, SRT, JSON, CSV) and a file (one JSON object for each line) with a
 //! retention limit. The file has the same format as the C++ file.
 
-use rusty_air_sdr_core::files::{append_line, write_atomic};
+use rusty_air_sdr_core::files::{append_line, read_patiently, write_atomic};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -289,7 +289,12 @@ impl TranscriptStore {
             let _ = std::fs::create_dir_all(d);
         }
         let mut dropped = false;
-        if let Ok(text) = std::fs::read(path) {
+        let text = match read_patiently(path) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
+        };
+        if !text.is_empty() {
             let oldest = now_wall() - g.days * 86400;
             for line in String::from_utf8_lossy(&text).lines() {
                 if line.is_empty() {

@@ -74,7 +74,7 @@ impl VideoGenPanel {
     pub fn new(root: PathBuf) -> Self {
         let mut cfg = GenConfig::default();
         let mut advanced = false;
-        let read = |name: &str| std::fs::read_to_string(root.join(name)).unwrap_or_default();
+        let read = |name: &str| String::from_utf8_lossy(&rusty_air_sdr_store::saves::load(&root.join(name), "video generator").unwrap_or_default()).into_owned();
         let saved = [
             read(persist::SETTINGS_FILE),
             read(persist::OVERLAY_FILE),

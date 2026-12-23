@@ -72,9 +72,9 @@ impl Index {
     /// Read the index of a folder. A missing or damaged file gives an
     /// empty index; a damaged file is kept as `index.json.corrupt`.
     pub fn load(dir: &Path) -> Index {
-        let mut ix = match std::fs::read(dir.join(INDEX)) {
-            Err(_) => Index::default(),
-            Ok(b) => serde_json::from_slice(&b).unwrap_or_else(|e| {
+        let mut ix = match crate::saves::load(&dir.join(INDEX), "picture list") {
+            None => Index::default(),
+            Some(b) => serde_json::from_slice(&b).unwrap_or_else(|e| {
                 log::warn!("the index of the pictures is damaged: {e}");
                 util::set_aside(&dir.join(INDEX));
                 Index::default()
@@ -89,6 +89,7 @@ impl Index {
     }
 
     pub fn save(&self, dir: &Path) -> std::io::Result<()> {
+        crate::saves::check(&dir.join(INDEX))?;
         std::fs::create_dir_all(dir)?;
         let text = serde_json::to_string(self).map_err(std::io::Error::other)?;
         util::write_atomic(&dir.join(INDEX), text.as_bytes())

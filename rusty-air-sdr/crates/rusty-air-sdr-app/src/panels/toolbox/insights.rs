@@ -85,11 +85,11 @@ impl InsightsPanel {
         self.started = true;
         self.hub.set_tz_offset(chrono::Local::now().offset().local_minus_utc());
         // a file that was cut inside a character still gives its other lines
-        if let Ok(b) = std::fs::read(self.heat_path()) {
+        if let Some(b) = saves::load(&self.heat_path(), "insights") {
             self.hub.heat.load(&String::from_utf8_lossy(&b));
         }
         for name in super::insights_field::KEPT_FILES {
-            if let Ok(b) = std::fs::read(self.dir.join(name)) {
+            if let Some(b) = saves::load(&self.dir.join(name), "insights") {
                 self.hub.field.load(name, &String::from_utf8_lossy(&b));
             }
         }

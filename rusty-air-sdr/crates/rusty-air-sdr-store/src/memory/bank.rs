@@ -438,7 +438,7 @@ impl MemoryBank {
     /// it.
     pub fn load(&mut self, path: &Path) -> LoadReport {
         self.v.clear();
-        let Ok(bytes) = std::fs::read(path) else {
+        let Some(bytes) = crate::saves::load(path, "memories") else {
             return LoadReport::default();
         };
         let text = String::from_utf8_lossy(&bytes);

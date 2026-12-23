@@ -15,12 +15,12 @@
 //! app copies these two values into `app.ron` and makes `window.ron` again
 //! from there when it is missing or damaged.
 
-use rusty_air_sdr_core::files::{set_aside, write_atomic};
+use rusty_air_sdr_core::files::{read_patiently, set_aside, write_atomic};
 use rusty_air_sdr_store::saves;
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 type Values = BTreeMap<String, String>;
 
@@ -57,45 +57,41 @@ fn read(path: &Path) -> Option<Values> {
     parse(&std::fs::read(path).ok()?)
 }
 
-/// Reads a file; tries again for a short time when another program holds it.
-fn read_patiently(path: &Path) -> std::io::Result<Vec<u8>> {
-    for _ in 0..5 {
-        match std::fs::read(path) {
-            Err(e) if e.kind() != ErrorKind::NotFound => std::thread::sleep(Duration::from_millis(100)),
-            r => return r,
-        }
-    }
-    std::fs::read(path)
+fn time(p: &Path) -> Option<SystemTime> {
+    std::fs::metadata(p).and_then(|m| m.modified()).ok()
 }
 
 /// The temporary files of saves that did not get their name
 /// (`app.ron.<process>-<n>.tmp`): a crash, a power cut, or Android ended the
-/// app first. Gives the newest that is whole and newer than the file, and
-/// removes those that no running save can still use.
-fn unfinished(path: &Path) -> Option<Values> {
-    let (dir, name) = (path.parent()?, path.file_name()?);
+/// app first.
+fn unfinished(path: &Path) -> Vec<PathBuf> {
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else { return Vec::new() };
     let start = format!("{}.", name.to_string_lossy());
-    let time = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
-    let mut newest = time(path)?;
-    let mut found = None;
-    for e in std::fs::read_dir(dir).ok()?.flatten() {
-        let (n, p) = (e.file_name().to_string_lossy().into_owned(), e.path());
-        if !(n.starts_with(&start) && n.ends_with(".tmp")) {
-            continue;
-        }
-        let Some(t) = time(&p) else { continue };
-        // the text ends with the bracket that closes it, so a cut file does not read
-        if t > newest
-            && let Some(v) = read(&p)
-        {
-            newest = t;
-            found = Some(v);
-        }
-        if t.elapsed().is_ok_and(|a| a > Duration::from_secs(60)) {
+    let ours = |n: &str| n.strip_prefix(&start).is_some_and(|r| r.ends_with(".tmp") && r.starts_with(|c: char| c.is_ascii_digit()));
+    std::fs::read_dir(dir).into_iter().flatten().flatten().filter(|e| ours(&e.file_name().to_string_lossy())).map(|e| e.path()).collect()
+}
+
+/// Gives the newest whole temporary file that is newer than `than` its name,
+/// so that it is used once, and returns its values.
+fn finish_save(path: &Path, than: Option<SystemTime>) -> Option<Values> {
+    let mut all: Vec<_> = unfinished(path).into_iter().filter_map(|p| Some((time(&p)?, p))).filter(|(t, _)| than.is_none_or(|than| *t > than)).collect();
+    all.sort();
+    // the text ends with the bracket that closes it, so a cut file does not read
+    let (p, v) = all.into_iter().rev().find_map(|(_, p)| read(&p).map(|v| (p, v)))?;
+    std::fs::rename(&p, path).map_err(|e| log::warn!("cannot finish the last save of the settings: {e}")).ok()?;
+    log::info!("the last save of the settings was not finished; {} is used", p.display());
+    Some(v)
+}
+
+/// Removes the temporary files that no running save can still use.
+fn remove_unfinished(path: &Path) {
+    for p in unfinished(path) {
+        // a time to come: the clock was wrong
+        let running = time(&p).and_then(|t| t.elapsed().ok()).is_some_and(|a| a < Duration::from_secs(60));
+        if !running {
             let _ = std::fs::remove_file(&p);
         }
     }
-    found
 }
 
 impl SettingsFile {
@@ -113,7 +109,6 @@ impl SettingsFile {
             f.changed = true;
             return f;
         }
-        let newer = unfinished(&f.path);
         match read_patiently(&f.path) {
             Err(e) if e.kind() == ErrorKind::NotFound => {
                 // a new install, or the user removed the settings to start again
@@ -127,21 +122,21 @@ impl SettingsFile {
             }
             Ok(b) => match parse(&b) {
                 Some(v) => {
-                    f.values = v;
                     if std::fs::read(&copy).ok().as_ref() != Some(&b)
                         && let Err(e) = write_atomic(&copy, &b)
                     {
                         log::warn!("cannot keep a copy of the settings: {e}");
                     }
+                    f.values = finish_save(&f.path, time(&f.path)).unwrap_or(v);
                 }
                 None => {
                     log::warn!("{} is damaged", f.path.display());
                     let kept = set_aside(&f.path).map(|p| format!(" The damaged file is kept as {}.", p.display())).unwrap_or_default();
-                    let now = match read(&copy) {
+                    let now = match finish_save(&f.path, time(&copy)).or_else(|| read(&copy)) {
                         Some(v) => {
                             f.values = v;
                             f.changed = true;
-                            "The settings from the last good start are used."
+                            "The last good settings are used."
                         }
                         None => "There is no copy, so the app starts with the standard settings.",
                     };
@@ -149,11 +144,7 @@ impl SettingsFile {
                 }
             },
         }
-        if let Some(v) = newer.filter(|_| !f.unread) {
-            f.values = v;
-            f.changed = true;
-            f.note = None;
-        }
+        remove_unfinished(&f.path);
         if read(&window).is_none() {
             let v = f.values.iter().filter(|(k, _)| WINDOW_KEYS.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect();
             if let Some(t) = text(&v)
@@ -254,7 +245,7 @@ mod tests {
         assert!(SettingsFile::open(p.clone()).get_string("a").is_some());
         let mut f = SettingsFile::open(p.clone());
         assert_eq!(f.get_string("a").unwrap().len(), 5000);
-        assert!(f.note.as_ref().unwrap().contains("last good start"), "{:?}", f.note);
+        assert!(f.note.as_ref().unwrap().contains("last good settings"), "{:?}", f.note);
         assert_eq!(std::fs::read(t.0.join("app.ron.corrupt")).unwrap().len(), 4096);
         saved(&mut f);
         assert_eq!(std::fs::read(&p).unwrap(), whole, "the settings are whole again");
@@ -270,21 +261,25 @@ mod tests {
         let t = Dir::new("unfinished");
         let p = t.0.join("app.ron");
         std::fs::write(&p, "{\"a\": \"old\"}").unwrap();
-        let later = |n: &str, text: &str, s: u64| {
+        let left = |n: &str, text: &str, s: u64| {
             let f = std::fs::File::create(t.0.join(n)).unwrap();
             std::io::Write::write_all(&mut &f, text.as_bytes()).unwrap();
-            f.set_modified(std::fs::metadata(&p).unwrap().modified().unwrap() + Duration::from_secs(s)).unwrap();
+            f.set_modified(SystemTime::now() + Duration::from_secs(s)).unwrap();
         };
-        later("app.ron.7-1.tmp", "{\"a\": \"new\"}", 1);
-        later("app.ron.7-2.tmp", "{\"a\": \"cut", 2);
+        // the clock was a day ahead when the app was ended
+        left("app.ron.7-1.tmp", "{\"a\": \"new\"}", 86400);
+        left("app.ron.7-2.tmp", "{\"a\": \"cut", 86401);
         let mut f = SettingsFile::open(p.clone());
         assert_eq!(f.get_string("a").as_deref(), Some("new"));
-        saved(&mut f);
-        // the file is newer than the left ones now
+        assert_eq!(read(&p).unwrap()["a"], "new", "it is the settings file at once");
+        assert!(unfinished(&p).is_empty(), "and is used only once");
         f.set_string("a", "newest".into());
-        std::fs::write(&p, text(&f.values).unwrap()).unwrap();
-        std::fs::File::options().write(true).open(&p).unwrap().set_modified(std::time::SystemTime::now() + Duration::from_secs(9)).unwrap();
-        assert_eq!(SettingsFile::open(p).get_string("a").as_deref(), Some("newest"));
+        saved(&mut f);
+        assert_eq!(SettingsFile::open(p.clone()).get_string("a").as_deref(), Some("newest"));
+        // a damaged file: the save that was not finished is newer than the copy
+        std::fs::write(&p, "{\"a").unwrap();
+        left("app.ron.8-1.tmp", "{\"a\": \"last\"}", 1);
+        assert_eq!(SettingsFile::open(p).get_string("a").as_deref(), Some("last"));
     }
 
     #[test]

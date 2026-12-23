@@ -48,6 +48,18 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Read a file, and try again for half a second when it is there but another
+/// program holds it (common on Windows).
+pub fn read_patiently(path: &Path) -> std::io::Result<Vec<u8>> {
+    for _ in 0..5 {
+        match std::fs::read(path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => std::thread::sleep(std::time::Duration::from_millis(100)),
+            r => return r,
+        }
+    }
+    std::fs::read(path)
+}
+
 /// Add one line (without its line break) to the end of a text file, which is
 /// made when it is missing. When an earlier write was cut inside a line, that
 /// line is ended first, so only the cut line is lost and not this one.
