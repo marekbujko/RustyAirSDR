@@ -130,6 +130,8 @@ struct Inner {
     next_id: u64,
     ver: u64,
     path: Option<PathBuf>,
+    /// The file at `path` could not be read: it is not written again as a whole.
+    unread: bool,
 }
 
 /// The list of transcripts, in memory and (when a file is attached) in a
@@ -148,6 +150,7 @@ impl Default for TranscriptStore {
                 next_id: 1,
                 ver: 0,
                 path: None,
+                unread: false,
             }),
         }
     }
@@ -162,6 +165,10 @@ fn now_wall() -> i64 {
 impl Inner {
     fn rewrite(&self) {
         let Some(path) = &self.path else { return };
+        if self.unread {
+            // the file has entries that are not in the list
+            return;
+        }
         let text: String = self.v.iter().map(|e| transcript_to_json(e) + "\n").collect();
         if let Err(e) = write_atomic(path, text.as_bytes()) {
             log::warn!("cannot save the transcripts: {e}");
@@ -281,10 +288,12 @@ impl TranscriptStore {
     }
 
     /// Loads what the file holds (entries older than the retention are
-    /// skipped), then every `add` is appended. Err: the file is not writable.
+    /// skipped), then every `add` is appended. Err: the file is not writable,
+    /// or it cannot be read; then `add` still appends.
     pub fn attach_file(&self, path: &Path) -> Result<(), String> {
         let mut g = self.lock();
         g.path = None;
+        g.unread = false;
         if let Some(d) = path.parent() {
             let _ = std::fs::create_dir_all(d);
         }
@@ -292,7 +301,12 @@ impl TranscriptStore {
         let text = match read_patiently(path) {
             Ok(b) => b,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-            Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
+            Err(e) => {
+                // new entries still go to its end
+                g.path = Some(path.to_owned());
+                g.unread = true;
+                return Err(format!("cannot read {}: {e}. Older transcripts are not shown; new ones are added to the file.", path.display()));
+            }
         };
         if !text.is_empty() {
             let oldest = now_wall() - g.days * 86400;

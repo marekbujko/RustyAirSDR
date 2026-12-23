@@ -65,9 +65,25 @@ fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
     f(lock(&STATE).get_or_insert_with(State::default))
 }
 
+/// The window starts again in the same process (Android): what could not be
+/// read is read again.
+pub fn new_run() {
+    with(|s| s.unread.clear());
+}
+
+/// The file at `path` was replaced on purpose (a restored backup): an older
+/// save that failed is not tried again.
+pub fn forget_failed(path: &Path) {
+    with(|s| s.failed.retain(|(j, _)| j.path != path));
+}
+
 /// Read a file of the app. None when there is none, and when it cannot be
-/// read: it is then not written in this run ([`check`]).
+/// read: it is then not written in this run ([`check`]). After a save that
+/// failed the data of that save is given: it is newer than the file.
 pub fn load(path: &Path, what: &'static str) -> Option<Vec<u8>> {
+    if let Some(b) = unsaved(path) {
+        return Some(b.as_ref().clone());
+    }
     match read_patiently(path) {
         Ok(b) => Some(b),
         Err(e) if e.kind() == ErrorKind::NotFound => None,
@@ -235,10 +251,25 @@ mod tests {
         let f = failures().into_iter().find(|f| f.path == p).unwrap();
         assert!(f.what == "presets" && failed(&p));
         assert_eq!(unsaved(&p).unwrap().as_slice(), b"data");
+        assert_eq!(load(&p, "presets").unwrap(), b"data", "newer than the file");
         std::fs::remove_file(&dir).unwrap();
         retry();
         assert!(wait(Duration::from_secs(60)));
         assert_eq!(std::fs::read(&p).unwrap(), b"data");
         assert!(!failed(&p));
+    }
+
+    #[test]
+    fn a_replaced_file_does_not_get_an_older_save() {
+        let t = TempDir::new("saves-forget");
+        let p = t.path().join("a.json");
+        std::fs::create_dir(&p).unwrap();
+        assert!(later(p.clone(), "presets", b"old".to_vec()).recv().unwrap().is_err());
+        std::fs::remove_dir(&p).unwrap();
+        std::fs::write(&p, "restored").unwrap();
+        forget_failed(&p);
+        retry();
+        assert!(wait(Duration::from_secs(60)));
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "restored");
     }
 }

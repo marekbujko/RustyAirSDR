@@ -146,8 +146,14 @@ impl Receivers {
             return;
         }
         let (used, left, down) = ctx.input(|i| {
-            let used = |e: &Event| !matches!(e, Event::PointerMoved(_) | Event::MouseMoved(_) | Event::PointerGone);
-            (i.events.iter().any(used), i.events.contains(&Event::WindowFocused(false)), i.pointer.any_down())
+            let down = i.pointer.any_down();
+            let used = |e: &Event| match e {
+                // a drag
+                Event::PointerMoved(_) => down,
+                Event::MouseMoved(_) | Event::PointerGone => false,
+                _ => true,
+            };
+            (i.events.iter().any(used), i.events.contains(&Event::WindowFocused(false)), down)
         });
         if left {
             self.save_at = None;

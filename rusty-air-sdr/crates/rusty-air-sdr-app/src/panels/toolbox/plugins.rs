@@ -97,6 +97,8 @@ pub(crate) struct PluginsPanel {
     /// The user plugin folder; None when the machine has none.
     user: Option<PathBuf>,
     pub(super) state: State,
+    /// The state file was there at the start but could not be read.
+    unread: bool,
     pub(super) list: Vec<Row>,
     /// Read the folders again before the next frame.
     stale: bool,
@@ -112,12 +114,24 @@ impl PluginsPanel {
 
     pub(super) fn with_dir(user: Option<PathBuf>) -> Self {
         let state = user.as_deref().map(State::load).unwrap_or_default();
-        PluginsPanel { user, state, list: Vec::new(), stale: true, note: String::new(), confirm: None }
+        let unread = user.as_deref().is_some_and(|d| State::read(d).is_err());
+        PluginsPanel { user, state, unread, list: Vec::new(), stale: true, note: String::new(), confirm: None }
     }
 
     pub(super) fn refresh(&mut self, set: Option<&PluginSet>) {
         self.list = rows(set, self.user.as_deref());
         self.stale = false;
+    }
+
+    /// Before a change: a state file that could not be read at the start may
+    /// be free now, and then its list of disabled plugins is the right one.
+    fn read_again(&mut self) {
+        if self.unread
+            && let Some(Ok(s)) = self.user.as_deref().map(State::read)
+        {
+            self.state = s;
+            self.unread = false;
+        }
     }
 
     fn save_state(&mut self) {
@@ -129,11 +143,13 @@ impl PluginsPanel {
     }
 
     pub(super) fn set_safe_mode(&mut self, on: bool) {
+        self.read_again();
         self.state.safe_mode = on;
         self.save_state();
     }
 
     pub(super) fn set_enabled(&mut self, id: &str, on: bool) {
+        self.read_again();
         self.state.set_enabled(id, on);
         self.save_state();
     }

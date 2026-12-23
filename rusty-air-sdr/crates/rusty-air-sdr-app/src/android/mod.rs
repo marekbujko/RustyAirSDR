@@ -110,8 +110,16 @@ pub(crate) fn inset_panels(ui: &mut egui::Ui) {
     if bottom > 0.0 {
         egui::Panel::bottom("android-inset-bottom").exact_size(bottom).show_separator_line(false).show(ui, |_| {});
     }
+    // the app gets no event when Android changes the insets: look again after
+    // a turn, and while a bar is at the side (a turn by 180 degrees moves it
+    // to the other side in a window of the same size)
+    let size = ui.ctx().viewport_rect().size();
+    let turned = ui.ctx().data_mut(|d| std::mem::replace(d.get_temp_mut_or(egui::Id::new("android-inset-size"), egui::Vec2::ZERO), size)) != size;
     // the bar of the three buttons is at the side when the phone is on its side
     let (left, right) = insets::sides(activity, ppp, MAX_INSET);
+    if turned || left > 0.0 || right > 0.0 {
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+    }
     if left > 0.0 {
         egui::Panel::left("android-inset-left").exact_size(left).resizable(false).show_separator_line(false).show(ui, |_| {});
     }
@@ -190,6 +198,7 @@ pub fn android_main(app: AndroidApp) {
     // left (it can end later than this start) is not for this one.
     let number = APP.set(app.clone());
     forget_activity_state();
+    rusty_air_sdr_store::saves::new_run();
     let _end = ActivityEnd(number);
     log::info!("Android activity {number} started");
     // before the window: the panels take their folders when they are made
