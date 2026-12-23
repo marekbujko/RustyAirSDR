@@ -403,23 +403,23 @@ and phone size, and the rows it removes from the table below.
 
 ## Where the app differs today
 
-State of `main` at `9386e2e0`. "Code" means it was found by reading the code; "seen" means it was also seen in the
-running app.
+State of `main` at `9386e2e0`. "Code" means it was found by reading the code; "seen" means it was seen in
+the running app (Windows, simulated radio, 1400 x 860, 1024 x 700 and 390 x 800).
 
 | # | Today | Rule | Found |
 |---|---|---|---|
 | G1 | The Decodes tab and its number hold the decodes of every mode since the start, so FM shows "Decodes (120)" from an earlier DMR session. The number of Calls is the same (`app/right.rs`) | T3, T4 | Code |
 | G2 | Text of the previous mode stays (only "Reset this mode" and "Clear all" empty it). The new mode then gets a Text tab for the rest of the session, also when it never makes text (`app/right.rs`, `app/right_tabs.rs`) | T2, T3 | Code |
 | G3 | Modes do not declare their outputs. The Images tab is guessed from the group and id of the mode, and Text and Tables come up only after the first output (`app/right_tabs.rs`) | T2 | Code |
-| G4 | Settings is the first tab and has a number, the count of options. Picking a mode opens the tab that was open before, except in the aviation modes | T4, T5, T6 | Code |
+| G4 | Settings is the first tab and has a number, the count of options. Picking a mode opens the tab that was open before, except in the aviation modes | T4, T5, T6 | Code, seen |
 | G5 | "Receiver" is the name of the tab about reception quality, of RX 1 to RX 4 and of the app | T1 | Code |
-| G6 | Scan > Learn holds watchlists, rules, triggers and the scheduler | T1 | Code |
-| G7 | Ham > Spots shows the stations heard, and Ham > Cluster shows the spots | T1 | Code |
-| G8 | The phone tab "Decodes" holds the whole right panel | T1 | Code |
-| G9 | "No decodes yet." does not say why or what to do. The Calls, Text, Images and Tables texts name other modes and not the reason | T7 | Code |
+| G6 | Scan > Learn holds watchlists, rules, triggers and the scheduler | T1 | Code, seen |
+| G7 | Ham > Spots shows the stations heard, and Ham > Cluster shows the spots | T1 | Code, seen |
+| G8 | The phone tab "Decodes" holds the whole right panel | T1 | Code, seen |
+| G9 | "No decodes yet." does not say why or what to do. The Calls, Text, Images and Tables texts name other modes and not the reason | T7 | Code, seen |
 | G10 | "Save results…" above the tabs has the same decode export as the Export button in the Decodes tab, and offers tables when the mode has none | C1, one place | Code |
 | G11 | The status bar has "receiver stages: --", which never gets a value (`app/status.rs`) | Greyed or hidden | Code |
-| G12 | The state has different words at the same time: "searching" (top bar), "looking for a signal" or the receiver's own text such as "mono" (state line), "Receiving. Looking for a signal." (right panel), "Receiving" (status bar) | The state of reception | Code |
+| G12 | The state has different words at the same time: "searching" (top bar), "looking for a signal" or the receiver's own text such as "mono" (state line), "Receiving. Looking for a signal." (right panel), "Receiving" (status bar) | The state of reception | Code, seen |
 | G13 | "locked" in the top bar and on the phone can mean another channel of the span; only the right panel says so | Principle 2 | Code |
 | G14 | Three buttons start and stop the receiver on one screen: top bar, right panel, File menu | Principle 1 | Code |
 | G15 | "Hear this channel" is Mute the other way round (`app/side.rs`) | C2 | Code |
@@ -434,6 +434,17 @@ running app.
 | G24 | State colours are written by hand in the panels, in several greens, ambers and reds. The usual green and amber cannot be read on the light theme (contrast 1.9 to 1) | Colour | Code |
 | G25 | The buttons above the spectrum are 34 points high on the phone (`PHONE_HEADER_H`), and the More tab has the desktop menu bar in a row that scrolls sideways | P1, P3 | Code |
 | G26 | Reasons for greyed controls are hover text on the phone too | P6 | Code |
+| G27 | The Settings tab of a stopped receiver says "This mode has no settings.", also for FM, which has three (`widgets/outputs.rs`) | T7, Principle 2 | Code, seen |
+| G28 | The Aircraft tab says "Start the receiver on an aviation mode." while ADS-B is receiving (`widgets/aircraft/table.rs`) | T7, Principle 2 | Code, seen |
+| G29 | The top bar says "searching" while the status bar shows a margin of +56 dB and the receiver reports "mono, RDS" (FM, simulated test tones) | The state of reception | Seen |
+| G30 | Lists with headers and no text when empty: Ham > Spots, Scan > Trunking ("Now talking", "Call log"), the carriers in the Receiver tab. Ham > Cluster and Data > History have no text on what comes there | T7 | Seen |
+| G31 | Scan > Radios at 1400 x 860: the second radio card runs off the right edge, and its text and buttons are drawn over each other | Desktop sizes | Seen |
+| G32 | RX at 1024 x 700: the spectrum is about 130 points wide between the side panels, its two labels overlap, and its buttons take three or four rows | Desktop sizes | Seen |
+| G33 | The first visit to the Ham page opens "Station setup" over the page; on a phone it covers nearly all of it | Principle 5 | Seen |
+| G34 | Phone: Scan > Hunt and TX are cut off at the right edge. In Hunt, "Look for" and "Width" stand at the end of the row above their own field | P3 | Seen |
+| G35 | Phone: the channel label and the "faint signals" text are printed over each other on the spectrum | Desktop sizes | Seen |
+| G36 | Scan > Learn: the automation rules are edited as raw JSON | What the app is for (plain words) | Seen |
+| G37 | Scan > Hunt has Hold, Skip and Lock out twice, and its own log beside the Log tab | Principle 1 | Seen |
 
 ## Defaults that may change
 
