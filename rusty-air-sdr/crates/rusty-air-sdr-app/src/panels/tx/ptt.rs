@@ -74,7 +74,13 @@ impl TxPanel {
     /// The hold button.
     pub(super) fn ptt_button_ui(&mut self, ui: &mut Ui) {
         let busy = self.starting.is_some();
-        let label = if self.ptt_down { "ON AIR: release to stop" } else { "PUSH TO TALK (hold)" };
+        let label = match (self.ptt_down, busy || self.ptt_start, self.sending()) {
+            (false, false, _) => "PUSH TO TALK (hold)",
+            (false, true, _) => "Stopping",
+            (true, true, _) => "Starting: wait to speak",
+            (true, false, true) => "ON AIR: release to stop",
+            (true, false, false) => "NOT SENDING: see the message below",
+        };
         let fill = if self.ptt_down { Color32::DARK_RED } else { ui.visuals().widgets.inactive.bg_fill };
         let b = egui::Button::new(RichText::new(label).strong()).fill(fill).min_size(egui::vec2(220.0, 36.0));
         // a click alone ends after 0.8 s: the hold is a drag for egui

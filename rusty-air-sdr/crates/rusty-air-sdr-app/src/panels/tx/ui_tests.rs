@@ -179,8 +179,11 @@ fn halt_stops_a_transmission_that_is_still_starting() {
     // the form does not change what is on the air
     p.s.center_mhz = 7.0;
     assert_eq!(p.transmit_state().as_deref(), Some("SENDING (no RF): 145.500000 MHz (TX page)"));
-    let cancel = p.cancel.clone();
     p.transmit_halt();
-    assert!(!p.sending() && p.transmit_state().is_none() && cancel.load(Ordering::SeqCst));
-    assert!(tx.send(Err("late".into())).is_err(), "a late session is dropped, which stops it");
+    assert!(p.transmit_state().is_none() && p.sending(), "busy until the worker let the radio go");
+    let token = p.cancel.clone();
+    assert!(token.check().is_err(), "the worker opens no radio");
+    tx.send(Err("stopped".into())).unwrap();
+    p.poll_session();
+    assert!(!p.sending() && p.message == "stopped", "{}", p.message);
 }

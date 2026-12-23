@@ -172,6 +172,7 @@ impl Worker {
             audio_ctl: AudioCtl::new(),
             audio: None,
             audio_error: None,
+            source_failed: false,
             audio_tried: false,
             audio_device: cfg.audio_device.clone(),
             audio_frames: Vec::new(),

@@ -97,6 +97,7 @@ impl Worker {
             }
             Err(e) => {
                 self.error = Some(format!("source: {e}"));
+                self.source_failed = true;
                 self.close_source();
                 self.dirty = true;
                 if realtime || self.retryable() {
@@ -337,8 +338,8 @@ impl Worker {
             faint: self.faint.out(),
             status: self.status.clone(),
             receiver_status: self.status.clone(),
-            // a refused gain or channel stays in `error` after Stop or the end of a file: that is no lost source
-            failed: self.source.is_none() && self.error.as_deref().is_some_and(|e| e.starts_with("source")),
+            // a refused gain or channel can stay in `error` after Stop: that is no lost source
+            failed: self.source_failed && self.source.is_none(),
             error: self.error.clone().or_else(|| self.audio_error.clone()),
             dropped: self.shared.dropped.load(Ordering::Relaxed),
             finished: self.finished,

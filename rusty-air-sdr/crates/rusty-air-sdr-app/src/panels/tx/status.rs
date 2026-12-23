@@ -29,7 +29,7 @@ impl TxPanel {
                 }
                 Err(e) => {
                     self.live.set_ptt(false);
-                    self.message = format!("refused: {e}");
+                    self.message = if self.cancel.stopped() { "stopped".into() } else { format!("refused: {e}") };
                 }
             }
         }

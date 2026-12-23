@@ -18,7 +18,7 @@ use super::*;
 use rusty_air_sdr_core::{Decode, ModeId};
 use rusty_air_sdr_ham::log::WorkedIndex;
 use rusty_air_sdr_ham::qso::{QsoConfig, QsoEngine, QsoEvent, SlotMode, WsprBeacon, WsprBeaconConfig, slot_even, slot_index, slot_start};
-use rusty_air_sdr_tx::TxSession;
+use rusty_air_sdr_tx::StopToken;
 use rusty_air_sdr_tx::safety::AuditLog;
 use std::collections::{BTreeMap, VecDeque};
 
@@ -29,7 +29,7 @@ mod qso_box;
 #[cfg(test)]
 mod tests;
 
-use burst::{Burst, TxOut};
+use burst::{Burst, Running, TxOut};
 pub(super) use header::shortcuts_ui;
 use rusty_air_sdr_tx::safety::Target;
 
@@ -109,19 +109,6 @@ pub(super) fn row_of(d: &Decode, mode: SlotMode) -> Option<Row> {
         cq: field(d, "cq") == "true",
         msg,
     })
-}
-
-/// The transmission that runs.
-struct Running {
-    session: Option<TxSession>,
-    starting: Option<Receiver<Result<TxSession, String>>>,
-    slot: f64,
-    msg: String,
-    /// "FT8 to dummy load", as it was at the start.
-    to: String,
-    beacon: bool,
-    /// A message the operator chose (the engine does not count it).
-    chosen: bool,
 }
 
 /// The decodes kept.
@@ -205,6 +192,7 @@ impl OperatePanel {
         self.armed = false;
         self.chosen.clear();
         if let Some(r) = &mut self.running {
+            r.token.cancel();
             if let Some(s) = &mut r.session {
                 s.stop();
             }
@@ -381,8 +369,10 @@ impl OperatePanel {
         };
         let out = self.s.out.clone();
         let audit = Some(self.audit.clone());
-        let job = Job::start(move || burst::start(&out, &b, audit));
-        self.running = Some(Running { session: None, starting: job.0, slot: ss, msg, to: self.goes_to(), beacon, chosen });
+        let token = StopToken::default();
+        let t = token.clone();
+        let job = Job::start(move || burst::start(&out, &b, audit, t));
+        self.running = Some(Running { session: None, starting: job.0, slot: ss, msg, to: self.goes_to(), token, beacon, chosen });
     }
 
     /// A QSO, a chosen message, a beacon or a burst is under way.

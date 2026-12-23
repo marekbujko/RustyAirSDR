@@ -24,11 +24,10 @@ use rusty_air_sdr_tx::radio::RadioList;
 use rusty_air_sdr_tx::safety::{self, AuditLog, LicenceClass, Target, TxPlan};
 use rusty_air_sdr_tx::sink::{FileFormat, SoundMode};
 use rusty_air_sdr_tx::voice::Modulation;
-use rusty_air_sdr_tx::{SessionConfig, TxSession};
+use rusty_air_sdr_tx::{SessionConfig, StopToken, TxSession};
 use state::{AudioIn, LogEntry, Saved, What};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 mod build;
@@ -68,7 +67,7 @@ struct TxPanel {
     session: Option<TxSession>,
     starting: Option<Receiver<Started>>,
     /// Set by a stop: a transmission that is still starting must not go on the air.
-    cancel: Arc<AtomicBool>,
+    cancel: StopToken,
     /// Target and frequency (MHz) of the transmission under way; the form can change meanwhile.
     on_air: (Target, f64),
     message: String,
@@ -106,7 +105,7 @@ impl Default for TxPanel {
             s: Saved::default(),
             session: None,
             starting: None,
-            cancel: Arc::default(),
+            cancel: StopToken::default(),
             on_air: (Target::DummyLoad, 0.0),
             message: String::new(),
             dtmf: Arc::new(DtmfQueue::new()),
@@ -205,7 +204,7 @@ impl TxPanel {
         let (tx, rx): (Sender<Started>, _) = channel();
         self.starting = Some(rx);
         self.on_air = (self.s.target, (center + offset) / 1e6);
-        self.cancel = Arc::default();
+        self.cancel = StopToken::default();
         let cancel = self.cancel.clone();
         self.message = "starting".into();
         let spawned = std::thread::Builder::new().name("rusty-air-sdr-tx-start".into()).spawn(move || {
@@ -221,6 +220,8 @@ impl TxPanel {
                 };
                 // a refusal is found before any sink (a radio) is opened
                 safety::check(&safety_cfg, &plan, &[], 0.0).map_err(|e| e.to_string())?;
+                // opening a radio can already key it
+                cancel.check()?;
                 let sink = build::open_sink(&s, center, &made.label)?;
                 let cfg = SessionConfig {
                     target: s.target,
@@ -229,6 +230,7 @@ impl TxPanel {
                     time_limit_s: duration,
                     trim_db: s.level_db.clamp(-60.0, 0.0),
                     audit: Some(audit),
+                    token: cancel.clone(),
                     ..SessionConfig::default()
                 };
                 let entry = LogEntry {
@@ -240,9 +242,7 @@ impl TxPanel {
                     seconds: 0.0,
                     ended: String::new(),
                 };
-                if cancel.load(Ordering::SeqCst) {
-                    return Err("stopped".into());
-                }
+                cancel.check()?;
                 let session = rusty_air_sdr_tx::start_checked(&safety_cfg, &plan, sink, made.payload, cfg).map_err(|e| e.to_string())?;
                 Ok((session, entry))
             })();
@@ -256,9 +256,8 @@ impl TxPanel {
 
     fn stop(&mut self) {
         rusty_air_sdr_tx::stop_all();
-        // a session that comes too late finds no receiver, and stops when it is dropped
-        self.cancel.store(true, Ordering::SeqCst);
-        self.starting = None;
+        // `starting` stays until the worker let the radio go, so a new start does not find it in use
+        self.cancel.cancel();
         self.dtmf.clear();
         self.live.set_ptt(false);
         if let Some(s) = &mut self.session {
@@ -299,7 +298,9 @@ impl TxPanel {
                 self.s.center_mhz = cx.center / 1e6;
                 self.s.offset_khz = cx.offset / 1e3;
             }
-            let (word, col) = if busy {
+            let (word, col) = if busy && self.cancel.stopped() {
+                ("Stopping", Color32::YELLOW)
+            } else if busy {
                 if self.on_air.0.is_rf() { ("ON AIR", Color32::LIGHT_RED) } else { ("SENDING (no RF)", Color32::YELLOW) }
             } else {
                 ("Idle", ui.visuals().weak_text_color())
@@ -308,6 +309,13 @@ impl TxPanel {
             let mhz = if busy { self.on_air.1 } else { self.s.center_mhz + self.s.offset_khz / 1e3 };
             ui.label(format!("{mhz:.6} MHz"));
         });
+    }
+}
+
+/// A receiver that is closed while its transmission starts.
+impl Drop for TxPanel {
+    fn drop(&mut self) {
+        self.cancel.cancel();
     }
 }
 
@@ -335,7 +343,7 @@ impl Panel for TxPanel {
     fn transmit_state(&self) -> Option<String> {
         let word = if self.on_air.0.is_rf() { "ON AIR" } else { "SENDING (no RF)" };
         // the held push-to-talk button is its own stop, and a bar could cover it
-        (self.sending() && !self.ptt_down).then(|| format!("{word}: {:.6} MHz (TX page)", self.on_air.1))
+        (self.sending() && !self.ptt_down && !self.cancel.stopped()).then(|| format!("{word}: {:.6} MHz (TX page)", self.on_air.1))
     }
     fn transmit_halt(&mut self) {
         self.stop();
