@@ -420,12 +420,20 @@ impl FastScanner {
         self.tune_room(hop, ((n - nb) / 2 - n / 40).clamp(n / 20, n / 10))
     }
 
-    /// The least tuning beside the centre of step `hop` (bins) that brings
-    /// the whole step into the good part of the capture: 0, unless the
-    /// engine tunes the radio beside the DC spike and the step is wide.
+    /// The least tuning beside the centre of step `hop` (bins) that keeps
+    /// the whole step in the good part of the capture: 0, unless the engine
+    /// tunes the radio beside the DC spike and the step is wide. A step that
+    /// must move goes as far off the roll-off as [`Self::tune_slack`] asks:
+    /// moved, it has no calibration by bins, and the smooth shape takes away
+    /// only a little of the roll-off.
     pub fn tune_offset(&self, hop: usize) -> i64 {
-        let room = self.tune_room(hop, self.plan.fft_size as i64 / 20);
-        room.map_or(0, |(lo, hi)| 0.clamp(lo, hi))
+        match self.tune_room(hop, self.plan.fft_size as i64 / 20) {
+            Some((lo, hi)) if lo > 0 || hi < 0 => {
+                let (lo, hi) = self.tune_slack(hop).unwrap_or((lo, hi));
+                0.clamp(lo, hi)
+            }
+            _ => 0,
+        }
     }
 
     fn tune_room(&self, hop: usize, edge: i64) -> Option<(i64, i64)> {

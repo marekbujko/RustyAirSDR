@@ -261,3 +261,28 @@ fn continuous_partitioning_stays_off_the_roll_off() {
         }
     }
 }
+
+#[test]
+fn a_discrete_step_that_must_move_stays_off_the_roll_off() {
+    // 1.024 MS/s, tuned 125 kHz beside: a whole step does not fit at its centre
+    for (rate, shift, moves) in [(1.024e6, 125e3, true), (1.024e6, -125e3, true), (2.4e6, 125e3, false), (1.024e6, 0.0, false)] {
+        let mut r = radio_profile("rtlsdr");
+        r.rate_hz = rate;
+        let p = crate::fastscan::ScanProfile { bands: "440-460".into(), step_khz: 2.0, ..Default::default() };
+        let mut s = FastScanner::new(&crate::fastscan::to_config(&p, false), &r).unwrap();
+        s.set_lo_shift(shift);
+        let (n, bin) = (s.plan().fft_size as i64, s.plan().bin_hz);
+        let sb = (shift / bin).round() as i64;
+        assert!(s.plan().hops.len() >= 5);
+        for hop in 0..s.plan().hops.len() {
+            let h = s.plan().hops[hop];
+            let d = s.tune_offset(hop);
+            assert_eq!(d != 0, moves, "{rate} {shift} step {hop}: {d}");
+            if moves {
+                let (_, _, base) = s.hop_window(hop, h.center_hz + d as f64 * bin).unwrap();
+                let top = base + h.n_bins as i64;
+                assert!(base + sb >= n / 10 - 1 && top + sb <= n - n / 10 + 1, "{shift} step {hop}: {base}..{top} of {n}");
+            }
+        }
+    }
+}
