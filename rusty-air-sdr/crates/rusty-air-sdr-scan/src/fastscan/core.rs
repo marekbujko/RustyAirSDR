@@ -13,6 +13,7 @@ use rustfft::{Fft, FftPlanner};
 use std::sync::Arc;
 
 use super::floor::{DynamicFloor, HopCalibration};
+use super::shape::CaptureShape;
 use super::hits::{HitEvent, HitTracker, find_candidates};
 use super::plan::{FastPlan, plan_fast};
 use super::profile::FastScanConfig;
@@ -65,6 +66,8 @@ pub struct FastScanner {
     buf: Vec<Complex32>,
     pw: Vec<f32>,
     cal: HopCalibration,
+    /// The smooth shape, where `cal` cannot be used.
+    shape: CaptureShape,
     floor: DynamicFloor,
     tracker: HitTracker,
     qual: Qualifier,
@@ -119,6 +122,7 @@ impl FastScanner {
             buf: vec![Complex32::default(); n],
             pw: vec![0.0; n],
             cal,
+            shape: CaptureShape::new(n, plan.hops.len(), plan.rate_hz),
             floor,
             tracker: HitTracker::new(c.hits),
             qual: Qualifier::new(c.qualify),
@@ -266,15 +270,23 @@ impl FastScanner {
         let Some((j0, j1, base)) = self.hop_window(hop, centre_hz) else {
             return ev;
         };
+        // The shape of the step is learned as the median over the steps: with
+        // few steps it learns the signals themselves and takes away a steady
+        // carrier (or makes a wide one flat), so it is not used then, nor
+        // when the radio is tuned beside the step's centre (continuous
+        // partitioning). There, a smooth shape of the whole capture is taken
+        // from the traces only: the detector judges what was received.
+        let off = ((h.center_hz - centre_hz) / bin).round() as i64;
+        let cal = off == 0 && self.plan.hops.len() >= MIN_CAL_HOPS;
+        let smooth = if cal {
+            None
+        } else {
+            self.shape.learn(&self.pw, hop, centre_hz)
+        };
         // The middle `u` bins of the capture, which hold the step on a
         // radio tuned to it (and lie a little to one side of it for a file).
         let w0 = (n / 2 - u / 2) as usize;
         let mut step = self.pw[w0..w0 + u as usize].to_vec();
-        let off = ((h.center_hz - centre_hz) / bin).round() as i64;
-        // The shape of the step is learned as the median over the steps: with
-        // few steps it learns the signals themselves and takes away a steady
-        // carrier (or makes a wide one flat), so it is not used then.
-        let cal = off == 0 && self.plan.hops.len() >= MIN_CAL_HOPS;
         if cal {
             self.cal.apply(&mut step);
         }
@@ -341,6 +353,8 @@ impl FastScanner {
         let tr = &mut self.traces;
         for (j, &v) in part.iter().enumerate() {
             let b = g0 + j;
+            let k = (base + (j0 + j) as i64) as usize;
+            let v = v - smooth.as_ref().map_or(0.0, |s| s.at(k));
             tr.cur[b] = v;
             tr.avg[b] = if tr.avg[b] <= NO_DB {
                 v
