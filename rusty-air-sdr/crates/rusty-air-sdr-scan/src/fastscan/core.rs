@@ -294,10 +294,10 @@ impl FastScanner {
         // good part of the capture and the range go: a signal across the
         // border of two steps is then seen whole (from the step that holds
         // its centre) and not as two halves.
-        let edge = n / 20;
+        let (good_lo, good_hi) = self.good_bins(n / 20);
         let first = h.first_bin as i64;
-        let ja = (edge - base).max(-first).min(j0 as i64);
-        let jb = (n - edge - base)
+        let ja = (good_lo - base).max(-first).min(j0 as i64);
+        let jb = (good_hi - base)
             .min(self.plan.total_bins as i64 - first)
             .max(j1 as i64);
         let wide: Vec<f32> = (ja..jb)
@@ -379,9 +379,21 @@ impl FastScanner {
         ev
     }
 
+    /// The FFT bins [lo, hi) of a capture that are `edge` bins or more from
+    /// both edges of what the radio received. Tuned beside (`lo_shift_hz`),
+    /// the radio's band lies that far below the capture's: its lower end is
+    /// wrapped to the capture's upper end, where it is no signal of that
+    /// frequency (the engine's `valid_span`).
+    fn good_bins(&self, edge: i64) -> (i64, i64) {
+        let n = self.plan.fft_size as i64;
+        let shift = (self.lo_shift_hz / self.plan.bin_hz).round() as i64;
+        ((edge - shift).max(0), (n - edge - shift).min(n))
+    }
+
     /// The bins [j0, j1) of step `hop` that a capture at `centre_hz` holds
-    /// in its good part (5 % of the rate at each edge is not used), and
-    /// the FFT index of bin 0 of the step. None: fewer than two bins.
+    /// in its good part (5 % of the rate at each edge of the radio's band is
+    /// not used), and the FFT index of bin 0 of the step. None: fewer than
+    /// two bins.
     pub fn hop_window(&self, hop: usize, centre_hz: f64) -> Option<(usize, usize, i64)> {
         let h = self.plan.hops.get(hop)?;
         let n = self.plan.fft_size as i64;
@@ -389,35 +401,52 @@ impl FastScanner {
         // bins of the step below its centre
         let lead = ((h.center_hz - h.lo_hz) / self.plan.bin_hz).round() as i64;
         let base = n / 2 - lead + off;
-        let edge = n / 20;
-        let j0 = (edge - base).max(0);
-        let j1 = (n - edge - base).min(h.n_bins as i64);
+        let (lo, hi) = self.good_bins(n / 20);
+        let j0 = (lo - base).max(0);
+        let j1 = (hi - base).min(h.n_bins as i64);
         (j1 - j0 >= 2).then_some((j0 as usize, j1 as usize, base))
     }
 
     /// How far (in bins, inclusive) the radio may be tuned beside the
-    /// centre of step `hop` while the whole step stays in the good part of
-    /// the capture (see [`Self::hop_window`]): +1 tunes one bin higher. A
-    /// step that keeps the radio's DC spot off its bins keeps it off them.
-    /// None: no room (the step takes the whole good part).
+    /// centre of step `hop` for the continuous partitioning: +1 tunes one
+    /// bin higher. The whole step stays 10 % of the rate off the edges of
+    /// the radio's band, less when the step is too wide for that but never
+    /// under the 5 % of [`Self::hop_window`]: at 5 % an RTL-SDR is some 4 dB
+    /// down, at 10 % under 1 dB. A step that keeps the radio's DC spot off
+    /// its bins keeps it off them. None: no room.
     pub fn tune_slack(&self, hop: usize) -> Option<(i64, i64)> {
+        let n = self.plan.fft_size as i64;
+        let nb = self.plan.hops.get(hop)?.n_bins as i64;
+        self.tune_room(hop, ((n - nb) / 2 - n / 40).clamp(n / 20, n / 10))
+    }
+
+    /// The least tuning beside the centre of step `hop` (bins) that brings
+    /// the whole step into the good part of the capture: 0, unless the
+    /// engine tunes the radio beside the DC spike and the step is wide.
+    pub fn tune_offset(&self, hop: usize) -> i64 {
+        let room = self.tune_room(hop, self.plan.fft_size as i64 / 20);
+        room.map_or(0, |(lo, hi)| 0.clamp(lo, hi))
+    }
+
+    fn tune_room(&self, hop: usize, edge: i64) -> Option<(i64, i64)> {
         let h = self.plan.hops.get(hop)?;
         let n = self.plan.fft_size as i64;
         let nb = h.n_bins as i64;
         let lead = ((h.center_hz - h.lo_hz) / self.plan.bin_hz).round() as i64;
-        let edge = n / 20;
+        let (good_lo, good_hi) = self.good_bins(edge);
         // FFT index of the step's bin 0 when tuned `d` bins higher:
-        // n/2 - lead - d, which must be >= edge with the step ending by n - edge
-        let mut lo = nb + edge - n / 2 - lead;
-        let mut hi = n / 2 - lead - edge;
-        // the DC spot sits at bin lead + d of the step
+        // n/2 - lead - d, from good_lo to good_hi - nb
+        let mut lo = n / 2 - lead + nb - good_hi;
+        let mut hi = n / 2 - lead - good_lo;
+        // the DC spot sits at bin dc + d of the step
         const DC_GAP: i64 = 4;
-        if lead >= nb {
-            lo = lo.max(nb + DC_GAP - lead);
-        } else if lead < 0 {
-            hi = hi.min(-DC_GAP - lead);
+        let dc = lead - (self.lo_shift_hz / self.plan.bin_hz).round() as i64;
+        if dc >= nb {
+            lo = lo.max(nb + DC_GAP - dc);
+        } else if dc < 0 {
+            hi = hi.min(-DC_GAP - dc);
         }
-        (hi > lo).then_some((lo, hi))
+        (hi >= lo).then_some((lo, hi))
     }
 
     /// Stop: every active hit ends.

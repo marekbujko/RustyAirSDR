@@ -7,12 +7,18 @@
 use super::*;
 
 impl FastScanTap {
-    /// A random shift of the step now inside its [`FastScanner::tune_slack`]
-    /// (0 when it has none), in whole bins.
-    pub(super) fn jitter_hz(&mut self) -> f64 {
-        let Some(sc) = self.sc.as_ref() else { return 0.0 };
+    /// How far beside its centre the step now is tuned, in whole bins: a
+    /// random place inside its [`FastScanner::tune_slack`] (continuous
+    /// partitioning), else [`FastScanner::tune_offset`].
+    pub(super) fn beside_hz(&mut self) -> f64 {
+        let shift = self.tuning.as_ref().map_or(0.0, |t| t.dc_shift);
+        let continuous = self.start.as_ref().is_some_and(|s| s.continuous);
+        let Some(sc) = self.sc.as_mut() else { return 0.0 };
+        sc.set_lo_shift(shift);
         let p = sc.plan();
-        let Some((lo, hi)) = sc.tune_slack(p.order[self.pos]) else { return 0.0 };
+        let hop = p.order[self.pos];
+        let slack = if continuous { sc.tune_slack(hop) } else { None };
+        let Some((lo, hi)) = slack else { return sc.tune_offset(hop) as f64 * p.bin_hz };
         // xorshift64*
         let x = &mut self.jitter;
         *x ^= *x >> 12;
