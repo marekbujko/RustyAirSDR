@@ -176,3 +176,50 @@ fn the_tuned_beside_dc_spot_is_not_a_channel() {
         ch.iter().map(|c| c.hit.freq_hz).collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn the_dc_spot_leaves_no_flat_stripe_in_noise() {
+    // 2 % of the rate was drawn over with a straight line in the middle of
+    // each step: a dark stripe of 66 kHz at 3.2 MS/s in the waterfall
+    // (12.5 kHz: the Sweep page's own step, where even 5 bins are 47 kHz)
+    let cases = [(2.4e6, 300.0), (2.56e6, 1e3), (3.2e6, 1e3), (2.4e6, 12.5e3), (3.2e6, 12.5e3)];
+    for ((rate_hz, bin_hz), shift) in cases.into_iter().flat_map(|c| [(c, 0.0), (c, 125e3)]) {
+        let r = RadioProfile {
+            rate_hz,
+            ..radio_profile("rtlsdr")
+        };
+        let mut c = to_config(
+            &ScanProfile {
+                bands: "453-457".into(),
+                ..ScanProfile::default()
+            },
+            false,
+        );
+        c.bin_hz = bin_hz;
+        let mut sc = FastScanner::new(&c, &r).unwrap();
+        sc.set_lo_shift(shift);
+        let hops = sc.plan().hops.clone();
+        let mut seed = 7u32;
+        let mut rnd = || {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            (seed >> 8) as f32 / (1u32 << 24) as f32 - 0.5
+        };
+        sc.begin_pass();
+        for (i, h) in hops.iter().enumerate() {
+            let x: Vec<Complex32> = (0..sc.plan().samples_per_hop)
+                .map(|_| Complex32::new(rnd(), rnd()) * 1e-3)
+                .collect();
+            sc.process_hop(i, &x, h.center_hz, 1.0 + i as f64 * 0.01);
+        }
+        // the longest run of bins on a straight line
+        let (mut run, mut longest) = (0, 0);
+        for w in sc.traces().cur.windows(3) {
+            let straight = (w[2] - 2.0 * w[1] + w[0]).abs() < 1e-3;
+            run = if straight { run + 1 } else { 0 };
+            longest = longest.max(run);
+        }
+        // `longest` windows are `longest + 2` bins on one line
+        let most = if bin_hz > 5e3 { 2 } else { 8 };
+        assert!(longest <= most, "{rate_hz} {bin_hz} {shift}: {longest} bins in a straight line");
+    }
+}

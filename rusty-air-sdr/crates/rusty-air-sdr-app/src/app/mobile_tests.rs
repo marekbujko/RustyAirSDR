@@ -455,3 +455,16 @@ fn band_scan_on_the_phone() {
     assert!(h.query_by_label("Play Radio 4").is_none());
     h.get_by_label("The last band scan was in DAB: its results are not shown here.");
 }
+
+#[test]
+fn the_recordings_folder_is_told_on_the_radio_tab() {
+    let mut app = new_app();
+    app.mobile.tab = PhoneTab::Radio;
+    let mut h = harness(app, PHONE);
+    h.run();
+    // a touch screen has no hover text: the folder is a line of its own, in the width of the phone
+    let line = h.get_by_label_contains("Saved in ").rect();
+    assert!(line.left() >= 0.0 && line.right() <= PHONE.x, "{line:?}");
+    let open = h.get_by_label("Open folder").rect();
+    assert!(open.height() >= 30.0 && open.right() <= PHONE.x && open.top() > line.top(), "{open:?}");
+}

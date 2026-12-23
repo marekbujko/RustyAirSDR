@@ -360,10 +360,14 @@ impl RustyAirSdrApp {
     }
 
     /// Opens the file list of the phone layout on `dir` (Android: the files folder of the app),
-    /// with the IQ recordings of the app (its `Recordings` folder) first.
+    /// with the IQ recordings of the app (the `Recordings` folders) first.
     pub(super) fn open_file_list(&mut self, dir: std::path::PathBuf) {
-        let mut files = crate::filedlg::list_iq_files(&dir.join("Recordings"), MAX_FILES);
-        files.extend(crate::filedlg::list_iq_files(&dir, MAX_FILES.saturating_sub(files.len())));
+        let mut files = Vec::new();
+        for d in crate::filedlg::shared_dir().iter().chain([&dir]) {
+            for d in [&d.join("Recordings"), d] {
+                files.extend(crate::filedlg::list_iq_files(d, MAX_FILES.saturating_sub(files.len())));
+            }
+        }
         self.mobile.files = Some((dir, files));
     }
 
@@ -374,8 +378,10 @@ impl RustyAirSdrApp {
         };
         let (mut open, mut picked, mut again) = (true, None, false);
         egui::Window::new("Open IQ file").open(&mut open).collapsible(false).anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0)).show(ctx, |ui| {
-            ui.label(format!("Recordings in {}", dir.display()));
-            ui.weak("Copy recordings to this folder with a file manager or from a computer.");
+            let shared = crate::filedlg::shared_dir();
+            ui.label(format!("Recordings in {}", shared.as_ref().unwrap_or(dir).display()));
+            // Android shows an app only its own files in the shared folder
+            ui.weak(if shared.is_some() { "For a file from another app or a computer, pick it on the phone." } else { "Copy recordings to this folder with a file manager or from a computer." });
             again = ui.button("Read the folder again").clicked();
             if cfg!(target_os = "android") && ui.button("Pick a file on the phone…").on_hover_text("Opens the file picker of Android. The file is copied into the folder of the app.").clicked() {
                 // an error is shown as a notice (`picker::start`)

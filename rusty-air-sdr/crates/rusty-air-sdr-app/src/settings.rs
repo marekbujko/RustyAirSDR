@@ -171,7 +171,7 @@ impl SourceForm {
                     "" => None,
                     t => Some(parse_freq_mhz(t).ok_or_else(|| format!("bad centre frequency \"{t}\""))?),
                 };
-                Ok(SourceKind::File { path: path.to_owned(), rate, center, looped: self.file_loop })
+                Ok(SourceKind::File { path: crate::filedlg::moved_file(path), rate, center, looped: self.file_loop })
             }
             SourceType::RtlTcp => {
                 let host = self.rtl_host.trim();
