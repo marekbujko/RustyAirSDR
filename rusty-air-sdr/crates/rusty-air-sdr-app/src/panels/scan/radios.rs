@@ -276,21 +276,23 @@ impl Panel for RadiosPanel {
         }
         ui.add_space(8.0);
         ui.label(RichText::new("Radio families that the sweep knows").strong());
-        egui::Grid::new("radio-families").striped(true).num_columns(6).spacing([16.0, 3.0]).show(ui, |ui| {
-            for h in ["Radio", "Span", "Usable per step", "Settle", "Sweep (ceiling)", "Firmware sweep"] {
-                ui.label(RichText::new(h).strong());
-            }
-            ui.end_row();
-            for r in radio_profiles() {
-                let (span, usable, speed) = figures(&r);
-                ui.label(&r.name);
-                ui.label(span);
-                ui.label(usable);
-                ui.label(format!("{:.1} ms", r.settle_s * 1e3));
-                ui.label(speed);
-                ui.label(if r.native_sweep { "yes" } else { "-" });
+        egui::ScrollArea::horizontal().id_salt("radio-families-scroll").show(ui, |ui| {
+            egui::Grid::new("radio-families").striped(true).num_columns(6).spacing([16.0, 3.0]).show(ui, |ui| {
+                for h in ["Radio", "Span", "Usable per step", "Settle", "Sweep (ceiling)", "Firmware sweep"] {
+                    ui.label(RichText::new(h).strong());
+                }
                 ui.end_row();
-            }
+                for r in radio_profiles() {
+                    let (span, usable, speed) = figures(&r);
+                    ui.label(&r.name);
+                    ui.label(span);
+                    ui.label(usable);
+                    ui.label(format!("{:.1} ms", r.settle_s * 1e3));
+                    ui.label(speed);
+                    ui.label(if r.native_sweep { "yes" } else { "-" });
+                    ui.end_row();
+                }
+            });
         });
     }
     fn save(&self) -> Option<String> {

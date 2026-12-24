@@ -420,3 +420,18 @@ fn the_advanced_sweep_options_fit_a_phone() {
         assert!(fw.accesskit_node().is_disabled() && fw.rect().right() <= size.x + 0.5, "only a HackRF has it");
     }
 }
+
+/// A phone held sideways has the desktop's row of buttons: the preset list wraps to a line of its own, whole.
+#[test]
+fn the_sweep_preset_is_whole_on_a_phone_held_sideways() {
+    for w in [640.0, 780.0, 844.0] {
+        let mut app = new_app();
+        app.s.workspace = Workspace::Scan;
+        app.s.scan_tab = "Sweep range".into();
+        let mut h = harness(app, vec2(w, 360.0));
+        h.run();
+        assert!(h.state().0.mobile.on);
+        let boxes: Vec<_> = h.get_all_by_role(egui::accesskit::Role::ComboBox).map(|n| n.rect()).filter(|r| r.is_finite()).collect();
+        assert!(!boxes.is_empty() && boxes.iter().all(|r| r.right() <= w + 0.5), "{w}: {boxes:?}");
+    }
+}

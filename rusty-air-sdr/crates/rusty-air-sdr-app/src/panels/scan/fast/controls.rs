@@ -51,6 +51,8 @@ impl FastPanel {
                 self.run_buttons(ui, cx, run);
                 ui.add_enabled(!run, egui::TextEdit::singleline(&mut self.saved.profile.bands).desired_width(220.0)).on_hover_text(BANDS_HELP);
                 ui.label("range MHz");
+                // on a line of its own when the rest of this one is too short (a phone held sideways)
+                crate::widgets::phone_bar::keep_together(ui, 270.0);
                 self.preset_combo(ui, run, 240.0);
                 self.identify_switch(ui, run);
             });
