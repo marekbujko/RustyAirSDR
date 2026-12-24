@@ -58,6 +58,8 @@ pub struct TunerUi {
     second_search: String,
     /// The mode list in the Second mode pop-up is open.
     second_list: bool,
+    /// The frequency of the second mode, when it is the default of a mode that was picked before.
+    second_default: Option<Hz>,
 }
 
 /// Rates offered when the radio does not give its list.
@@ -182,14 +184,17 @@ pub fn second_fit(center: Hz, rate: f64, freq: Hz) -> Result<String, String> {
     }
 }
 
-/// The frequency of the second mode after its mode went from `old` to `new`. One that `fits` in the captured band stays:
-/// the default of the new mode is mostly elsewhere, and a second mode that runs would stop. The default comes in place
-/// of a frequency that does not fit, and of the default of the old mode, which the user did not choose.
-fn freq_for(old: ModeId, new: ModeId, freq: Hz, fits: impl Fn(Hz) -> bool) -> Hz {
-    let default = |m| registry::info(m).map(|i| i.default_frequency);
-    let Some(d) = default(new) else { return freq };
-    let chosen = default(old).is_none_or(|o| (o - freq).abs() > 1.0);
-    if fits(freq) && (chosen || !fits(d)) { freq } else { d }
+/// The modes that are on the same channels everywhere: their default frequency is the only one where they decode. The
+/// others with a default on one channel (ACARS, APRS, POCSAG) have more channels, or another one in each region.
+const FIXED: [ModeId; 2] = [ModeId("ais"), ModeId("adsb")];
+
+/// The frequency of the second mode after its mode went to `new`, and if the user chose it (`chosen`: that of `freq`).
+/// One that `fits` in the captured band stays: the default of the new mode is mostly elsewhere, and a second mode that
+/// runs would stop. The default comes in place of a frequency that does not fit, and, when it fits itself, of one that
+/// the user did not choose or where the new mode decodes nothing ([`FIXED`]).
+fn freq_for(new: ModeId, freq: Hz, chosen: bool, fits: impl Fn(Hz) -> bool) -> (Hz, bool) {
+    let Some(d) = registry::info(new).map(|i| i.default_frequency) else { return (freq, chosen) };
+    if fits(freq) && (!fits(d) || (chosen && !FIXED.contains(&new))) { (freq, chosen) } else { (d, false) }
 }
 
 /// The Second mode button and its pop-up.
@@ -214,13 +219,18 @@ pub fn second_mode(ui: &mut Ui, s: &mut Settings, snap: &Snapshot, t: &mut Tuner
         let (center, rate) = if snap.sample_rate > 0.0 { (snap.center, snap.sample_rate) } else { (first_center, first_rate) };
         let old = f.mode;
         if mode_picker_inline(ui, "second-mode-picker", &mut f.mode, &mut t.second_search, &mut t.second_list) {
-            f.freq = freq_for(old, f.mode, f.freq, |hz| second_fit(center, rate, hz).is_ok());
+            let is = |d: Option<Hz>| d.is_some_and(|d| (d - f.freq).abs() <= 1.0);
+            let chosen = !is(registry::info(old).map(|i| i.default_frequency)) && !is(t.second_default);
+            let (freq, chosen) = freq_for(f.mode, f.freq, chosen, |hz| second_fit(center, rate, hz).is_ok());
+            f.freq = freq;
+            t.second_default = (!chosen).then_some(freq);
         }
         ui.horizontal(|ui| {
             let mut mhz = f.freq / 1e6;
             let d = ui.add(egui::DragValue::new(&mut mhz).speed(0.001).max_decimals(4).range(0.001..=100_000.0));
             if d.changed() {
                 f.freq = mhz * 1e6;
+                t.second_default = None;
             }
             d.labelled_by(ui.label("MHz").id);
         });

@@ -175,26 +175,55 @@ fn a_new_second_mode_keeps_a_frequency_that_fits() {
         (ais, 2.4e6, ais, ais), // the default of the old mode, but the new one does not fit
         (300e6, 900e6, ais, nfm), // both defaults fit
     ] {
-        let second = crate::widgets::tuner::SecondForm { on: true, mode: ModeId("ais"), freq: before, audio: true };
-        let s = Settings { second, ..Settings::default() };
-        let snap = Snapshot { center, sample_rate: rate, running: true, ..Snapshot::default() };
-        let mut h = Harness::builder().with_size(egui::vec2(420.0, 700.0)).build_ui_state(
-            move |ui, (s, t, out): &mut TunerState| second_mode(ui, s, &snap, t, out),
-            (s, TunerUi::default(), Vec::new()),
-        );
-        h.run();
-        h.get_by_label_contains("Second: ").click();
-        h.run();
-        combo(&h, rusty_air_sdr_modes::registry::name(ModeId("ais"))).click();
-        h.run();
-        h.get_by_label("Search modes").type_text("nbfm");
-        h.run();
-        h.get_by_label(rusty_air_sdr_modes::registry::name(ModeId("nfm"))).click();
-        h.run();
-        let spec = SecondSpec { mode: ModeId("nfm"), freq: after, audio: true, call: false };
-        assert!(matches!(h.state().2.last(), Some(Command::SetSecondMode(Some(x))) if *x == spec), "{center} {before}: {:?}", h.state().2);
-        assert_eq!(h.query_by_label_contains("Does not fit").is_none(), (after - center).abs() < 0.45 * rate);
+        assert_eq!(freq_after_picks(center, rate, before, &["ais", "nfm"]), after, "{center} {before}");
     }
+}
+
+/// AIS and ADS-B are on the same channels everywhere: on the frequency of another mode they decode nothing.
+#[test]
+fn a_new_second_mode_with_fixed_channels_goes_to_them() {
+    let default = |m| rusty_air_sdr_modes::registry::info(ModeId(m)).expect("a mode").default_frequency;
+    let (ais, adsb, nfm, aprs) = (default("ais"), default("adsb"), default("nfm"), default("aprs"));
+    for (center, rate, before, picks, after) in [
+        (ais, 2.4e6, 161.8e6, &["nfm", "ais"][..], ais),
+        (adsb, 2.4e6, 1090.5e6, &["nfm", "adsb"], adsb),
+        (100e6, 2.4e6, 100.3e6, &["nfm", "ais"], 100.3e6), // its channels do not fit
+        (aprs, 2.4e6, 144.8e6, &["nfm", "aprs"], 144.8e6), // another channel in each region
+        // the default of AIS stays while ADS-B does not fit: it is not the user's own at the next pick
+        (300e6, 900e6, ais, &["ais", "adsb", "nfm"], nfm),
+        (300e6, 900e6, 161.8e6, &["nfm", "ais", "adsb", "nfm"], nfm),
+        (300e6, 900e6, 161.8e6, &["ais", "adsb", "nfm"], 161.8e6),
+    ] {
+        assert_eq!(freq_after_picks(center, rate, before, picks), after, "{center} {before} {picks:?}");
+    }
+}
+
+/// The frequency of a second mode that runs on `freq` with the first mode of `modes`, after the user picked the others.
+fn freq_after_picks(center: f64, rate: f64, freq: f64, modes: &[&'static str]) -> f64 {
+    let name = |m| rusty_air_sdr_modes::registry::name(ModeId(m));
+    let second = crate::widgets::tuner::SecondForm { on: true, mode: ModeId(modes[0]), freq, audio: true };
+    let s = Settings { second, ..Settings::default() };
+    let snap = Snapshot { center, sample_rate: rate, running: true, ..Snapshot::default() };
+    let mut h = Harness::builder().with_size(egui::vec2(420.0, 700.0)).build_ui_state(
+        move |ui, (s, t, out): &mut TunerState| second_mode(ui, s, &snap, t, out),
+        (s, TunerUi::default(), Vec::new()),
+    );
+    h.run();
+    h.get_by_label_contains("Second: ").click();
+    h.run();
+    for pick in modes.windows(2) {
+        combo(&h, name(pick[0])).click();
+        h.run();
+        h.get_by_label("Search modes").type_text(name(pick[1]));
+        h.run();
+        h.get_by_label(name(pick[1])).click();
+        h.run();
+        let spec = SecondSpec { mode: ModeId(pick[1]), freq: h.state().0.second.freq, audio: true, call: false };
+        assert!(matches!(h.state().2.last(), Some(Command::SetSecondMode(Some(x))) if *x == spec), "{:?}", h.state().2);
+    }
+    let after = h.state().0.second.freq;
+    assert_eq!(h.query_by_label_contains("Does not fit").is_none(), (after - center).abs() < 0.45 * rate);
+    after
 }
 
 #[test]
