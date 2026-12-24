@@ -295,18 +295,24 @@ impl Generator for SstvGen {
     }
 }
 
-fn image_out(im: &SstvImage, n: u64) -> ImageOut {
+/// `receiving`: more lines may come. A picture that was cut off is finished, so the gallery keeps it.
+fn image_out(im: &SstvImage, n: u64, receiving: bool) -> ImageOut {
+    let cut = if im.complete || receiving {
+        ""
+    } else {
+        ", cut off"
+    };
     let mut rgba = Vec::with_capacity(im.width * im.height * 4);
     for p in im.rgb.chunks_exact(3) {
         rgba.extend_from_slice(&[p[0], p[1], p[2], 255]);
     }
     ImageOut {
         key: format!("sstv-{n}"),
-        title: format!("SSTV {} ({} lines)", im.mode, im.lines),
+        title: format!("SSTV {} ({} lines{cut})", im.mode, im.lines),
         width: im.width as u32,
         height: im.height as u32,
         rgba,
-        partial: !im.complete,
+        partial: receiving,
     }
 }
 
@@ -359,7 +365,7 @@ impl Receiver for SstvReceiver {
             }
             for im in std::mem::take(&mut self.dec.finished) {
                 self.pictures += 1;
-                out.images.push(image_out(&im, self.pictures));
+                out.images.push(image_out(&im, self.pictures, false));
                 self.last = Some((im.mode, im.lines, im.slant_ppm, im.offset_hz));
                 let mut d = Decode::new(
                     ID,
@@ -385,8 +391,11 @@ impl Receiver for SstvReceiver {
             // the picture being received, about once a second
             if self.dec.active && self.samples >= self.emit_at && self.dec.take_dirty() {
                 self.emit_at = self.samples + AUDIO_RATE as u64;
-                out.images
-                    .push(image_out(&self.dec.snapshot(false), self.pictures + 1));
+                out.images.push(image_out(
+                    &self.dec.snapshot(false),
+                    self.pictures + 1,
+                    true,
+                ));
             }
         }
     }

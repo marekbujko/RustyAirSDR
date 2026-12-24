@@ -100,7 +100,9 @@ pub struct SstvDecoder {
     pulses: Vec<PulseLog>,
     rx: Rx,
     pub active: bool,
-    pulse_hold_until: u64,
+    /// The end of the last complete picture (samples). Pulses that go on soon after it are the rest of its transmission,
+    /// not a new picture; this moves on with them.
+    tail: f64,
     /// When the last sync pulse of the picture being received was seen (samples), wherever it was.
     last_pulse: f64,
     pub noise_filter: bool,

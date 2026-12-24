@@ -32,7 +32,7 @@ impl SstvDecoder {
             pulses: vec![PulseLog::default(); GUESSES.len()],
             rx: Rx::default(),
             active: false,
-            pulse_hold_until: 0,
+            tail: f64::NEG_INFINITY,
             last_pulse: 0.0,
             noise_filter: true,
             dirty: false,

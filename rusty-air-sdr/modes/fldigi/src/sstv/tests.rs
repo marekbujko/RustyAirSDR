@@ -270,5 +270,66 @@ fn a_picture_that_stops_half_way_ends() {
         .collect();
     assert_eq!(sums.len(), 1, "{sums:?}");
     assert!(sums[0].contains("(cut off)"), "{sums:?}");
+    // the last image is not shown as "receiving" any more
+    let last = r
+        .out
+        .iter()
+        .flat_map(|o| o.images.iter())
+        .next_back()
+        .unwrap();
+    assert!(
+        !last.partial && last.title.contains("cut off"),
+        "{}",
+        last.title
+    );
     assert!(!rx.status().locked);
+}
+
+/// The summaries of the pictures in `iq`.
+fn pictures(iq: &[Complex32]) -> Vec<String> {
+    let mut rx = SstvReceiver::new();
+    let mut v = Vec::new();
+    for c in iq.chunks(4096) {
+        let mut o = RxOutput::default();
+        rx.process(c, &mut o);
+        v.extend(o.decodes.into_iter().map(|d| d.summary));
+    }
+    v
+}
+
+#[test]
+fn the_next_picture_is_received_without_its_header() {
+    // tuned too far off for the VIS header, two pictures with the usual pause between them; Robot 36, Scottie DX (the
+    // longest lines) and PD50 (two picture lines in one)
+    for mode in [0, 6, 7] {
+        let sp = &table()[mode];
+        let secs = 2.0 * (sp.total_lines as f64 * sp.line_ms + 2810.0) / 1e3 + 1.0;
+        let mut g = SstvGen::new(mode, true, -200.0, 0.0);
+        let mut iq = vec![Complex32::default(); (secs * 12000.0) as usize];
+        g.generate(&mut iq);
+        let v = pictures(&iq);
+        let whole = format!("{} of {} lines", sp.height, sp.height);
+        assert!(
+            v.len() == 2 && v.iter().all(|s| s.ends_with(&whole)),
+            "{}: {v:?}",
+            sp.name
+        );
+    }
+}
+
+#[test]
+fn lines_that_go_on_after_a_picture_are_not_a_new_one() {
+    // the lines of the second picture follow the first without any pause, and three of them are lost
+    let sp = &table()[15];
+    let image = (sp.total_lines as f64 * sp.line_ms * 12.0) as usize;
+    let lead = (LEAD_MS * 12.0) as usize;
+    let mut g = SstvGen::new(15, false, 0.0, 0.0);
+    let mut iq = vec![Complex32::default(); lead + image + 12000];
+    g.generate(&mut iq);
+    let lines = iq[lead..lead + image].to_vec();
+    iq.splice(lead + image..lead + image, lines);
+    let lost = lead + image + 40 * 1200;
+    iq[lost..lost + 3 * 1200].fill(Complex32::default());
+    let v = pictures(&iq);
+    assert_eq!(v.len(), 1, "{v:?}");
 }

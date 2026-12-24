@@ -311,7 +311,7 @@ impl SstvDecoder {
         self.active = false;
         self.filter_rows(self.rx.rows, true);
         if complete {
-            self.pulse_hold_until = self.n + (self.spec().height as f64 * self.rx.period) as u64;
+            self.tail = self.n as f64;
         }
         if self.rx.rows > 4 || complete {
             let im = self.snapshot(complete);
