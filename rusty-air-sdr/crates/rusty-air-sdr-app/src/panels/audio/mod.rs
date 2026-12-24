@@ -27,6 +27,8 @@ use std::sync::Arc;
 mod call_file;
 mod call_rec;
 #[cfg(test)]
+mod call_rec_modes_tests;
+#[cfg(test)]
 mod call_rec_tests;
 mod codec_keys;
 mod iq_request;

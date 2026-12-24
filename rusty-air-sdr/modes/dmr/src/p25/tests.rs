@@ -88,6 +88,11 @@ fn check(d: &[Decode]) {
         has(d, &format!("data packet to LLID {LLID}, SAP 4")),
         "{s:#?}"
     );
+    // the call is told while its voice is heard, and an encrypted one says so
+    let starts: Vec<_> = d.iter().filter(|x| x.fields.contains(&("voice".into(), "on".into()))).collect();
+    assert!(starts.len() >= 3, "{s:#?}");
+    let enc = |x: &Decode| x.fields.contains(&("encrypted".into(), "yes".into()));
+    assert!(starts.iter().all(|x| enc(x) == x.summary.contains(&CALL2.0.to_string())), "{s:#?}");
     let end = d
         .iter()
         .find(|x| {

@@ -28,6 +28,8 @@ const SYNC_MAX_HYP: u32 = 2;
 const MAX_AFC_HZ: f64 = 7500.0;
 const LOST_DIBITS: usize = 2 * SLOTS * BURST;
 const CALL_TIMEOUT_S: f64 = 2.0;
+/// A call whose two ends do not come is told after this many voice frames (0.8 s).
+const START_WAIT: u32 = 40;
 
 fn wrap(mut a: f32) -> f32 {
     if !a.is_finite() {
@@ -69,6 +71,8 @@ struct Call {
     emergency: bool,
     voice: u32,
     start_s: f64,
+    /// The decode of the start was sent.
+    told: bool,
 }
 
 #[derive(Default)]
@@ -387,6 +391,15 @@ impl Receiver for P25p2Rx {
         if self.now() - self.last_table_s >= 1.0 && !self.talkgroups.is_empty() {
             self.last_table_s = self.now();
             out.tables.push(self.table());
+        }
+    }
+    fn flush(&mut self) -> RxOutput {
+        for ci in 0..2 {
+            self.end_call(ci, "end of the input");
+        }
+        RxOutput {
+            decodes: std::mem::take(&mut self.out),
+            ..RxOutput::default()
         }
     }
     fn status(&self) -> RxStatus {

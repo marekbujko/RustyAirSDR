@@ -72,6 +72,40 @@ impl P25p2Rx {
         self.last_act[ci] = self.now();
     }
 
+    /// The start of the call, when it is known who talks to whom and whether it is encrypted (no voice is played before
+    /// that): the Calls tab shows the call while it is on the air, and its sound belongs to it. The decode with the length
+    /// comes when it ends.
+    pub(super) fn tell_start(&mut self, ci: usize) {
+        let c = &mut self.calls[ci];
+        let known = (c.src >= 0 && c.dst >= 0) || c.voice >= START_WAIT;
+        if !c.active || c.told || !c.crypto_known || !known {
+            return;
+        }
+        c.told = true;
+        let who = |v: i64| if v >= 0 { v.to_string() } else { "?".into() };
+        let d = Decode::new(
+            ID,
+            format!(
+                "P25 Phase 2 slot {}: call {} -> {}{}{}{} starts",
+                ci + 1,
+                who(c.src),
+                if c.group { "TG " } else { "" },
+                who(c.dst),
+                if c.emergency { ", EMERGENCY," } else { "" },
+                if c.encrypted { ", encrypted," } else { "" }
+            ),
+        )
+        .field("type", "call")
+        .field("slot", ci + 1)
+        .field("src", c.src)
+        .field("dst", c.dst)
+        .field("group", c.group)
+        .field("encrypted", c.encrypted)
+        .field("emergency", c.emergency)
+        .field("voice", "on");
+        self.emit(d);
+    }
+
     pub(super) fn end_call(&mut self, ci: usize, why: &str) {
         if !self.calls[ci].active {
             return;
@@ -147,6 +181,7 @@ impl P25p2Rx {
         }
         self.calls[ci].voice += 1;
         self.voice_frames += 1;
+        self.tell_start(ci);
         let c = &self.calls[ci];
         if !c.crypto_known || c.encrypted {
             return;
@@ -161,6 +196,15 @@ impl P25p2Rx {
         self.last_act[ci] = self.now();
         if !self.calls[ci].active {
             self.start_call(ci, src, dst, group, None, svc, true);
+            return;
+        }
+        let c = &self.calls[ci];
+        if c.told && c.group && !group && c.dst >= 0 && c.dst != dst {
+            // it was told as a call to a talkgroup, but is one to a unit
+            let (alg, key) = (c.alg, c.key);
+            self.end_call(ci, "replaced");
+            self.start_call(ci, src, dst, group, Some(alg), svc, true);
+            self.calls[ci].key = key;
             return;
         }
         let c = &mut self.calls[ci];

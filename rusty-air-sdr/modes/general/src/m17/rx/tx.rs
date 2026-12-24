@@ -35,7 +35,7 @@ impl M17Rx {
         self.tx_on = false;
         self.polarity = 0;
         let t = std::mem::take(&mut self.tx);
-        if t.done || (t.src.is_empty() && t.frames == 0) {
+        if t.done || (!t.told && t.src.is_empty() && t.frames == 0) {
             return;
         }
         let mut sum = format!(
@@ -63,6 +63,7 @@ impl M17Rx {
             .field("src", &t.src)
             .field("dst", &t.dst)
             .field("type", &t.typ)
+            .field("encrypted", if t.enc.is_empty() { "no" } else { "yes" })
             .field("frames", t.frames)
             .field("bad_frames", t.bad_frames)
             .field("duration_s", format!("{:.2}", t.dur_s))
@@ -116,6 +117,37 @@ impl M17Rx {
                     .field("speed_kmh", format!("{:.1}", g.speed_kmh))
                     .field("bearing", g.bearing);
             }
+        }
+        self.pending.push(d);
+        self.decodes += 1;
+    }
+
+    /// The start of a voice call, at once when its link setup is known (the Calls tab shows the call while it is on the
+    /// air, and its sound belongs to it). The decode with the length comes from [`Self::end_tx`].
+    pub(super) fn tell_start(&mut self) {
+        let voice = self.type_known && p::type_stream(self.typ) && p::type_data(self.typ) >= 2;
+        let known = self.lsf_known || self.tx.frames >= START_WAIT;
+        if !self.tx_on || self.tx.told || !voice || !known {
+            return;
+        }
+        self.tx.told = true;
+        let t = &self.tx;
+        let mut d = Decode::new(
+            ID,
+            format!(
+                "Call {} -> {}{} starts",
+                if t.src.is_empty() { "?" } else { &t.src },
+                if t.dst.is_empty() { "?" } else { &t.dst },
+                if t.enc.is_empty() { "" } else { ", encrypted," }
+            ),
+        )
+        .field("src", &t.src)
+        .field("dst", &t.dst)
+        .field("type", &t.typ)
+        .field("encrypted", if t.enc.is_empty() { "no" } else { "yes" })
+        .field("voice", "on");
+        if let Some(c) = t.can {
+            d = d.field("can", c);
         }
         self.pending.push(d);
         self.decodes += 1;
@@ -187,6 +219,7 @@ impl M17Rx {
         self.begin_tx(!p::type_stream(l.typ), s);
         self.apply_lsf(&l, false);
         self.lich_buf = *lsf;
+        self.tell_start();
     }
 
     pub(super) fn on_stream(&mut self, fr: &p::StreamFrame, s: i64) {
@@ -210,11 +243,20 @@ impl M17Rx {
             if cnt == 5 && self.lich_mask == 0x3F {
                 let (l, ok) = p::lsf_unpack(&self.lich_buf);
                 if ok {
+                    let (src, dst) = (p::decode_callsign(l.src), p::decode_callsign(l.dst));
+                    if self.tx.told && self.lsf_known && (src != self.tx.src || dst != self.tx.dst) {
+                        // another call: the end of the last one and the start of this one were lost
+                        self.end_tx();
+                        self.begin_tx(false, s - 5 * FRAME);
+                        self.tx.frames = 6;
+                        self.tx.dur_s = 6.0 * FRAME as f64 / FS;
+                    }
                     self.apply_lsf(&l, true);
                 }
                 self.lich_mask = 0;
             }
         }
+        self.tell_start();
         if self.type_known && p::type_enc(self.typ) == 0 {
             let dt = p::type_data(self.typ);
             if dt == 1 || dt == 3 {
@@ -330,5 +372,54 @@ impl M17Rx {
             self.voice_frames += 1;
         }
         self.tx.voice = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::call_check::field;
+
+    /// Two calls whose end and link setup between them were lost: each has its own start and end.
+    #[test]
+    fn a_new_caller_is_a_new_call() {
+        let mut rx = M17Rx::new();
+        let mut s = 0;
+        for src in ["N0CALL", "SP5ABC"] {
+            let lsf = p::lsf_pack(&Lsf {
+                src: p::encode_callsign(src),
+                dst: p::encode_callsign("@ALL"),
+                typ: p::make_type(true, 2, 0, 0, 0),
+                meta: [0; 14],
+            });
+            for k in 0..12 {
+                let mut lich = [0u8; 6];
+                lich[..5].copy_from_slice(&lsf[5 * (k % 6)..5 * (k % 6) + 5]);
+                lich[5] = ((k % 6) << 5) as u8;
+                let fr = p::StreamFrame {
+                    lich,
+                    lich_ok: true,
+                    fn_: k as u16,
+                    golay_errs: 0,
+                    payload: [0; 16],
+                    corrected: 0,
+                };
+                rx.on_stream(&fr, s);
+                s += FRAME;
+            }
+        }
+        rx.end_tx();
+        let got: Vec<_> = rx
+            .pending
+            .iter()
+            .map(|d| (field(d, "src"), field(d, "voice")))
+            .collect();
+        let want = [
+            ("N0CALL", "on"),
+            ("N0CALL", "Codec 2"),
+            ("SP5ABC", "on"),
+            ("SP5ABC", "Codec 2"),
+        ];
+        assert_eq!(got, want);
     }
 }

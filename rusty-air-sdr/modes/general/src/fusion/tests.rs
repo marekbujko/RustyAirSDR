@@ -3,6 +3,7 @@
 
 use super::rx::{FS, FusionRx};
 use super::signal::{FusionGen, test_schedule};
+use crate::call_check::no_starts;
 use crate::common::test_util::{Stretch, run};
 use crate::common::{Rng, noise_var};
 use rusty_air_sdr_core::{Complex32, Decode, Receiver, RxOutput};
@@ -26,6 +27,7 @@ fn field<'a>(d: &'a Decode, k: &str) -> Option<&'a str> {
 }
 
 fn check(d: &[Decode]) {
+    let d = no_starts(d);
     let s: Vec<&str> = d.iter().map(|x| x.summary.as_str()).collect();
     assert_eq!(d.len(), 3, "{s:#?}");
     assert!(
@@ -34,19 +36,19 @@ fn check(d: &[Decode]) {
         s[0]
     );
     assert!(s[0].ends_with("RustyAirSDR Fusion test 73"), "{}", s[0]);
-    assert_eq!(field(&d[0], "voice_subframes"), Some("120"));
-    assert_eq!(field(&d[0], "rem1"), Some("G0abc"));
-    assert_eq!(field(&d[0], "radio"), Some("FT-3D"));
+    assert_eq!(field(d[0], "voice_subframes"), Some("120"));
+    assert_eq!(field(d[0], "rem1"), Some("G0abc"));
+    assert_eq!(field(d[0], "radio"), Some("FT-3D"));
     let (lat, lon) = d[0].position.expect("position");
     assert!(
         (lat - 54.6872).abs() < 2e-4 && (lon - 25.2797).abs() < 2e-4,
         "{lat} {lon}"
     );
     assert_eq!(s[1], "N0CALL -> ALL, V/D mode 2: Hello V/D mode 2");
-    assert_eq!(field(&d[1], "squelch_code"), Some("42"));
-    assert_eq!(field(&d[1], "voice_subframes"), Some("80"));
+    assert_eq!(field(d[1], "squelch_code"), Some("42"));
+    assert_eq!(field(d[1], "voice_subframes"), Some("80"));
     assert_eq!(s[2], "N0CALL -> CQCQCQ, voice FR");
-    assert_eq!(field(&d[2], "voice_subframes"), Some("27"));
+    assert_eq!(field(d[2], "voice_subframes"), Some("27"));
     assert!(d.iter().all(|x| field(x, "end") == Some("terminator")));
 }
 
@@ -96,7 +98,7 @@ fn block_sizes_agree() {
         .into_iter()
         .map(|d| d.summary)
         .collect();
-    assert_eq!(a.len(), 3);
+    assert_eq!(a.len(), 6, "{a:#?}");
     for b in [1, 37] {
         let x: Vec<String> = decode(18.0, 200.0, 1.0, b, 7)
             .into_iter()
