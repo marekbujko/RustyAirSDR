@@ -233,6 +233,12 @@ impl LibraryPanel {
     }
 }
 
+/// Android: where the recordings are that it does not show to the app. True: open the file list, which has the picker.
+fn earlier_line(ui: &mut Ui) -> bool {
+    ui.add(egui::Label::new(egui::RichText::new(crate::filedlg::EARLIER).weak()).wrap());
+    ui.button("Open IQ file…").on_hover_text("The list of IQ files, with the file picker of Android").clicked()
+}
+
 impl Panel for LibraryPanel {
     fn id(&self) -> &'static str {
         LIBRARY_PANEL
@@ -267,6 +273,9 @@ impl Panel for LibraryPanel {
         });
         let search = ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search the file names and the notes").desired_width(300.0_f32.min(ui.available_width())));
         search.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Search the file names and the notes"));
+        if cfg!(target_os = "android") && earlier_line(ui) {
+            cx.requests.pick_file = true;
+        }
         if self.rows.is_empty() {
             ui.weak("No recordings in this folder yet. Use Record IQ or Record audio, or put a SigMF or WAV file here.");
             return;
@@ -336,6 +345,17 @@ mod tests {
         assert_eq!((audio.mode.as_str(), audio.rate), ("am", 48_000.0));
         assert_eq!(length_text(audio.seconds), "0:02");
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn the_line_about_an_earlier_install_fits_a_small_phone() {
+        use egui_kittest::kittest::Queryable;
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(320.0, 300.0)).build_ui_state(|ui, on: &mut bool| *on |= earlier_line(ui), false);
+        h.run();
+        assert!(h.get_by_label_contains("before a reinstall").rect().right() <= 320.0);
+        h.get_by_label("Open IQ file…").click();
+        h.run();
+        assert!(*h.state());
     }
 
     #[test]

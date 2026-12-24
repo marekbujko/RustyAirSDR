@@ -4,9 +4,11 @@
 package io.github.ruslanjan.rustyairsdr;
 
 import android.Manifest;
+import android.app.AlertDialog;
 import android.app.DownloadManager;
 import android.app.NativeActivity;
 import android.content.ClipData;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
@@ -16,6 +18,7 @@ import android.os.Environment;
 import android.os.Process;
 import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
+import android.provider.Settings;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -40,6 +43,8 @@ public class MainActivity extends NativeActivity {
     private static final int REQUEST_NOTIFICATIONS = 0x5243;
     /** The preference: the user answered the question for the notification permission. */
     private static final String ANSWERED = "answered_notifications";
+    /** The preference: the user refused the storage permission the last time. */
+    private static final String REFUSED = "refused_storage";
     /** The question comes at most this many times in one run. */
     private static final int MOST_QUESTIONS = 3;
     /** Most bytes of a picked file (a long IQ recording). */
@@ -49,6 +54,8 @@ public class MainActivity extends NativeActivity {
     private int questions;
     /** The question is on the screen. */
     private boolean asking;
+    /** The app's text about the storage permission is on the screen. */
+    private boolean explaining;
 
     private final Object lock = new Object();
     /** A picker is open or its file is being copied. */
@@ -128,6 +135,9 @@ public class MainActivity extends NativeActivity {
     @Override
     public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(request, permissions, results);
+        if (request == REQUEST_STORAGE && results.length > 0) {
+            getPreferences(MODE_PRIVATE).edit().putBoolean(REFUSED, results[0] != PackageManager.PERMISSION_GRANTED).apply();
+        }
         if (request != REQUEST_NOTIFICATIONS) return;
         asking = false;
         // no results: the question went away without an answer (the user opened another app)
@@ -140,17 +150,18 @@ public class MainActivity extends NativeActivity {
     /**
      * The folder for the recordings and the exports, Download/RustyAirSDR on the shared storage: each file manager
      * opens it. Android 11 and later let an app write its own files there without a permission. Android 10 and
-     * earlier need the storage permission: without it the answer is null, and with "ask" Android shows its dialog.
+     * earlier need the storage permission: without it the answer is null, and with "ask" the app asks for it.
+     * "button": the user pressed a button that needs it (see askStorage).
      * The answer is "" when the folder cannot be made.
      * Called from the native thread.
      */
-    public String sharedDir(boolean ask) {
+    public String sharedDir(boolean ask, final boolean button) {
         if (Build.VERSION.SDK_INT < 30
                 && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
             if (ask) {
                 runOnUiThread(new Runnable() {
                     @Override public void run() {
-                        requestPermissions(new String[] { Manifest.permission.WRITE_EXTERNAL_STORAGE }, REQUEST_STORAGE);
+                        askStorage(button);
                     }
                 });
             }
@@ -158,6 +169,39 @@ public class MainActivity extends NativeActivity {
         }
         File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "RustyAirSDR");
         return dir.isDirectory() || dir.mkdirs() ? dir.getAbsolutePath() : "";
+    }
+
+    /**
+     * Says why the app needs the storage permission, then Android asks for it. When the user refused it for good,
+     * Android does not ask any more: a button then leads to the settings of the app, and else nothing is shown.
+     */
+    private void askStorage(boolean button) {
+        final String permission = Manifest.permission.WRITE_EXTERNAL_STORAGE;
+        final boolean never = getPreferences(MODE_PRIVATE).getBoolean(REFUSED, false) && !shouldShowRequestPermissionRationale(permission);
+        if (explaining || isFinishing() || (never && !button)) return;
+        explaining = true;
+        String text = "RustyAirSDR saves recordings and pictures in Download/RustyAirSDR, where a file manager can open them. "
+                + "Android needs your permission for that.";
+        if (never) text += " In the settings of the app, tap Permissions > Storage > Allow.";
+        AlertDialog d = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setMessage(text)
+                .setNegativeButton("Not now", null)
+                .setPositiveButton(never ? "Settings" : "Continue", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface dialog, int which) {
+                        if (never) {
+                            startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", getPackageName(), null)));
+                        } else {
+                            requestPermissions(new String[] { permission }, REQUEST_STORAGE);
+                        }
+                    }
+                })
+                .create();
+        d.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            @Override public void onDismiss(DialogInterface dialog) {
+                explaining = false;
+            }
+        });
+        d.show();
     }
 
     /** Shows a folder of the shared storage in the file manager, else the downloads. False: nothing opened. */

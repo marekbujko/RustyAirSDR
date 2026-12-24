@@ -2,16 +2,16 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 //! The notes of the Recording library: one line of text for each file
-//! (words with "#" are tags), kept in `notes.json` in the recordings folder.
+//! (words with "#" are tags), kept in `notes.json` in the recordings folder
+//! (see [`crate::notes_file`] for Android).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-pub(super) const NOTES_FILE: &str = "notes.json";
 const MAX_NOTE: usize = 200;
 
 fn file(dir: &Path) -> PathBuf {
-    dir.join(NOTES_FILE)
+    crate::notes_file::notes_file(dir)
 }
 
 /// The notes of a folder (file name to note). A bad file gives no notes and
