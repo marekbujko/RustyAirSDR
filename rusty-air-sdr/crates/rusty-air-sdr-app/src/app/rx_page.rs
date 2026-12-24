@@ -41,11 +41,14 @@ impl RustyAirSdrApp {
         // a narrow window: the panels give way before the spectrum does
         let open = if self.s.show_left && self.s.show_decodes { 2.0 } else { 1.0 };
         let side_max = ((ui.available_width() - SPECTRUM_MIN) / open).max(PANEL_MIN);
+        // a window too narrow for a panel's own width has widths of its own: egui keeps the last one, so the panels
+        // would stay narrow when the window is wide again
+        let id = |wide: &'static str, narrow: &'static str, width: f32| if side_max < width { narrow } else { wide };
         if self.s.show_left {
-            Panel::left("left-panel").resizable(true).default_size(330.0).size_range(240.0..=side_max).show(ui, |ui| self.left_panel(ui));
+            Panel::left(id("left-panel", "left-panel-narrow", 330.0)).resizable(true).default_size(330.0).size_range(240.0..=side_max).show(ui, |ui| self.left_panel(ui));
         }
         if self.s.show_decodes {
-            let r = Panel::right("decode-panel").resizable(true).default_size(400.0).size_range(PANEL_MIN..=side_max).show(ui, |ui| self.right_panel(ui));
+            let r = Panel::right(id("decode-panel", "decode-panel-narrow", 400.0)).resizable(true).default_size(400.0).size_range(PANEL_MIN..=side_max).show(ui, |ui| self.right_panel(ui));
             tour::mark(ui.ctx(), Anchor::Panel, r.response.rect);
         }
         egui::CentralPanel::default().show(ui, |ui| {
@@ -93,6 +96,12 @@ impl RustyAirSdrApp {
             self.settings_window.open = true;
         }
         if let Some(f) = tb.tune {
+            let b = self.band();
+            if !self.can_retune() && b.rate > 0.0 && (f - b.center).abs() > b.rate / 2.0 {
+                let (lo, hi) = ((b.center - b.rate / 2.0) / 1e6, (b.center + b.rate / 2.0) / 1e6);
+                let what = if self.s.source.kind == crate::settings::SourceType::File { "file" } else { "test signal" };
+                crate::notice::show(&self.egui_ctx, format!("{:.4} MHz is not in this {what}: it holds {lo:.4} to {hi:.4} MHz.", f / 1e6));
+            }
             self.tune_to(f, false);
         }
         if tb.start {

@@ -11,7 +11,17 @@ const TIP_FORMAT: &str = "WAV: 16-bit, large. MP3: small (needs the LAME library
 const TIP_CALLS: &str = "Digital voice modes (DMR, P25, NXDN, dPMR, TETRA ...): each call that is heard is saved as its own file (WAV, or MP3 when that is the audio format) with a JSON file of its details, in the folder Calls/<date> of the recordings folder. Calls at the same time (the two DMR time slots) each get their own file. The file name has the time (UTC), the mode, the frequency, the talkgroup and the source. Encrypted calls are not decoded, so not recorded. Without this, the Calls tab saves single calls: Record or Save on a row.";
 /// Why the record buttons are grey, and what the Record key says, while the receiver is stopped.
 pub(super) const STOPPED: &str = "Press Start first: a stopped receiver gives nothing to record.";
+pub(super) const TIP_SIGMF: &str = "Write a SigMF metadata file beside the IQ file";
 const TIP_KEEP: &str = "Audio recording continues when you change the mode or the frequency, or stop the receiver. Off: it stops by itself then. The Stop button always works.";
+
+/// What became of a recording that ended.
+fn saved_text(what: &str, files: u32, seconds: f64, name: &str) -> String {
+    match files {
+        0 => format!("No {what} was saved: nothing came while it recorded."),
+        1 => format!("Saved {what}, {seconds:.1} s: {name}"),
+        n => format!("Saved {what}, {seconds:.1} s in {n} files, the last is {name}"),
+    }
+}
 
 impl RecorderPanel {
     /// Without "Keep recording", the audio recording ends when the mode or
@@ -49,6 +59,27 @@ impl RecorderPanel {
         }
     }
 
+    /// The same two switches, with the same names, in the left panel and in the Recorder window.
+    pub(super) fn silence_switches(&mut self, ui: &mut Ui) {
+        ui.checkbox(&mut self.s.gated, "Skip silence").on_hover_text("Save only while there is signal");
+        ui.add_enabled(self.s.gated, egui::Checkbox::new(&mut self.s.split, "Split"))
+            .on_hover_text("One file for each transmission")
+            .on_disabled_hover_text("Turn Skip silence on first: without it there is one file");
+    }
+
+    /// Where the last recording went, until the next one starts.
+    pub(super) fn saved_lines(&self, ui: &mut Ui) {
+        let (q, a) = (self.iq.stats(), self.audio.stats());
+        let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        for (what, active, path, files, length) in [("IQ", q.active, &q.path, u32::from(q.bytes > 0), q.seconds), ("audio", a.active, &a.path, a.files, a.seconds)] {
+            if active || path.as_os_str().is_empty() {
+                continue;
+            }
+            let line = saved_text(what, files, length, &name(path));
+            ui.add(egui::Label::new(egui::RichText::new(line).weak()).wrap()).on_hover_text(path.to_string_lossy());
+        }
+    }
+
     /// Why a record button is grey, as text: a touch screen shows no hover text.
     pub(super) fn stopped_line(&self, ui: &mut Ui, running: bool) {
         if !running && !(self.iq.active() && self.audio.active()) {
@@ -81,7 +112,7 @@ impl RecorderPanel {
                     }
                 });
             });
-            ui.checkbox(&mut self.s.sigmf, "SigMF").on_hover_text("Write a SigMF metadata file beside the IQ file");
+            ui.checkbox(&mut self.s.sigmf, "SigMF").on_hover_text(TIP_SIGMF);
         });
         ui.horizontal(|ui| {
             let on = self.audio.active();
@@ -117,8 +148,7 @@ impl RecorderPanel {
         });
         self.stopped_line(ui, running);
         ui.horizontal_wrapped(|ui| {
-            ui.checkbox(&mut self.s.gated, "Skip silence").on_hover_text("Save only while there is signal");
-            ui.add_enabled(self.s.gated, egui::Checkbox::new(&mut self.s.split, "Split")).on_hover_text("One file for each transmission");
+            self.silence_switches(ui);
             ui.checkbox(&mut self.s.keep, "Keep recording").on_hover_text(TIP_KEEP);
         });
         ui.checkbox(&mut self.s.calls, "Record each call").on_hover_text(TIP_CALLS);
@@ -147,6 +177,7 @@ impl RecorderPanel {
                 ui.colored_label(egui::Color32::LIGHT_RED, e);
             }
         }
+        self.saved_lines(ui);
         // a touch screen shows no hover text, so the phone app tells the folder here
         if crate::filedlg::files_dir().is_some() {
             let calls = if self.s.calls { ", each call in its folder Calls" } else { "" };
@@ -164,5 +195,17 @@ impl RecorderPanel {
                 cx.open_panel("audio_recorder");
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_ended_recording_says_what_was_saved() {
+        assert_eq!(saved_text("audio", 1, 2.25, "a.wav"), "Saved audio, 2.2 s: a.wav");
+        assert_eq!(saved_text("audio", 3, 9.0, "a_3.wav"), "Saved audio, 9.0 s in 3 files, the last is a_3.wav");
+        assert!(saved_text("IQ", 0, 0.0, "x.cs8").starts_with("No IQ was saved"), "no name of a file that is empty");
     }
 }

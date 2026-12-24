@@ -3,6 +3,7 @@
 
 //! The recorder (audio and IQ).
 
+use super::record_slot::TIP_SIGMF;
 use super::*;
 
 #[derive(Serialize, Deserialize)]
@@ -203,20 +204,20 @@ impl Panel for RecorderPanel {
         self.calls.finish();
     }
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
+        crate::widgets::sheet::phone(ui);
         folder_row(ui, "Folder:", &mut self.s.dir, &default_dir("Recordings"));
         self.stopped_line(ui, cx.snapshot.running);
         let freq = cx.center + cx.offset;
         let mode = cx.mode.0;
         ui.heading("Audio");
-        ui.horizontal(|ui| {
-            ui.checkbox(&mut self.s.gated, "Only when there is signal");
-            ui.checkbox(&mut self.s.split, "One file per transmission");
+        ui.horizontal_wrapped(|ui| {
+            self.silence_switches(ui);
             ui.checkbox(
                 &mut self.s.clean,
                 "Own clean-up (below)",
             );
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.add(
                 egui::DragValue::new(&mut self.s.gate_db)
                     .range(-90.0..=0.0)
@@ -234,7 +235,7 @@ impl Panel for RecorderPanel {
                 cleanup_ui(ui, &mut self.cleanup);
             });
         }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if self.audio.active() {
                 if ui.button("Stop audio").clicked() {
                     self.stop_audio();
@@ -266,7 +267,7 @@ impl Panel for RecorderPanel {
         }
         ui.separator();
         ui.heading("IQ");
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             egui::ComboBox::from_id_salt("audio_iq_fmt")
                 .selected_text(self.s.iq_format.clone())
                 .show_ui(ui, |ui| {
@@ -275,15 +276,15 @@ impl Panel for RecorderPanel {
                     }
                 });
             ui.checkbox(&mut self.s.iq_channel, "Channel only (small files)");
-            ui.checkbox(&mut self.s.sigmf, "SigMF metadata");
+            ui.checkbox(&mut self.s.sigmf, "SigMF").on_hover_text(TIP_SIGMF);
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label("Name pattern:");
-            ui.text_edit_singleline(&mut self.s.pattern).on_hover_text(
+            ui.add(egui::TextEdit::singleline(&mut self.s.pattern).desired_width(280.0_f32.min(ui.max_rect().width()))).on_hover_text(
                 "Empty: the default name. Tokens: {mode} {freq} {khz} {rate} {date} {time}",
             );
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if self.iq.active() {
                 if ui.button("Stop IQ").clicked() {
                     self.iq.stop();
@@ -313,6 +314,7 @@ impl Panel for RecorderPanel {
         if !self.error.is_empty() {
             ui.colored_label(egui::Color32::LIGHT_RED, &self.error);
         }
+        self.saved_lines(ui);
     }
     fn save(&self) -> Option<String> {
         serde_json::to_string(&(&self.s, &self.cleanup)).ok()

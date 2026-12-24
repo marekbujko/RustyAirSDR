@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-//! `store_history` and `store_sessions`: the decode history and the sessions.
+//! `store_history`: the decode history (the sessions are in `sessions`).
 
 use super::*;
 
@@ -113,6 +113,13 @@ impl Panel for HistoryPanel {
     fn group(&self) -> PanelGroup {
         PanelGroup::Data
     }
+    fn window_size(&self) -> [f32; 2] {
+        [760.0, 520.0]
+    }
+    /// The time, the mode and the frequency take 370 of it: the rest is the message.
+    fn window_min_size(&self) -> [f32; 2] {
+        [620.0, 320.0]
+    }
 
     fn attach(&mut self, engine: &mut EngineHost<'_>) {
         let store = self.sh.borrow_mut().store();
@@ -144,8 +151,9 @@ impl Panel for HistoryPanel {
             self.pending = None;
             self.selected = None;
         }
+        let phone = crate::widgets::sheet::phone(ui);
         let mut changed = false;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             changed |= ui
                 .add(
                     egui::TextEdit::singleline(&mut self.q.text)
@@ -191,7 +199,22 @@ impl Panel for HistoryPanel {
         if self.pending.is_none() && (changed || (store.generation() != self.last_gen && due)) {
             self.run_query(&store);
         }
-        if let Some(p) = &self.page {
+        let damaged = self.page.as_ref().map_or(0, |p| p.damaged);
+        if self.page.as_ref().is_some_and(|p| p.total == 0) {
+            ui.add(egui::Label::new("Every message that a receiver decodes is kept here, with its time, mode and frequency.").wrap());
+            if self.hours > 0 || self.q.pos_only || self.q.session != 0 || !self.q.text.is_empty() || !self.q.mode.is_empty() {
+                ui.weak("Nothing in the history matches the search.");
+                if ui.button("Clear search").clicked() {
+                    (self.q, self.hours) = (Query::default(), 0);
+                    self.run_query(&store);
+                }
+            } else {
+                ui.weak("Nothing was decoded yet.");
+            }
+            if damaged > 0 {
+                ui.weak(format!("{damaged} damaged lines skipped"));
+            }
+        } else if let Some(p) = &self.page {
             ui.label(format!(
                 "{} matches{}{}",
                 p.total,
@@ -207,7 +230,7 @@ impl Panel for HistoryPanel {
                 }
             ));
         }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             egui::ComboBox::from_id_salt("store-hist-fmt")
                 .selected_text(self.export_fmt.name())
                 .show_ui(ui, |ui| {
@@ -229,13 +252,22 @@ impl Panel for HistoryPanel {
             .as_ref()
             .map(|p| p.records.clone())
             .unwrap_or_default();
-        let h = ui.text_style_height(&egui::TextStyle::Body) + 4.0;
+        let h = if phone { crate::widgets::sheet::CUT_ROW_H } else { ui.text_style_height(&egui::TextStyle::Body) + 4.0 };
         egui::ScrollArea::vertical()
             .id_salt("store-hist-rows")
             .max_height(320.0)
             .show_rows(ui, h, rows.len(), |ui, range| {
+                // each row has the same height; the whole text is under the list, once a row is picked
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
                 for i in range {
                     let r = &rows[i];
+                    if phone {
+                        let second = [time_text(r.t), r.mode.clone(), r.hz.map(freq_text).unwrap_or_default()].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(", ");
+                        if crate::widgets::sheet::two_lines_cut(ui, self.selected == Some(i), &r.s, &second).clicked() {
+                            self.selected = Some(i);
+                        }
+                        continue;
+                    }
                     let text = format!(
                         "{}  {:<8} {:>14}  {}",
                         time_text(r.t),
@@ -315,7 +347,7 @@ impl Panel for HistoryPanel {
                 store.set_logging(s.keep_history);
             }
             let mut ret = false;
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label("Keep days (0: no limit)");
                 ret |= ui
                     .add(egui::DragValue::new(&mut s.max_days).range(0..=36500))
@@ -337,7 +369,7 @@ impl Panel for HistoryPanel {
                     self.confirm_clear = true;
                 }
             } else {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label("Delete every decode and session?");
                     if ui.button("Delete").clicked() {
                         store.clear_all();
@@ -363,116 +395,3 @@ impl Panel for HistoryPanel {
 }
 
 // ---------------------------------------------------------------- Sessions
-
-pub(super) struct SessionsPanel {
-    sh: Sh,
-    selected: Option<u64>,
-    note: String,
-    with_decodes: bool,
-}
-
-impl SessionsPanel {
-    pub(super) fn new(sh: Sh) -> Self {
-        SessionsPanel {
-            sh,
-            selected: None,
-            note: String::new(),
-            with_decodes: true,
-        }
-    }
-}
-
-impl Panel for SessionsPanel {
-    fn id(&self) -> &'static str {
-        "store_sessions"
-    }
-    fn title(&self) -> &str {
-        "Sessions"
-    }
-    fn group(&self) -> PanelGroup {
-        PanelGroup::Data
-    }
-
-    fn ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
-        let store = self.sh.borrow_mut().store();
-        let Some(store) = store else {
-            ui.label(self.sh.borrow().open_error.clone());
-            return;
-        };
-        let list = store.sessions();
-        let now = util::now_ms();
-        ui.label(format!(
-            "{} sessions (one per start or change of mode)",
-            list.len()
-        ));
-        egui::ScrollArea::vertical()
-            .id_salt("store-sess-rows")
-            .max_height(300.0)
-            .show(ui, |ui| {
-                for s in list.iter() {
-                    let text = format!(
-                        "{} {}  {:<8} {:>14}  {:>6} s  {} decodes{}{}",
-                        if s.starred { "*" } else { " " },
-                        time_text(s.start),
-                        s.mode,
-                        freq_text(s.hz),
-                        s.duration_ms(now) / 1000,
-                        s.decodes,
-                        if s.active() { "  (running)" } else { "" },
-                        if s.note.is_empty() {
-                            String::new()
-                        } else {
-                            format!("  - {}", s.note)
-                        }
-                    );
-                    if ui
-                        .selectable_value(
-                            &mut self.selected,
-                            Some(s.id),
-                            egui::RichText::new(text).monospace(),
-                        )
-                        .clicked()
-                    {
-                        self.note = s.note.clone();
-                    }
-                }
-            });
-        let Some(s) = self
-            .selected
-            .and_then(|id| list.iter().find(|s| s.id == id))
-        else {
-            return;
-        };
-        ui.separator();
-        ui.horizontal(|ui| {
-            ui.label("Note");
-            if ui
-                .add(egui::TextEdit::singleline(&mut self.note).desired_width(240.0))
-                .lost_focus()
-            {
-                store.edit_session(s.id, Some(self.note.clone()), None);
-            }
-            if ui
-                .button(if s.starred { "Unstar" } else { "Star" })
-                .clicked()
-            {
-                store.edit_session(s.id, None, Some(!s.starred));
-            }
-        });
-        ui.horizontal(|ui| {
-            if ui.button("Show its decodes").clicked() {
-                self.sh.borrow_mut().show_session = Some(s.id);
-                // the decodes are in the History window: bring it up
-                cx.open_panel("store_history");
-            }
-            if s.hz > 0.0 && ui.button("Tune there").clicked() {
-                tune_to(cx, s.hz, &s.mode);
-            }
-            ui.checkbox(&mut self.with_decodes, "with its decodes");
-            if !s.active() && ui.button("Delete").clicked() {
-                store.delete_sessions(vec![s.id], self.with_decodes);
-                self.selected = None;
-            }
-        });
-    }
-}

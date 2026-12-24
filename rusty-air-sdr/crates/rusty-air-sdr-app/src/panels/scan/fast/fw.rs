@@ -143,7 +143,10 @@ impl FastPanel {
     }
 
     /// The "HackRF firmware sweep" box.
-    pub(super) fn fw_sweep_ui(&mut self, ui: &mut egui::Ui, run: bool) {
+    pub(super) fn fw_sweep_ui(&mut self, ui: &mut egui::Ui, run: bool, hackrf: bool) {
+        if !hackrf {
+            return; // no other radio has it
+        }
         ui.add_enabled(!run, egui::Checkbox::new(&mut self.saved.fw_sweep, "HackRF firmware sweep")).on_hover_text(
             "On a HackRF the firmware does the tuning (as hackrf_sweep), several times faster than a retune from the computer. \
              Receive only; ranges wider than 15 MHz; not with \"record hits\". The receiver stops while it runs.",

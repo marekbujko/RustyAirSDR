@@ -90,7 +90,7 @@ impl RustyAirSdrApp {
     }
 
     /// Closes the windows (the sheets of the phone layout).
-    fn close_sheets(&mut self) {
+    pub(super) fn close_sheets(&mut self) {
         self.about_open = false;
         self.station_open = false;
         self.settings_window.open = false;

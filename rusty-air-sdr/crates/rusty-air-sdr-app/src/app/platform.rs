@@ -232,6 +232,11 @@ impl RustyAirSdrApp {
             // the same path as File > Open IQ file: rate and centre come from the
             // file (SigMF, WAV header or name) and the engine gets the file now
             self.use_file(std::path::Path::new(&p));
+            if self.mobile.on {
+                // the sheets cover what the file gives
+                self.close_sheets();
+                self.show_phone_tab(crate::widgets::phone_bar::PhoneTab::Spectrum);
+            }
         }
         if req.start && !self.runs() {
             self.start();

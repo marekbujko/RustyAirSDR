@@ -231,3 +231,31 @@ fn no_row_of_a_page_runs_off_the_phone() {
         }
     }
 }
+
+/// Everything under Advanced of the Sweep range page is inside the screen, each field has its own name, and the switch
+/// of the HackRF's firmware is there only with a HackRF.
+#[test]
+fn the_advanced_sweep_options_fit_a_phone() {
+    for size in [vec2(320.0, 1600.0), vec2(390.0, 1600.0)] {
+        let mut app = new_app();
+        app.s.workspace = Workspace::Scan;
+        app.s.scan_tab = "Sweep range".into();
+        let mut h = harness(app, size);
+        h.run();
+        assert!(h.get_by_label("Channels…").accesskit_node().is_disabled(), "no channels yet");
+        h.get_by_label("Advanced").click();
+        h.run();
+        h.run();
+        for label in ["exclude MHz", "priority MHz", "step kHz", "dwell ms", "channel kHz", "settle ms", "floor + dB", "min s", "hang s"] {
+            // the control that has the name (a label that names a control is no node of its own)
+            let all: Vec<_> = h.get_all_by_label(label).map(|n| n.rect()).collect();
+            assert!(!all.is_empty(), "{label}");
+            assert!(all.iter().all(|r| r.left() >= 0.0 && r.right() <= size.x + 0.5), "{label} at {}: {all:?}", size.x);
+        }
+        for label in ["record hits", "Save preset", "Delete preset", "max-hold", "Reset traces"] {
+            let r = h.get_by_label(label).rect();
+            assert!(r.right() <= size.x + 0.5, "{label} at {}: {r:?}", size.x);
+        }
+        assert!(h.query_by_label("HackRF firmware sweep").is_none());
+    }
+}
