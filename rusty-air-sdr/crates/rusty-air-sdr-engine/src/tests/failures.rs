@@ -247,6 +247,21 @@ fn flush_at_end_of_file_and_end_event() {
     assert!(flushed < end, "{seen:?}");
 }
 
+/// Stop: what the receiver holds back comes out, once.
+#[test]
+fn stop_takes_what_the_receiver_holds_back() {
+    let (f, _) = factories(tone_src(1000.0), 0, None);
+    let e = Engine::spawn_with(cfg(ModeId("ais"), 0.0, false), false, f);
+    assert!(e.send(Command::Start));
+    wait_for(&e, 5.0, |s| s.running && s.spectrum_seq > 0);
+    e.send(Command::Stop);
+    e.send(Command::Stop);
+    wait_for(&e, 5.0, |s| !s.running);
+    let d = e.take_decodes(10);
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].summary, "flushed");
+}
+
 #[test]
 fn injected_decodes_reach_the_ui_and_the_taps() {
     let (f, _) = factories(tone_src(1000.0), 0, None);

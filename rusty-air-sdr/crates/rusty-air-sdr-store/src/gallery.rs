@@ -185,11 +185,15 @@ struct Track {
     id: Option<String>,
     /// The receiver started another picture after the stored one.
     fresh: bool,
+    /// The last look saw it in progress.
+    partial: bool,
 }
 
 /// Decides when a picture of a receiver is finished. A receiver sends a
 /// growing picture again and again with one key; the gallery keeps it when
-/// it is complete (not "partial") and did not change for [`SETTLE_MS`].
+/// it is complete (not "partial"): at once when it was in progress before
+/// (the receiver says that it is finished, and a stop or a new start takes it
+/// away), else when it did not change for [`SETTLE_MS`].
 #[derive(Debug, Default)]
 pub struct Tracker {
     tracks: HashMap<String, Track>,
@@ -210,11 +214,12 @@ impl Tracker {
         if t.version != version {
             (t.version, t.since_ms) = (version, now_ms);
         }
+        let ended = std::mem::replace(&mut t.partial, partial) && !partial;
         if partial {
             t.fresh = true;
             return None;
         }
-        if t.stored == version || now_ms - t.since_ms < SETTLE_MS {
+        if t.stored == version || (!ended && now_ms - t.since_ms < SETTLE_MS) {
             return None;
         }
         t.stored = version;
@@ -422,13 +427,12 @@ mod tests {
         // a live display is never kept
         assert_eq!(t.note("constellation", 1, false, 0), None);
         assert_eq!(t.note("constellation", 1, false, 60_000), None);
-        // a picture in progress, then complete and stable
+        // a picture that was never in progress is kept when it is stable
+        assert_eq!(t.note("fax", 10, false, 1000), None, "not stable yet");
+        assert_eq!(t.note("fax", 10, false, 1000 + SETTLE_MS), Some(Keep::New));
+        // a picture in progress is kept when it ends: a new start may empty the list a moment later
         assert_eq!(t.note("sstv-1", 10, true, 0), None);
-        assert_eq!(t.note("sstv-1", 11, false, 1000), None, "not stable yet");
-        assert_eq!(
-            t.note("sstv-1", 11, false, 1000 + SETTLE_MS),
-            Some(Keep::New)
-        );
+        assert_eq!(t.note("sstv-1", 11, false, 1000), Some(Keep::New));
         t.set_id("sstv-1", "a");
         assert_eq!(t.note("sstv-1", 11, false, 99_000), None, "kept once");
         // the same picture changes without a new start: written again
@@ -439,11 +443,7 @@ mod tests {
         );
         // the receiver starts another picture with the same key
         assert_eq!(t.note("sstv-1", 13, true, 200_000), None);
-        assert_eq!(t.note("sstv-1", 14, false, 201_000), None);
-        assert_eq!(
-            t.note("sstv-1", 14, false, 201_000 + SETTLE_MS),
-            Some(Keep::New)
-        );
+        assert_eq!(t.note("sstv-1", 14, false, 201_000), Some(Keep::New));
     }
 
     #[test]

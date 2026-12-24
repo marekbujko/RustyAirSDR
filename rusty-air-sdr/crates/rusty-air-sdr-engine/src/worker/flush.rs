@@ -28,6 +28,36 @@ impl Worker {
         }
         Flow::Go
     }
+    /// The user stops the receiver: the decodes, the text and the pictures it holds back come out (a picture half
+    /// received stayed "receiving" and was lost). No sound: the user wants it quiet.
+    pub(super) fn finish_receiver(&mut self) {
+        if !self.running || self.source.is_none() {
+            return;
+        }
+        let Some(p) = self.pipeline.as_mut() else {
+            return;
+        };
+        let (rx, channel) = (&mut p.rx, &mut p.channel);
+        channel.reset();
+        let got = catch_unwind(AssertUnwindSafe(|| {
+            let out = rx.flush();
+            rx.reset(); // Start may go on with this receiver
+            out
+        }));
+        match got {
+            Ok(mut out) => {
+                out.audio = None;
+                out.streams.clear();
+                out.retune = None;
+                self.deliver(&mut out);
+            }
+            Err(e) => log::error!(
+                "receiver {} failed at stop ({})",
+                registry::name(self.mode),
+                panic_text(e.as_ref())
+            ),
+        }
+    }
     fn flush_receiver(&mut self) -> Flow {
         let Some(p) = self.pipeline.as_mut() else {
             return Flow::Go;
