@@ -195,3 +195,20 @@ fn an_edge_at_a_limit_does_not_come_and_go() {
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
+
+/// With the attenuator on, or with no antenna, the noise is lower and the bottom of the filter, the rounding of the
+/// samples, stays.
+#[test]
+fn the_edges_at_912_khz_are_found_with_less_noise() {
+    let mut bad = Vec::new();
+    for less in [0.0f32, 6.0, 12.0, 16.0, 18.0, 20.0, 22.0] {
+        for n in [2048, 4096, 8192] {
+            let s: Vec<f32> = shape(&MEASURED[0].1, n, 0.0).into_iter().map(|v| (v - less).max(-127.0)).collect();
+            let (part, _, err) = follow(&mut BandEdges::default(), s, 912);
+            if err[1] > 1.5 {
+                bad.push(format!("{less} dB less, {n} bins: {part:?} {err:?}"));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}

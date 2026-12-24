@@ -78,10 +78,10 @@ impl DeviceLists {
         }
     }
 
-    /// The source fails now or not: when it begins to, look for radios again (it may be unplugged, and the list would
-    /// still show it as there).
+    /// The source fails now or not: when that changes, look for radios again (it may be unplugged, or plugged in again,
+    /// and the list would show what was there before).
     pub fn source_failed(&mut self, failed: bool) {
-        if failed && !self.failed {
+        if failed != self.failed {
             // a look that runs may have seen the radio before it went
             self.again = self.busy();
             self.refresh();

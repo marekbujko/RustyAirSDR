@@ -357,7 +357,7 @@ fn the_page_says_that_the_log_moved_when_it_is_open_at_last() {
     p.s.moved = d.file("a.adi");
     settle(&mut p);
     let draw = |p: &mut LogPanel| {
-        let _ = egui::Context::default().run_ui(egui::RawInput::default(), |ui| with_cx(&[], |cx| p.ui(ui, cx)));
+        egui::Context::default().run_ui(egui::RawInput::default(), |ui| with_cx(&[], |cx| p.ui(ui, cx))).textures_delta.clear();
     };
     // the next start
     let mut next = LogPanel::new(Hub::default());

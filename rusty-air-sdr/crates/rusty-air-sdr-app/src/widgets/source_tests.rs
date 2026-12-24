@@ -259,8 +259,7 @@ fn a_source_that_fails_makes_one_look_for_radios() {
     l.poll();
     l.source_failed(true);
     assert!(!l.busy(), "it still fails: no look for each frame");
-    // it runs again and fails again
+    // it is plugged in again and runs: the list must have it again
     l.source_failed(false);
-    l.source_failed(true);
     assert!(l.busy());
 }

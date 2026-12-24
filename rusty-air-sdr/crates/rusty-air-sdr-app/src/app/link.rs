@@ -184,6 +184,7 @@ impl RustyAirSdrApp {
                     self.sent.source = Some(k);
                     self.waterfall.clear();
                     self.spectrum.reset_peak();
+                    self.spectrum.new_source();
                 }
             }
             Err(e) => self.source_error = Some(e),

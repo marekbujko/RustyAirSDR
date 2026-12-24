@@ -134,6 +134,8 @@ pub struct SpectrumView {
     /// FFT size and part of the band that `peak` is of.
     peak_of: (usize, (f64, f64)),
     last_seq: Option<u64>,
+    /// The source was changed after that frame.
+    other_source: bool,
     /// Centre, rate and FFT size of the trace: when one changes the levels
     /// are of another band.
     levels_of: (f64, f64, usize),
@@ -235,6 +237,11 @@ impl SpectrumView {
         self.peak.clear();
     }
 
+    /// Another source: the next new frame has other filter edges and levels.
+    pub fn new_source(&mut self) {
+        self.other_source = true;
+    }
+
     /// The dB range of the last frame drawn (bottom, top).
     pub fn shown_range(&self) -> Option<(f32, f32)> {
         self.shown
@@ -250,7 +257,7 @@ impl SpectrumView {
             _ => 1,
         };
         // the frames of a new source count from the start
-        let new_source = self.last_seq.is_none_or(|last| p.seq < last);
+        let new_source = self.last_seq.is_none_or(|last| p.seq < last) || (new && std::mem::take(&mut self.other_source));
         self.last_seq = Some(p.seq);
         // the finer spectrum when it covers the view
         let trace = Trace::pick(p.spectrum, p.detail, p.band, p.view);

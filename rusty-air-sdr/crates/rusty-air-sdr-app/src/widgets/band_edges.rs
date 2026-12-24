@@ -52,7 +52,7 @@ const BOTTOM_DBFS_HZ: f32 = -145.0;
 /// And it comes up slowly: over this share of the band by at most this part
 /// of its depth. A digital signal comes up at once, but for its shoulders.
 /// (Some receivers have less noise than [`BOTTOM_DBFS_HZ`]: so both rules.)
-const STEEP: (f32, f32) = (0.0156, 0.6);
+const STEEP: (f32, f32) = (0.0156, 0.68);
 /// And its bottom is not found inside as well: bins this near to it (dB), in
 /// this share of the band, are the noise beside a signal.
 const SAME_BOTTOM: (f32, f32) = (6.0, 0.03);
