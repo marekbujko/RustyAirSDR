@@ -251,11 +251,19 @@ pub(crate) fn notice_is_over(text: &str) -> bool {
 /// The file names of IQ recordings that File > Open IQ file and the phone's file list offer.
 pub const IQ_EXTENSIONS: [&str; 11] = ["cu8", "cs8", "cs16", "ci16", "cf32", "iq", "raw", "bin", "wav", "sigmf-meta", "sigmf-data"];
 
-/// The IQ recordings in `dir` (`list_files` with `IQ_EXTENSIONS`), without the data file of a
-/// SigMF pair: that one is listed by its `.sigmf-meta`.
+/// True for the name of an audio recording of the app: its WAV has sound, not radio samples.
+pub fn is_audio_recording(name: &str) -> bool {
+    name.to_ascii_lowercase().starts_with("rusty_air_sdr_audio_")
+}
+
+/// The IQ recordings in `dir` (`list_files` with `IQ_EXTENSIONS`), without the audio recordings of the
+/// app and the data file of a SigMF pair: that one is listed by its `.sigmf-meta`.
 pub fn list_iq_files(dir: &Path, max: usize) -> Vec<PathBuf> {
     let mut v = list_files(dir, &IQ_EXTENSIONS, usize::MAX);
     v.retain(|p| !(p.extension().is_some_and(|x| x.eq_ignore_ascii_case("sigmf-data")) && rusty_air_sdr_source::sigmf::has_meta(p)));
+    v.retain(|p| !p.file_name().is_some_and(|n| is_audio_recording(&n.to_string_lossy())));
+    // a Rewind clip: a .cs8 file with its .sigmf-meta
+    v.retain(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("sigmf-meta") || x.eq_ignore_ascii_case("sigmf-data")) || std::fs::metadata(p.with_extension("sigmf-meta")).map_or(true, |m| m.len() == 0));
     v.truncate(max);
     v
 }
@@ -425,5 +433,18 @@ mod tests {
     fn a_notice_that_is_over_is_known() {
         super::end_notice("recording 1 ended".into());
         assert!(super::notice_is_over("recording 1 ended") && !super::notice_is_over("recording 2 ended"));
+    }
+
+    #[test]
+    fn the_iq_list_has_no_audio_recordings() {
+        let dir = std::env::temp_dir().join(format!("rasdr_iq_list_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for n in ["rusty_air_sdr_audio_nfm_145.500MHz_1.wav", "rusty_air_sdr_audio_nfm_145.500MHz_1.mp3", "SDRSharp_IQ.wav", "rusty_air_sdr_nfm_145.500MHz_2.4Msps_1.cs8", "tm.cs8", "tm.sigmf-meta"] {
+            std::fs::write(dir.join(n), b"x").unwrap();
+        }
+        let mut names: Vec<_> = list_iq_files(&dir, 10).iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        names.sort();
+        assert_eq!(names, ["SDRSharp_IQ.wav", "rusty_air_sdr_nfm_145.500MHz_2.4Msps_1.cs8", "tm.sigmf-meta"]);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

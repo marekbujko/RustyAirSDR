@@ -6,6 +6,7 @@ package io.github.ruslanjan.rustyairsdr;
 import android.Manifest;
 import android.app.DownloadManager;
 import android.app.NativeActivity;
+import android.content.ClipData;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
@@ -20,6 +21,8 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * The activity of RustyAirSDR. All of the app is in the native library (NativeActivity loads it); this class adds
@@ -50,8 +53,10 @@ public class MainActivity extends NativeActivity {
     private final Object lock = new Object();
     /** A picker is open or its file is being copied. */
     private boolean busy;
-    /** The answer: null = none yet, "" = the user picked nothing, "!text" = an error, else the path of the copy. */
+    /** The answer: null = none yet, "" = the user picked nothing, "!text" = an error, else the paths of the copies, one on each line. */
     private String result;
+    /** See pickCopied(). */
+    private volatile long copied = -1;
 
     /**
      * Android destroys the activity (Back on an older Android, a change of the configuration that the manifest does
@@ -174,8 +179,11 @@ public class MainActivity extends NativeActivity {
         return false;
     }
 
-    /** Opens the file picker. Returns false when a picker is open already. Called from the native thread. */
-    public boolean pickFile() {
+    /**
+     * Opens the file picker; "pair" lets the user pick two files together (a SigMF recording). Returns false when a
+     * picker is open already. Called from the native thread.
+     */
+    public boolean pickFile(final boolean pair) {
         synchronized (lock) {
             if (busy) return false;
             busy = true;
@@ -189,6 +197,10 @@ public class MainActivity extends NativeActivity {
                         Intent i = new Intent(action);
                         i.addCategory(Intent.CATEGORY_OPENABLE);
                         i.setType("*/*");
+                        i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, pair);
+                        // start in the recordings folder; the picker ignores a folder that is not there
+                        if (pair) i.putExtra(DocumentsContract.EXTRA_INITIAL_URI, DocumentsContract.buildDocumentUri(
+                                "com.android.externalstorage.documents", "primary:Download/RustyAirSDR/Recordings"));
                         startActivityForResult(i, REQUEST_PICK);
                         return;
                     } catch (Exception e) {
@@ -199,6 +211,11 @@ public class MainActivity extends NativeActivity {
             }
         });
         return true;
+    }
+
+    /** The bytes copied of the picked files; -1 while none are being copied. Called from the native thread. */
+    public long pickCopied() {
+        return copied;
     }
 
     /** The answer of the picker, once (see the field "result"); null while there is none. */
@@ -214,6 +231,7 @@ public class MainActivity extends NativeActivity {
         synchronized (lock) {
             result = r;
             busy = false;
+            copied = -1;
         }
     }
 
@@ -221,19 +239,30 @@ public class MainActivity extends NativeActivity {
     protected void onActivityResult(int request, int code, Intent data) {
         super.onActivityResult(request, code, data);
         if (request != REQUEST_PICK) return;
-        final Uri uri = (code == RESULT_OK && data != null) ? data.getData() : null;
-        if (uri == null) {
+        final List<Uri> uris = new ArrayList<>();
+        if (code == RESULT_OK && data != null) {
+            // more than one picked file comes in the clip data, one file in either place
+            ClipData clip = data.getClipData();
+            for (int i = 0; clip != null && i < clip.getItemCount(); i++) uris.add(clip.getItemAt(i).getUri());
+            if (uris.isEmpty() && data.getData() != null) uris.add(data.getData());
+        }
+        if (uris.isEmpty()) {
             answer("");
             return;
         }
+        if (uris.size() > 2) {
+            answer("!more than two files were picked. Pick one file, or the two files of a SigMF recording");
+            return;
+        }
+        copied = 0;
         // the copy of a long recording takes time: not on the thread of the user interface
         new Thread(new Runnable() {
             @Override public void run() {
                 String r;
                 try {
-                    r = copy(uri);
+                    r = copy(uris);
                 } catch (Exception e) {
-                    r = "!" + e;
+                    r = String.valueOf(e.getMessage()).contains("ENOSPC") ? "!the storage of the phone is full. The app makes a copy of a picked file: delete something else on the phone, then pick again" : "!" + e;
                 }
                 answer(r);
             }
@@ -250,35 +279,53 @@ public class MainActivity extends NativeActivity {
         }
         if (name == null || name.isEmpty()) name = uri.getLastPathSegment();
         if (name == null) name = "file";
-        name = name.substring(Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\')) + 1).replace(':', '_');
+        name = name.substring(Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\')) + 1).replace(':', '_').replace('\n', '_');
         return name.isEmpty() || name.startsWith(".") ? "file" + name : name;
     }
 
-    /** Copies the document into the folder "picked" (older copies are deleted first). Returns the path of the copy. */
-    private String copy(Uri uri) throws Exception {
+    /**
+     * Copies the documents into a new folder in "picked" and returns the paths of the copies. The copies of earlier
+     * picks stay, because one can be the open recording; the native code deletes them after a good pick.
+     */
+    private String copy(List<Uri> uris) throws Exception {
         File base = getExternalFilesDir(null);
         if (base == null) base = getCacheDir();
-        File dir = new File(base, "picked");
-        File[] old = dir.listFiles();
-        if (old != null) for (File f : old) f.delete();
+        File dir = new File(new File(base, "picked"), Long.toString(System.currentTimeMillis()));
         if (!dir.isDirectory() && !dir.mkdirs()) return "!the folder " + dir + " could not be made";
-        File to = new File(dir, nameOf(uri));
-        try (InputStream in = getContentResolver().openInputStream(uri)) {
-            if (in == null) return "!the file could not be opened";
-            try (OutputStream out = new FileOutputStream(to)) {
-                byte[] b = new byte[1 << 16];
-                long total = 0;
-                for (int n; (n = in.read(b)) >= 0; ) {
-                    total += n;
-                    if (total > MAX_BYTES) {
-                        out.close();
-                        to.delete();
-                        return "!the file is too large";
-                    }
-                    out.write(b, 0, n);
-                }
+        String r = "!the copy did not end";
+        try {
+            r = copy(uris, dir);
+        } finally {
+            if (r.startsWith("!")) {
+                // copies of a pick that failed (the storage is full) only take space
+                File[] part = dir.listFiles();
+                if (part != null) for (File f : part) f.delete();
+                dir.delete();
             }
         }
-        return to.getAbsolutePath();
+        return r;
+    }
+
+    private String copy(List<Uri> uris, File dir) throws Exception {
+        StringBuilder paths = new StringBuilder();
+        long left = MAX_BYTES;
+        for (Uri uri : uris) {
+            File to = new File(dir, nameOf(uri));
+            try (InputStream in = getContentResolver().openInputStream(uri)) {
+                if (in == null) return "!the file could not be opened";
+                try (OutputStream out = new FileOutputStream(to)) {
+                    byte[] b = new byte[1 << 16];
+                    for (int n; (n = in.read(b)) >= 0; ) {
+                        left -= n;
+                        if (left < 0) return "!the file is too large";
+                        out.write(b, 0, n);
+                        copied = MAX_BYTES - left;
+                    }
+                }
+            }
+            if (paths.length() > 0) paths.append('\n');
+            paths.append(to.getAbsolutePath());
+        }
+        return paths.toString();
     }
 }

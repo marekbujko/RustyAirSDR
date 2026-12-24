@@ -8,11 +8,32 @@
 //! its sound. A receiver costs CPU, so the row starts with one.
 
 use crate::app::{RustyAirSdrApp, Options};
+use crate::save_note::SaveNote;
+use crate::settings_file::SettingsFile;
 use crate::widgets::icons::{Icon, icon_button};
+use crate::widgets::rx_state::RxState;
 use egui::{Color32, Panel, Sense, Ui, vec2};
-use std::time::Duration;
+use rusty_air_sdr_store::saves;
+use std::time::{Duration, Instant};
 
 pub const MAX_RECEIVERS: u8 = 4;
+/// The settings are saved this long after the click, key or touch.
+const SAVE_AFTER: Duration = Duration::from_millis(500);
+/// The time between two saves while a finger or a button is down: a drag
+/// changes a value in each frame, and each save writes to the flash.
+const SAVE_GAP: Duration = Duration::from_secs(3);
+
+/// When to save after an input at `now`. `due`: the save that waits already,
+/// `last`: the last save, `down`: a finger or a button is down.
+fn save_time(now: Instant, due: Option<Instant>, last: Option<Instant>, down: bool) -> Instant {
+    let soon = now + SAVE_AFTER;
+    let at = match last {
+        Some(last) if down => soon.max(last + SAVE_GAP),
+        _ => soon,
+    };
+    // the first input counts: a key that is held does not put it off
+    due.map_or(at, |due| due.min(at))
+}
 /// Bit n: receiver n was open at exit (n = 2..=4).
 const OPEN_KEY: &str = "rusty-air-sdr-rx-open";
 
@@ -37,37 +58,49 @@ pub struct Receivers {
     no_engine: bool,
     /// A screenshot run: one receiver, nothing saved.
     shot: bool,
+    /// The saved settings; eframe keeps only the place of the window.
+    store: Option<SettingsFile>,
+    save_note: SaveNote,
+    /// When the changes of a click, key or touch are saved.
+    save_at: Option<Instant>,
+    /// The last save after an input.
+    saved_at: Option<Instant>,
+    ctx: egui::Context,
 }
 
 impl Receivers {
-    pub fn new(cc: &eframe::CreationContext<'_>, opts: Options) -> Receivers {
+    pub fn new(cc: &eframe::CreationContext<'_>, mut opts: Options) -> Receivers {
         let (shot, no_engine) = (opts.screenshot.is_some(), opts.no_engine);
-        let mut r = Receivers { apps: vec![RustyAirSdrApp::new(cc, opts)], shown: 1, heard: 1, no_engine, shot };
-        let mask = cc
-            .storage
-            .filter(|_| !shot)
+        let ctx = cc.egui_ctx.clone();
+        let mut store = opts.store.take();
+        let st = store.as_ref().map(|s| s as &dyn eframe::Storage);
+        let first = RustyAirSdrApp::with_id(&ctx, st, opts, 1);
+        let mask = st
             .and_then(|st| crate::settings_load::text(st, OPEN_KEY, crate::settings_load::OLD_OPEN_KEY))
             .and_then(|t| ron::from_str::<u32>(&t).ok())
             .unwrap_or(0);
+        let save_note = SaveNote::new(store.as_mut().and_then(|s| s.note.take()));
+        let mut r = Receivers { apps: vec![first], shown: 1, heard: 1, no_engine, shot, store, save_note, save_at: None, saved_at: None, ctx };
         for id in 2..=MAX_RECEIVERS {
             if mask & (1 << id) != 0 {
-                r.open(&cc.egui_ctx, cc.storage, id);
+                r.open(id);
             }
         }
         r
     }
 
-    fn open(&mut self, ctx: &egui::Context, storage: Option<&dyn eframe::Storage>, id: u8) {
+    fn open(&mut self, id: u8) {
         let opts = Options { no_engine: self.no_engine, ..Options::default() };
-        self.apps.push(RustyAirSdrApp::with_id(ctx, storage, opts, id));
+        let st = self.store.as_ref().map(|s| s as &dyn eframe::Storage);
+        self.apps.push(RustyAirSdrApp::with_id(&self.ctx, st, opts, id));
         self.apps.sort_by_key(|a| a.rx_id);
     }
 
     /// Opens the receiver with the lowest free number and shows it.
-    fn add(&mut self, ctx: &egui::Context, storage: Option<&dyn eframe::Storage>) {
+    fn add(&mut self) {
         let free = (2..=MAX_RECEIVERS).find(|id| self.apps.iter().all(|a| a.rx_id != *id));
         if let Some(id) = free {
-            self.open(ctx, storage, id);
+            self.open(id);
             self.shown = id;
         }
     }
@@ -102,18 +135,80 @@ impl Receivers {
         }
     }
 
+    /// Saves what changed. `eframe`: its own file, when it is at hand.
+    fn save_settings(&mut self, eframe: Option<&dyn eframe::Storage>) {
+        let Some(store) = &mut self.store else {
+            return;
+        };
+        for a in &mut self.apps {
+            eframe::App::save(a, store);
+        }
+        let mask = self.apps.iter().filter(|a| a.rx_id > 1).fold(0u32, |m, a| m | 1 << a.rx_id);
+        eframe::set_value(store, OPEN_KEY, &mask);
+        if let Some(e) = eframe {
+            store.take_window(e);
+        }
+        eframe::Storage::flush(store);
+    }
+
+    /// The changes of a click, a key or a touch are saved soon. The save of
+    /// eframe comes every half minute and only when something draws, and
+    /// Android can end the app a second after the user leaves it.
+    fn note_input(&mut self, ctx: &egui::Context) {
+        use egui::Event;
+        if self.store.is_none() {
+            return;
+        }
+        let (used, left, down) = ctx.input(|i| {
+            let down = i.pointer.any_down();
+            let used = |e: &Event| match e {
+                // a drag
+                Event::PointerMoved(_) => down,
+                Event::MouseMoved(_) | Event::PointerGone => false,
+                _ => true,
+            };
+            (i.events.iter().any(used), i.events.contains(&Event::WindowFocused(false)), down)
+        });
+        if left {
+            self.save_at = None;
+            self.save_settings(None);
+        } else if used {
+            self.save_at = Some(save_time(Instant::now(), self.save_at, self.saved_at, down));
+        }
+        self.save_when_due(ctx);
+    }
+
+    fn save_when_due(&mut self, ctx: &egui::Context) {
+        let Some(at) = self.save_at else { return };
+        let now = Instant::now();
+        if now >= at {
+            self.save_at = None;
+            self.saved_at = Some(now);
+            self.save_settings(None);
+            // a failure shows without a touch
+            ctx.request_repaint_after(Duration::from_secs(1));
+        } else {
+            ctx.request_repaint_after(at - now);
+        }
+    }
+
     fn row(&self, ui: &mut Ui) -> Option<Act> {
         let mut act = None;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             for a in &self.apps {
                 let id = a.rx_id;
-                let (running, what) = a.rx_summary();
+                let (state, what) = a.rx_summary();
                 let (dot_rect, _) = ui.allocate_exact_size(vec2(14.0, 22.0), Sense::hover());
-                let dot = if running { Color32::from_rgb(110, 200, 120) } else { Color32::from_gray(110) };
+                let dot = match state {
+                    RxState::Receiving => Color32::from_rgb(110, 200, 120),
+                    RxState::Starting | RxState::Searching | RxState::Elsewhere => Color32::from_rgb(200, 200, 200),
+                    RxState::Error => Color32::from_rgb(255, 90, 80),
+                    RxState::Stopped | RxState::EndOfFile => Color32::from_gray(110),
+                };
                 ui.painter().circle_filled(dot_rect.center(), 3.5, dot);
                 let chip = egui::Button::selectable(self.shown == id, format!("RX {id}  {what}"));
-                let tip = if running { "Receiving. Select to show this receiver." } else { "Stopped. Select to show this receiver." };
+                let tip = format!("{}. Select to show this receiver.", state.word());
                 if ui.add(chip).on_hover_text(tip).clicked() {
                     act = Some(Act::Select(id));
                 }
@@ -146,6 +241,11 @@ impl Receivers {
 }
 
 impl eframe::App for Receivers {
+    /// Also runs while the window is hidden, where `ui` does not.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.save_when_due(ctx);
+    }
+
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let mut busy = false;
@@ -160,6 +260,8 @@ impl eframe::App for Receivers {
         crate::android::inset_panels(ui);
         // the phone layout has no room for the row while there is one receiver
         let phone = self.apps.len() == 1 && self.apps[0].phone(&ctx);
+        let touch = self.apps.iter().any(|a| a.rx_id == self.shown && a.phone(&ctx));
+        self.save_note.ui(ui, touch);
         let act = if phone {
             None
         } else {
@@ -167,6 +269,9 @@ impl eframe::App for Receivers {
             crate::tour::mark(&ctx, crate::tour::Anchor::Receivers, row.response.rect);
             row.inner
         };
+        for a in self.apps.iter_mut().filter(|a| a.rx_id != self.shown) {
+            a.tx_guard_hidden(ui);
+        }
         if let Some(a) = self.apps.iter_mut().find(|a| a.rx_id == self.shown) {
             a.ui(ui, frame);
         }
@@ -174,9 +279,10 @@ impl eframe::App for Receivers {
             Some(Act::Select(id)) => self.shown = id,
             Some(Act::Hear(id)) => self.heard = id,
             Some(Act::Close(id)) => self.close(id),
-            Some(Act::Add) => self.add(&ctx, frame.storage()),
+            Some(Act::Add) => self.add(),
             None => {}
         }
+        self.note_input(&ctx);
         if busy {
             // the receivers in the background give their data to the panels
             ctx.request_repaint_after(Duration::from_millis(100));
@@ -184,21 +290,27 @@ impl eframe::App for Receivers {
         crate::weblink::end_frame(&ctx);
     }
 
-    fn save(&mut self, storage: &mut dyn eframe::Storage) {
-        if self.shot {
-            return;
-        }
-        for a in &mut self.apps {
-            a.save(storage);
-        }
-        let mask = self.apps.iter().filter(|a| a.rx_id > 1).fold(0u32, |m, a| m | 1 << a.rx_id);
-        eframe::set_value(storage, OPEN_KEY, &mask);
+    /// eframe calls this every 30 seconds and at the end. `eframe`: its own
+    /// file, with the place of the window and the memory of egui.
+    fn save(&mut self, eframe: &mut dyn eframe::Storage) {
+        // the saves that failed before (a full storage)
+        saves::retry();
+        self.save_settings(Some(eframe));
+        // a failure shows without a touch
+        self.ctx.request_repaint_after(Duration::from_secs(1));
+    }
+
+    /// A screenshot run leaves the user's settings file alone, the places of windows and scroll bars too.
+    fn persist_egui_memory(&self) -> bool {
+        !self.shot
     }
 
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
         for a in &mut self.apps {
             a.on_exit(gl);
         }
+        // the last changes go to the disk before the program ends
+        saves::wait(Duration::from_secs(10));
     }
 }
 
@@ -298,6 +410,54 @@ mod tests {
     }
 
     #[test]
+    fn a_screenshot_run_leaves_the_settings_file_alone() {
+        for shot in [false, true] {
+            let cc = eframe::CreationContext::_new_kittest(egui::Context::default());
+            let screenshot = shot.then(|| "x.png".into());
+            let rx = Receivers::new(&cc, Options { no_engine: true, screenshot, ..Options::default() });
+            assert_eq!(rx.persist_egui_memory(), !shot);
+        }
+    }
+
+    #[test]
+    fn a_drag_saves_less_often_and_its_end_saves_soon() {
+        let now = Instant::now();
+        let ms = Duration::from_millis;
+        // the first change of a drag, and a drag long after the last save
+        assert_eq!(save_time(now, None, None, true), now + SAVE_AFTER);
+        assert_eq!(save_time(now + ms(9000), None, Some(now), true), now + ms(9500));
+        // the drag goes on after a save: the gap counts, and more input does not put the save off
+        let due = save_time(now + ms(100), None, Some(now), true);
+        assert_eq!(due, now + SAVE_GAP);
+        assert_eq!(save_time(now + ms(200), Some(due), Some(now), true), due);
+        // the finger goes up
+        assert_eq!(save_time(now + ms(300), Some(due), Some(now), false), now + ms(300) + SAVE_AFTER);
+        // a key that is held
+        let due = save_time(now, None, Some(now), false);
+        assert_eq!(save_time(now + ms(400), Some(due), Some(now), false), due);
+    }
+
+    #[test]
+    fn a_change_is_saved_soon_and_without_the_save_of_eframe() {
+        let dir = std::env::temp_dir().join(format!("rusty-air-sdr-soon-{}", std::process::id()));
+        let path = dir.join("app.ron");
+        let store = Some(SettingsFile::open(path.clone()));
+        let cc = eframe::CreationContext::_new_kittest(egui::Context::default());
+        let mut rx = Receivers::new(&cc, Options { no_engine: true, store, ..Options::default() });
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut h = Harness::builder().with_size(vec2(1400.0, 840.0)).with_max_steps(60).with_accessibility_check(false).build_ui(move |ui| rx.ui(ui, &mut frame));
+        h.run_steps(4);
+        assert!(!path.exists(), "nothing was changed");
+        h.key_press(egui::Key::F24);
+        h.run_steps(2);
+        std::thread::sleep(SAVE_AFTER);
+        h.run_steps(2);
+        assert!(saves::wait(Duration::from_secs(60)));
+        assert!(path.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn the_row_adds_selects_and_closes_receivers() {
         let ctx = egui::Context::default();
         let cc = eframe::CreationContext::_new_kittest(ctx);
@@ -321,6 +481,19 @@ mod tests {
         h.get_by_label_contains("RX 1  ").click();
         h.run();
         assert_eq!(state(&h).1, 1);
+        // a station armed on RX 2 can be stopped from RX 1
+        h.get_by_label_contains("RX 2  ").click();
+        h.run();
+        h.get_all_by_label("Ham").last().expect("the page button, after the menu").click();
+        h.run();
+        h.get_by_label("Arm TX").click();
+        h.run_steps(3);
+        h.get_by_label_contains("RX 1  ").click();
+        h.run_steps(3);
+        assert!(h.query_by_label_contains("RX 2: ARMED").is_some());
+        h.get_by_label("Halt TX").click();
+        h.run_steps(3);
+        assert!(h.query_by_label_contains("ARMED").is_none() && h.query_by_label_contains("TX armed").is_none());
         h.get_by_label("Close RX 2").click();
         h.run();
         assert_eq!(state(&h), (1, 1, 1));

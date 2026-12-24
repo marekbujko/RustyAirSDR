@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-//! The Receiver tab (as in the C++ app): the carriers in the span with
+//! The Reception tab (as in the C++ app): the carriers in the span with
 //! level, SNR, width and state, and under them "Why: decoding well" - the
 //! receiver's own numbers (`rusty_air_sdr_core::quality`). Also the badges of the
 //! voice modes: lock, voice codec, encrypted call.
 
 pub mod carriers;
 
+use super::rx_state::RxState;
 use crate::format::format_freq;
 use carriers::Carriers;
 use egui::{Color32, RichText, Ui};
@@ -58,17 +59,10 @@ pub fn take_open_codecs(ctx: &egui::Context) -> bool {
     ctx.data_mut(|d| d.remove_temp::<bool>(open_codecs_id())).unwrap_or(false)
 }
 
-/// The badge row of a voice mode. `encrypted`: the name of an encrypted call
+/// The badge row of a voice mode: what the app can play of it (the top bar has the state of the receiver). `encrypted`: the name of an encrypted call
 /// that is on the air now.
-pub fn badges(ui: &mut Ui, mode: ModeId, running: bool, status: &RxStatus, encrypted: Option<&str>) {
+pub fn badges(ui: &mut Ui, mode: ModeId, encrypted: Option<&str>) {
     ui.horizontal_wrapped(|ui| {
-        if running && status.locked {
-            badge(ui, "locked", GOOD, "The receiver has the frame sync of this mode");
-        } else if running {
-            badge(ui, "searching", Color32::from_gray(150), "The receiver looks for the frame sync of this mode");
-        } else {
-            badge(ui, "stopped", Color32::from_gray(110), "Press Start to listen");
-        }
         if let Some((id, name)) = voice_codec(mode) {
             if rusty_air_sdr_core::codec::available(id) {
                 badge(ui, &format!("{name} ready"), GOOD, "The speech codec plug-in is loaded: clear calls are played");
@@ -95,7 +89,7 @@ fn verdict_color(ui: &Ui, verdict: &str) -> Color32 {
 
 /// "Why: decoding well" and the receiver's numbers. Without a quality table
 /// (a mode that gives none) the lock, level and SNR of the status are shown.
-pub fn quality_ui(ui: &mut Ui, table: Option<&TableOut>, running: bool, status: &RxStatus) {
+pub fn quality_ui(ui: &mut Ui, table: Option<&TableOut>, running: bool, state: RxState, status: &RxStatus) {
     let fallback;
     let (verdict, rows): (&str, &[Vec<String>]) = match table {
         Some(t) if running => (t.title.as_str(), &t.rows),
@@ -107,17 +101,15 @@ pub fn quality_ui(ui: &mut Ui, table: Option<&TableOut>, running: bool, status: 
                 rows.push(vec!["decodes".into(), status.decodes.to_string()]);
             }
             fallback = rows;
-            let v = match (running, status.locked) {
-                (false, _) => "stopped",
-                (true, true) => "locked",
-                (true, false) => "looking for a signal",
-            };
-            (v, &fallback)
+            ("", &fallback)
         }
     };
     ui.horizontal(|ui| {
-        ui.label("Why:");
-        ui.colored_label(verdict_color(ui, verdict), verdict);
+        state.label(ui);
+        if !verdict.is_empty() {
+            ui.label("Why:");
+            ui.colored_label(verdict_color(ui, verdict), verdict);
+        }
     });
     egui::Grid::new("quality-rows").num_columns(2).spacing([24.0, 2.0]).show(ui, |ui| {
         for r in rows {
@@ -138,6 +130,7 @@ pub struct ReceiverCtx<'a> {
     pub channel: Hz,
     pub channel_width: Hz,
     pub running: bool,
+    pub state: RxState,
     pub status: &'a RxStatus,
     pub quality: Option<&'a TableOut>,
 }
@@ -173,8 +166,6 @@ impl ReceiverPanel {
         });
         if cx.running {
             ui.weak(format!("noise {:.1} dB, {} carriers, at most {}", self.carriers.noise_db(), list.len(), carriers::MAX_CARRIERS));
-        } else {
-            ui.weak("Stopped. Press Start to see the carriers.");
         }
         let half = 0.5 * cx.channel_width.abs().max(1.0);
         egui::ScrollArea::horizontal().id_salt("carriers-scroll").show(ui, |ui| {
@@ -192,11 +183,11 @@ impl ReceiverPanel {
                     ui.monospace(format!("{:.1}", c.level_db));
                     ui.monospace(format!("{:.1}", c.snr_db));
                     ui.monospace(format!("{:.1}", c.width_hz / 1e3));
-                    match (mine, cx.status.locked) {
-                        (true, true) => ui.colored_label(GOOD, "decoding"),
-                        (true, false) => ui.label("searching"),
-                        _ => ui.weak("not tuned"),
-                    };
+                    if mine {
+                        cx.state.label(ui);
+                    } else {
+                        ui.weak("not tuned");
+                    }
                     if c.on_air {
                         ui.label("on air");
                     } else {
@@ -209,7 +200,7 @@ impl ReceiverPanel {
         });
         ui.add_space(6.0);
         ui.separator();
-        quality_ui(ui, cx.quality, cx.running, cx.status);
+        quality_ui(ui, cx.quality, cx.running, cx.state, cx.status);
         tune
     }
 }
@@ -233,7 +224,7 @@ mod tests {
     fn the_missing_codec_badge_is_a_button() {
         use egui_kittest::kittest::Queryable;
         let mut h = egui_kittest::Harness::builder().with_max_steps(60).build_ui(|ui| {
-            badges(ui, ModeId("dmr"), false, &RxStatus::default(), None);
+            badges(ui, ModeId("dmr"), None);
         });
         h.run();
         h.get_by_label_contains("AMBE+2 missing").click();

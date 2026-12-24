@@ -185,7 +185,7 @@ fn scan_words_on_the_phone() {
     assert!(h.query_by_label_contains("Scanner").is_none());
 }
 
-/// The Trunking follower (sub-tab "Trunking") and the Scheduler (under Learn) are on the Scan page, no longer only
+/// The Trunking follower (sub-tab "Trunking") and the Scheduler (under Automate) are on the Scan page, no longer only
 /// items of the Scan menu: on the phone the tabs wrap inside the screen, and a tap shows the panel on the page, with
 /// no sheet over it.
 #[test]
@@ -194,7 +194,7 @@ fn scheduler_and_trunking_follower_are_scan_tabs_on_the_phone() {
     app.s.workspace = Workspace::Scan;
     let mut h = harness(app, PHONE);
     h.run();
-    for (tab, panel) in [("Learn", "scan_scheduler"), ("Trunking", "toolbox_trunking")] {
+    for (tab, panel) in [("Automate", "scan_scheduler"), ("Trunking", "toolbox_trunking")] {
         let r = h.get_by_label(tab).rect();
         assert!(r.left() >= 0.0 && r.right() <= PHONE.x + 0.5, "{tab} inside the screen: {r:?}");
         h.get_by_label(tab).click();
@@ -364,4 +364,30 @@ fn what_plus_channel_did_is_on_the_screen() {
     let r = h.get_by_label_contains("MHz not added: press Start first").rect();
     assert!(r.right() <= 320.0 && r.bottom() < at.top(), "{r:?}");
     assert_eq!(h.get_all_by_label("Rec").next().unwrap().rect(), at);
+}
+
+/// The rows of the Scan, Ham and TX pages wrap at the edge of the phone: each had its last controls past it.
+#[test]
+fn no_row_of_a_page_runs_off_the_phone() {
+    for (w, tab, labels) in [
+        (Workspace::Scan, "Hunt", &["Lock for a time", "proven only", "Found 0", "Locked out 0"][..]),
+        (Workspace::Scan, "Channels", &["Unmute all", "add the catches of the hunt"]),
+        (Workspace::Scan, "Lists", &["Hunt list  0", "Copy to the hunt list"]),
+        (Workspace::Scan, "Log", &["Descending", "Save results…", "Clear"]),
+        (Workspace::Scan, "Panorama", &["Range MHz", "Full device range", "Levels…"]),
+        (Workspace::Ham, "Map", &["Labels", "Clear tracks"]),
+        (Workspace::Ham, "Antenna", &["Compute"]),
+        (Workspace::Tx, "", &["From the receiver", "Sound card", "until stopped"]),
+    ] {
+        let mut app = new_app();
+        app.s.workspace = w;
+        (app.s.scan_tab, app.s.ham_tab) = (tab.into(), tab.into());
+        app.mobile.tab = crate::widgets::phone_bar::PhoneTab::More;
+        let mut h = harness(app, PHONE);
+        h.run_steps(4);
+        for l in labels {
+            let r = h.query_all_by_label(l).next().unwrap_or_else(|| panic!("{tab}: no {l}")).rect();
+            assert!(r.left() >= 0.0 && r.right() <= PHONE.x + 0.5, "{tab}: {l} is cut off: {r:?}");
+        }
+    }
 }
