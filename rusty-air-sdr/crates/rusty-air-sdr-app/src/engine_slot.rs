@@ -108,7 +108,19 @@ impl EngineSlot {
         self.send(Command::Shutdown);
     }
 
-    /// Ask the engine thread to stop and drop the handle.
+    /// [`Self::shutdown`] for the end of the process: a radio that does not answer until `end` is left alone.
+    #[cfg(any(target_os = "android", test))]
+    pub fn shutdown_by(&mut self, end: std::time::Instant) {
+        if let Some(mut e) = self.engine.take() {
+            let _ = catch_unwind(AssertUnwindSafe(move || {
+                if !e.finish_by(end) {
+                    log::warn!("the engine did not end in time");
+                }
+            }));
+        }
+    }
+
+    /// Ask the engine thread to stop and drop the handle. Waits for the thread, however long it takes.
     pub fn shutdown(&mut self) {
         self.ask_shutdown();
         if let Some(e) = self.engine.take() {

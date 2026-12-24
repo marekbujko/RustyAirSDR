@@ -180,8 +180,7 @@ impl AudioRecorder {
 
     /// Ends the recording (waits for the writer to close the file).
     pub fn stop(&mut self) {
-        self.shared.active.store(false, Ordering::Release);
-        self.stop.store(true, Ordering::Relaxed);
+        self.ask_stop();
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }

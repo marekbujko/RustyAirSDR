@@ -457,3 +457,23 @@ fn a_channel_that_moves_all_the_time_makes_no_endless_meta_file() {
     assert_eq!((caps.len(), caps.last().unwrap().0), (1002, 50_000));
     std::fs::remove_dir_all(d).ok();
 }
+
+/// A storage that does not answer: the end of the app waits until its deadline, and the file is still closed when it can.
+#[test]
+fn the_wait_for_the_file_has_an_end() {
+    let d = tmp("deadline");
+    let mut r = IqRecorder::new();
+    let mut tap = r.tap();
+    r.start(&d.join("x.cs8"), IqRecOptions::default()).unwrap();
+    let shared = r.shared.clone();
+    let hold = shared.stats.lock().unwrap(); // the writer stops at its first block
+    feed(&mut tap, &tuning(1e6), 10_000, 3);
+    let t0 = Instant::now();
+    assert!(!r.finish_by(t0 + Duration::from_millis(100)));
+    assert!(t0.elapsed() < Duration::from_secs(5));
+    drop(hold);
+    assert!(r.finish_by(Instant::now() + Duration::from_secs(20)));
+    assert_eq!((r.stats().error.as_str(), r.stats().bytes), ("", 60_000));
+    assert_eq!(captures(&d.join("x.sigmf-meta")).len(), 1);
+    std::fs::remove_dir_all(d).ok();
+}

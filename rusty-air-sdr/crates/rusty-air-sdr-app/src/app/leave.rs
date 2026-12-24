@@ -5,7 +5,7 @@
 //! does, one run without the window, and the stop from outside.
 
 use super::RustyAirSdrApp;
-use super::ending::ask_all;
+use super::ending::{ask_all, wait_all};
 use crate::away::Work;
 use rusty_air_sdr_core::SourceKind;
 use std::time::{Duration, Instant};
@@ -13,12 +13,16 @@ use std::time::{Duration, Instant};
 /// Most time for the last files of all receivers when the process ends (`ReceiverService.java` waits 4 seconds).
 const LAST_FILES: Duration = Duration::from_millis(3500);
 
-/// The process ends: every file of every receiver is closed. All are told before the first one is waited for, so
-/// they close at the same time.
-pub(crate) fn finish_all(apps: &mut [RustyAirSdrApp]) {
+/// The process ends: all receivers are told to close their files, and then all get the same [`LAST_FILES`]. A file
+/// or a radio that takes longer is left to its thread, which goes on until Android ends the process: what a
+/// recording wrote until its last save (each second) is good then. Gives the time that is left.
+/// Only the small files of [`ask_all`] have no limit.
+pub(crate) fn finish_all(apps: &mut [RustyAirSdrApp]) -> Duration {
     let end = Instant::now() + LAST_FILES;
     ask_all(apps);
-    apps.iter_mut().for_each(|a| a.finish(end));
+    wait_all(apps, end);
+    apps.iter_mut().for_each(|a| a.engine.shutdown_by(end));
+    end.saturating_duration_since(Instant::now())
 }
 
 impl RustyAirSdrApp {
@@ -48,13 +52,6 @@ impl RustyAirSdrApp {
             p.stop_all();
         }
         self.stop();
-    }
-
-    fn finish(&mut self, end: Instant) {
-        eframe::App::on_exit(self, None);
-        while self.recording() && Instant::now() < end {
-            std::thread::sleep(Duration::from_millis(20));
-        }
     }
 }
 
@@ -143,6 +140,49 @@ mod tests {
         assert!(meta.contains("core:sample_count") && iq.stats().error.is_empty(), "{meta}");
         rx.finish();
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A panel whose file takes very long.
+    struct Slow(std::sync::Arc<std::sync::Mutex<Vec<(&'static str, Instant)>>>);
+
+    impl crate::panels::Panel for Slow {
+        fn id(&self) -> &'static str {
+            "slow"
+        }
+        fn title(&self) -> &str {
+            "Slow"
+        }
+        fn group(&self) -> crate::panels::PanelGroup {
+            crate::panels::PanelGroup::Tools
+        }
+        fn ui(&mut self, _ui: &mut egui::Ui, _cx: &mut crate::panels::PanelCtx<'_>) {}
+        fn exit(&mut self) {
+            self.0.lock().unwrap().push(("told", Instant::now()));
+        }
+        fn exit_wait(&mut self, end: Instant) {
+            self.0.lock().unwrap().push(("waits", end));
+            std::thread::sleep(end.saturating_duration_since(Instant::now()));
+        }
+    }
+
+    /// Files that are not closed in time, of two receivers: they have one deadline, not one each.
+    #[test]
+    fn all_receivers_have_the_same_time_for_their_last_files() {
+        let mut rx = receivers();
+        let apps = rx.two();
+        let seen = std::sync::Arc::default();
+        for app in apps.iter_mut() {
+            app.panels.push(Box::new(Slow(std::sync::Arc::clone(&seen))));
+        }
+        let t0 = Instant::now();
+        let left = super::finish_all(apps);
+        // 3.5 s, and some for a slow test machine; two waits one after the other are 7 s
+        assert!(t0.elapsed() < Duration::from_secs(6), "{:?}", t0.elapsed());
+        assert_eq!(left, Duration::ZERO);
+        let seen = seen.lock().unwrap();
+        let what: Vec<_> = seen.iter().map(|s| s.0).collect();
+        assert_eq!(what, ["told", "told", "waits", "waits"]);
+        assert_eq!(seen[2].1, seen[3].1);
     }
 
     #[test]

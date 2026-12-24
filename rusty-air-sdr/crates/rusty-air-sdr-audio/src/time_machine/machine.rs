@@ -336,6 +336,12 @@ impl TimeMachine {
         }
     }
 
+    /// [`Self::finish`], and waits at most until `end` for the file. False: it is not closed yet.
+    pub fn finish_by(&mut self, end: Instant) -> bool {
+        self.finish();
+        crate::pause::join_by(&mut self.worker, end)
+    }
+
     /// Waits for a running save to end (tests, shutdown).
     pub fn wait(&mut self) {
         if let Some(w) = self.worker.take() {

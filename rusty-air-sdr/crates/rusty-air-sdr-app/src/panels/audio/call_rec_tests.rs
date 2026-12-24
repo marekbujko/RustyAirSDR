@@ -273,7 +273,7 @@ fn a_folder_that_cannot_be_made_gives_way_to_the_default() {
 }
 
 /// The app closes during a call with Record each call on: the call is saved with the sound it has, and the
-/// worker has written it when `finish` returns.
+/// worker has written it when `finish_by` returns.
 #[test]
 fn a_call_on_the_air_when_the_app_closes_is_saved() {
     let mut r = Rig::new("exit");
@@ -281,7 +281,9 @@ fn a_call_on_the_air_when_the_app_closes_is_saved() {
     r.rec.feed("1", &sound(1.2));
     r.frame(true, &[]);
     assert!(r.rec.busy() && wavs(&r.dir).is_empty());
-    r.rec.finish();
+    r.rec.ask_finish();
+    r.rec.ask_finish(); // told twice
+    r.rec.finish_by(std::time::Instant::now() + std::time::Duration::from_secs(20));
     let w = wavs(&r.dir);
     assert_eq!(w.len(), 1, "{w:?}");
     assert!((secs_of(&w[0]) - 1.2).abs() < 0.05, "{} s", secs_of(&w[0]));

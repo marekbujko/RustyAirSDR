@@ -158,6 +158,9 @@ impl Panel for TimeMachinePanel {
     fn stop_all(&mut self) {
         self.tm.finish();
     }
+    fn exit_wait(&mut self, end: std::time::Instant) {
+        self.tm.finish_by(end);
+    }
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
         crate::widgets::sheet::phone(ui);
         ui.label("Keeps the last seconds of the radio's IQ in memory, so you can save what already went past.");

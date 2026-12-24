@@ -39,6 +39,22 @@ impl AudioRecTap {
     }
 }
 
+/// The end of the app.
+impl AudioRecorder {
+    /// Tells the recording to end, without a wait: the writer thread closes the file.
+    pub fn ask_stop(&self) {
+        self.shared.active.store(false, Ordering::Release);
+        self.stop.store(true, Ordering::Relaxed);
+    }
+
+    /// As [`Self::stop`], but waits at most until `end`. False: the file is not closed yet. Its thread goes on, and
+    /// [`Self::stop`] (also the drop) waits for it.
+    pub fn finish_by(&mut self, end: Instant) -> bool {
+        self.ask_stop();
+        crate::pause::join_by(&mut self.thread, end)
+    }
+}
+
 impl Drop for AudioRecTap {
     /// The engine ended: the writer closes the file by itself. So all recorders of the app can end at the same time.
     fn drop(&mut self) {

@@ -361,10 +361,22 @@ impl IqRecorder {
         Ok(())
     }
 
-    /// Ends the recording: the queue is written out, the SigMF file made.
-    pub fn stop(&mut self) {
+    /// Tells the recording to end, without a wait: the writer thread closes the file.
+    pub fn ask_stop(&self) {
         self.shared.active.store(false, Ordering::Release);
         self.stop.store(true, Ordering::Relaxed);
+    }
+
+    /// As [`Self::stop`], but waits at most until `end`. False: the file is not closed yet. Its thread goes on, and
+    /// [`Self::stop`] (also the drop) waits for it.
+    pub fn finish_by(&mut self, end: Instant) -> bool {
+        self.ask_stop();
+        crate::pause::join_by(&mut self.thread, end)
+    }
+
+    /// Ends the recording: the queue is written out, the SigMF file made.
+    pub fn stop(&mut self) {
+        self.ask_stop();
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }

@@ -479,8 +479,7 @@ impl eframe::App for RustyAirSdrApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        self.panels.iter_mut().for_each(|p| p.exit());
-        self.engine.shutdown();
+        ending::close_all(std::slice::from_mut(self));
     }
 }
 

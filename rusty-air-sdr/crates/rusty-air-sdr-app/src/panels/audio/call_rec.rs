@@ -38,8 +38,6 @@ const END_TAIL: Duration = Duration::from_millis(500);
 /// A call the list no longer has on the air (and whose end did not come) is still recorded until its sound has been
 /// quiet this long.
 const QUIET: Duration = Duration::from_secs(2);
-/// At the close of the app, how long the last saves may take before the app goes anyway.
-const LAST_SAVES: Duration = Duration::from_secs(10);
 
 enum Msg {
     Audio(String, AudioBlock),
@@ -92,6 +90,8 @@ pub(super) struct CallRecorder {
     /// The last settings of [`Self::tick`]: "Record each call", the folder, MP3, the frequency.
     last: (bool, String, bool, f64),
     worker: Option<std::thread::JoinHandle<()>>,
+    /// After [`Self::ask_finish`]: the worker says here that it has done all.
+    quit: Option<Receiver<()>>,
 }
 
 impl Default for CallRecorder {
@@ -293,6 +293,7 @@ impl CallRecorder {
             checked: None,
             last: (false, String::new(), false, 0.0),
             worker,
+            quit: None,
         }
     }
 
@@ -344,10 +345,11 @@ impl CallRecorder {
     }
 
     /// The app or the receiver closes: the calls on the air that are to be saved (Record each call, Record on the
-    /// row) and those that just ended are saved now with the sound they have, and the worker writes what it has
-    /// been given. Waits at most [`LAST_SAVES`].
-    pub(crate) fn finish(&mut self) {
-        let Some(worker) = self.worker.take() else { return };
+    /// row) and those that just ended are saved now with the sound they have. Does not wait for the worker.
+    pub(super) fn ask_finish(&mut self) {
+        if self.worker.is_none() || self.quit.is_some() {
+            return;
+        }
         self.recording.clear();
         let (auto, mut dir, mp3, freq_hz) = self.last.clone();
         {
@@ -367,7 +369,15 @@ impl CallRecorder {
         }
         let (ack, done) = sync_channel(1);
         self.pending.push_back(Msg::Quit(ack));
-        let until = Instant::now() + LAST_SAVES;
+        self.quit = Some(done);
+        self.deliver();
+    }
+
+    /// [`Self::ask_finish`], and waits at most until `until` for the files. After that the worker is left alone: a
+    /// call that it did not write by the end of the process is lost.
+    pub(super) fn finish_by(&mut self, until: Instant) {
+        self.ask_finish();
+        let (Some(worker), Some(done)) = (self.worker.take(), self.quit.take()) else { return };
         while !self.pending.is_empty() && Instant::now() < until {
             self.deliver();
             if !self.pending.is_empty() {

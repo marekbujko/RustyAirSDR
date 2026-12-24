@@ -9,7 +9,6 @@
 
 use super::*;
 use crate::storage::{LATE_ERRORS, PERIOD, Syncer, Watch};
-use std::time::Instant;
 
 /// Most captures for a new centre alone. After them, only a break in the samples makes one.
 const MAX_MOVES: usize = 1000;

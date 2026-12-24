@@ -68,6 +68,8 @@ pub(super) struct RecorderPanel {
     pub(super) s: RecSaved,
     cleanup: CleanupSettings,
     pub(super) error: String,
+    /// The file of the sound that ends with the app: its captions are written when it is closed.
+    last_audio: Option<PathBuf>,
     /// `error` is about the IQ recording, not about the audio.
     pub(super) error_iq: bool,
     /// The mode and the frequency the audio recording started in.
@@ -231,8 +233,20 @@ impl Panel for RecorderPanel {
         self.iq.stop();
     }
     fn exit(&mut self) {
-        self.stop_all();
-        self.calls.finish();
+        if self.audio.active() {
+            self.last_audio = Some(self.audio.stats().path);
+        }
+        self.audio.ask_stop();
+        self.iq.ask_stop();
+        self.calls.ask_finish();
+    }
+    fn exit_wait(&mut self, end: std::time::Instant) {
+        self.audio.finish_by(end);
+        if let (Some(p), Some(c)) = (self.last_audio.take(), &self.captions) {
+            c.record_stop(&p);
+        }
+        self.iq.finish_by(end);
+        self.calls.finish_by(end);
     }
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
         crate::widgets::sheet::phone(ui);

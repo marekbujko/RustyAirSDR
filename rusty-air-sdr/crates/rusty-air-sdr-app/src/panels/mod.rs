@@ -14,7 +14,6 @@
 //! on the engine: it reads the snapshot and the new decodes in [`PanelCtx`],
 //! and asks for changes through it.
 
-// The API is for the packages; parts are unused while their files are empty.
 #![allow(dead_code)]
 
 mod job;
@@ -42,7 +41,7 @@ use egui::Ui;
 use rusty_air_sdr_core::{Decode, Hz, ModeId, SourceKind, Station, TextOut};
 use rusty_air_sdr_engine::{Command, DecodeInjector, Snapshot, Tap, TapId};
 
-/// Every panel of every package, in menu order. One line per package.
+/// Every panel, in menu order. One line per package.
 pub fn all() -> Vec<Box<dyn Panel>> {
     let mut v = Vec::new();
     v.extend(sdr::panels());
@@ -98,8 +97,7 @@ impl PanelGroup {
     }
 }
 
-/// Places of the main window where a panel may draw a few compact
-/// controls (see [`Panel::slot_ui`]). The full controls stay in its window.
+/// Places of the main window for a few compact controls of a panel ([`Panel::slot_ui`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Slot {
     /// The Record section of the left panel (record, rewind, clip).
@@ -108,8 +106,7 @@ pub enum Slot {
     Presets,
     /// The Tuner section of the left panel: the known frequencies of the mode.
     KnownFrequencies,
-    /// Under the Sound output picker (Listen section, the phone's More
-    /// tab): the copy of the sound on a second output.
+    /// Under the Sound output picker (Listen section, the phone's More tab): the copy of the sound.
     SoundOutput,
 }
 
@@ -164,10 +161,13 @@ pub trait Panel {
     /// Stop from outside the window (Android's notification): end the recordings, the sweep or the transmission.
     /// Nothing may start the receiver again.
     fn stop_all(&mut self) {}
-    /// The app or this receiver closes: finish what must not be lost (files being written). Must not wait long.
+    /// The app or this receiver closes: write what must not be lost, and tell the threads that write files to end
+    /// ([`Panel::exit_wait`] waits for them). Can be called twice.
     fn exit(&mut self) {
         self.stop_all();
     }
+    /// After [`Panel::exit`] of all panels: wait for the files that threads still write, at most until `end`.
+    fn exit_wait(&mut self, _end: std::time::Instant) {}
     /// What is lost when the app closes now, in words for the user: the app then asks first.
     fn unsaved(&self) -> Option<String> {
         None
