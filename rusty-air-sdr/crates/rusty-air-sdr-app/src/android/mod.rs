@@ -18,7 +18,7 @@ mod picker;
 mod storage;
 mod usb;
 
-pub(crate) use picker::{pick_file, take_picked};
+pub(crate) use picker::{pick_copied, pick_file, take_picked};
 pub(crate) use storage::{open_folder, shared_dir};
 
 pub use android_activity::AndroidApp;
