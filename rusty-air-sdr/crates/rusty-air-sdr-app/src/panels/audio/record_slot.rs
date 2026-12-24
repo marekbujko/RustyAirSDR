@@ -389,7 +389,9 @@ mod tests {
             (&plays, second("wfm", 90.1e6, true, false), Some("The frequency of the second mode changed")),
             (&plays, second("nfm", 88.9e6, true, false), Some("The second mode changed")),
             (&first, plays.clone(), Some("The second mode plays now")),
-            (&first, starts.clone(), Some("The second mode plays now")),
+            // it may not fit in the band: that shows only with the first samples
+            (&first, starts.clone(), None),
+            (&plays, second("dmr", 90.0e6, true, true), Some("The second mode changed")),
             // it is not heard
             (&first, second("wfm", 88.9e6, false, false), None),
             // the recording began just after Start

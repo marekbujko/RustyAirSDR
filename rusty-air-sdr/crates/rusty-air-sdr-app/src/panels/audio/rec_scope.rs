@@ -48,16 +48,20 @@ impl Sound {
     }
 
     /// Why the sound is not that of the start of the recording any more, as the start of a sentence. A trunk
-    /// follower goes from call to call with the second mode: that is one recording.
+    /// follower goes from call to call with the second mode: that is one recording, but not when it began with the
+    /// second mode of the user.
     pub(super) fn change(&mut self, s: &Snapshot, now: Instant) -> Option<&'static str> {
-        let new = asked(s);
+        let own = self.second.filter(|m| !m.call);
+        // one that begins to play counts when it is active: before that it may turn out not to fit in the band
+        let new = if own.is_some() { asked(s) } else { second(s) };
         let place = |m: Option<SecondSpec>| m.map(|m| (m.mode, m.freq));
-        let call = new.or(self.second).is_some_and(|m| m.call);
-        if call || place(new) == place(self.second) {
-            *self = Sound { second: new, failed: None };
+        let same = place(new) == place(self.second);
+        if same || (own.is_none() && new.is_none_or(|m| m.call)) {
+            // a call in the place of the user's own second mode does not make the recording one of calls
+            *self = Sound { second: if same { own.or(new) } else { new }, failed: None };
             return None;
         }
-        let Some(old) = self.second else { return Some("The second mode plays now") };
+        let Some(old) = own else { return Some("The second mode plays now") };
         let Some(new) = new else {
             let failed = s.second.spec == Some(old) && now.duration_since(*self.failed.get_or_insert(now)) < RESTART;
             return (!failed).then_some("The second mode does not play any more");
@@ -110,6 +114,57 @@ mod tests {
             assert_eq!(sound.change(now, at(ms)), None, "{ms}");
         }
         assert_eq!(sound.change(&failed, at(6100)), Some("The second mode does not play any more"));
+    }
+
+    /// What plays at a time of a recording: the second mode of the user or of a call on this frequency, or none.
+    fn plays(m: Option<(f64, bool)>) -> Snapshot {
+        let mut s = Snapshot { running: true, ..Snapshot::default() };
+        s.second.spec = m.map(|(freq, call)| SecondSpec { mode: ModeId("dmr"), freq, audio: true, call });
+        s.second.active = m.is_some();
+        s
+    }
+
+    /// The recording of the user's own second mode went on with a call, and then with the control channel.
+    #[test]
+    fn a_call_goes_on_only_in_a_recording_without_a_second_mode_of_the_user() {
+        const OWN: Option<(f64, bool)> = Some((446e6, false));
+        const CALL: Option<(f64, bool)> = Some((446e6, true));
+        const NEXT: Option<(f64, bool)> = Some((447e6, true));
+        let moved = Some("The frequency of the second mode changed");
+        // what plays, one after the other, and what the last of them says
+        for (steps, want) in [
+            (vec![None, CALL, NEXT, None, CALL], None),
+            (vec![CALL, None, NEXT], None),
+            (vec![OWN, NEXT], moved),
+            (vec![NEXT, OWN], Some("The second mode plays now")),
+            // the same place is the same sound, but the recording stays that of the user
+            (vec![OWN, CALL], None),
+            (vec![OWN, CALL, NEXT], moved),
+            (vec![CALL, OWN, NEXT], moved),
+            (vec![OWN, CALL, None], Some("The second mode does not play any more")),
+        ] {
+            let t = Instant::now();
+            let mut sound = Sound::of(&plays(steps[0]));
+            let said: Vec<_> = steps[1..].iter().map(|m| sound.change(&plays(*m), t)).collect();
+            let (last, before) = said.split_last().expect("two steps");
+            assert!(before.iter().all(Option::is_none), "{steps:?}: {said:?}");
+            assert_eq!(*last, want, "{steps:?}");
+        }
+    }
+
+    /// After a change of the second mode there is no note until the next samples: one that does not fit seemed to play.
+    #[test]
+    fn a_second_mode_that_does_not_fit_does_not_end_the_recording() {
+        for before in [None, Some((447e6, true))] {
+            let mut sound = Sound::of(&plays(before));
+            let t = Instant::now();
+            let mut s = plays(Some((900e6, false)));
+            s.second.active = false;
+            assert_eq!(sound.change(&s, t), None, "{before:?}: not known yet");
+            s.second.note = Some("does not fit in the captured band".into());
+            assert_eq!(sound.change(&s, t), None, "{before:?}");
+            assert_eq!(sound.change(&plays(Some((446e6, false))), t), Some("The second mode plays now"), "{before:?}");
+        }
     }
 
     #[test]
