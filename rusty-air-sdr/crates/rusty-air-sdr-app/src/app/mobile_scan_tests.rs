@@ -359,9 +359,9 @@ fn what_plus_channel_did_is_on_the_screen() {
     let mut h = harness(app_with_two_channels(), egui::vec2(320.0, 800.0));
     h.run();
     let at = h.get_all_by_label("Rec").next().unwrap().rect();
-    h.get_by_label("+ Channel").click(); // the receiver is stopped: no band
+    h.get_by_label("+ Channel").click(); // the receiver has not run yet
     h.run();
-    let r = h.get_by_label_contains("outside the received band").rect();
+    let r = h.get_by_label_contains("MHz not added: press Start first").rect();
     assert!(r.right() <= 320.0 && r.bottom() < at.top(), "{r:?}");
     assert_eq!(h.get_all_by_label("Rec").next().unwrap().rect(), at);
 }

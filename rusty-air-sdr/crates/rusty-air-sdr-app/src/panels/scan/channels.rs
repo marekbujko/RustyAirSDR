@@ -386,6 +386,7 @@ impl Panel for ChannelsPanel {
                 let n = set.channels().len();
                 let what = match set.add(tuned, &mode, DEFAULT_WIDTH_HZ, MAX_LISTEN) {
                     None if set.in_span(tuned, DEFAULT_WIDTH_HZ) => "not added: no room for more",
+                    None if cx.snapshot.sample_rate <= 0.0 => "not added: press Start first",
                     None => "is outside the received band",
                     Some(_) if set.channels().len() == n => "is in the list already",
                     Some(_) => "added",

@@ -426,6 +426,9 @@ impl eframe::App for RustyAirSdrApp {
             self.lessons_ui(&ctx);
         }
         self.tour_ui(&ctx);
+        if !self.mobile.on && let Some(t) = crate::filedlg::take_notice() {
+            crate::notice::show(&ctx, t);
+        }
         // a copy or a save that shows nothing else gets a note above the bottom bars
         crate::notice::ui(&ctx, if self.mobile.on { 84.0 } else { 60.0 });
 
