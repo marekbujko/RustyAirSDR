@@ -378,7 +378,18 @@ impl RustyAirSdrApp {
             }
             ui.add_space(8.0);
             ui.label(RichText::new("Menus").strong());
-            egui::ScrollArea::horizontal().id_salt("phone-menus").show(ui, |ui| self.menu(ui));
+            // with a height of its own: below the end of a small screen the row would get none
+            let row = ui
+                .allocate_ui(vec2(w, TOUCH_H), |ui| {
+                    ui.set_min_height(TOUCH_H);
+                    egui::ScrollArea::horizontal().id_salt("phone-menus").show(ui, |ui| self.menu(ui));
+                })
+                .response
+                .rect;
+            // the menus of the row report themselves, and their row can be below the screen
+            for part in [Anchor::View, Anchor::Help] {
+                super::tour_ui::into_view(ui, part, row);
+            }
             ui.add_space(8.0);
             ui.label(RichText::new("Layout").strong());
             if big(ui, "Use the desktop layout", "The layout of a large screen. View > Phone layout brings this layout back.") {

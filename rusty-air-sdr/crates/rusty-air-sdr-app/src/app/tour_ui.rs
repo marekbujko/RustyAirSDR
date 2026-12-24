@@ -299,6 +299,12 @@ pub(super) fn mark_section<R>(ui: &Ui, a: tour::Anchor, r: &egui::CollapsingResp
 
 /// Report a part inside a scroll area to the tours. The part that the step of the open tour points at comes into view.
 pub(super) fn mark_part(ui: &Ui, a: tour::Anchor, rect: Rect) {
+    let seen = into_view(ui, a, rect);
+    tour::mark(ui.ctx(), a, if seen.height() >= 12.0 && seen.width() > 0.0 { seen } else { rect });
+}
+
+/// Scrolls to `rect` when the step of the open tour points at `a` in it. Gives the part of `rect` that is on the screen.
+pub(super) fn into_view(ui: &Ui, a: tour::Anchor, rect: Rect) -> Rect {
     let clip = ui.clip_rect();
     let seen = rect.intersect(clip);
     // as much of it as the scroll area can show, less the margin that a scroll leaves
@@ -307,5 +313,5 @@ pub(super) fn mark_part(ui: &Ui, a: tour::Anchor, rect: Rect) {
         ui.scroll_to_rect(rect, Some(egui::Align::Min));
         ui.ctx().request_repaint();
     }
-    tour::mark(ui.ctx(), a, if seen.height() >= 12.0 && seen.width() > 0.0 { seen } else { rect });
+    seen
 }

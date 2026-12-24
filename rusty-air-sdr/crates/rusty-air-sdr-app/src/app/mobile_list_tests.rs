@@ -5,6 +5,7 @@
 //! the screen, and a recording opens with a finger.
 
 use super::*;
+use crate::tour::Anchor;
 use egui_kittest::kittest::NodeT;
 
 /// The folder of the test with an IQ recording of a long name and an audio recording.
@@ -325,6 +326,29 @@ fn a_guided_tour_goes_through_the_tabs_of_the_phone() {
         }
         h.run();
         assert_eq!(h.state().0.tour_state(), None);
+    }
+    // on small screens too, each step of every tour has its part on the page, above the tabs
+    for size in [vec2(320.0, 640.0), vec2(800.0, 390.0), vec2(360.0, 700.0), PHONE] {
+        for which in [None, Some(0), Some(1), Some(2), Some(3)] {
+            let mut h = harness(new_app(), size);
+            h.state_mut().0.tour_start(which);
+            let n = crate::tour::steps_of(which).iter().filter(|s| s.anchor != Anchor::Receivers).count();
+            for i in 1..=n {
+                h.run();
+                assert!(h.query_by_label(&format!("{i} / {n}")).is_some(), "{which:?} at {size}: step {i} of {n}");
+                let part = crate::tour::anchors(&h.ctx).get(crate::tour::wanted(&h.ctx).unwrap()).unwrap();
+                let tabs = h.get_by_label("Results").rect();
+                assert!(part.is_positive() && part.top() >= 0.0 && part.bottom() <= tabs.top() + 1.0, "{which:?} at {size}, step {i}: {part:?}");
+                if let Some(Anchor::View | Anchor::Help) = crate::tour::wanted(&h.ctx) {
+                    let name = if crate::tour::wanted(&h.ctx) == Some(Anchor::View) { "View" } else { "Help" };
+                    let whole = |m: egui::Rect| part.intersect(m).width() >= 0.9 * m.width() && part.intersect(m).height() >= 20.0;
+                    assert!(h.query_all_by_label(name).any(|m| whole(m.rect())), "{which:?} at {size}: no {name} in {part:?}");
+                }
+                h.get_by_label(if i == n { "Finish" } else { "Next" }).click();
+            }
+            h.run();
+            assert_eq!(h.state().0.tour_state(), None);
+        }
     }
     // the user goes to another tab: the tour ends and does not pull them back
     let mut h = harness(new_app(), PHONE);

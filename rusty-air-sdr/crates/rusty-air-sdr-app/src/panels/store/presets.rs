@@ -196,7 +196,7 @@ impl Panel for PresetsPanel {
             self.status = super::write_now(&path, preset::export_text(&p, false).as_bytes());
         }
         ui.separator();
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.name)
                     .hint_text("name")
@@ -233,14 +233,12 @@ impl Panel for PresetsPanel {
                     .and_then(|t| preset::import_text(&t));
                 match r {
                     Ok((p, notes)) => {
+                        // the list has the presets of the current mode only
+                        self.status = format!("Imported \"{}\" for {}. {notes}", p.name, rusty_air_sdr_modes::registry::lookup(&p.mode).map_or(p.mode.clone(), |d| d.info.name.to_string()));
+                        self.status.truncate(self.status.trim_end().len());
                         if let Some(s) = self.store.as_mut() {
                             s.add(p);
                         }
-                        self.status = if notes.is_empty() {
-                            "imported".into()
-                        } else {
-                            notes
-                        };
                         self.persist();
                     }
                     Err(e) => self.status = e,
