@@ -420,4 +420,10 @@ mod tests {
         assert_eq!(Path::new(&find()), old);
         let _ = std::fs::remove_dir_all(&t);
     }
+
+    #[test]
+    fn a_notice_that_is_over_is_known() {
+        super::end_notice("recording 1 ended".into());
+        assert!(super::notice_is_over("recording 1 ended") && !super::notice_is_over("recording 2 ended"));
+    }
 }

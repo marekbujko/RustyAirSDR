@@ -168,7 +168,8 @@ impl Open {
 
     /// Close the file. After the error `r` it ends where the storage surely has it, and `r` is the one to tell.
     fn close(mut self, r: Result<(), String>) -> Result<(), Failed> {
-        let r = match r {
+        // a file that is gone takes the last sound without an error
+        let r = match r.and_then(|()| self.watch.check().map_err(|e| e.to_string())) {
             Ok(()) => self.wav.finish_file().map_err(|e| e.to_string()),
             Err(e) => {
                 self.wav.failed();
@@ -366,5 +367,21 @@ mod tests {
         }
         let t = r.result().unwrap_err();
         assert!(t.starts_with("hit_") && t.contains(".wav is not saved completely: "), "{t}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_is_deleted_just_before_the_stop_is_not_called_saved() {
+        let dir = dir("deleted-late");
+        let mut r = ChannelRecorder::start(&dir, 446e6, "nfm").unwrap();
+        r.sender().send(block(8000, 1)).unwrap();
+        let t0 = Instant::now();
+        while r.written.lock().unwrap().files.is_empty() {
+            assert!(t0.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        finish(&mut r);
+        assert!(r.result().unwrap_err().contains("moved or deleted"));
     }
 }

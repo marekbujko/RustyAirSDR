@@ -493,19 +493,3 @@ fn a_gap_in_a_recording_is_told_in_the_width_of_the_phone() {
     let ok = h.get_by_label("OK").rect();
     assert!(ok.right() <= PHONE.x && ok.bottom() <= PHONE.y, "{ok:?}");
 }
-
-/// "The recording ended" must not stay over the next recording.
-#[test]
-fn a_notice_that_is_over_leaves_the_screen() {
-    let mut h = harness(new_app(), PHONE);
-    h.run();
-    for (over, stays) in [("another text", true), ("the recording ended", false)] {
-        h.state_mut().0.mobile.notice = Some(("the recording ended".into(), 0.0));
-        h.step();
-        assert!(h.query_by_label("the recording ended").is_some());
-        crate::filedlg::end_notice(over.into());
-        h.step();
-        h.step();
-        assert_eq!(h.query_by_label("the recording ended").is_some(), stays, "{over}");
-    }
-}
