@@ -34,6 +34,13 @@ pub const fn here(linux: &'static str, macos: &'static str, windows: &'static st
     }
 }
 
+/// Windows' error for a DLL of another processor type (ERROR_BAD_EXE_FORMAT), as `std::io::Error` writes it. The words
+/// before it are in the language of the system.
+const WRONG_TYPE: &str = "os error 193)";
+/// The type of this program, and the one that its libraries often have by mistake.
+const BITS: u32 = usize::BITS;
+const OTHER_BITS: u32 = 96 - usize::BITS;
+
 /// A maker's library, for the messages.
 #[derive(Debug, Clone, Copy)]
 pub struct MakerLib<'a> {
@@ -61,7 +68,12 @@ impl MakerLib<'_> {
 
     fn broken_text(&self, file: &Path, error: &str, system: System) -> String {
         let (name, file) = (self.name, file.display());
-        let mut t = if system == System::Windows {
+        let mut t = if system == System::Windows && error.contains(WRONG_TYPE) {
+            format!(
+                "{name} did not load. The file {file} is there, but it (or a DLL that it needs) is for another type of Windows program, \
+                 for example a {OTHER_BITS}-bit one. This app needs the {BITS}-bit files: put them in its place, then start the app again."
+            )
+        } else if system == System::Windows {
             let needs = if self.needs.is_empty() { String::new() } else { format!(" ({})", self.needs) };
             format!(
                 "{name} did not load. The file {file} is there, but a DLL that it needs{needs} is probably missing beside it. \
@@ -178,6 +190,13 @@ mod tests {
             "libx did not load. The file x.dll is there, but a DLL that it needs (libusb-1.0.dll) is probably missing beside it. \
              Put the DLLs that came with it in the same folder, then start the app again."
         );
+        // Windows' error 193: nothing is missing, the file is a 32-bit one
+        let error = "LoadLibraryExW failed: %1 is not a valid Win32 application. (os error 193)";
+        let t = LIB.broken_text(Path::new("x.dll"), error, System::Windows);
+        assert!(t.contains("another type of Windows program") && t.contains(&format!("needs the {}-bit files", usize::BITS)), "{t}");
+        assert!(!t.contains("missing") && t.ends_with("(os error 193)"), "{t}");
+        let t = LIB.broken_text(Path::new("x.dll"), "The specified module could not be found. (os error 126)", System::Windows);
+        assert!(t.contains("missing") && !t.contains("another type"), "{t}");
         let t = LIB.broken_text(Path::new("libx.so"), "libusb-1.0.so.0: cannot open shared object file", System::Linux);
         assert!(!t.contains("DLL") && t.ends_with("The system says: libusb-1.0.so.0: cannot open shared object file"), "{t}");
     }

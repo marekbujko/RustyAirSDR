@@ -34,6 +34,22 @@ pub fn parse_serial(s: &str) -> Result<u64> {
         .map_err(|_| Error::Format(format!("Airspy HF+: serial={s} is not a hex serial number")))
 }
 
+/// The serial number of the radio `i` when the user names none: the one that
+/// the Radio list shows (`listed`, in the order of USB) when the library sees
+/// it too, else the library's own (`seen`). 0, the library's first, when it
+/// lists nothing (it leaves out a radio in use).
+fn unnamed(i: usize, listed: &[String], seen: &[u64]) -> Result<u64> {
+    let shown = listed.get(i).and_then(|s| parse_serial(s).ok());
+    match shown.filter(|s| seen.contains(s)).or_else(|| seen.get(i).copied()) {
+        Some(s) => Ok(s),
+        None if i == 0 => Ok(0),
+        None => Err(Error::Device(format!(
+            "Airspy HF+: libairspyhf sees {} radio(s); there is no index={i}",
+            seen.len()
+        ))),
+    }
+}
+
 /// An Airspy HF+ receiving through libairspyhf.
 pub struct AirspyHfLibSource {
     dev: lib::Device,
@@ -55,17 +71,8 @@ pub fn open(args: &Args, rate: f64) -> Result<AirspyHfLibSource> {
         Some(s) => parse_serial(s)?,
         None => {
             let i = args.num_or("index", 0.0)?.max(0.0) as usize;
-            if i == 0 {
-                0
-            } else {
-                let all = lib::list();
-                *all.get(i).ok_or_else(|| {
-                    Error::Device(format!(
-                        "Airspy HF+: libairspyhf sees {} radio(s); there is no index={i}",
-                        all.len()
-                    ))
-                })?
-            }
+            let listed: Vec<String> = crate::usb::find(&IDS).into_iter().map(|f| f.serial).collect();
+            unnamed(i, &listed, &lib::list())?
         }
     };
     let mut d = lib::Device::open(serial).map_err(dev)?;
@@ -229,6 +236,19 @@ mod tests {
         );
         assert_eq!(parse_serial("1f").unwrap(), 0x1f);
         assert!(parse_serial("xyz").is_err());
+    }
+
+    #[test]
+    fn a_radio_without_a_name_is_the_listed_one() {
+        let listed = ["AIRSPYHF SN:00000000000000B2".to_owned(), "AIRSPYHF SN:00000000000000A1".to_owned()];
+        // the library has another order
+        assert_eq!(unnamed(0, &listed, &[0xa1, 0xb2]).unwrap(), 0xb2);
+        assert_eq!(unnamed(1, &listed, &[0xa1, 0xb2]).unwrap(), 0xa1);
+        // no serial from USB, a radio that the library does not see, none at all
+        assert_eq!(unnamed(0, &[String::new()], &[0xa1]).unwrap(), 0xa1);
+        assert_eq!(unnamed(0, &listed, &[0xa1]).unwrap(), 0xa1);
+        assert_eq!(unnamed(0, &listed, &[]).unwrap(), 0);
+        assert!(unnamed(2, &listed, &[0xa1, 0xb2]).is_err());
     }
 
     #[test]
