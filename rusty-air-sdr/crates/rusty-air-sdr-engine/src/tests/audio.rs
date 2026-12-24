@@ -191,3 +191,72 @@ fn a_command_just_before_the_wait_for_a_stalled_device_is_answered() {
         std::thread::sleep(Duration::from_millis(1));
     }
 }
+
+/// Each open of the sound card: when, its flag "the output is gone", and the reader of its ring.
+type Opens = Arc<Mutex<Vec<(Instant, Arc<std::sync::atomic::AtomicBool>, Option<crate::audio::RingReader>)>>>;
+
+/// An engine whose sound card the test can pull out; from the second open on, `fail` of them do not work.
+fn unpluggable(realtime: bool, fail: usize) -> (Engine, Opens) {
+    let mut src = tone_src(10e3);
+    src.realtime = realtime;
+    let (mut f, _) = factories(src, 0, None);
+    let opens = Opens::default();
+    let o2 = opens.clone();
+    f.open_audio = Box::new(move |_dev, _ctl| {
+        let (out, r) = AudioOut::for_test(48_000, 24_000);
+        let mut o = o2.lock().unwrap();
+        let works = o.is_empty() || o.len() > fail;
+        o.push((Instant::now(), out.lost.clone(), works.then_some(r)));
+        if works { Ok(out) } else { Err("no audio output device".into()) }
+    });
+    let mut c = cfg(ModeId("fm"), 0.0, false);
+    c.audio = true;
+    let e = Engine::spawn_with(c, true, f);
+    until(&opens, 1);
+    (e, opens)
+}
+
+fn until(opens: &Opens, n: usize) {
+    let t0 = Instant::now();
+    while opens.lock().unwrap().len() < n {
+        assert!(t0.elapsed() < Duration::from_secs(20), "opened {} times", opens.lock().unwrap().len());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn an_output_that_is_gone_opens_again_and_plays() {
+    for realtime in [true, false] {
+        let (e, opens) = unpluggable(realtime, 0);
+        std::thread::sleep(Duration::from_millis(700)); // a file waits for the card, which takes nothing
+        assert_eq!(opens.lock().unwrap().len(), 1, "a card that only stalls stays open");
+        opens.lock().unwrap()[0].1.store(true, Ordering::Relaxed);
+        until(&opens, 2);
+        let mut reader = opens.lock().unwrap()[1].2.take().unwrap();
+        let t0 = Instant::now();
+        while reader.take(480).count() == 0 {
+            assert!(t0.elapsed() < Duration::from_secs(5), "no sound on the new output (radio: {realtime})");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(e.snapshot().running);
+    }
+}
+
+#[test]
+fn an_output_that_stays_away_is_tried_seldom() {
+    for realtime in [true, false] {
+        let (e, opens) = unpluggable(realtime, 1);
+        opens.lock().unwrap()[0].1.store(true, Ordering::Relaxed);
+        until(&opens, 2);
+        wait_for(&e, 2.0, |s| s.error.is_some());
+        until(&opens, 3);
+        wait_for(&e, 2.0, |s| s.error.is_none());
+        // and gone at once each time it opens
+        opens.lock().unwrap()[2].1.store(true, Ordering::Relaxed);
+        until(&opens, 4);
+        let o = opens.lock().unwrap();
+        for w in o.windows(2) {
+            assert!(w[1].0 - w[0].0 >= Duration::from_millis(1900), "{:?}", w[1].0 - w[0].0);
+        }
+    }
+}

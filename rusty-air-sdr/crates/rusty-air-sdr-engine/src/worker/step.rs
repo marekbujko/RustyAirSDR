@@ -37,40 +37,6 @@ impl Worker {
             self.dirty = true;
         }
     }
-    pub(super) fn ensure_audio(&mut self) {
-        let audio = self.mode_info().is_some_and(|i| i.audio);
-        if !self.cfg.audio || self.audio_tried || !audio {
-            return;
-        }
-        self.audio_tried = true;
-        match (self.f.open_audio)(&self.audio_device, self.audio_ctl.clone()) {
-            Ok(a) => {
-                let rs = AudioResampler::new(a.rate());
-                self.make_cleanup(a.rate());
-                // the sound that waits, and the channels' resamplers, are at the rate of the output of before
-                self.clear_mix();
-                self.audio = Some((a, rs));
-                self.audio_error = None;
-            }
-            Err(e) => {
-                log::warn!("audio: {e}");
-                self.audio_error = Some(format!("audio: {e}"));
-            }
-        }
-        self.dirty = true;
-    }
-    /// Another sound output: it opens when the receiver next plays.
-    pub(super) fn set_audio_device(&mut self, d: String) {
-        if d != self.audio_device {
-            self.audio_device = d;
-            // close the old output first: some drivers open one stream at a time
-            self.audio = None;
-            self.clear_mix();
-            self.audio_tried = false;
-            self.audio_error = None;
-            self.dirty = true;
-        }
-    }
     /// One block: read, spectrum, mix, resample, receiver, outputs.
     pub(super) fn step(&mut self) -> Flow {
         let Some(src) = self.source.as_mut() else {

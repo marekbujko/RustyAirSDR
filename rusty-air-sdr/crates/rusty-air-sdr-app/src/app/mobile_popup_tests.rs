@@ -129,8 +129,7 @@ fn the_second_mode_pop_up_stays_between_the_system_bars() {
         second_mode_of(&mut h, "am");
         let free = (egui::Rect::from_min_size(Pos2::ZERO, size) - bar).expand(0.5);
         let popup = |h: &Harness<'static, State>| {
-            let id = h.state().0.more.tuner.popup_id().expect("the pop-up is open");
-            h.ctx.memory(|m| m.area_rect(id)).expect("its place")
+            h.ctx.memory(|m| m.areas().top_layer_id(egui::Order::Foreground).and_then(|l| m.area_rect(l.id))).expect("the pop-up is open")
         };
         let r = popup(&h);
         assert!(free.contains_rect(r), "{size:?} closed: {r:?}");
@@ -213,6 +212,59 @@ fn a_whole_row_of_a_list_takes_the_click() {
     assert_eq!(h.state().0.s.second.mode, ModeId("nfm"));
 }
 
+fn back(h: &mut Harness<'static, State>) {
+    h.event(Event::Key { key: egui::Key::BrowserBack, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() });
+    h.run();
+}
+
+/// The "Settings for" list of Audio cleanup had the same two faults: only the name of a row took the tap, and Back
+/// closed the whole pop-up.
+#[test]
+fn the_audio_cleanup_list_takes_the_whole_row_and_closes_first() {
+    let mut h = harness(new_app(), PHONE);
+    h.state_mut().0.s.mode = ModeId("dmr");
+    h.run();
+    h.get_by_label("Audio cleanup").click();
+    h.run();
+    let row = |h: &Harness<'static, State>| h.query_by_label("Generic").map(|n| n.rect());
+    combo(&h, "Automatic (Digital voice)").click();
+    h.run();
+    let r = row(&h).expect("the list is open");
+    assert!(r.width() > 200.0 && r.height() >= 44.0, "{r:?}");
+    back(&mut h);
+    assert!(row(&h).is_none(), "the list is closed");
+    combo(&h, "Automatic (Digital voice)").click(); // the pop-up is not
+    h.run();
+    let r = row(&h).expect("the list is open");
+    tap(&mut h, pos2(r.right() - 24.0, r.center().y)); // beside the scroll bar
+    assert_eq!(h.state().0.s.cleanup.profile_for("dmr"), (rusty_air_sdr_engine::AudioProfile::Generic, false));
+    // the pop-up opens with the list closed
+    combo(&h, "Generic").click();
+    h.run();
+    back(&mut h);
+    back(&mut h);
+    assert!(h.query_by_label("Advanced").is_none(), "then the pop-up");
+    h.get_by_label("Audio cleanup").click();
+    h.run();
+    combo(&h, "Generic");
+}
+
+/// The keyboard stays on the Mode button while the list takes the place of the rest of the pop-up.
+#[test]
+fn the_mode_button_of_the_pop_up_keeps_the_focus() {
+    let name = rusty_air_sdr_modes::registry::name(ModeId("am"));
+    let mut h = harness(new_app(), SMALL);
+    second_mode_of(&mut h, "am");
+    combo(&h, name).focus();
+    h.run();
+    for open in [true, false] {
+        h.key_press(egui::Key::Enter);
+        h.run();
+        assert_eq!(h.query_by_label("Play its sound").is_none(), open);
+        assert!(combo(&h, name).is_focused(), "the list is open: {open}");
+    }
+}
+
 /// Back closed the whole pop-up while its list was open.
 #[test]
 fn back_closes_the_list_before_the_pop_up() {
@@ -220,10 +272,6 @@ fn back_closes_the_list_before_the_pop_up() {
     second_mode_of(&mut h, "am");
     combo(&h, rusty_air_sdr_modes::registry::name(ModeId("am"))).click();
     h.run();
-    let back = |h: &mut Harness<'static, State>| {
-        h.event(Event::Key { key: egui::Key::BrowserBack, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() });
-        h.run();
-    };
     let boxes = |h: &Harness<'static, State>| h.query_all_by_label("Search modes").count();
     let open = boxes(&h);
     back(&mut h);

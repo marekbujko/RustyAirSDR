@@ -14,7 +14,7 @@ impl RustyAirSdrApp {
         if !ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::BrowserBack)) {
             return;
         }
-        if self.more.tuner.close_list(ctx) {
+        if crate::widgets::inline_list::close_open(ctx) {
             // the list in a pop-up closes before the pop-up
         } else if egui::Popup::is_any_open(ctx) {
             egui::Popup::close_all(ctx);

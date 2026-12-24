@@ -60,8 +60,6 @@ pub struct TunerUi {
     second_list: bool,
     /// The frequency of the second mode, when it is the default of a mode that was picked before.
     second_default: Option<Hz>,
-    /// The Second mode pop-up, while it is open.
-    popup: Option<egui::Id>,
     /// The height of its content with the list closed.
     closed_height: f32,
 }
@@ -70,11 +68,6 @@ pub struct TunerUi {
 const LIST_ROWS: f32 = 4.0;
 
 impl TunerUi {
-    /// Closes the mode list of the pop-up on the screen; false when there is none.
-    pub fn close_list(&mut self, ctx: &egui::Context) -> bool {
-        self.popup.is_some_and(|id| egui::Popup::is_id_open(ctx, id)) && std::mem::take(&mut self.second_list)
-    }
-
     /// The height of the mode list in a pop-up with `room` for its content, and if the list takes the place of the rest
     /// of the pop-up: on a phone where only few rows fit beside it.
     fn list_room(&self, ui: &Ui, room: f32) -> (f32, bool) {
@@ -89,12 +82,6 @@ impl TunerUi {
             // the button that closes the list stays
             ((room - row - around).max(row), true)
         }
-    }
-
-    /// The Second mode pop-up, when it was open in the last frame.
-    #[cfg(test)]
-    pub(crate) fn popup_id(&self) -> Option<egui::Id> {
-        self.popup
     }
 }
 
@@ -309,7 +296,6 @@ pub fn second_mode(ui: &mut Ui, s: &mut Settings, snap: &Snapshot, t: &mut Tuner
         .on_hover_text("Decode a second mode from the same radio samples.\nIts frequency must lie inside the band the radio captures.");
     let before = f.clone();
     let popup = egui::Popup::from_toggle_button_response(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
-    let id = popup.get_id();
     let shown = popup.show(|ui| {
         crate::widgets::sheet::phone(ui);
         ui.set_max_width((ui.ctx().content_rect().width() - 32.0).clamp(200.0, 380.0));
@@ -319,7 +305,6 @@ pub fn second_mode(ui: &mut Ui, s: &mut Settings, snap: &Snapshot, t: &mut Tuner
             second_popup(ui, f, snap, t, tuned, room);
         });
     });
-    t.popup = shown.is_some().then_some(id);
     if shown.is_none() {
         t.second_list = false; // the pop-up opens with the list closed
     }

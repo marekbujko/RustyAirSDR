@@ -313,7 +313,7 @@ fn finding_sound_outputs_does_not_move_the_spectrum() {
         Vec::new()
     }
     let ctx = egui::Context::default();
-    crate::widgets::sound_output::read(&ctx, false, slow);
+    crate::widgets::sound_output::read(&ctx, true, slow);
     let mut r = Rig::in_context(ctx);
     assert!(crate::widgets::sound_output::reading(&r.ctx), "the frames came before the list");
     let x = r.app.geom.x;

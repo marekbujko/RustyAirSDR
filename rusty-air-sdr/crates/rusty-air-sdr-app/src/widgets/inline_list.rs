@@ -4,7 +4,29 @@
 //! A list for use inside a pop-up: a button that shows the value and opens the list under itself. A drop-down there
 //! closed the pop-up around it, because egui keeps one pop-up open.
 
-use egui::Ui;
+use egui::{Context, Id, Order, Ui};
+
+/// The list that is open in a pop-up: the frame that drew it last, and if Back closes it.
+#[derive(Clone, Copy, Default)]
+struct Open {
+    frame: u64,
+    close: bool,
+}
+
+fn key() -> Id {
+    Id::unique("inline-list-open")
+}
+
+/// Back on a phone: closes the list that is open in the pop-up on the screen; false when there is none.
+pub fn close_open(ctx: &Context) -> bool {
+    let now = ctx.cumulative_frame_nr();
+    let open = ctx.data(|d| d.get_temp::<Open>(key())).is_some_and(|o| !o.close && o.frame + 1 >= now);
+    if open {
+        ctx.data_mut(|d| d.insert_temp(key(), Open { frame: now, close: true }));
+        ctx.request_repaint();
+    }
+    open
+}
 
 /// The accessible name of a box that shows the value `selected` (its label is not a part of it).
 pub(super) fn name_box(ui: &Ui, resp: &egui::Response, name: &str, selected: &str) {
@@ -25,17 +47,30 @@ pub(super) fn rows(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
 /// gives true when the user picked something: the list then closes.
 pub fn inline_list(ui: &mut Ui, name: &str, selected: &str, open: &mut bool, list: impl FnOnce(&mut Ui, bool) -> bool) {
     let text = format!("{selected}{}", if *open { "  (close the list)" } else { "  (change)" });
-    let resp = ui.add(egui::Button::new(text).wrap().min_size(egui::vec2(230.0_f32.min(ui.available_width()), 0.0)));
+    // the id does not depend on what is above it: the focus stays when the list takes the place of that (tuner.rs)
+    let id = ui.scope_id().with(("inline-list", name));
+    let resp = ui
+        .scope_builder(egui::UiBuilder::new().scope_id(id), |ui| {
+            ui.add(egui::Button::new(text).wrap().min_size(egui::vec2(230.0_f32.min(ui.available_width()), 0.0)))
+        })
+        .inner;
     name_box(ui, &resp, name, selected);
     let clicked = resp.clicked();
     if clicked {
         *open = !*open;
+    }
+    let now = ui.ctx().cumulative_frame_nr();
+    if *open && ui.data_mut(|d| d.remove_temp::<Open>(key())).is_some_and(|o| o.close && o.frame + 1 >= now) {
+        *open = false;
     }
     if *open {
         egui::Frame::group(ui.style()).show(ui, |ui| {
             ui.set_width(ui.available_width());
             *open = !list(ui, clicked);
         });
+        if *open && ui.layer_id().order == Order::Foreground {
+            ui.data_mut(|d| d.insert_temp(key(), Open { frame: now, close: false }));
+        }
     }
 }
 

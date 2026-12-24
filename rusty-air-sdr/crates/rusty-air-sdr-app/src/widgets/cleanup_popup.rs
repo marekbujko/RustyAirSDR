@@ -8,6 +8,7 @@
 //! slider. Advanced: each stage. The pop-up only edits the bank; the app
 //! sends the bank to the engine.
 
+use crate::widgets::inline_list::{inline_list, rows};
 use egui::{Color32, Response, RichText, Sense, Stroke, Ui, WidgetInfo, pos2, vec2};
 use rusty_air_sdr_core::ModeId;
 use rusty_air_sdr_engine::{AudioProfile, CleanupBank, CleanupChoice, CleanupSettings, CleanupStats};
@@ -56,11 +57,19 @@ pub fn cleanup_button(ui: &mut Ui, bank: &mut CleanupBank, advanced: &mut bool, 
     let resp = icon_button(ui, active).on_hover_text("Audio cleanup: noise reduction, notch, leveller ...");
     let mut changed = false;
     let width = (ui.ctx().content_rect().width() - 32.0).clamp(200.0, if *advanced { 400.0 } else { 330.0 });
-    egui::Popup::from_toggle_button_response(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).width(width).show(|ui| {
+    let shown = egui::Popup::from_toggle_button_response(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).width(width).show(|ui| {
         ui.set_min_width(width);
         changed = popup_ui(ui, bank, advanced, mode, stats);
     });
+    if shown.is_none() {
+        ui.data_mut(|d| d.remove::<bool>(list_open())); // the pop-up opens with the list closed
+    }
     changed
+}
+
+/// Where the pop-up keeps that its "Settings for" list is open.
+fn list_open() -> egui::Id {
+    egui::Id::unique("cleanup-profile-open")
 }
 
 /// A flat button with the "sliders" icon, lit while the clean-up is on.
@@ -95,42 +104,28 @@ pub fn popup_ui(ui: &mut Ui, bank: &mut CleanupBank, advanced: &mut bool, mode: 
     });
     ui.separator();
     let (profile, automatic) = bank.profile_for(mode.0);
-    // A list in the pop-up, not a combo box: egui keeps one pop-up open, so
-    // a combo box here closed the Audio cleanup pop-up.
-    let open_id = ui.scope_id().with("cleanup_profile_open");
-    let mut open = ui.data(|d| d.get_temp::<bool>(open_id)).unwrap_or(false);
-    ui.horizontal(|ui| {
-        ui.weak("Settings for");
-        let choice = choice_text(profile, automatic);
-        let text = format!("{choice}{}", if open { "  (close the list)" } else { "  (change)" });
-        let r = ui.add(egui::Button::new(text).min_size(vec2(230.0, 0.0)));
-        r.widget_info(|| {
-            let mut info = WidgetInfo::labeled(egui::Role::ComboBox, true, "Settings for");
-            info.current_text_value = Some(choice.to_string());
-            info
-        });
-        if r.clicked() {
-            open = !open;
-        }
-    });
-    if open {
-        egui::Frame::group(ui.style()).show(ui, |ui| {
+    ui.weak("Settings for");
+    let mut open = ui.data(|d| d.get_temp::<bool>(list_open())).unwrap_or(false);
+    ui.scope(|ui| {
+        crate::widgets::sheet::phone(ui);
+        inline_list(ui, "Settings for", &choice_text(profile, automatic), &mut open, |ui, _| {
+            let mut pick = None;
             egui::ScrollArea::vertical().id_salt("cleanup_profile_list").max_height(180.0).show(ui, |ui| {
-                ui.set_min_width(260.0);
-                if ui.selectable_label(automatic, "Automatic").clicked() {
-                    bank.choose(mode.0, CleanupChoice::Automatic);
-                    open = false;
-                }
-                for p in AudioProfile::ALL {
-                    if ui.selectable_label(!automatic && p == profile, p.name()).clicked() {
-                        bank.choose(mode.0, CleanupChoice::Profile(p));
-                        open = false;
+                rows(ui, |ui| {
+                    if ui.selectable_label(automatic, "Automatic").clicked() {
+                        pick = Some(CleanupChoice::Automatic);
                     }
-                }
+                    for p in AudioProfile::ALL {
+                        if ui.selectable_label(!automatic && p == profile, p.name()).clicked() {
+                            pick = Some(CleanupChoice::Profile(p));
+                        }
+                    }
+                });
             });
+            pick.map(|c| bank.choose(mode.0, c)).is_some()
         });
-    }
-    ui.data_mut(|d| d.insert_temp(open_id, open));
+    });
+    ui.data_mut(|d| d.insert_temp(list_open(), open));
     if *bank != before {
         // the kind changed: the next frame shows its settings
         return true;

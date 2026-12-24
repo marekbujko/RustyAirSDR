@@ -12,6 +12,7 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample};
 use crossbeam_channel::{Sender, bounded};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -27,14 +28,15 @@ pub(crate) struct Device {
 impl Device {
     /// Open the output `want` (an id of [`output_devices`], or a device
     /// name; "" or a device that is gone: the default output); gives the
-    /// device, its rate and the ring.
-    pub(crate) fn open(want: &str, ctl: Arc<AudioCtl>) -> Result<(Device, u32, RingWriter), String> {
+    /// device, its rate and the ring. `gone` becomes true when the device is
+    /// not there any more.
+    pub(crate) fn open(want: &str, ctl: Arc<AudioCtl>, gone: Arc<AtomicBool>) -> Result<(Device, u32, RingWriter), String> {
         let want = want.to_owned();
         let (ready_tx, ready_rx) = bounded::<Result<(u32, RingWriter), String>>(1);
         let (stop_tx, stop_rx) = bounded::<()>(1);
         let thread = std::thread::Builder::new()
             .name("rusty-air-sdr-audio".into())
-            .spawn(move || match build(&want, ctl) {
+            .spawn(move || match build(&want, ctl, gone) {
                 Ok((stream, rate, ring)) => {
                     let _ = ready_tx.send(Ok((rate, ring)));
                     let _ = stop_rx.recv(); // until the engine drops the Device
@@ -95,14 +97,17 @@ fn hosts(default: cpal::HostId) -> Vec<cpal::HostId> {
 
 /// The output that Android plays media on, from the kind and the connection of each output; None: not known. cpal gives
 /// Android's default as a device of its own that is not in the list. Android plays on what was connected last, else on
-/// the speaker, so only two connected outputs leave a doubt.
+/// the speaker, so two connected outputs leave a doubt, and so does a headset for calls only.
 #[cfg(any(test, target_os = "android"))]
 fn media_output(outputs: &[(cpal::DeviceType, cpal::InterfaceType)]) -> Option<usize> {
     use cpal::{DeviceType as D, InterfaceType as I};
     // a Bluetooth headset is there twice: for music (no kind) and for calls (a headset)
-    let music = outputs.contains(&(D::Unknown, I::Bluetooth));
+    let bluetooth = |calls| outputs.iter().any(|o| o.1 == I::Bluetooth && (o.0 == D::Headset) == calls);
+    if bluetooth(true) && !bluetooth(false) {
+        return None; // for calls only: the phone plays media on it or on the speaker
+    }
     let connected = |&(kind, by): &(D, I)| match by {
-        I::Bluetooth => !(music && kind == D::Headset),
+        I::Bluetooth => kind != D::Headset,
         I::Usb | I::Hdmi | I::Line => true,
         _ => matches!(kind, D::Headset | D::Headphones | D::HearingAid),
     };
@@ -183,7 +188,7 @@ fn find(want: &str) -> Option<cpal::Device> {
     })
 }
 
-fn build(want: &str, ctl: Arc<AudioCtl>) -> Result<(cpal::Stream, u32, RingWriter), String> {
+fn build(want: &str, ctl: Arc<AudioCtl>, gone: Arc<AtomicBool>) -> Result<(cpal::Stream, u32, RingWriter), String> {
     let dev = match find(want) {
         Some(d) => d,
         None => {
@@ -203,14 +208,21 @@ fn build(want: &str, ctl: Arc<AudioCtl>) -> Result<(cpal::Stream, u32, RingWrite
     let channels = config.channels.max(1) as usize;
     let (tx, rx) = ring(((rate as f64 * RING_SECONDS) as usize).max(1024));
     let stream = match sup.sample_format() {
-        SampleFormat::F32 => stream::<f32>(&dev, config, channels, rx, ctl),
-        SampleFormat::I16 => stream::<i16>(&dev, config, channels, rx, ctl),
-        SampleFormat::U16 => stream::<u16>(&dev, config, channels, rx, ctl),
-        SampleFormat::I32 => stream::<i32>(&dev, config, channels, rx, ctl),
+        SampleFormat::F32 => stream::<f32>(&dev, config, channels, rx, ctl, gone),
+        SampleFormat::I16 => stream::<i16>(&dev, config, channels, rx, ctl, gone),
+        SampleFormat::U16 => stream::<u16>(&dev, config, channels, rx, ctl, gone),
+        SampleFormat::I32 => stream::<i32>(&dev, config, channels, rx, ctl, gone),
         f => return Err(format!("audio sample format {f:?} is not supported")),
     }?;
     stream.play().map_err(|e| format!("audio play: {e}"))?;
     Ok((stream, rate, tx))
+}
+
+/// True when the stream must be opened again: its device is gone, or (Windows) the default output is another one now.
+/// After the other errors the stream plays on; a failed thread priority on Windows can come as a `BackendError`.
+fn lost(e: cpal::ErrorKind) -> bool {
+    use cpal::ErrorKind as K;
+    matches!(e, K::DeviceNotAvailable | K::StreamInvalidated | K::HostUnavailable)
 }
 
 fn stream<T: SizedSample + FromSample<f32>>(
@@ -219,6 +231,7 @@ fn stream<T: SizedSample + FromSample<f32>>(
     channels: usize,
     mut rx: RingReader,
     ctl: Arc<AudioCtl>,
+    gone: Arc<AtomicBool>,
 ) -> Result<cpal::Stream, String> {
     dev.build_output_stream::<T, _, _>(
         config,
@@ -242,7 +255,12 @@ fn stream<T: SizedSample + FromSample<f32>>(
                 *s = T::from_sample(0.0f32);
             }
         },
-        |e| log::warn!("audio stream: {e}"),
+        move |e| {
+            log::warn!("audio stream: {e}");
+            if lost(e.kind()) {
+                gone.store(true, Ordering::Relaxed);
+            }
+        },
         None,
     )
     .map_err(|e| format!("audio stream: {e}"))
@@ -250,8 +268,20 @@ fn stream<T: SizedSample + FromSample<f32>>(
 
 #[cfg(test)]
 mod tests {
-    use super::media_output;
+    use super::{lost, media_output};
     use cpal::{DeviceType as D, InterfaceType as I};
+
+    #[test]
+    fn only_an_output_that_is_gone_opens_again() {
+        use cpal::ErrorKind as K;
+        for k in [K::DeviceNotAvailable, K::StreamInvalidated, K::HostUnavailable] {
+            assert!(lost(k), "{k:?}");
+        }
+        // the sound goes on after these
+        for k in [K::Xrun, K::RealtimeDenied, K::DeviceChanged, K::DeviceBusy, K::BackendError] {
+            assert!(!lost(k), "{k:?}");
+        }
+    }
 
     #[test]
     fn the_output_of_android_is_the_connected_one_or_the_speaker() {
@@ -261,7 +291,8 @@ mod tests {
         for (outputs, want) in [
             (vec![ear, speaker, phone], Some(1)),
             (vec![speaker, calls, music], Some(2)),
-            (vec![speaker, calls], Some(1)),
+            // music on a headset for calls only: the phone decides
+            (vec![speaker, calls], None),
             (vec![ear, speaker, usb], Some(2)),
             (vec![wired, speaker], Some(0)),
             (vec![speaker, usb, music], None),

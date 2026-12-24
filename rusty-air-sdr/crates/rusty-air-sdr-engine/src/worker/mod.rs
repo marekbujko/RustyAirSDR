@@ -37,6 +37,7 @@ mod finder;
 mod flush;
 mod input;
 mod mix;
+mod output;
 mod pipeline;
 mod playback;
 mod radio;
@@ -214,6 +215,9 @@ pub(crate) struct Worker {
     audio: Option<(AudioOut, AudioResampler)>,
     audio_error: Option<String>,
     audio_tried: bool,
+    /// The last open of the output, and that it is gone since (output.rs).
+    audio_at: Option<Instant>,
+    audio_gone: bool,
     /// The output asked for (`Command::SetAudioDevice`); "" is the default.
     audio_device: String,
     audio_frames: Vec<crate::audio::Frame>,

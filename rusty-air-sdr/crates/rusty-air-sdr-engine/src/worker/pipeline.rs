@@ -175,6 +175,8 @@ impl Worker {
             source_failed: false,
             opened: false,
             audio_tried: false,
+            audio_at: None,
+            audio_gone: false,
             audio_device: cfg.audio_device.clone(),
             audio_frames: Vec::new(),
             cleanup_bank: CleanupBank::default(),
