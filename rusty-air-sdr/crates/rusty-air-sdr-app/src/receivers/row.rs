@@ -8,6 +8,7 @@ use crate::app::RustyAirSdrApp;
 use crate::widgets::icons::{Icon, icon_button};
 use crate::widgets::phone_bar::TOUCH_H;
 use crate::widgets::rx_state::RxState;
+use egui::scroll_area::ScrollBarVisibility;
 use egui::{Color32, RichText, Sense, Ui, Vec2, vec2};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,7 +74,9 @@ impl Receivers {
             self.hear(ui, self.shown, button, &mut act);
             ui.separator();
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                egui::ScrollArea::horizontal().id_salt("receiver-chips").show(ui, |ui| {
+                // a finger moves the chips themselves, and a bar under them would take a third of the row
+                let bar = if touch { ScrollBarVisibility::AlwaysHidden } else { ScrollBarVisibility::VisibleWhenNeeded };
+                egui::ScrollArea::horizontal().id_salt("receiver-chips").scroll_bar_visibility(bar).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
                     for a in &self.apps {
                         dot(ui, a.rx_summary().0, h);
