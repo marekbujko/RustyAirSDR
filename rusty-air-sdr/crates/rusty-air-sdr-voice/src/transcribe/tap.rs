@@ -15,7 +15,7 @@ pub(super) struct TranscribeTap {
     pub ver: u64,
     pub src: Option<Arc<SourceInfo>>,
     pub clock: Option<Arc<CaptionTrack>>,
-    /// The engine stopped: the next audio reads the routes again.
+    /// The engine stopped, or its source opened again: the next audio reads the routes again.
     pub stopped: bool,
 }
 
@@ -91,7 +91,8 @@ impl Tap for TranscribeTap {
                 }
                 self.route();
             }
-            TapEvent::Stopped | TapEvent::EndOfInput => {
+            // `Started` can come with no `Stopped` before it: the samples do not follow those of before
+            TapEvent::Started | TapEvent::Stopped | TapEvent::EndOfInput => {
                 self.end();
                 self.stopped = true;
             }

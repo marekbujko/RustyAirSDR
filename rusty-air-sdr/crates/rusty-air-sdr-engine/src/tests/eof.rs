@@ -157,6 +157,7 @@ fn end_of_file_flushes_the_second_mode_and_the_channels() {
         mode: ModeId("dmr"),
         freq: 100.02e6,
         audio: false,
+        call: false,
     }))));
     let (tx, rx) = crossbeam_channel::bounded(4);
     assert!(e.send(Command::SetListen(vec![crate::ListenSpec {
@@ -298,6 +299,7 @@ fn end_of_file_plays_the_tail_of_a_second_mode_that_plays() {
         mode: ModeId("dmr"),
         freq: 100.02e6,
         audio: true,
+        call: false,
     }))));
     assert!(e.send(Command::Start));
     wait_for(&e, 10.0, |s| s.finished);

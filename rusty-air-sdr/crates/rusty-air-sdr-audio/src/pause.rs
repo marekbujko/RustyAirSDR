@@ -8,7 +8,8 @@
 //! block, so a wait of a second or more was a pause.
 
 use crossbeam_channel::{Receiver, RecvTimeoutError};
-use std::time::Duration;
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 /// The shortest pause that is told, seconds.
 const LEAST: f64 = 1.0;
@@ -35,6 +36,20 @@ pub(crate) fn recv<T>(rx: &Receiver<T>, wait: Duration, clock: Clock) -> (Result
     let r = rx.recv_timeout(wait);
     let over = clock().saturating_sub(t0).saturating_sub(wait).as_secs_f64();
     (r, if over >= LEAST { over } else { 0.0 })
+}
+
+/// Joins the thread when it ends before `end`; else it stays in `t`, and this is false. For the end of the app.
+pub(crate) fn join_by(t: &mut Option<JoinHandle<()>>, end: Instant) -> bool {
+    while t.as_ref().is_some_and(|t| !t.is_finished()) {
+        if Instant::now() >= end {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    if let Some(t) = t.take() {
+        let _ = t.join();
+    }
+    true
 }
 
 #[cfg(test)]

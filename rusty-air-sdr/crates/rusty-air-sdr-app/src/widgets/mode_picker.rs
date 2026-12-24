@@ -7,6 +7,8 @@
 //! app's mode browser).
 
 use crate::widgets::decodes::group_color;
+use crate::widgets::inline_list::{inline_list, name_box};
+use crate::widgets::phone_bar::is_touch;
 use egui::{PopupCloseBehavior, RichText, Ui};
 use rusty_air_sdr_core::ModeId;
 use rusty_air_sdr_modes::{ModeDef, registry};
@@ -31,7 +33,6 @@ pub fn matching(query: &str, need_generator: bool) -> Vec<(&'static str, Vec<&'s
 pub fn mode_picker(ui: &mut Ui, salt: &str, mode: &mut ModeId, search: &mut String, need_generator: bool) -> bool {
     let before = *mode;
     let selected = registry::name(*mode);
-    let dark = ui.visuals().dark_mode;
     let resp = egui::ComboBox::from_id_salt(salt)
         .selected_text(selected)
         .width(150.0)
@@ -39,40 +40,68 @@ pub fn mode_picker(ui: &mut Ui, salt: &str, mode: &mut ModeId, search: &mut Stri
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
         .show_ui(ui, |ui| {
             ui.set_min_width(300.0);
-            let r =
-                ui.add(egui::TextEdit::singleline(search).id_salt((salt, "search")).hint_text("Search modes").desired_width(f32::INFINITY));
-            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Search modes"));
-            if search.is_empty() && !r.has_focus() {
-                r.request_focus();
+            let focus = search.is_empty();
+            if mode_list(ui, salt, mode, search, need_generator, LIST_HEIGHT, focus, false) {
+                ui.close();
             }
-            ui.separator();
-            let groups = matching(search, need_generator);
-            egui::ScrollArea::vertical().id_salt((salt, "list")).max_height(LIST_HEIGHT).show(ui, |ui| {
-                if groups.is_empty() {
-                    ui.weak("No mode matches");
-                }
-                for (group, defs) in groups {
-                    ui.label(RichText::new(group.to_uppercase()).small().strong().color(group_color(group, dark)));
-                    for d in defs {
-                        let r = ui
-                            .selectable_label(*mode == d.info.id, d.info.name)
-                            .on_hover_text(format!("{}\nid: {}", d.info.blurb, d.info.id));
-                        if r.clicked() {
-                            *mode = d.info.id;
-                            search.clear();
-                            ui.close();
-                        }
-                    }
-                }
-            });
         })
         .response;
-    // the accessible name (the box has no label of its own)
-    let enabled = ui.is_enabled();
-    resp.widget_info(|| {
-        let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, enabled, "Mode");
-        info.current_text_value = Some(selected.to_owned());
-        info
+    name_box(ui, &resp, "Mode", selected);
+    *mode != before
+}
+
+/// The search box and the modes that match, at most `height` high. `focus`: the search box takes the keyboard.
+/// `opened`: the list was opened now, so the selected mode comes into view. True when the user picked a mode (also the one that was selected).
+#[allow(clippy::too_many_arguments)]
+fn mode_list(ui: &mut Ui, salt: &str, mode: &mut ModeId, search: &mut String, need_generator: bool, height: f32, focus: bool, opened: bool) -> bool {
+    let dark = ui.visuals().dark_mode;
+    let mut picked = false;
+    let edit = egui::TextEdit::singleline(search).id_salt((salt, "search")).hint_text("Search modes").desired_width(f32::INFINITY);
+    let r = ui.add(edit.min_size(egui::vec2(0.0, ui.spacing().interact_size.y)).align(egui::Align2::LEFT_CENTER));
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Search modes"));
+    if focus && !r.has_focus() {
+        r.request_focus();
+    }
+    ui.separator();
+    let groups = matching(search, need_generator);
+    egui::ScrollArea::vertical().id_salt((salt, "list")).max_height(height).auto_shrink([false, true]).show(ui, |ui| {
+        if groups.is_empty() {
+            ui.weak("No mode matches");
+        }
+        for (group, defs) in groups {
+            ui.label(RichText::new(group.to_uppercase()).small().strong().color(group_color(group, dark)));
+            for d in defs {
+                let r =
+                    ui.selectable_label(*mode == d.info.id, d.info.name).on_hover_text(format!("{}\nid: {}", d.info.blurb, d.info.id));
+                if opened && *mode == d.info.id {
+                    r.scroll_to_me(Some(egui::Align::Center));
+                }
+                if r.clicked() {
+                    *mode = d.info.id;
+                    picked = true;
+                }
+            }
+        }
+    });
+    if picked {
+        search.clear();
+    }
+    picked
+}
+
+/// [`mode_picker`] for use inside a pop-up ([`super::inline_list`]). `open` is kept by the caller between frames.
+pub fn mode_picker_inline(ui: &mut Ui, salt: &str, mode: &mut ModeId, search: &mut String, open: &mut bool) -> bool {
+    let before = *mode;
+    let selected = registry::name(*mode);
+    inline_list(ui, "Mode", selected, open, |ui, opened| {
+        if opened {
+            search.clear();
+        }
+        let touch = is_touch(ui);
+        // the rest of the pop-up stays on the screen of a phone
+        let height = if touch { (ui.ctx().content_rect().height() - 440.0).clamp(110.0, 300.0) } else { 260.0 };
+        // no focus on a phone: the keyboard of the screen would cover the list
+        mode_list(ui, salt, mode, search, false, height, opened && !touch, opened)
     });
     *mode != before
 }

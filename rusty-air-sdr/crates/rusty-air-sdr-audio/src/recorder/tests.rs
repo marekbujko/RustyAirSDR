@@ -135,6 +135,21 @@ fn through_the_tap() {
     assert!(!s.active);
     assert!((s.seconds - 2.0).abs() < 1e-9, "{s:?}");
     assert_eq!(read_wav(&p).unwrap().frames(), 16000);
+    // the engine ends: the file is complete before `stop`, and the owner still sees a recording to stop
+    r.start(&d.join("b.wav"), AudioRecOptions::default()).unwrap();
+    for _ in 0..20 {
+        tap.event(&TapEvent::Audio(&blk), &mut ctx);
+    }
+    drop(tap);
+    let end = Instant::now() + Duration::from_secs(10);
+    while !r.thread.as_ref().unwrap().is_finished() {
+        assert!(Instant::now() < end, "the writer does not end");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(read_wav(d.join("b.wav")).unwrap().frames(), 16000);
+    assert!(r.active());
+    r.stop();
+    assert!(!r.active());
     std::fs::remove_dir_all(d).ok();
 }
 

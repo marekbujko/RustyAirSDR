@@ -68,10 +68,14 @@ pub(super) struct RecorderPanel {
     pub(super) s: RecSaved,
     cleanup: CleanupSettings,
     pub(super) error: String,
+    /// The file of the sound that ends with the app: its captions are written when it is closed.
+    last_audio: Option<PathBuf>,
     /// `error` is about the IQ recording, not about the audio.
     pub(super) error_iq: bool,
     /// The mode and the frequency the audio recording started in.
     pub(super) started: (String, f64),
+    /// The second mode whose sound is in the audio recording.
+    pub(super) sound: rec_scope::Sound,
     /// `Snapshot::follow_seq` of the last look: the moves of the receiver itself.
     pub(super) follow_seq: u64,
     /// Why the last audio recording ended by itself.
@@ -91,9 +95,10 @@ pub(super) struct RecorderPanel {
 }
 
 impl RecorderPanel {
-    /// `live`: the Audio cleanup settings of the mode ("Record the cleaned
-    /// sound" of the pop-up); the recorder's own clean-up goes first.
-    pub(super) fn start_audio(&mut self, mode: &str, freq: f64, live: &CleanupSettings) {
+    /// `mode` and `freq` are the tuned ones. The Audio cleanup settings of
+    /// the mode count ("Record the cleaned sound" of the pop-up); the
+    /// recorder's own clean-up goes first.
+    pub(super) fn start_audio(&mut self, mode: &str, freq: f64, snap: &rusty_air_sdr_engine::Snapshot) {
         self.error_iq = false;
         let moved = match ready_dir(&mut self.s.dir, "Recordings") {
             Ok(m) => m,
@@ -102,7 +107,10 @@ impl RecorderPanel {
                 return;
             }
         };
-        let p = Path::new(&self.s.dir).join(audio_file_name(mode, freq, Utc::now()));
+        let p = Path::new(&self.s.dir).join({
+            let (mode, freq) = rec_scope::recorded(snap, mode, freq);
+            audio_file_name(mode, freq, Utc::now())
+        });
         let mut o = AudioRecOptions {
             gated: self.s.gated,
             split: self.s.split,
@@ -113,10 +121,12 @@ impl RecorderPanel {
             ..Default::default()
         };
         if o.cleanup.is_none() {
-            o = o.with_cleanup(live);
+            o = o.with_cleanup(&snap.cleanup.settings);
         }
         self.error = self.audio.start(&p, o).inspect_err(|e| log::warn!("audio recording: {e}")).err().or(moved).unwrap_or_default();
+        // the tuned channel and the second mode: `keep_or_stop` looks for a change of them
         self.started = (mode.to_owned(), freq);
+        self.sound = rec_scope::Sound::of(snap);
         if self.audio.active() && !self.ended.is_empty() {
             crate::filedlg::end_notice(std::mem::take(&mut self.ended));
         }
@@ -218,6 +228,9 @@ impl Panel for RecorderPanel {
     fn recording(&self) -> bool {
         self.audio.active() || self.iq.active() || self.calls.busy()
     }
+    fn follower_moved(&mut self, freq: rusty_air_sdr_core::Hz) {
+        self.started.1 = freq; // the recording goes on from call to call
+    }
     fn share_calls(&mut self, desk: &crate::widgets::calls::desk::CallDesk) {
         self.calls.set_desk(desk.clone());
     }
@@ -226,8 +239,21 @@ impl Panel for RecorderPanel {
         self.iq.stop();
     }
     fn exit(&mut self) {
-        self.stop_all();
-        self.calls.finish();
+        if self.audio.active() {
+            self.last_audio = Some(self.audio.stats().path);
+        }
+        self.audio.ask_stop();
+        self.iq.ask_stop();
+        self.calls.ask_finish();
+    }
+    fn exit_wait(&mut self, end: std::time::Instant) {
+        // first: a call that is not written yet is lost, but the files of the others are good up to their last second
+        self.calls.finish_by(end);
+        self.audio.finish_by(end);
+        if let (Some(p), Some(c)) = (self.last_audio.take(), &self.captions) {
+            c.record_stop(&p);
+        }
+        self.iq.finish_by(end);
     }
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
         crate::widgets::sheet::phone(ui);
@@ -267,7 +293,7 @@ impl Panel for RecorderPanel {
                     self.stop_audio();
                 }
             } else if crate::widgets::act_button(ui, "Record audio", cx.snapshot.running, record_slot::STOPPED).on_hover_text(rec_scope::TIP).clicked() {
-                self.start_audio(mode, freq, &cx.snapshot.cleanup.settings);
+                self.start_audio(mode, freq, cx.snapshot);
             }
             let a = self.audio.stats();
             if a.active || a.files > 0 {

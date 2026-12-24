@@ -32,9 +32,29 @@ pub(in crate::panels::scan) fn rows(channels: &[ChannelInfo], reliable_only: boo
     v
 }
 
+/// What "confirmed channels only" hides: `carriers` marked as possible spurs, and `others`.
+fn hidden_texts(carriers: usize, others: usize) -> impl Iterator<Item = String> {
+    let a = match carriers {
+        0 => None,
+        1 => Some("1 steady carrier is hidden: it can be a spur of the radio.".to_owned()),
+        n => Some(format!("{n} steady carriers are hidden: they can be spurs of the radio.")),
+    };
+    let b = match others {
+        0 => None,
+        1 => Some("1 hit is hidden: not confirmed yet, or an image of a strong signal.".to_owned()),
+        n => Some(format!("{n} hits are hidden: not confirmed yet, or images of a strong signal.")),
+    };
+    a.into_iter().chain(b)
+}
+
 /// The phone layout (the windows are sheets there).
 pub(super) fn phone(ui: &Ui) -> bool {
     crate::widgets::sheet::area(ui.ctx()).is_some()
+}
+
+/// The two buttons that change what the list shows: small beside its title, on the phone of the height a finger needs.
+fn switch(ui: &Ui, text: &'static str) -> egui::Button<'static> {
+    if phone(ui) { egui::Button::new(text).min_size(egui::vec2(0.0, crate::widgets::phone_bar::TOUCH_H)) } else { egui::Button::new(text).small() }
 }
 
 /// What a button of a row asks for.
@@ -111,18 +131,21 @@ impl FastPanel {
         let channels = self.snap.channels.clone();
         let rows = rows(&channels, self.saved.reliable_only);
         let hidden = if self.saved.reliable_only { channels.len() - rows.len() } else { 0 };
+        let carriers = if hidden > 0 { channels.iter().filter(|c| c.spur).count() } else { 0 };
         let narrow = ui.available_width() < NARROW;
         let mut unlock = None;
         ui.horizontal_wrapped(|ui| {
             ui.strong(format!("Channels ({})", rows.len()));
             if hidden > 0 {
-                ui.label(RichText::new(format!("{hidden} hidden: not confirmed, spurs or images")).color(AMBER));
-                if ui.small_button("Show all").on_hover_text("Untick \"confirmed channels only\": every raw hit, flagged").clicked() {
+                for t in hidden_texts(carriers, hidden - carriers) {
+                    ui.label(RichText::new(t).color(AMBER));
+                }
+                if ui.add(switch(ui, "Show all")).on_hover_text("Untick \"confirmed channels only\": every raw hit, flagged").clicked() {
                     self.saved.reliable_only = false;
                 }
             } else if !self.saved.reliable_only
                 && channels.iter().any(|c| !c.reliable())
-                && ui.small_button("Confirmed only").on_hover_text("Hide the hits seen in one sweep only, spurs and images").clicked()
+                && ui.add(switch(ui, "Confirmed only")).on_hover_text("Hide the hits seen in one sweep only, spurs and images").clicked()
             {
                 self.saved.reliable_only = true;
             }
@@ -159,7 +182,11 @@ impl FastPanel {
             }
             ui.separator();
         }
-        let empty = if hidden > 0 { "No confirmed channels yet." } else { "No channels yet." };
+        let empty = match (carriers, hidden) {
+            (_, 0) => "No channels yet.",
+            (0, _) => "No confirmed channels yet.",
+            _ => "What was found so far is hidden. Press Show all to see it.",
+        };
         if narrow {
             // the phone: no sideways scrolling, the rows fit the width
             let mut area = egui::ScrollArea::vertical().id_salt("fs-list").auto_shrink([false, false]);

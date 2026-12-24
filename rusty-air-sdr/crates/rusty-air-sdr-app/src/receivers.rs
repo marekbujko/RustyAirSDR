@@ -114,6 +114,12 @@ impl Receivers {
         &mut self.apps[0]
     }
 
+    #[cfg(test)]
+    pub(crate) fn two(&mut self) -> &mut [RustyAirSdrApp] {
+        self.add();
+        &mut self.apps
+    }
+
     /// Stops receiver `id` (not the first) and lets its radio go.
     fn close(&mut self, id: u8) {
         if id < 2 {
@@ -260,12 +266,12 @@ impl eframe::App for Receivers {
         !self.shot
     }
 
-    fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
-        for a in &mut self.apps {
-            a.on_exit(gl);
-        }
-        // the last changes go to the disk before the program ends
-        saves::wait(Duration::from_secs(10));
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        #[cfg(target_os = "android")] // it ends the process soon
+        let left = crate::app::leave::finish_all(&mut self.apps);
+        #[cfg(not(target_os = "android"))]
+        let left = crate::app::ending::close_all(&mut self.apps);
+        saves::wait(left); // the last changes go to the disk before the program ends
     }
 }
 
@@ -291,7 +297,7 @@ impl crate::away::Workers for Receivers {
         self.apps.iter_mut().for_each(RustyAirSdrApp::stop_all);
     }
     fn finish(&mut self) {
-        self.apps.iter_mut().for_each(RustyAirSdrApp::finish);
+        let _ = crate::app::leave::finish_all(&mut self.apps);
     }
 }
 
