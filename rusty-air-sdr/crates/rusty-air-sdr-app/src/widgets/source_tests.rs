@@ -6,12 +6,13 @@
 
 use crate::settings::{Settings, SourceType};
 use crate::widgets::source::{SourceOut, SourceUi, source_section};
-use egui::accesskit::Role;
+use egui::accesskit::{Role, Toggled};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use rusty_air_sdr_sdr::DeviceInfo;
 
-type State = (Settings, SourceUi, SourceOut);
+/// The last one: the app receives from the source.
+type State = (Settings, SourceUi, SourceOut, bool);
 
 fn harness(s: Settings) -> Harness<'static, State> {
     let mut ui = SourceUi::default();
@@ -25,11 +26,11 @@ fn harness(s: Settings) -> Harness<'static, State> {
         ui.lists.sdr.get_or_insert_default().push(lime);
     }
     Harness::builder().with_size(egui::vec2(420.0, 700.0)).build_ui_state(
-        |ui, (s, t, out): &mut State| {
-            let o = source_section(ui, s, t, false, None);
+        |ui, (s, t, out, open): &mut State| {
+            let o = source_section(ui, s, t, *open, false, None);
             out.apply_source |= o.apply_source;
         },
-        (s, ui, SourceOut::default()),
+        (s, ui, SourceOut::default(), false),
     )
 }
 
@@ -48,7 +49,7 @@ fn found_radios_are_listed_and_pick_their_driver() {
     }
     h.get_by_label("SDRplay RSP1B").click();
     h.run();
-    let (s, _, out) = h.state();
+    let (s, _, out, _) = h.state();
     assert_eq!((s.source.kind, s.source.device_driver.as_str()), (SourceType::Device, "mirics"));
     assert!(out.apply_source);
     // its options stay visible and editable
@@ -112,13 +113,13 @@ fn a_dongle_offers_the_maker_library_but_starts_on_ours() {
     if lib.available {
         h.get_by_label(&lib.label).click();
         h.run();
-        let (s, _, out) = h.state();
+        let (s, _, out, _) = h.state();
         assert_eq!(s.source.rtl_driver, "vendor");
         assert!(out.apply_source);
         combo(&h, &lib.label);
     } else {
-        // not installed here: shown, but cannot be picked
-        h.get_by_label(&format!("{} (not installed)", lib.label));
+        // not here: shown, but cannot be picked
+        h.get_by_label(&format!("{} (not available)", lib.label));
         assert_eq!(h.state().0.source.rtl_driver, "");
     }
 }
@@ -185,4 +186,55 @@ fn kiwisdr_and_openwebrx_list_their_saved_servers() {
     h.get_all_by_label("Forget").next().unwrap().click();
     h.run();
     assert_eq!(h.state().0.source.servers.len(), n - 1);
+}
+
+#[test]
+fn a_radio_opened_without_a_serial_has_the_name_of_the_listed_one() {
+    let mut s = Settings::default();
+    (s.source.kind, s.source.device_driver, s.source.device_args) = (SourceType::Device, "airspyhf".into(), "bias=off".into());
+    let mut h = harness(s);
+    // not on USB
+    h.run();
+    combo(&h, "Airspy HF+ (not found)");
+    let hf = |serial: &str| DeviceInfo { driver: "airspyhf".into(), args: format!("serial={serial}"), name: format!("AIRSPY HF+ {serial}") };
+    h.state_mut().1.lists.sdr.get_or_insert_default().extend([hf("AB01"), hf("AB02")]);
+    h.run();
+    combo(&h, "AIRSPY HF+ AB01").click();
+    h.run();
+    // the list marks the same one, and the other can be picked
+    let on: Vec<_> = h.get_all_by_label_contains("AIRSPY HF+ AB").map(|n| n.accesskit_node().toggled()).collect();
+    assert_eq!(on, [Some(Toggled::True), Some(Toggled::False)]);
+    h.get_by_label("AIRSPY HF+ AB02").click();
+    h.run();
+    assert_eq!(h.state().0.source.device_args, "serial=AB02");
+    combo(&h, "AIRSPY HF+ AB02");
+}
+
+#[test]
+fn a_radio_in_use_that_its_library_does_not_list_is_not_called_missing() {
+    let mut s = Settings::default();
+    (s.source.kind, s.source.device_driver) = (SourceType::Device, "limesdr".into());
+    let mut h = harness(s);
+    h.state_mut().3 = true;
+    h.run();
+    combo(&h, "LimeSDR");
+    h.state_mut().3 = false;
+    h.run();
+    combo(&h, "LimeSDR (not found)");
+}
+
+#[test]
+fn the_driver_label_stands_beside_its_list_and_under_the_options() {
+    let mut s = Settings::default();
+    (s.source.kind, s.source.device_driver) = (SourceType::Device, "airspyhf".into());
+    for width in [240.0, 300.0, 420.0] {
+        let mut h = harness(s.clone());
+        h.set_size(egui::vec2(width, 700.0));
+        h.run();
+        let options = h.get_by(|n| n.role() == Role::TextInput).rect();
+        let (label, list) = (h.get_by(|n| n.role() == Role::Label && n.value().is_some_and(|v| v == "Driver")).rect(), combo(&h, "Built-in (Rust)").rect());
+        assert!(label.top() >= options.bottom(), "{width}: {label:?} {options:?}");
+        assert!(list.left() >= label.right() && list.y_range().contains(label.center().y), "{width}: {label:?} {list:?}");
+        assert!(list.right() <= width + 0.5, "{width}: {list:?}");
+    }
 }

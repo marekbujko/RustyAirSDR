@@ -38,6 +38,7 @@ pub mod hydrasdr;
 pub mod iqstream;
 pub mod kiwisdr;
 pub mod limesdr;
+pub mod listed;
 pub mod mirics;
 pub mod net;
 pub mod openwebrx;

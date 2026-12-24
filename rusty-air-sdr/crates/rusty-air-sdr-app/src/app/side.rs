@@ -113,8 +113,9 @@ impl RustyAirSdrApp {
 
     fn source_part(&mut self, ui: &mut Ui) {
         let pending = self.engine.is_ok() && self.s.source.to_kind().ok() != self.sent.source;
+        let open = self.snap.running && !self.snap.starting && !self.snap.failed && !pending;
         let err = self.source_error.clone();
-        let out = source_section(ui, &mut self.s, &mut self.source_ui, pending, err.as_deref());
+        let out = source_section(ui, &mut self.s, &mut self.source_ui, open, pending, err.as_deref());
         if out.browse_file {
             self.open_file();
         }

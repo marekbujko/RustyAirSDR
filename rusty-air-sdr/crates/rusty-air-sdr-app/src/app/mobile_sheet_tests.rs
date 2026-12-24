@@ -379,3 +379,29 @@ fn a_stopped_receiver_says_on_the_radio_tab_why_it_cannot_record() {
     let why = h.get_by_label_contains("Press Start first: a stopped receiver").rect();
     assert!(why.left() >= 0.0 && why.right() <= PHONE.x, "{why:?}");
 }
+
+#[test]
+fn the_reason_of_a_greyed_driver_is_text_on_the_phone() {
+    let lib = rusty_air_sdr_sdr::driver_choices("airspyhf").remove(1);
+    for size in [PHONE, vec2(320.0, 568.0)] {
+        let mut app = new_app();
+        app.mobile.tab = PhoneTab::Radio;
+        (app.s.source.kind, app.s.source.device_driver) = (crate::settings::SourceType::Device, "airspyhf".into());
+        let mut h = harness(app, size);
+        h.run();
+        let list = h.get_by(|n| n.role() == egui::accesskit::Role::ComboBox && n.value().is_some_and(|v| v == "Built-in (Rust)"));
+        let (label, r) = (h.get_by(|n| n.role() == egui::accesskit::Role::Label && n.value().is_some_and(|v| v == "Driver")).rect(), list.rect());
+        assert!(r.y_range().contains(label.center().y) && r.height() >= 44.0 && r.right() <= size.x, "{label:?} {r:?}");
+        assert!(h.query_by_label(&lib.note).is_none());
+        list.click();
+        h.run();
+        if lib.available {
+            h.get_by_label(&lib.label);
+            continue;
+        }
+        let item = h.get_by_label(&format!("{} (not available)", lib.label)).rect();
+        let why = h.get_by_label(&lib.note).rect();
+        assert!(item.height() >= 44.0, "{item:?}");
+        assert!(why.top() >= item.bottom() && why.left() >= 0.0 && why.right() <= size.x && why.bottom() <= size.y, "{why:?}");
+    }
+}
