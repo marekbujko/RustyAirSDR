@@ -77,7 +77,8 @@ fn tab_buttons_switch_the_page_and_are_remembered() {
     assert!(h.query_by_label("+ Channel").is_some());
     assert_eq!(h.state().0.s.scan_tab, "Channels");
     h.get_by_label("Radios").click();
-    h.run();
+    // not run(): the search for radios can take long, and its spinner moves until then
+    h.run_steps(8);
     assert!(h.query_by_label_contains("Radio families").is_some());
     click_tab(&mut h, "Ham");
     assert_eq!(h.state().0.s.workspace, Workspace::Ham);
