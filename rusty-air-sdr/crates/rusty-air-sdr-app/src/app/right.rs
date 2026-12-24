@@ -203,6 +203,15 @@ impl RustyAirSdrApp {
                     (self.tab, tab) = (t, t);
                 }
             }
+            let old = match tab {
+                Tab::Tables => now.tables,
+                Tab::Images => here && finished(&snap.images) < snap.images.len(),
+                Tab::Aircraft => !self.aircraft.store.is_empty(),
+                _ => false,
+            };
+            if old {
+                self.empty_text(tab, mode).show_old_short(ui);
+            }
         });
         if tab == Tab::Tables
             && let Some((m, err)) = &self.save_message

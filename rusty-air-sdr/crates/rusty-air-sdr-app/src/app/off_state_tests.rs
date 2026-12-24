@@ -154,3 +154,24 @@ fn the_decodes_of_another_mode_are_not_counted() {
     app.s.mode = rusty_air_sdr_core::ModeId("ais");
     assert_eq!(app.decodes_shown(), Some(0));
 }
+
+/// A phone on its side with the bars of Android: the note about old values takes no row from the table.
+#[test]
+fn the_note_leaves_the_rows_on_a_phone_on_its_side() {
+    let mut h = harness(egui::vec2(800.0, 330.0));
+    {
+        let app = &mut h.state_mut().0;
+        let mode = app.s.mode;
+        let s = Arc::make_mut(&mut app.snap);
+        s.mode = Some(mode);
+        let rows = (0..5).map(|k| vec![format!("ROW{k}")]).collect();
+        let table = rusty_air_sdr_core::TableOut { key: "rds".into(), title: "RDS".into(), columns: vec!["PS".into()], rows };
+        s.tables = Arc::new(vec![Arc::new(table)]);
+        app.tab = Tab::Tables;
+        app.show_phone_tab(crate::widgets::phone_bar::PhoneTab::Results);
+    }
+    h.run_steps(6);
+    assert!(h.query_by_label("From before").is_some());
+    let top_of_tabs = h.get_by_label("Modes").rect().top();
+    assert!(h.get_by_label("ROW1").rect().bottom() < top_of_tabs, "two rows are in sight");
+}

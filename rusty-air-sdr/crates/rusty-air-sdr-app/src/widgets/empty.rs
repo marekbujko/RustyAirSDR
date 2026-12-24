@@ -12,6 +12,13 @@ use std::cell::Cell;
 /// Said above values that nothing changes any more.
 pub const OLD_VALUES: &str = "What is below is from before.";
 
+const OLD_SHORT: &str = "From before";
+
+/// A phone on its side: the rows of a table need all the height.
+pub fn low_phone(ui: &Ui) -> bool {
+    super::sheet::area(ui.ctx()).is_some() && ui.ctx().content_rect().height() < 480.0
+}
+
 /// The text of an empty tab.
 pub struct Empty {
     /// "Each ship and message appears here."
@@ -66,6 +73,13 @@ impl Empty {
         self.start_button(ui);
     }
 
+    /// The same in the row of the tabs of a phone on its side. Start is at the top there.
+    pub fn show_old_short(&self, ui: &mut Ui) {
+        if self.rx.ended() && low_phone(ui) {
+            ui.weak(OLD_SHORT);
+        }
+    }
+
     fn start_button(&self, ui: &mut Ui) {
         let button = match self.rx {
             RxState::Stopped => "Start the receiver",
@@ -78,17 +92,14 @@ impl Empty {
         }
     }
 
-    /// Above values that nothing changes any more: that they are old, and the button.
+    /// Above values that nothing changes any more: that they are old, and the button. A phone on its side has no height
+    /// for it: there it is [`Self::show_old_short`].
     pub fn show_old(&self, ui: &mut Ui) {
-        if self.rx.ended() {
-            let low = super::sheet::area(ui.ctx()).is_some() && ui.ctx().content_rect().height() < 480.0;
+        if self.rx.ended() && !low_phone(ui) {
             // in one line where there is room: a phone on its side has little height
             ui.horizontal_wrapped(|ui| {
                 ui.weak(format!("{} {OLD_VALUES}", self.why()));
-                // there the rows need the height, and Start is always at the top
-                if !low {
-                    self.start_button(ui);
-                }
+                self.start_button(ui);
             });
             ui.separator();
         }

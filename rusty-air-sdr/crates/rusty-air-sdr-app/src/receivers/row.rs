@@ -93,7 +93,7 @@ impl Receivers {
             ui.separator();
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 // a finger moves the chips themselves, and a bar under them would take a third of the row; a mouse needs it
-                let bar = if ui.input(|i| i.has_touch_screen()) { ScrollBarVisibility::AlwaysHidden } else { ScrollBarVisibility::VisibleWhenNeeded };
+                let bar = if cfg!(target_os = "android") || ui.input(|i| i.has_touch_screen()) { ScrollBarVisibility::AlwaysHidden } else { ScrollBarVisibility::VisibleWhenNeeded };
                 egui::ScrollArea::horizontal().id_salt("receiver-chips").scroll_bar_visibility(bar).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
                     for a in &self.apps {
