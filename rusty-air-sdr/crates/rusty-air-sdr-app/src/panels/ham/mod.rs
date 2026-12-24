@@ -157,6 +157,9 @@ fn write_atomic(path: PathBuf, text: String) -> Result<(), String> {
     crate::filedlg::written(&path, rusty_air_sdr_store::util::write_atomic(&path, text.as_bytes())).map_err(|e| e.to_string())
 }
 
+/// For the pages that log.
+const NO_LOG_FILE: &str = "The log has no file: open or make one on the Log page, or the QSOs are lost when the app closes.";
+
 /// Write an export and say where it went.
 fn saved(path: PathBuf, text: String) -> Result<String, String> {
     write_atomic(path.clone(), text).map(|()| format!("Saved {}", path.display()))

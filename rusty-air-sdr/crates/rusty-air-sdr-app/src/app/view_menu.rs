@@ -186,10 +186,12 @@ impl RustyAirSdrApp {
         self.confirm_quit(ctx);
     }
 
-    /// Settings > General > "Ask before RustyAirSDR closes".
+    /// Settings > General > "Ask before RustyAirSDR closes"; always when something would be lost.
     fn confirm_quit(&mut self, ctx: &egui::Context) {
         let e = &mut self.extras;
-        if self.s.prefs.confirm_quit && !e.quit_ok && ctx.input(|i| i.viewport().close_requested()) {
+        let asked = !e.quit_ok && (e.ask_quit || ctx.input(|i| i.viewport().close_requested()));
+        let lost: Vec<String> = if asked { self.panels.iter().filter_map(|p| p.unsaved()).collect() } else { Vec::new() };
+        if asked && !e.ask_quit && (self.s.prefs.confirm_quit || !lost.is_empty()) {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             e.ask_quit = true;
         }
@@ -197,6 +199,10 @@ impl RustyAirSdrApp {
             return;
         }
         egui::Window::new("Close RustyAirSDR?").id(egui::Id::unique("confirm-quit")).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+            ui.set_max_width((ctx.content_rect().width() - 40.0).min(420.0));
+            for l in &lost {
+                ui.label(l);
+            }
             ui.label(if self.snap.running { "The receiver is running. Recordings stop when RustyAirSDR closes." } else { "Close the program?" });
             ui.horizontal(|ui| {
                 if ui.button("Close RustyAirSDR").clicked() {

@@ -125,7 +125,7 @@ fn a_new_log_does_not_replace_a_log() {
     settle(&mut p);
     p.new_file(d.file("a.adi"));
     settle(&mut p);
-    assert!(calls(&p) == ["K1ABC"] && has(&d.file("a.adi"), "K1ABC") && p.status.contains("open log"), "{}", p.status);
+    assert!(calls(&p) == ["K1ABC"] && has(&d.file("a.adi"), "K1ABC") && p.status.contains("another name"), "{}", p.status);
     p.new_file(d.file("a_2.adi"));
     settle(&mut p);
     assert!(calls(&p).is_empty() && has(&d.file("a.adi"), "K1ABC"));
@@ -170,4 +170,85 @@ fn the_last_contact_is_written_when_the_app_closes() {
     log(&mut q, "DL1AA");
     q.exit();
     assert!(["K1ABC", "W2XYZ", "DL1AA"].iter().all(|c| has(&d.file("a.adi"), c)));
+}
+
+#[test]
+fn a_file_that_is_no_log_is_not_overwritten() {
+    let d = Dir::new("csv");
+    std::fs::write(d.file("a.csv"), "call,band\nK1ABC,20m\n").expect("file");
+    let mut p = LogPanel::new(Hub::default());
+    p.open(d.file("a.csv"));
+    log(&mut p, "W2XYZ");
+    settle(&mut p);
+    assert!(p.unread && p.status.contains("not an ADIF log"), "{}", p.status);
+    assert!(p.unsaved().is_some_and(|t| t.starts_with("1 QSOs")));
+    // nor by "New..." with its name
+    p.new_file(d.file("a.csv"));
+    settle(&mut p);
+    assert!(has(&d.file("a.csv"), "call,band"));
+}
+
+#[test]
+fn records_that_are_left_out_stay_in_a_copy() {
+    let d = Dir::new("parts");
+    std::fs::write(d.file("a.adi"), "<EOH><CALL:5>K1ABC<BAND:3>20m<MODE:2>CW<EOR><BAND:3>40m<COMMENT:4>keep<EOR>").expect("file");
+    let mut p = LogPanel::new(Hub::default());
+    p.open(d.file("a.adi"));
+    log(&mut p, "W2XYZ");
+    settle(&mut p);
+    assert!(p.status.contains("1 records") && p.unsaved().is_none(), "{}", p.status);
+    assert!(has(&d.file("a.adi"), "W2XYZ") && has(&d.file("a-original.adi"), "keep"));
+}
+
+#[test]
+fn a_latin1_log_keeps_its_letters() {
+    let d = Dir::new("latin1");
+    std::fs::write(d.file("a.adi"), b"<EOH><CALL:5>K1ABC<NAME:4>Jos\xe9<BAND:3>20m<MODE:2>CW<EOR>").expect("file");
+    let mut p = LogPanel::new(Hub::default());
+    p.open(d.file("a.adi"));
+    log(&mut p, "W2XYZ");
+    settle(&mut p);
+    assert!(has(&d.file("a.adi"), "Jos\u{e9}") && has(&d.file("a.adi"), "W2XYZ"));
+}
+
+#[test]
+fn another_spelling_of_the_open_log_is_refused() {
+    let d = Dir::new("same");
+    let mut p = LogPanel::new(Hub::default());
+    log(&mut p, "K1ABC");
+    assert!(p.unsaved().is_some());
+    p.new_file(d.file("a.adi"));
+    settle(&mut p);
+    std::fs::create_dir_all(d.file("x")).expect("folder");
+    p.new_file(d.file("x/../a.adi"));
+    settle(&mut p);
+    assert!(calls(&p) == ["K1ABC"] && has(&d.file("a.adi"), "K1ABC"));
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(d.file("a.adi"), d.file("link.adi")).expect("link");
+        p.new_file(d.file("link.adi"));
+        settle(&mut p);
+        assert!(calls(&p) == ["K1ABC"] && has(&d.file("a.adi"), "K1ABC"));
+    }
+}
+
+#[test]
+fn two_windows_on_one_log_keep_all_contacts() {
+    let d = Dir::new("two");
+    let mut a = LogPanel::new(Hub::default());
+    log(&mut a, "K1ABC");
+    a.new_file(d.file("a.adi"));
+    settle(&mut a);
+    let mut b = LogPanel::new(Hub::default());
+    b.open(d.file("a.adi"));
+    settle(&mut b);
+    log(&mut b, "W2XYZ");
+    settle(&mut b);
+    log(&mut a, "DL1AA");
+    settle(&mut a);
+    assert!(["K1ABC", "W2XYZ", "DL1AA"].iter().all(|c| has(&d.file("a.adi"), c) && calls(&a).contains(c)));
+    assert!(a.status.contains("another window") && a.book.len() == 3, "{}", a.status);
+    log(&mut b, "F5AAA");
+    b.exit();
+    assert!(["K1ABC", "W2XYZ", "DL1AA", "F5AAA"].iter().all(|c| has(&d.file("a.adi"), c)));
 }

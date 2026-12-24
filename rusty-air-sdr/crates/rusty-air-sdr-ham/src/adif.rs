@@ -169,7 +169,16 @@ fn find_ci(hay_upper: &[u8], needle: &[u8], from: usize) -> Option<usize> {
 
 /// The records of an ADIF text. The header (before `<EOH>`) is skipped.
 pub fn read_records(text: &str) -> Vec<AdifFields> {
-    let s = text.as_bytes();
+    read_records_bytes(text.as_bytes())
+}
+
+/// The same for the bytes of a file: UTF-8, or Latin-1 as older programs write it.
+pub fn read_records_bytes(s: &[u8]) -> Vec<AdifFields> {
+    let utf8 = std::str::from_utf8(s).is_ok();
+    let value = |b: &[u8]| match std::str::from_utf8(b) {
+        Err(_) if !utf8 => b.iter().map(|&c| char::from(c)).collect(),
+        _ => String::from_utf8_lossy(b).into_owned(),
+    };
     let mut out = Vec::new();
     let mut cur = AdifFields::new();
     let mut i = 0;
@@ -210,7 +219,7 @@ pub fn read_records(text: &str) -> Vec<AdifFields> {
             break;
         }
         let len = len as usize;
-        cur.insert(name, String::from_utf8_lossy(&s[i..i + len]).into_owned());
+        cur.insert(name, value(&s[i..i + len]));
         i += len;
     }
     if cur.contains_key("CALL") {

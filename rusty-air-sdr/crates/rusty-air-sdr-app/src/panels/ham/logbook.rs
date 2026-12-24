@@ -33,14 +33,18 @@ pub(super) struct LogPanel {
     s: LogSettings,
     book: Logbook,
     loaded: bool,
-    load_job: Job<Result<Logbook, String>>,
-    save_job: Job<Result<(), String>>,
+    load_job: Job<file::Loaded>,
+    save_job: Job<file::Saved>,
+    /// The log file as this window read or wrote it last; None: a new file.
+    seen: file::Stamp,
     /// The log file is being read or could not be read: it is not written. Meanwhile, and without a file, `book` holds
     /// only QSOs that are in no file.
     unread: bool,
     /// An export (ADIF, Cabrillo): its own job, so neither it nor the autosave loses its note.
     export_job: Job<Result<String, String>>,
     dirty: bool,
+    /// The last save failed.
+    save_failed: bool,
     status: String,
     tab: LogTab,
     query: String,
@@ -70,9 +74,11 @@ impl LogPanel {
             loaded: false,
             load_job: Job::none(),
             save_job: Job::none(),
+            seen: None,
             unread: false,
             export_job: Job::none(),
             dirty: false,
+            save_failed: false,
             status: String::new(),
             tab: LogTab::Log,
             query: String::new(),
@@ -101,8 +107,8 @@ impl LogPanel {
             return;
         }
         let text = self.book.export_adif();
-        let path = PathBuf::from(&self.s.path);
-        self.save_job = Job::start(move || write_atomic(path, text));
+        let (path, seen) = (PathBuf::from(&self.s.path), self.seen);
+        self.save_job = Job::start(move || file::write_log(path, text, seen));
         self.dirty = false;
     }
 
@@ -345,8 +351,10 @@ impl Panel for LogPanel {
         if let Some(r) = self.load_job.poll() {
             self.loaded_log(r);
         }
-        if let Some(Err(e)) = self.save_job.poll() {
-            self.status = format!("Cannot save the log: {e}");
+        if let Some(r) = self.save_job.poll()
+            && let Err(e) = self.saved_log(r)
+        {
+            self.status = format!("Cannot save the log: {e}. \"New...\" puts all its QSOs into another file.");
             self.dirty = true;
         }
         if let Some(r) = self.export_job.poll() {
@@ -384,8 +392,8 @@ impl Panel for LogPanel {
             {
                 match std::fs::read(&p) {
                     Ok(b) => {
-                        let r = self.book.import_adif(&String::from_utf8_lossy(&b), true);
-                        self.status = format!("{r:?}");
+                        let r = self.book.import_adif_bytes(&b, true);
+                        self.status = format!("{} QSOs imported, {} were in the log already, {} have no call sign.", r.added, r.dupes, r.bad);
                         self.changed();
                     }
                     Err(e) => self.status = e.to_string(),
@@ -422,6 +430,9 @@ impl Panel for LogPanel {
     }
     fn exit(&mut self) {
         self.finish();
+    }
+    fn unsaved(&self) -> Option<String> {
+        self.in_no_file()
     }
     fn save(&self) -> Option<String> {
         serde_json::to_string(&self.s).ok()

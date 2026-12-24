@@ -10,6 +10,7 @@
 use crate::settings::Settings;
 use crate::widgets::{phone_bar::small_button, sheet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// The folder of the workspace files (None: the system gives no data folder).
 pub fn dir() -> Option<PathBuf> {
@@ -53,19 +54,42 @@ pub fn save(dir: &Path, name: &str, s: &Settings) -> Result<(), String> {
 }
 
 pub fn load(dir: &Path, name: &str) -> Result<Settings, String> {
-    load_file(&path(dir, name))
+    load_file(&listed(dir, name)?)
+}
+
+/// The file of a name of `list`, as it is: a file copied into the folder can have a name that `clean_name` changes.
+fn listed(dir: &Path, name: &str) -> Result<PathBuf, String> {
+    let file = format!("{name}.json");
+    if Path::new(&file).file_name() != Some(file.as_ref()) {
+        return Err(format!("\"{name}\" is not a name of a profile"));
+    }
+    Ok(dir.join(file))
 }
 
 /// Reads a workspace file (also one from another computer).
 pub fn load_file(p: &Path) -> Result<Settings, String> {
     let text = std::fs::read_to_string(p).map_err(|e| format!("cannot read {}: {e}", p.display()))?;
-    serde_json::from_str::<Settings>(&text).map(Settings::sanitized).map_err(|e| format!("{} is not a profile file: {e}", p.display()))
+    let v = serde_json::from_str::<serde_json::Value>(&text).map_err(|e| format!("{} is not a profile file: {e}", p.display()))?;
+    // each field has a default, so any other JSON file would give the settings of a new install
+    if !["source", "mode", "center"].iter().all(|k| v.get(k).is_some()) {
+        return Err(format!("{} is not a profile file of RustyAirSDR", p.display()));
+    }
+    serde_json::from_value::<Settings>(v).map(Settings::sanitized).map_err(|e| format!("{} is not a profile file: {e}", p.display()))
 }
 
 pub fn delete(dir: &Path, name: &str) -> Result<(), String> {
-    let p = path(dir, name);
+    let p = listed(dir, name)?;
     std::fs::remove_file(&p).map_err(|e| format!("cannot delete {}: {e}", p.display()))
 }
+
+/// Set for one frame when a profile was loaded: its source must be opened.
+pub(crate) fn loaded_id() -> egui::Id {
+    egui::Id::unique("workspace-loaded")
+}
+
+/// A question stands for so long before its answer works: the answer can be where the button was that asked, and a
+/// double click must not give it.
+const ANSWER_AFTER: f64 = 0.6;
 
 /// What the user must confirm, with the name of the profile.
 #[derive(Clone, PartialEq)]
@@ -84,13 +108,19 @@ pub fn ui(ui: &mut egui::Ui, s: &mut Settings) {
 
 pub(crate) fn ui_in(ui: &mut egui::Ui, s: &mut Settings, dir: &Path) {
     let (msg_id, name_id, ask_id) = (egui::Id::unique("workspace-message"), egui::Id::unique("workspace-name"), egui::Id::unique("workspace-ask"));
+    let undo_id = egui::Id::unique("workspace-undo");
     let mut msg: Option<Result<String, String>> = None;
-    let mut ask = ui.data(|d| d.get_temp::<Option<Ask>>(ask_id)).flatten();
+    let now = ui.input(|i| i.time);
+    let (mut ask, since) = ui.data(|d| d.get_temp::<(Option<Ask>, f64)>(ask_id)).unwrap_or_default();
+    let was = ask.clone();
+    // the settings before a load
+    let mut before: Option<Settings> = None;
+    let answer = now - since >= ANSWER_AFTER;
     ui.vertical(|ui| {
         sheet::phone(ui);
         let names = list(dir);
         if names.is_empty() {
-            ui.weak("No profile is saved yet. Give a name and press \"Save as\": all the settings go into it.");
+            ui.weak("No profile is saved yet. Give a name and press \"Save as\": the radio, the mode, the view and the settings of this window go into it.");
         }
         for name in &names {
             ui.horizontal_wrapped(|ui| {
@@ -99,7 +129,7 @@ pub(crate) fn ui_in(ui: &mut egui::Ui, s: &mut Settings, dir: &Path) {
                     if ui.button("Cancel").clicked() {
                         ask = None;
                     }
-                    if ui.button("Delete").clicked() {
+                    if ui.add_enabled(answer, egui::Button::new("Delete")).clicked() {
                         msg = Some(delete(dir, name).map(|()| format!("Deleted \"{name}\".")));
                     }
                     return;
@@ -107,7 +137,7 @@ pub(crate) fn ui_in(ui: &mut egui::Ui, s: &mut Settings, dir: &Path) {
                 ui.label(name);
                 if small_button(ui, "Load").on_hover_text("Use the settings of this profile now").clicked() {
                     msg = Some(load(dir, name).map(|l| {
-                        *s = l;
+                        before = Some(std::mem::replace(s, l));
                         format!("Loaded \"{name}\".")
                     }));
                 }
@@ -120,7 +150,7 @@ pub(crate) fn ui_in(ui: &mut egui::Ui, s: &mut Settings, dir: &Path) {
             let mut name = ui.data(|d| d.get_temp::<String>(name_id)).unwrap_or_default();
             let edit = ui.add(egui::TextEdit::singleline(&mut name).hint_text("name").desired_width(140.0));
             edit.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Profile name"));
-            if ui.button("Save as").on_hover_text("Save all the settings as they are now, under this name").clicked() {
+            if ui.button("Save as").on_hover_text("Save the radio, the mode, the view and the settings of this window as they are now, under this name").clicked() {
                 let clean = clean_name(&name);
                 if !clean.is_empty() && path(dir, &clean).exists() {
                     ask = Some(Ask::Replace(clean));
@@ -138,7 +168,7 @@ pub(crate) fn ui_in(ui: &mut egui::Ui, s: &mut Settings, dir: &Path) {
                 if ui.button("Cancel").clicked() {
                     ask = None;
                 }
-                if ui.button("Replace").clicked() {
+                if ui.add_enabled(answer, egui::Button::new("Replace")).clicked() {
                     msg = Some(save(dir, &name, s).map(|()| format!("Saved \"{name}\".")));
                 }
             });
@@ -148,7 +178,7 @@ pub(crate) fn ui_in(ui: &mut egui::Ui, s: &mut Settings, dir: &Path) {
                 && let Some(p) = crate::filedlg::FileDialog::new().add_filter("Profile", &["json"]).pick_file()
             {
                 msg = Some(load_file(&p).map(|l| {
-                    *s = l;
+                    before = Some(std::mem::replace(s, l));
                     "Loaded the file.".to_owned()
                 }));
             }
@@ -160,15 +190,39 @@ pub(crate) fn ui_in(ui: &mut egui::Ui, s: &mut Settings, dir: &Path) {
         });
         if let Some(m) = msg {
             ask = None;
-            ui.data_mut(|d| d.insert_temp(msg_id, m));
+            ui.data_mut(|d| {
+                d.insert_temp(msg_id, m);
+                d.remove_temp::<Arc<Settings>>(undo_id);
+            });
+        }
+        let mut loaded = before.is_some();
+        if let Some(b) = before {
+            ui.data_mut(|d| d.insert_temp(undo_id, Arc::new(b)));
         }
         match ui.data(|d| d.get_temp::<Result<String, String>>(msg_id)) {
             Some(Ok(t)) => drop(ui.weak(t)),
             Some(Err(t)) => drop(ui.colored_label(ui.visuals().error_fg_color, t)),
             None => {}
         }
+        if let Some(old) = ui.data(|d| d.get_temp::<Arc<Settings>>(undo_id))
+            && small_button(ui, "Undo the load").on_hover_text("Back to the settings before the profile").clicked()
+        {
+            *s = (*old).clone();
+            loaded = true;
+            ui.data_mut(|d| {
+                d.insert_temp(msg_id, Ok::<String, String>("The settings are as before.".to_owned()));
+                d.remove_temp::<Arc<Settings>>(undo_id);
+            });
+        }
+        if loaded {
+            ui.data_mut(|d| d.insert_temp(loaded_id(), true));
+        }
     });
-    ui.data_mut(|d| d.insert_temp(ask_id, ask));
+    let since = if ask == was { since } else { now };
+    if ask.is_some() && now - since < ANSWER_AFTER {
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+    }
+    ui.data_mut(|d| d.insert_temp(ask_id, (ask, since)));
 }
 
 #[cfg(test)]
@@ -202,10 +256,12 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("rusty-air-sdr-ws-ask-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let d = dir.clone();
-        let mut h = Harness::builder().with_size(egui::vec2(390.0, 500.0)).build_ui_state(move |ui, s: &mut Settings| ui_in(ui, s, &d), Settings::default());
+        let mut h = Harness::builder().with_step_dt(0.1).with_size(egui::vec2(390.0, 500.0)).build_ui_state(move |ui, s: &mut Settings| ui_in(ui, s, &d), Settings::default());
         let press = |h: &mut Harness<'_, Settings>, label: &str| {
             h.get_by_label(label).click();
             h.run();
+            // a question takes its answer after a moment
+            h.run_steps(8);
         };
         h.get_by_label("Profile name").focus();
         h.run();
@@ -225,9 +281,55 @@ mod tests {
         h.get_by_label("Delete \"airband\"?");
         press(&mut h, "Cancel");
         assert_eq!(list(&dir), ["airband"]);
-        press(&mut h, "Delete…");
+        // a double click on "Delete…" does not answer the question
+        h.get_by_label("Delete…").click();
+        h.step();
+        h.step();
+        h.get_by_label("Delete").click();
+        h.step();
+        h.step();
+        assert_eq!(list(&dir), ["airband"]);
+        h.run_steps(8);
         press(&mut h, "Delete");
         assert!(list(&dir).is_empty() && h.query_by_label("Cancel").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_name_of_the_list_is_its_own_file() {
+        let dir = std::env::temp_dir().join(format!("rusty-air-sdr-ws-names-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        save(&dir, "Airband", &Settings::default()).unwrap();
+        let long = "n".repeat(60);
+        for copied in ["Air.band", &long] {
+            std::fs::copy(dir.join("Airband.json"), dir.join(format!("{copied}.json"))).unwrap();
+            assert!(load(&dir, copied).is_ok());
+            delete(&dir, copied).unwrap();
+            assert_eq!(list(&dir), ["Airband"]);
+        }
+        assert!(delete(&dir, "../Airband").is_err() && load(&dir, "x/../Airband").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn another_json_file_is_refused_and_a_load_can_be_undone() {
+        use egui_kittest::{Harness, kittest::Queryable as _};
+        let dir = std::env::temp_dir().join(format!("rusty-air-sdr-ws-undo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        save(&dir, "fm", &Settings::default()).unwrap();
+        std::fs::write(dir.join("other.json"), r#"{"name":"some other program"}"#).unwrap();
+        assert!(load(&dir, "other").unwrap_err().contains("not a profile"));
+        delete(&dir, "other").unwrap();
+        let mine = Settings { center: 433.92e6, ..Settings::default() };
+        let d = dir.clone();
+        let mut h = Harness::builder().with_size(egui::vec2(390.0, 500.0)).build_ui_state(move |ui, s: &mut Settings| ui_in(ui, s, &d), mine);
+        h.get_by_label("Load").click();
+        h.run();
+        assert_ne!(h.state().center, 433.92e6);
+        assert!(h.ctx.data(|d| d.get_temp::<bool>(loaded_id())).is_some());
+        h.get_by_label("Undo the load").click();
+        h.run();
+        assert!(h.state().center == 433.92e6 && h.query_by_label("Undo the load").is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

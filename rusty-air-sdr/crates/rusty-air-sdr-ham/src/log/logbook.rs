@@ -210,9 +210,14 @@ impl Logbook {
     /// Import an ADIF text as one undo step. Dupes (same call, band, mode
     /// and start within 60 s) are skipped when `skip_dupes`.
     pub fn import_adif(&mut self, text: &str, skip_dupes: bool) -> ImportResult {
+        self.import_adif_bytes(text.as_bytes(), skip_dupes)
+    }
+
+    /// The same for the bytes of a file (`adif::read_records_bytes`).
+    pub fn import_adif_bytes(&mut self, bytes: &[u8], skip_dupes: bool) -> ImportResult {
         let mut r = ImportResult::default();
         let mut after = Vec::new();
-        for f in adif::read_records(text) {
+        for f in adif::read_records_bytes(bytes) {
             let mut q = adif::to_qso(&f);
             if q.call.len() < 3 {
                 r.bad += 1;
@@ -265,22 +270,32 @@ impl Logbook {
         self.redo.clear();
     }
 
-    /// Replace the book with the file; a missing file is an empty book.
-    pub fn load(&mut self, path: &Path) -> std::io::Result<()> {
+    /// Replace the book with the file; a missing file is an empty book. Gives the number of records of the file that are
+    /// not in the book (without a call sign, or damaged). A text that is not ADIF is an error.
+    pub fn load(&mut self, path: &Path) -> std::io::Result<usize> {
         self.clear();
         let bytes = match std::fs::read(path) {
             Ok(b) => b,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
             Err(e) => return Err(e),
         };
-        self.load_text(&String::from_utf8_lossy(&bytes));
-        Ok(())
+        self.load_bytes(&bytes);
+        let count = |tag: &[u8]| bytes.windows(tag.len()).filter(|w| w.eq_ignore_ascii_case(tag)).count();
+        let records = count(b"<EOR>");
+        if self.is_empty() && records == 0 && count(b"<EOH>") == 0 && !bytes.trim_ascii().is_empty() {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "this is not an ADIF log"));
+        }
+        Ok(records.saturating_sub(self.len()))
     }
 
     /// Replace the book with an ADIF text (no undo step).
     pub fn load_text(&mut self, text: &str) {
+        self.load_bytes(text.as_bytes());
+    }
+
+    fn load_bytes(&mut self, bytes: &[u8]) {
         self.clear();
-        for f in adif::read_records(text) {
+        for f in adif::read_records_bytes(bytes) {
             let mut q = adif::to_qso(&f);
             if q.call.is_empty() {
                 continue;
