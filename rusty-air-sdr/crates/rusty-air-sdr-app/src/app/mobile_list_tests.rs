@@ -131,6 +131,37 @@ fn a_note_with_a_tag_is_saved_as_it_was_typed() {
     }
 }
 
+/// The keyboard of a phone covers the lower half of the screen, and egui does not know it.
+#[test]
+fn the_last_recording_opens_on_the_screen_and_its_note_goes_above_the_keyboard() {
+    let dir = recordings("last");
+    for i in 0..30 {
+        std::fs::write(dir.join(format!("a{i:02}_fm_98.000MHz_1Msps_20261016-1015{i:02}.cu8")), vec![127u8; 2000]).expect("file");
+    }
+    let mut h = phone_with("rec_library", &dir, PHONE);
+    let rows = |h: &Harness<'static, State>| h.get_all_by_label_contains("1Msps_202610").map(|n| (n.rect(), n.accesskit_node().label().unwrap_or_default())).collect::<Vec<_>>();
+    h.event(Event::PointerMoved(egui::pos2(190.0, 500.0)));
+    for _ in 0..40 {
+        h.event(Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, -400.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: Default::default() });
+        h.run();
+    }
+    let (rect, name) = rows(&h).into_iter().max_by(|a, b| a.0.top().total_cmp(&b.0.top())).expect("rows");
+    assert!(rect.bottom() < PHONE.y, "scrolled to the end: {rect:?}");
+    let name = name.split(", ").next().unwrap_or_default().to_owned();
+    h.get_by_label_contains(&name).click();
+    h.run();
+    h.run();
+    let copy = h.get_by_label("Copy path").rect();
+    assert!(copy.bottom() < PHONE.y - 40.0, "{copy:?}");
+    let note = |h: &Harness<'static, State>| h.get_by_label(&format!("Note of {name}")).rect();
+    assert!(note(&h).bottom() < PHONE.y, "{:?}", note(&h));
+    h.get_by_label(&format!("Note of {name}")).click();
+    h.run();
+    h.run();
+    assert!(note(&h).bottom() < 0.5 * PHONE.y, "{:?}", note(&h));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[test]
 fn the_lessons_of_a_first_start_fit_a_phone() {
     for size in [vec2(320.0, 568.0), vec2(360.0, 780.0), PHONE] {

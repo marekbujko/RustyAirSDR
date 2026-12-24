@@ -279,15 +279,16 @@ impl TranscriptsPanel {
                 });
             });
         }
-        if !self.s.privacy_accepted {
-            egui::Modal::new(egui::Id::unique("stt_privacy")).show(ui.ctx(), |ui| {
-                ui.set_max_width(470.0);
-                ui.colored_label(ui.visuals().warn_fg_color, "Before using transcripts");
-                ui.label(PRIVACY);
-                if ui.button("I understand and accept").clicked() {
-                    self.s.privacy_accepted = true;
-                }
-            });
+    }
+
+    /// The window before the first use. It is not a box over the app: who does not want transcripts closes the window.
+    fn privacy_ui(&mut self, ui: &mut Ui) {
+        ui.set_max_width(470.0);
+        ui.colored_label(ui.visuals().warn_fg_color, "Before using transcripts");
+        ui.label(PRIVACY);
+        ui.weak("If you do not want this, close this window. Without a speech model nothing is transcribed.");
+        if ui.button("I understand and accept").clicked() {
+            self.s.privacy_accepted = true;
         }
     }
 }
@@ -327,6 +328,10 @@ impl Panel for TranscriptsPanel {
         }
     }
     fn ui(&mut self, ui: &mut Ui, _cx: &mut PanelCtx<'_>) {
+        if !self.s.privacy_accepted {
+            self.privacy_ui(ui);
+            return;
+        }
         // a useful first size, but not larger than a small screen
         let screen = ui.ctx().content_rect().size();
         ui.set_min_size(egui::vec2((screen.x - 60.0).clamp(300.0, if self.s.show_settings { 900.0 } else { 600.0 }), (screen.y - 220.0).clamp(240.0, 460.0)));

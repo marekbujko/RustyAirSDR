@@ -120,6 +120,9 @@ fn privacy_notice_comes_first() {
     );
     h.run();
     h.get_by_label("Before using transcripts");
+    assert!(h.query_by_label("Show settings").is_none() && h.query_by_label("Hide settings").is_none(), "nothing to use before it");
+    // no box over the app: the X of the window and the rest of the app stay usable
+    assert!(h.ctx.memory(|m| m.top_modal_layer()).is_none());
     h.get_by_label("I understand and accept").click();
     h.run();
     assert!(h.state().s.privacy_accepted);
