@@ -62,7 +62,8 @@ pub struct SigmfInfo {
     pub hw: String,
     /// core:geolocation (only when the user allows it).
     pub position: Option<(f64, f64)>,
-    /// One more capture for each break in the samples and each new centre.
+    /// One more capture for each break in the samples and each new centre (of a channel: when it moved by 0.1 % of
+    /// its width).
     pub resumed: Vec<Resumed>,
 }
 

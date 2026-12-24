@@ -5,11 +5,19 @@
 //! moment, because the app can be ended from outside (Android does that): the
 //! SigMF meta file is there from the first block, and the samples go to the
 //! file at least once per second. A new capture goes into the meta file as
-//! often, after its samples.
+//! often, after its samples; with hundreds of captures, seldomer.
 
 use super::*;
 use crate::storage::{LATE_ERRORS, PERIOD, Syncer, Watch};
 use std::time::Instant;
+
+/// Most captures for a new centre alone. After them, only a break in the samples makes one.
+const MAX_MOVES: usize = 1000;
+/// A move of the recorded channel by less than this part of its width makes no capture (an automatic frequency
+/// control moves it all the time).
+const CHANNEL_DRIFT: f64 = 1e-3;
+/// So many captures are written again in each [`PERIOD`]: a longer list goes to the disk less often.
+const CAPTURES_PER_PERIOD: usize = 200;
 
 pub(super) struct Job {
     pub w: IqWriter,
@@ -68,10 +76,13 @@ impl Job {
         let mut paused = 0.0;
         // a pause since the last block
         let mut resumed = false;
-        // the centre of the last block
+        // the centre of the last capture
         let mut center = 0.0;
+        let mut moves = 0;
+        let drift = if self.o.point == IqTapPoint::Channel { CHANNEL_DRIFT } else { 0.0 };
         // the meta file on the disk does not have all captures
         let mut late = false;
+        let mut meta_at = Instant::now();
         loop {
             let stopping = self.stop.load(Ordering::Relaxed);
             let (got, pause) = crate::pause::recv(&self.rx, Duration::from_millis(20), self.clock);
@@ -98,7 +109,10 @@ impl Job {
                     closed = true;
                     continue;
                 }
-                if (std::mem::take(&mut resumed) | b.cut | (b.center != center)) && !first {
+                let broken = std::mem::take(&mut resumed) | b.cut;
+                let moved = (b.center - center).abs() > drift * info.rate && moves < MAX_MOVES;
+                if (broken || moved) && !first {
+                    moves += usize::from(!broken);
                     center = b.center;
                     info.resumed.push(Resumed { sample_start: self.w.samples_written(), datetime: iso_ms(b.at), center });
                     late = true;
@@ -135,8 +149,11 @@ impl Job {
                 if r.is_ok() && flushed.is_none_or(|t| t.elapsed() >= PERIOD) {
                     flushed = Some(Instant::now());
                     r = watch.check().map_err(Into::into).and_then(|()| self.w.flush());
-                    if r.is_ok() && std::mem::take(&mut late) && self.o.sigmf && watch.sees() {
+                    let wait = PERIOD * (info.resumed.len() / CAPTURES_PER_PERIOD) as u32;
+                    if r.is_ok() && late && meta_at.elapsed() >= wait && self.o.sigmf && watch.sees() {
                         self.write_meta(&info);
+                        late = false;
+                        meta_at = Instant::now();
                     }
                     if LATE_ERRORS {
                         sync.start();

@@ -392,3 +392,68 @@ fn the_last_tap_ends_the_recording() {
     assert!(meta.contains("\"core:sample_count\": 30000"), "{meta}");
     std::fs::remove_dir_all(d).ok();
 }
+
+/// The real engine: a source that opens again at once is a break, a tap that somebody else adds is none.
+#[test]
+fn an_engine_that_opens_its_source_again_starts_a_capture() {
+    use rusty_air_sdr_core::SourceKind;
+    use rusty_air_sdr_engine::{Command, Engine, EngineConfig};
+    let d = tmp("engine");
+    let config = |mode: &'static str| SourceKind::TestSignal(ModeId(mode));
+    let c = EngineConfig { source: config("fm"), mode: ModeId("fm"), audio: false, ..Default::default() };
+    let e = Engine::spawn(c, true);
+    let mut r = IqRecorder::new();
+    e.add_tap(r.tap()).unwrap();
+    until("the engine runs", || e.snapshot().running && e.snapshot().sample_rate > 0.0);
+    r.start(&d.join("x.cs8"), IqRecOptions::default()).unwrap();
+    let more = || {
+        let now = r.stats().seconds;
+        until("more samples", || r.stats().seconds > now + 0.2);
+    };
+    more();
+    e.add_tap(IqRecorder::new().tap()).unwrap();
+    until("the new tap", || e.snapshot().taps.len() == 2);
+    more();
+    assert!(e.send(Command::Stop) && e.send(Command::Start));
+    more();
+    assert!(e.send(Command::SetSource(config("fm"))));
+    more();
+    drop(e);
+    r.stop();
+    assert_eq!(r.stats().error, "");
+    let caps = captures(&d.join("x.sigmf-meta"));
+    assert_eq!(caps.len(), 3, "{caps:?}");
+    std::fs::remove_dir_all(d).ok();
+}
+
+/// An automatic frequency control moves the channel often: the meta file stays small, and a break is always in it.
+#[test]
+fn a_channel_that_moves_all_the_time_makes_no_endless_meta_file() {
+    let d = tmp("afc");
+    let mut r = IqRecorder::new();
+    let mut tap = r.tap();
+    r.start(&d.join("x.cs8"), IqRecOptions { point: IqTapPoint::Channel, ..Default::default() }).unwrap();
+    let mut t = tuning(1e6);
+    let first = t.center + t.offset;
+    // steps of 1 Hz: a capture when it is 48 Hz from the last one (0.1 % of the channel's 48 kHz)
+    for _ in 0..100 {
+        t.offset += 1.0;
+        feed(&mut tap, &t, 100, 1);
+    }
+    r.stop();
+    let caps = captures(&d.join("x.sigmf-meta"));
+    let at: Vec<_> = caps.iter().map(|c| c.2 - first).collect();
+    assert_eq!(at, [1.0, 50.0, 99.0]);
+    // big steps for ever, and a break at the end
+    r.start(&d.join("y.cs8"), IqRecOptions { point: IqTapPoint::Channel, ..Default::default() }).unwrap();
+    for i in 0..5000 {
+        t.offset = f64::from(i % 2) * 1000.0;
+        feed(&mut tap, &t, 100, 1);
+    }
+    tap.event(&TapEvent::Started, &mut TapCtx::default());
+    feed(&mut tap, &t, 100, 1);
+    r.stop();
+    let caps = captures(&d.join("y.sigmf-meta"));
+    assert_eq!((caps.len(), caps.last().unwrap().0), (1002, 50_000));
+    std::fs::remove_dir_all(d).ok();
+}
