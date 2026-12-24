@@ -16,6 +16,9 @@ impl Worker {
                     // antenna power too: DC goes to another radio's antenna only
                     // when the user turns it on there
                     self.bias_tee = None;
+                    // automatic gain asked of the radio of before must not take
+                    // away a gain in the arguments of this one
+                    self.auto_gain = false;
                 }
                 // the samples of the new input have nothing to do with those of
                 // the old one: open() starts the receivers again
@@ -104,6 +107,7 @@ impl Worker {
             Command::ResetParam { key } => self.reset_param(key),
             Command::SetGain(g) => {
                 self.gain = g;
+                self.auto_gain = g.is_none();
                 if let Some(s) = self.source.as_mut()
                     && let Err(e) = s.set_gain(g)
                 {
@@ -240,7 +244,7 @@ impl Worker {
                         Err(e) => self.error = Some(format!("tune: {e}")),
                     }
                 }
-                if self.gain.is_some()
+                if (self.gain.is_some() || self.auto_gain)
                     && let Err(e) = s.set_gain(self.gain)
                 {
                     self.error = Some(format!("gain: {e}"));

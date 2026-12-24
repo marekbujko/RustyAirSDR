@@ -59,6 +59,21 @@ fn a_gain_from_a_panel_takes_the_stages_of_this_radio_back() {
     assert_eq!(app.s.stage_gains.keys().collect::<Vec<_>>(), ["airspy.mixer"]);
 }
 
+/// Automatic gain is the default of every radio. Sent at the first start it would take away a gain in the arguments of
+/// the radio, or not, depending on which is first.
+#[test]
+fn automatic_gain_is_sent_only_after_a_gain_by_hand() {
+    let mut app = app_with_stages();
+    app.spawn_engine(false);
+    app.s.gain_auto = true;
+    for (auto, sent) in [(true, None), (false, Some(Some(12.0))), (true, Some(None))] {
+        (app.s.gain_auto, app.s.gain_db, app.last_device_send) = (auto, 12.0, None);
+        app.sync();
+        assert_eq!(app.sent.gain, sent);
+    }
+    app.engine.shutdown();
+}
+
 /// The left panel draws one slider for each stage, with a gain by hand and with automatic gain.
 #[test]
 fn stage_sliders_draw() {

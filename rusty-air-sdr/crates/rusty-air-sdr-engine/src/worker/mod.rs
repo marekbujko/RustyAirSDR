@@ -148,6 +148,9 @@ pub(crate) struct Worker {
     offset: Hz,
     center: Option<Hz>,
     gain: Option<f32>,
+    /// `SetGain(None)` came for this radio: automatic gain is then set at each
+    /// open too. Else the arguments and the default of the driver rule.
+    auto_gain: bool,
     /// The gain stages the user set one by one (`Command::SetGainStage`), by key.
     stage_gains: std::collections::BTreeMap<String, f32>,
 

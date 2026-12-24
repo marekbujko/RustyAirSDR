@@ -188,7 +188,12 @@ impl PlutoSource {
             notes,
             detail,
         };
-        s.read_gain();
+        // as every radio without a gain in its arguments: the AGC, also when the
+        // program before left a gain by hand
+        if let Err(e) = s.set_gain(None) {
+            log::warn!("{e}");
+            s.read_gain();
+        }
         Ok(s)
     }
 

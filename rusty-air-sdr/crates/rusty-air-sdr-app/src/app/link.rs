@@ -259,9 +259,14 @@ impl RustyAirSdrApp {
         // gain and ppm go to the device: at most 5 per second while a slider moves
         let device_ready = self.last_device_send.is_none_or(|t| t.elapsed() >= DEVICE_PERIOD);
         let stages = self.pending_stages();
-        let device_pending = self.sent.gain != Some(s.gain()) || self.sent.ppm != Some(s.ppm) || !stages.is_empty();
+        // automatic gain is sent only after a gain by hand: a radio opens with it by itself, unless its arguments say
+        // another gain, which must stay
+        let gain_pending = self.sent.gain != Some(s.gain()) && (s.gain().is_some() || self.sent.gain.is_some());
+        let device_pending = gain_pending || self.sent.ppm != Some(s.ppm) || !stages.is_empty();
         if device_pending && device_ready {
-            push!(gain, s.gain(), Command::SetGain(s.gain()));
+            if gain_pending {
+                push!(gain, s.gain(), Command::SetGain(s.gain()));
+            }
             for (key, value) in stages {
                 if self.send(Command::SetGainStage { key: key.clone(), value }) {
                     match value {
