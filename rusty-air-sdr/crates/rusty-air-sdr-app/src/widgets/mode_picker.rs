@@ -7,6 +7,7 @@
 //! app's mode browser).
 
 use crate::widgets::decodes::group_color;
+use crate::widgets::inline_list::{inline_list, name_box};
 use crate::widgets::phone_bar::is_touch;
 use egui::{PopupCloseBehavior, RichText, Ui};
 use rusty_air_sdr_core::ModeId;
@@ -40,28 +41,19 @@ pub fn mode_picker(ui: &mut Ui, salt: &str, mode: &mut ModeId, search: &mut Stri
         .show_ui(ui, |ui| {
             ui.set_min_width(300.0);
             let focus = search.is_empty();
-            if mode_list(ui, salt, mode, search, need_generator, LIST_HEIGHT, focus) {
+            if mode_list(ui, salt, mode, search, need_generator, LIST_HEIGHT, focus, false) {
                 ui.close();
             }
         })
         .response;
-    name_box(ui, &resp, selected);
+    name_box(ui, &resp, "Mode", selected);
     *mode != before
 }
 
-/// The accessible name of a box that shows the mode `selected` (it has no label of its own).
-fn name_box(ui: &Ui, resp: &egui::Response, selected: &str) {
-    let enabled = ui.is_enabled();
-    resp.widget_info(|| {
-        let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, enabled, "Mode");
-        info.current_text_value = Some(selected.to_owned());
-        info
-    });
-}
-
 /// The search box and the modes that match, at most `height` high. `focus`: the search box takes the keyboard.
-/// True when the user picked a mode (also the one that was selected).
-fn mode_list(ui: &mut Ui, salt: &str, mode: &mut ModeId, search: &mut String, need_generator: bool, height: f32, focus: bool) -> bool {
+/// `opened`: the list was opened now, so the selected mode comes into view. True when the user picked a mode (also the one that was selected).
+#[allow(clippy::too_many_arguments)]
+fn mode_list(ui: &mut Ui, salt: &str, mode: &mut ModeId, search: &mut String, need_generator: bool, height: f32, focus: bool, opened: bool) -> bool {
     let dark = ui.visuals().dark_mode;
     let mut picked = false;
     let edit = egui::TextEdit::singleline(search).id_salt((salt, "search")).hint_text("Search modes").desired_width(f32::INFINITY);
@@ -81,6 +73,9 @@ fn mode_list(ui: &mut Ui, salt: &str, mode: &mut ModeId, search: &mut String, ne
             for d in defs {
                 let r =
                     ui.selectable_label(*mode == d.info.id, d.info.name).on_hover_text(format!("{}\nid: {}", d.info.blurb, d.info.id));
+                if opened && *mode == d.info.id {
+                    r.scroll_to_me(Some(egui::Align::Center));
+                }
                 if r.clicked() {
                     *mode = d.info.id;
                     picked = true;
@@ -94,29 +89,20 @@ fn mode_list(ui: &mut Ui, salt: &str, mode: &mut ModeId, search: &mut String, ne
     picked
 }
 
-/// [`mode_picker`] for use inside a pop-up: a button that opens the list under itself. A drop-down there closed the
-/// pop-up around it, because egui keeps one pop-up open. `open` is kept by the caller between frames.
+/// [`mode_picker`] for use inside a pop-up ([`super::inline_list`]). `open` is kept by the caller between frames.
 pub fn mode_picker_inline(ui: &mut Ui, salt: &str, mode: &mut ModeId, search: &mut String, open: &mut bool) -> bool {
     let before = *mode;
     let selected = registry::name(*mode);
-    let text = format!("{selected}{}", if *open { "  (close the list)" } else { "  (change)" });
-    let resp = ui.add(egui::Button::new(text).wrap().min_size(egui::vec2(230.0_f32.min(ui.available_width()), 0.0)));
-    name_box(ui, &resp, selected);
-    let clicked = resp.clicked();
-    if clicked {
-        *open = !*open;
-        search.clear();
-    }
-    if *open {
+    inline_list(ui, "Mode", selected, open, |ui, opened| {
+        if opened {
+            search.clear();
+        }
         let touch = is_touch(ui);
         // the rest of the pop-up stays on the screen of a phone
         let height = if touch { (ui.ctx().content_rect().height() - 440.0).clamp(110.0, 300.0) } else { 260.0 };
-        egui::Frame::group(ui.style()).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            // not on a phone: the keyboard of the screen would cover the list
-            *open = !mode_list(ui, salt, mode, search, false, height, clicked && !touch);
-        });
-    }
+        // no focus on a phone: the keyboard of the screen would cover the list
+        mode_list(ui, salt, mode, search, false, height, opened && !touch, opened)
+    });
     *mode != before
 }
 

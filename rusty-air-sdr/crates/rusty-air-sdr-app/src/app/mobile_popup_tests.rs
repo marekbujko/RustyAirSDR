@@ -67,11 +67,40 @@ fn the_simtx_antenna_changes_in_the_settings_pop_up() {
     h.run();
     h.get_by_label("SimTX settings").click();
     h.run();
-    assert_eq!(h.query_all_by(|n| n.role() == Role::ComboBox && n.value().is_some_and(|v| v == "Dipole")).count(), 0, "no drop-down in the pop-up");
+    assert!(h.query_by_label("Long wire").is_none(), "nine values are a list, not buttons");
+    combo(&h, "Dipole").click();
+    h.run();
     h.get_by_label("Long wire").click();
     h.run();
     assert_eq!(h.state().0.s.prefs.simtx.antenna, "LONGWIRE");
-    h.get_by_label("Antenna height");
+    combo(&h, "Long wire");
+    assert!(h.query_by_label("Beverage").is_none(), "a choice closes the list");
+    h.get_by_label("Antenna height"); // the pop-up stays
+}
+
+/// The list opens with the selected mode in view, also when that is far down.
+#[test]
+fn the_second_mode_list_opens_at_the_selected_mode() {
+    let last = rusty_air_sdr_modes::registry::by_group().last().unwrap().1.last().unwrap().info;
+    for size in [DESKTOP, PHONE, SMALL] {
+        let mut h = harness(new_app(), size);
+        h.state_mut().0.s.second.mode = last.id;
+        h.run();
+        if size != DESKTOP {
+            h.get_by_label("Radio").click();
+            h.run();
+        }
+        h.get_by_label("Second mode").scroll_to_me();
+        h.run();
+        h.get_by_label("Second mode").click();
+        h.run();
+        combo(&h, last.name).click();
+        h.run();
+        let rows: Vec<_> = h.query_all_by_label(last.name).map(|n| n.rect()).collect();
+        let play = h.get_by_label("Play its sound").rect();
+        let open = combo(&h, last.name).rect();
+        assert!(rows.iter().any(|r| r.top() > open.bottom() && r.bottom() < play.top()), "{size:?} {open:?} {rows:?} {play:?}");
+    }
 }
 
 #[test]
@@ -85,6 +114,12 @@ fn the_simtx_antenna_changes_on_the_phone() {
         h.run();
         h.get_by_label("SimTX settings").click();
         h.run();
+        combo(&h, "Dipole").scroll_to_me();
+        h.run();
+        let r = combo(&h, "Dipole").rect();
+        assert!(r.right() <= size.x + 0.5 && r.height() >= 44.0, "{r:?}");
+        combo(&h, "Dipole").click();
+        h.run();
         h.get_by_label("Long wire").scroll_to_me();
         h.run();
         let r = h.get_by_label("Long wire").rect();
@@ -92,6 +127,7 @@ fn the_simtx_antenna_changes_on_the_phone() {
         h.get_by_label("Long wire").click();
         h.run();
         assert_eq!(h.state().0.s.prefs.simtx.antenna, "LONGWIRE");
+        combo(&h, "Long wire");
     }
 }
 
