@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-//! The screen keyboard of a phone on its side.
+//! The screen keyboard.
 //!
 //! winit asks Android for the keyboard as a request that the keyboard may refuse, and on its side a keyboard refuses it
 //! for an app that does not say that it draws its own text field: the keyboard would then cover the whole screen. So
-//! here `MainActivity.keyboard` asks in the name of a view that says so. Upright, winit's request is enough.
+//! here `MainActivity.keyboard` asks in the name of a view that says so. It does this upright too: winit asks in the
+//! name of the window, and Android ignores that once another view has had the keyboard.
 
 use super::usb::with_env;
 use egui::Ui;
@@ -26,11 +27,13 @@ impl egui::Plugin for Keyboard {
 
     fn on_end_pass(&mut self, ui: &mut Ui) {
         let typing = ui.output(|o| o.ime.is_some());
-        ui.data_mut(|d| d.insert_temp(typing_id(), typing));
-        let size = ui.ctx().viewport_rect().size();
+        let now = ui.input(|i| i.time);
+        if typing {
+            ui.data_mut(|d| d.insert_temp(typing_id(), now));
+        }
         // a tap into the field shows it again after the user has closed it
         let tap = ui.input(|i| i.pointer.any_click());
-        if typing && size.x > size.y && (tap || !self.shown) {
+        if typing && (tap || !self.shown) {
             self.shown = true;
             call(true);
         } else if !typing && self.shown {
@@ -44,10 +47,11 @@ fn typing_id() -> egui::Id {
     egui::Id::unique("android-typing")
 }
 
-/// A text field had the keyboard in the last frame, and the phone is upright.
+/// The phone is upright and a text field has the keyboard, or had it a moment ago (it needs time to go away).
 pub(super) fn upright_typing(ctx: &egui::Context) -> bool {
     let size = ctx.viewport_rect().size();
-    size.y > size.x && ctx.data(|d| d.get_temp(typing_id())).unwrap_or(false)
+    let now = ctx.input(|i| i.time);
+    size.y > size.x && ctx.data(|d| d.get_temp::<f64>(typing_id())).is_some_and(|t| now - t < 2.0)
 }
 
 fn call(on: bool) {

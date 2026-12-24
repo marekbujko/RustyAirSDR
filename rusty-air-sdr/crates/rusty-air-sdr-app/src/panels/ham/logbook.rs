@@ -6,9 +6,11 @@
 use super::hub::Hub;
 use super::*;
 
+mod file;
 #[cfg(test)]
 mod file_tests;
 mod log_tools;
+use file::new_name;
 use log_tools::label_or;
 
 #[derive(Serialize, Deserialize, Default)]
@@ -88,60 +90,6 @@ impl LogPanel {
 }
 
 impl LogPanel {
-    /// Before another file: `book` keeps the QSOs that are in no file, and they go into the next one. The QSOs of a
-    /// file leave it, the last ones written first. False: they could not be written, and nothing changed.
-    fn leave_file(&mut self) -> bool {
-        if self.s.path.is_empty() || self.unread {
-            return true;
-        }
-        // the running save holds an older text of the same file: this one must come after it
-        let failed = self.save_job.wait().and_then(Result::err);
-        if (self.dirty || failed.is_some())
-            && let Err(e) = write_atomic(PathBuf::from(&self.s.path), self.book.export_adif())
-        {
-            self.dirty = true;
-            self.status = format!("The log stays open, it could not be saved: {e}");
-            return false;
-        }
-        self.dirty = false;
-        self.book = new_logbook();
-        self.book.enrich = self.enricher();
-        true
-    }
-
-    /// "New...": a file for a new log.
-    fn new_file(&mut self, path: String) {
-        if !self.leave_file() {
-            return;
-        }
-        self.loaded = true;
-        self.load_job = Job::none();
-        self.s.path = path;
-        self.unread = false;
-        self.status = match self.book.len() {
-            0 => String::new(),
-            n => format!("New log with the {n} QSOs that were not in a file yet."),
-        };
-        self.changed();
-    }
-
-    pub(super) fn open(&mut self, path: String) {
-        if !self.leave_file() {
-            return;
-        }
-        self.loaded = true;
-        self.hits_for = "\u{0}".into();
-        self.s.path = path.clone();
-        self.unread = true;
-        self.load_job = Job::start(move || {
-            let mut lb = new_logbook();
-            lb.load(std::path::Path::new(&path))
-                .map(|_| lb)
-                .map_err(|e| e.to_string())
-        });
-        self.status = "Loading...".into();
-    }
-
     pub(super) fn changed(&mut self) {
         self.dirty = true;
         self.publish = true;
@@ -396,28 +344,7 @@ impl Panel for LogPanel {
             self.open(p);
         }
         if let Some(r) = self.load_job.poll() {
-            match r {
-                Ok(mut lb) => {
-                    self.unread = false;
-                    lb.enrich = self.enricher();
-                    let extra = std::mem::replace(&mut self.book, lb);
-                    let mut added = 0;
-                    for q in extra.qsos() {
-                        if self.book.find_dupe(&q.call, &q.band, &q.mode, true, true, q.start_utc, 60.0, 0).is_none() {
-                            self.book.add(q.clone());
-                            added += 1;
-                        }
-                    }
-                    self.publish = true;
-                    self.status = format!("{} QSOs", self.book.len());
-                    if added > 0 {
-                        self.dirty = true;
-                        self.status += &format!(", {added} of them were not in a file yet");
-                    }
-                    self.hits_for = "\u{0}".into();
-                }
-                Err(e) => self.status = format!("Cannot open the log: {e}. New QSOs are not saved until it opens."),
-            }
+            self.loaded_log(r);
         }
         if let Some(Err(e)) = self.save_job.poll() {
             self.status = format!("Cannot save the log: {e}");
@@ -451,7 +378,7 @@ impl Panel for LogPanel {
             if ui.button("New...").clicked()
                 && let Some(p) = save_file("New log", "rusty-air-sdr-log.adi")
             {
-                self.new_file(p.to_string_lossy().into_owned());
+                self.new_file(new_name(p).to_string_lossy().into_owned());
             }
             if ui.button("Import ADIF...").clicked()
                 && let Some(p) = pick_file("Import ADIF", &["adi", "adif"])
@@ -494,16 +421,25 @@ impl Panel for LogPanel {
             LogTab::Stats => self.stats_ui(ui),
         }
     }
+    fn exit(&mut self) {
+        self.finish();
+    }
     fn save(&self) -> Option<String> {
         serde_json::to_string(&self.s).ok()
     }
     fn load(&mut self, saved: &str) {
-        // the log of the settings before (a workspace is loaded while the app runs)
-        self.leave_file();
-        self.s = load_json(saved);
-        self.loaded = false;
-        self.load_job = Job::none();
-        self.unread = !self.s.path.is_empty();
+        // the log of the settings before, when they change while the app runs
+        let left = self.leave_file();
+        let old = std::mem::replace(&mut self.s, load_json(saved)).path;
+        if let Err(e) = left {
+            // its QSOs are only here: they stay with their file
+            self.status = format!("The log {old} stays open, it could not be saved: {e}");
+            self.s.path = old;
+        } else {
+            self.loaded = false;
+            self.load_job = Job::none();
+            self.unread = !self.s.path.is_empty();
+        }
         self.load_cty();
     }
 }

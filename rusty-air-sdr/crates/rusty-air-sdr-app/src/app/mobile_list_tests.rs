@@ -267,4 +267,18 @@ fn back_closes_what_is_open_then_goes_to_the_spectrum() {
     back(&mut h);
     back(&mut h);
     assert_eq!(h.state().0.mobile.tab, PhoneTab::Spectrum);
+    // what lies over the page closes first, one thing for each press
+    let app = &mut h.state_mut().0;
+    app.show_phone_tab(PhoneTab::Radio);
+    app.extras.palette.toggle();
+    app.aircraft.popped = true;
+    app.tour_start(Some(0));
+    h.run();
+    let tab = h.state().0.mobile.tab;
+    let open = |h: &Harness<'static, State>| (h.state().0.extras.palette.open, h.state().0.tour_state().is_some(), h.state().0.aircraft.popped);
+    for left in [(false, true, true), (false, false, true), (false, false, false)] {
+        back(&mut h);
+        assert_eq!(open(&h), left);
+        assert_eq!(h.state().0.mobile.tab, tab);
+    }
 }

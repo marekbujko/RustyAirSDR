@@ -57,7 +57,7 @@ public class MainActivity extends NativeActivity {
     /** Most bytes of a picked file (a long IQ recording). */
     private static final long MAX_BYTES = 8L * 1024 * 1024 * 1024;
 
-    /** Asks for the keyboard while the phone is on its side (see keyboard()); made at the first use. */
+    /** Asks for the keyboard (see keyboard()); made at the first use. */
     private KeyView keys;
     /** What had the focus before "keys": the view of the native code. */
     private View before;
@@ -99,8 +99,8 @@ public class MainActivity extends NativeActivity {
     }
 
     /**
-     * Shows or hides the screen keyboard for a phone on its side. There a keyboard fills the whole screen with a text
-     * field of its own, or refuses to come, unless the view that has the focus says that it does not want that. The
+     * Shows or hides the screen keyboard. On a phone on its side it fills the whole screen with a text field of its
+     * own, or refuses to come, unless the view that has the focus says that it does not want that. The
      * view of NativeActivity cannot say it, so a view of one pixel takes the focus. Its keys go to the native code as
      * before. Called from the native thread.
      */

@@ -16,6 +16,12 @@ impl RustyAirSdrApp {
         }
         if egui::Popup::is_any_open(ctx) {
             egui::Popup::close_all(ctx);
+        } else if self.extras.palette.open {
+            self.extras.palette.toggle();
+        } else if self.tour.is_open() {
+            self.tour_close(false);
+        } else if self.extras.lost_mode.take().is_some() || std::mem::take(&mut self.aircraft.popped) {
+            // that note or window is closed
         } else if self.extras.lessons.open {
             self.extras.lessons.open = false;
         } else if self.sheet_open() {
