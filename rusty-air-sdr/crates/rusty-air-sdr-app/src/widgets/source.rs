@@ -31,6 +31,9 @@ pub struct DeviceLists {
     pub rtl: Option<Vec<(u32, String)>>,
     pub sdr: Option<Vec<rusty_air_sdr_sdr::DeviceInfo>>,
     pending: Option<Receiver<Lists>>,
+    /// The source failed when it was asked last, and a look must follow the one that runs.
+    failed: bool,
+    again: bool,
     /// The user pushed Refresh: show how many radios the search found.
     asked: bool,
 }
@@ -73,6 +76,20 @@ impl DeviceLists {
                 Err(TryRecvError::Empty) => {}
             }
         }
+    }
+
+    /// The source fails now or not: when it begins to, look for radios again (it may be unplugged, and the list would
+    /// still show it as there).
+    pub fn source_failed(&mut self, failed: bool) {
+        if failed && !self.failed {
+            // a look that runs may have seen the radio before it went
+            self.again = self.busy();
+            self.refresh();
+        } else if self.again && !self.busy() {
+            self.again = false;
+            self.refresh();
+        }
+        self.failed = failed;
     }
 
     /// A look after Refresh that ends when the test says so.

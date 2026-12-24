@@ -206,6 +206,33 @@ fn the_radio_tab_stays_still_when_the_radio_search_ends() {
     assert!(h.query_by_label_contains(" found").is_some());
 }
 
+/// A radio that was unplugged: the source fails, and the Radio list does not go on showing it as there.
+#[test]
+fn a_failed_source_refreshes_the_radio_list() {
+    let mut h = harness(new_app(), PHONE);
+    h.run();
+    h.get_by_label("Radio").click();
+    h.run();
+    let ended = |h: &mut Harness<'static, State>| {
+        let t = std::time::Instant::now();
+        while h.state().0.source_ui.lists.busy() {
+            assert!(t.elapsed().as_secs() < 20, "the search ends");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            h.step();
+        }
+    };
+    ended(&mut h);
+    let gone = rusty_air_sdr_sdr::DeviceInfo { driver: "airspyhf".into(), args: "serial=AB01".into(), name: "AIRSPY HF+ AB01".into() };
+    h.state_mut().0.source_ui.lists.sdr.get_or_insert_default().push(gone.clone());
+    let listed = |h: &Harness<'static, State>| h.state().0.source_ui.lists.sdr.as_ref().is_some_and(|v| v.iter().any(|d| d.name == gone.name));
+    h.step();
+    assert!(listed(&h) && !h.state().0.source_ui.lists.busy(), "nothing failed: no look");
+    std::sync::Arc::make_mut(&mut h.state_mut().0.snap).failed = true;
+    h.step();
+    ended(&mut h);
+    assert!(!listed(&h));
+}
+
 /// The Signal identifier as a phone sheet: its capture buttons are on the screen, finger sized, and off
 /// while nothing runs (they need live samples), with the reason in text and not only on hover.
 #[test]

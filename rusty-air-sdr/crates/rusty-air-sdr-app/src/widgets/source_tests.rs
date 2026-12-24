@@ -5,7 +5,7 @@
 //! its driver.
 
 use crate::settings::{Settings, SourceType};
-use crate::widgets::source::{SourceOut, SourceUi, source_section};
+use crate::widgets::source::{DeviceLists, SourceOut, SourceUi, source_section};
 use egui::accesskit::{Role, Toggled};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -237,4 +237,30 @@ fn the_driver_label_stands_beside_its_list_and_under_the_options() {
         assert!(list.left() >= label.right() && list.y_range().contains(label.center().y), "{width}: {label:?} {list:?}");
         assert!(list.right() <= width + 0.5, "{width}: {list:?}");
     }
+}
+
+#[test]
+fn a_source_that_fails_makes_one_look_for_radios() {
+    let mut l = DeviceLists::default();
+    l.source_failed(false);
+    assert!(!l.busy());
+    // it fails while a look runs, which may have seen the radio before it went: another look follows, and only one
+    let (tx, rx) = std::sync::mpsc::channel();
+    l.look_with(rx);
+    l.source_failed(true);
+    tx.send((Vec::new(), Vec::new())).unwrap();
+    l.poll();
+    assert!(!l.busy());
+    l.source_failed(true);
+    assert!(l.busy());
+    let (tx, rx) = std::sync::mpsc::channel();
+    l.look_with(rx);
+    tx.send((Vec::new(), Vec::new())).unwrap();
+    l.poll();
+    l.source_failed(true);
+    assert!(!l.busy(), "it still fails: no look for each frame");
+    // it runs again and fails again
+    l.source_failed(false);
+    l.source_failed(true);
+    assert!(l.busy());
 }
