@@ -281,14 +281,28 @@ impl TranscriptsPanel {
         }
     }
 
-    /// The window before the first use. It is not a box over the app: who does not want transcripts closes the window.
+    /// The window before the first use. It is not a box over the app, and it has a "No".
     fn privacy_ui(&mut self, ui: &mut Ui) {
-        ui.set_max_width(470.0);
+        crate::widgets::sheet::phone(ui);
+        ui.set_max_width(ui.available_width().min(470.0));
         ui.colored_label(ui.visuals().warn_fg_color, "Before using transcripts");
         ui.label(PRIVACY);
-        ui.weak("If you do not want this, close this window. Without a speech model nothing is transcribed.");
-        if ui.button("I understand and accept").clicked() {
-            self.s.privacy_accepted = true;
+        let off = !self.s.enabled && !self.s.cap;
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("I understand and accept").clicked() {
+                self.s.privacy_accepted = true;
+                if off {
+                    // after a "No"
+                    let d = SttSaved::default();
+                    (self.s.enabled, self.s.cap) = (d.enabled, d.cap);
+                }
+            }
+            if ui.add_enabled(!off, egui::Button::new("No, keep it off")).clicked() {
+                (self.s.enabled, self.s.cap) = (false, false);
+            }
+        });
+        if off {
+            ui.weak("Transcripts and captions are off. Accept to use them.");
         }
     }
 }

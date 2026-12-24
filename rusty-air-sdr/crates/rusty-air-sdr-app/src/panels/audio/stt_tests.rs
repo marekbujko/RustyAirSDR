@@ -123,9 +123,14 @@ fn privacy_notice_comes_first() {
     assert!(h.query_by_label("Show settings").is_none() && h.query_by_label("Hide settings").is_none(), "nothing to use before it");
     // no box over the app: the X of the window and the rest of the app stay usable
     assert!(h.ctx.memory(|m| m.top_modal_layer()).is_none());
+    h.get_by_label("No, keep it off").click();
+    h.run();
+    assert!(!h.state().s.enabled && !h.state().s.cap && !h.state().s.privacy_accepted);
+    h.get_by_label("Transcripts and captions are off. Accept to use them.");
     h.get_by_label("I understand and accept").click();
     h.run();
-    assert!(h.state().s.privacy_accepted);
+    let d = SttSaved::default();
+    assert!(h.state().s.privacy_accepted && h.state().s.enabled == d.enabled && h.state().s.cap == d.cap);
     assert!(h.query_by_label("Before using transcripts").is_none());
 }
 

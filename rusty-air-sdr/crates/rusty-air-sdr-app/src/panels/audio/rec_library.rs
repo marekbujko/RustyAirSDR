@@ -206,7 +206,7 @@ impl LibraryPanel {
     /// The phone: two lines for each recording; a tap opens its buttons and its note below it.
     fn phone_rows(&mut self, ui: &mut Ui, shown: &[RecRow]) -> Act {
         let mut act = Act::default();
-        let mut pick = None;
+        let (mut pick, mut typing) = (None, false);
         for r in shown {
             let on = self.selected.as_ref() == Some(&r.path);
             let date = if r.modified > 0 { format!("{} UTC", Utc::from_unix(r.modified).text()) } else { String::new() };
@@ -237,19 +237,19 @@ impl LibraryPanel {
                 ui.scroll_to_rect(egui::Rect::from_min_max(egui::pos2(row.rect.left(), top), ui.min_rect().max), None);
             }
             // the keyboard covers the lower half of a phone: the note that one types in goes above it
-            let typing = ui.memory(|m| m.has_focus(note_id(&r.name)));
-            if typing && !std::mem::replace(&mut self.typing, typing) {
+            typing = ui.memory(|m| m.has_focus(note_id(&r.name)));
+            if typing && !self.typing {
                 ui.scroll_to_rect(row.rect, Some(egui::Align::TOP));
             }
-            self.typing = typing;
             ui.separator();
         }
+        self.typing = typing;
         // after the rows: the note of the open one must still be drawn to say that it was edited
         if let Some(p) = pick {
             self.opened = p.is_some();
             self.selected = p;
         }
-        if self.selected.is_some() {
+        if self.typing {
             // room to scroll the last note above the keyboard
             ui.add_space(0.5 * ui.ctx().content_rect().height());
         }

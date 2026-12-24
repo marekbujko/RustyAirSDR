@@ -46,9 +46,12 @@ fn the_recording_and_data_windows_fit_the_width_of_a_phone() {
     let dir = recordings("width");
     let mut bad = Vec::new();
     for size in [vec2(320.0, 568.0), vec2(360.0, 780.0), PHONE] {
-        for id in ["rec_library", "audio_recorder", "audio_voice", "audio_time_machine", "store_gallery", "store_history", "store_sessions"] {
+        for id in ["rec_library", "audio_recorder", "audio_voice", "audio_time_machine", "store_gallery", "store_history", "store_sessions", "audio_transcripts"] {
             let h = phone_with(id, &dir, size);
             assert!(h.state().0.mobile.sheets.contains(id), "{id}");
+            if id == "audio_transcripts" {
+                assert!(h.get_by_label("No, keep it off").rect().height() >= 44.0);
+            }
             bad.extend(too_wide(&h, size).into_iter().map(|t| format!("{id} at {}: {t}", size.x)));
         }
     }

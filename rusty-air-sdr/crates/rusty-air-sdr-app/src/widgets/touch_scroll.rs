@@ -45,16 +45,30 @@ impl TouchScroll {
         let layer = ctx.layer_id_at(pos)?;
         let window = layer.id.with("move");
         let keep = ctx.data(|d| d.get_temp::<Keep>(Id::NULL)).unwrap_or_default();
+        let reach = ctx.global_style().interaction.interact_radius;
         ctx.viewport(|v| {
-            let under = v.prev_pass.widgets.get_layer(layer);
-            let drags: Vec<_> = under.filter(|w| w.enabled && w.sense.senses_drag() && w.interact_rect.contains(pos)).collect();
-            let (control, below) = drags.split_last()?;
+            let under = v.prev_pass.widgets.get_layer(layer).filter(|w| w.enabled && (w.sense.senses_click() || w.sense.senses_drag()));
+            // the nearest control, as egui does it: a finger just beside it takes it too
+            let mut near: Option<(f32, &egui::WidgetRect, Option<Id>)> = None;
+            let mut pages = Vec::new();
+            for w in under {
+                if w.rect.height() > *CONTROL_H.end() {
+                    if !w.sense.senses_click() && w.id != window && w.interact_rect.contains(pos) {
+                        pages.push(w.id);
+                    }
+                    continue;
+                }
+                let far = w.interact_rect.distance_to_pos(pos);
+                if far <= reach && near.is_none_or(|(d, ..)| far <= d) {
+                    near = Some((far, w, pages.last().copied()));
+                }
+            }
+            let (_, control, page) = near?;
             let size = control.rect.size();
-            if !CONTROL_H.contains(&size.y) || size.y > 1.5 * size.x || keep.0.contains(&control.id.value()) {
+            if !control.sense.senses_drag() || size.y < *CONTROL_H.start() || size.y > 1.5 * size.x || keep.0.contains(&control.id.value()) {
                 return None;
             }
-            let page = below.iter().rev().find(|w| !w.sense.senses_click() && w.rect.height() > *CONTROL_H.end() && w.id != window)?;
-            Some((Held { control: control.id, no_click: !control.sense.senses_click(), start: pos }, page.id))
+            Some((Held { control: control.id, no_click: !control.sense.senses_click(), start: pos }, page?))
         })
     }
 }
@@ -84,6 +98,11 @@ impl Plugin for TouchScroll {
         let (down, pos) = ui.input(|i| (i.pointer.any_down(), i.pointer.interact_pos()));
         let moved = pos.map_or(egui::Vec2::ZERO, |p| p - held.start);
         let moving = moved.length() > TAP;
+        if down && ui.dragged_id().is_none() {
+            // a long press: egui made it a right-click and gives the finger to nothing
+            self.held = None;
+            return;
+        }
         if !down {
             self.held = None;
             if held.no_click && !moving {
@@ -177,6 +196,22 @@ mod tests {
         drag(&mut h, at, vec2(4.0, 60.0));
         assert_eq!((h.state().value, h.state().slider), (1.5, 50.0));
         assert!(h.state().offset < before - 30.0, "the page scrolls back: {}", h.state().offset);
+    }
+
+    #[test]
+    fn a_scroll_just_beside_a_value_and_a_long_press_leave_it() {
+        let mut h = page();
+        let at = h.get_by_role(egui::accesskit::Role::SpinButton).rect().center_top() - vec2(0.0, 3.0);
+        drag(&mut h, at, vec2(4.0, -90.0));
+        assert_eq!(h.state().value, 1.5);
+        assert!(h.state().offset > 60.0, "the page scrolls: {}", h.state().offset);
+        let at = value(&h);
+        touch(&mut h, TouchPhase::Start, at);
+        h.run_steps(8);
+        for x in [20.0, 50.0, 80.0] {
+            touch(&mut h, TouchPhase::Move, at + vec2(x, 0.0));
+        }
+        assert_eq!(h.state().value, 1.5);
     }
 
     #[test]
