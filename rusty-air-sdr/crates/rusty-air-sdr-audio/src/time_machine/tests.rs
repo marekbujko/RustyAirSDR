@@ -161,7 +161,7 @@ fn a_full_memory_loses_only_what_was_overwritten() {
     }
     // the metadata has the time of the first sample, not of the button
     let meta = std::fs::read_to_string(d.join("full.sigmf-meta")).unwrap();
-    let time = |s: i64| Utc::from_unix(before - s).iso();
+    let time = |s: i64| crate::timefmt::Utc::from_unix(before - s).iso().replace('Z', ".");
     assert!((28..=31).any(|s| meta.contains(&time(s))), "{meta} {}", time(30));
     std::fs::remove_dir_all(d).ok();
 }
@@ -177,6 +177,15 @@ fn has(p: &Path, from: usize, n: usize) {
     let raw = std::fs::read(p).unwrap();
     assert_eq!(raw.len(), 2 * n);
     assert!(block(from, n).iter().enumerate().all(|(i, w)| raw[2 * i] as i8 == q8(w.re)));
+}
+
+/// Waits until the save has written what came.
+fn until_saved(tm: &TimeMachine, pct: f64) {
+    let end = Instant::now() + Duration::from_secs(10);
+    while tm.stats().save_pct < pct {
+        assert!(Instant::now() < end, "{:?}", tm.stats());
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 #[test]
@@ -273,4 +282,39 @@ fn a_retune_leaves_no_half_sample() {
     let r = tm.ring().unwrap();
     assert_eq!(r.head.load(Ordering::Relaxed), 1);
     assert_eq!(r.get(0)[0], q8(0.25) as u8);
+}
+
+/// The library lists a pair by its meta file, and keeps notes by that name: it is there from the start.
+#[test]
+fn a_running_clip_has_its_meta_file_and_a_failed_one_leaves_nothing() {
+    let d = dir("first");
+    let mut tm = TimeMachine::new();
+    let mut tap = tm.tap();
+    tm.configure(4.0, 10_000.0, 1, 16);
+    feed(&mut tap, &tun(100e6), 0, 10_000);
+    let p = d.join("a.cs8");
+    tm.trigger(&p, 1.0, 1.0, 100e6, true).unwrap();
+    until_saved(&tm, 50.0);
+    let meta = std::fs::read_to_string(p.with_extension("sigmf-meta")).expect("the meta file of a running clip");
+    let m = rusty_air_sdr_source::sigmf::parse_meta(&meta).unwrap();
+    assert_eq!((m.rate, m.center, m.dataset.as_deref()), (Some(10_000.0), Some(100e6), Some("a.cs8")));
+    tm.finish();
+    tm.wait();
+    // no samples: the frequency changed before the first one
+    let q = d.join("b.cs8");
+    tm.trigger(&q, 0.0, 1.0, 100e6, true).unwrap();
+    feed(&mut tap, &tun(101e6), 0, 10_000);
+    tm.wait();
+    assert!(!tm.stats().error.is_empty());
+    // the data file cannot be made
+    let r = d.join("c.cs8");
+    std::fs::create_dir_all(&r).unwrap();
+    tm.trigger(&r, 1.0, 0.0, 101e6, true).unwrap();
+    tm.wait();
+    assert!(tm.stats().error.contains("cannot create"), "{}", tm.stats().error);
+    std::fs::remove_dir(&r).unwrap();
+    let mut left: Vec<_> = std::fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    left.sort();
+    assert_eq!(left, ["a.cs8", "a.sigmf-meta"]);
+    std::fs::remove_dir_all(d).ok();
 }

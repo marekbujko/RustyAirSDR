@@ -13,7 +13,7 @@
 //! clip that waits for its last seconds.
 
 use crate::iqrec::{SigmfInfo, write_sigmf_beside};
-use crate::timefmt::Utc;
+use crate::timefmt::iso_ms;
 use rusty_air_sdr_core::{Complex32, Hz};
 use rusty_air_sdr_engine::{Tap, TapCtx, TapEvent, TapMask};
 use rusty_air_sdr_source::IqFormat;

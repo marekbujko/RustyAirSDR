@@ -20,6 +20,23 @@ pub(super) fn save(
     // the clip ends before its time: a retune, a new ring, the end of the app
     let mut early = false;
     let (mut written, mut missing, mut gap) = (0u64, 0u64, 0u64);
+    let meta = |when: SystemTime, samples: u64| {
+        let info = SigmfInfo {
+            format: Some(IqFormat::Cs8),
+            rate: r.rate,
+            center,
+            datetime: iso_ms(when),
+            samples,
+            description: "RustyAirSDR time machine: the samples around a trigger".into(),
+            ..Default::default()
+        };
+        write_sigmf_beside(&path, info)
+    };
+    // before the data file: the library lists the clip by the meta file, from the first moment
+    if sigmf && let Err(e) = meta(when, 0) {
+        // not an error yet: the end of the clip tries again and tells
+        log::warn!("the SigMF file of a running clip: {e}");
+    }
     match std::fs::File::create(&path) {
         Err(e) => err = crate::storage::cannot_create(&path, &e),
         Ok(f) => {
@@ -98,20 +115,12 @@ pub(super) fn save(
     let ok = err.is_empty();
     if !ok {
         let _ = std::fs::remove_file(&path);
-    } else if sigmf {
-        let info = SigmfInfo {
-            format: Some(IqFormat::Cs8),
-            rate: r.rate,
-            center,
-            datetime: Utc::from_system(when).iso(),
-            samples: written,
-            description: "RustyAirSDR time machine: the samples around a trigger".into(),
-            ..Default::default()
-        };
-        if let Err(e) = write_sigmf_beside(&path, info) {
-            // the samples are good: the name has the rate and the frequency
-            err = format!("saved without its SigMF file: {e}");
+        if sigmf {
+            let _ = std::fs::remove_file(path.with_extension("sigmf-meta"));
         }
+    } else if sigmf && let Err(e) = meta(when, written) {
+        // the samples are good: the name has the rate and the frequency
+        err = format!("saved without its SigMF file: {e}");
     }
     if ok && gap > 0 && err.is_empty() {
         let s = gap as f64 / r.rate;
