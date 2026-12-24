@@ -141,6 +141,31 @@ fn stop_always_works() {
 }
 
 #[test]
+fn a_stop_before_the_start_is_not_lost() {
+    for all in [false, true] {
+        let cfg = SessionConfig::default();
+        if all {
+            stop_all();
+        } else {
+            cfg.token.cancel();
+        }
+        assert!(cfg.token.check().is_err());
+        let (sink, out) = keep(100_000.0, false);
+        let mut s = TxSession::start(
+            sink,
+            Box::new(Carrier {
+                rate: 100_000.0,
+                level: 1.0,
+            }),
+            cfg,
+        );
+        assert!(s.wait(Duration::from_secs(1)));
+        assert!(s.stats().stopped);
+        assert!(out.lock().unwrap().iter().all(|x| x.norm() == 0.0));
+    }
+}
+
+#[test]
 fn identification_at_interval_and_end() {
     let (sink, out) = keep(8000.0, false);
     let mut s = TxSession::start(

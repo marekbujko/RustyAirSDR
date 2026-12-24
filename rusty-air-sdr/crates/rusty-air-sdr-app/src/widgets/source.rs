@@ -73,19 +73,31 @@ impl DeviceLists {
         }
     }
 
+    /// A look after Refresh that ends when the test says so.
+    #[cfg(test)]
+    pub fn look_with(&mut self, rx: Receiver<Lists>) {
+        (self.asked, self.pending) = (true, Some(rx));
+    }
+
     /// Refresh from the button: the result shows beside the button.
     pub fn refresh_asked(&mut self) {
         self.asked = true;
         self.refresh();
     }
 
-    /// The text beside the Refresh button.
+    /// The line under the Refresh button once it was used. The search at the start has none: it went away when the
+    /// search ended, and a tap in that moment missed what moved up.
     pub fn note(&self) -> Option<String> {
+        if !self.asked {
+            return None;
+        }
         if self.busy() {
             return Some("looking…".to_owned());
         }
-        let n = self.rtl.as_ref().map_or(0, Vec::len) + self.sdr.as_ref().map_or(0, Vec::len);
-        (self.asked && n > 0).then(|| format!("{n} found"))
+        match self.rtl.as_ref().map_or(0, Vec::len) + self.sdr.as_ref().map_or(0, Vec::len) {
+            0 => Some("No radio found".to_owned()),
+            n => Some(format!("{n} found")),
+        }
     }
 
     pub fn busy(&self) -> bool {
@@ -224,8 +236,12 @@ pub fn source_section(ui: &mut Ui, s: &mut Settings, text: &mut SourceUi, pendin
             text.lists.refresh_asked();
         }
     });
-    if let Some(n) = text.lists.note() {
-        ui.weak(n);
+    match text.lists.note() {
+        Some(n) => {
+            ui.weak(n);
+        }
+        // the controls below keep their ids when the look ends, else a press at that moment is lost
+        None => ui.skip_ahead_auto_ids(1),
     }
     ui.horizontal_wrapped(|ui| source_fields(ui, s, &mut out, text));
     saved_servers(ui, s, &mut out);

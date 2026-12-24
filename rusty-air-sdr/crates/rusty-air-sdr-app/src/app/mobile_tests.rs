@@ -30,6 +30,13 @@ mod switch_tests;
 #[path = "mobile_width_tests.rs"]
 mod width_tests;
 
+#[path = "mobile_menu_tests.rs"]
+mod menus;
+#[path = "mobile_plugins_tests.rs"]
+mod plugins;
+#[path = "mobile_save_note_tests.rs"]
+mod save_note;
+
 #[path = "mobile_tabs_tests.rs"]
 mod right_tabs;
 
@@ -72,9 +79,9 @@ fn a_narrow_window_gets_the_tabs_at_the_bottom() {
     h.run();
     assert_eq!(h.state().0.s.workspace, Workspace::Tx);
     // a tab brings the receive page back
-    h.get_by_label("Decodes").click();
+    h.get_by_label("Results").click();
     h.run();
-    assert_eq!((h.state().0.s.workspace, h.state().0.mobile.tab), (Workspace::Rx, PhoneTab::Decodes));
+    assert_eq!((h.state().0.s.workspace, h.state().0.mobile.tab), (Workspace::Rx, PhoneTab::Results));
 
     // the mode name of the top bar opens the mode list
     h.get_by_label("Spectrum").click();
@@ -419,7 +426,7 @@ fn band_scan_on_the_phone() {
     app.snap = Arc::new(Snapshot { running: true, mode: Some(ModeId("dab")), ..Snapshot::default() });
     let mut h = harness(app, PHONE);
     h.run();
-    h.get_by_label("Decodes").click();
+    h.get_by_label("Results").click();
     h.run();
     h.get_by_label("Settings").click();
     h.run();

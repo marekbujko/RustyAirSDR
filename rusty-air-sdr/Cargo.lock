@@ -3819,6 +3819,7 @@ dependencies = [
  "serde",
  "serde_json",
  "ureq",
+ "wat",
  "winresource",
 ]
 
@@ -3866,6 +3867,7 @@ dependencies = [
  "rusty-air-sdr-plugin",
  "rusty-air-sdr-source",
  "serde_json",
+ "wat",
 ]
 
 [[package]]

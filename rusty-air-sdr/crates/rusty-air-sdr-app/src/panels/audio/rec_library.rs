@@ -42,7 +42,7 @@ fn row_of(path: &Path) -> Option<RecRow> {
     let md = std::fs::metadata(path).ok()?;
     let modified = md.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs() as i64);
     let mut r = RecRow { mode: mode_of(&name), name, path: path.to_path_buf(), modified, iq: false, seconds: 0.0, rate: 0.0, center: 0.0 };
-    let audio = lower.starts_with("rusty_air_sdr_audio_");
+    let audio = crate::filedlg::is_audio_recording(&lower);
     match ext {
         "mp3" => {
             r.seconds = md.len() as f64 * 8.0 / (f64::from(rusty_air_sdr_audio::MP3_KBPS) * 1000.0);
