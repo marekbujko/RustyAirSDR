@@ -204,7 +204,10 @@ impl RustyAirSdrApp {
                 self.show_phone_tab(PhoneTab::Spectrum);
             }
         }
-        egui::CollapsingHeader::new("SimTX settings").id_salt("simtx-phone-settings").show(ui, |ui| self.simtx_settings_ui(ui));
+        egui::CollapsingHeader::new("SimTX settings").id_salt("simtx-phone-settings").show(ui, |ui| {
+            crate::widgets::phone_bar::touch_sized(ui);
+            self.simtx_settings_ui(ui)
+        });
     }
 
     fn simtx_list_ui(&mut self, ui: &mut Ui) {
@@ -245,17 +248,16 @@ impl RustyAirSdrApp {
             ui.label("Longitude");
             ui.add(egui::DragValue::new(&mut p.lon).range(-180.0..=180.0).speed(0.01).suffix("°"));
             ui.end_row();
-            ui.label("Antenna");
-            let shown = ANTENNAS.iter().find(|a| a.0 == p.antenna).map_or(p.antenna.as_str(), |a| a.1);
-            egui::ComboBox::from_id_salt("simtx-antenna").selected_text(shown).show_ui(ui, |ui| {
-                for (key, name) in ANTENNAS {
-                    ui.selectable_value(&mut p.antenna, key.to_owned(), name);
-                }
-            });
-            ui.end_row();
             ui.label("Antenna height");
             ui.add(egui::DragValue::new(&mut p.height_m).range(1.0..=300.0).suffix(" m"));
             ui.end_row();
+        });
+        // the values side by side: a drop-down would close this pop-up (egui keeps one open)
+        ui.label("Antenna");
+        ui.horizontal_wrapped(|ui| {
+            for (key, name) in ANTENNAS {
+                ui.selectable_value(&mut p.antenna, key.to_owned(), name);
+            }
         });
         ui.weak("Where your receiver stands in the SimTX world. 0 and 0: the centre of Budapest.\nYour own location is never sent.");
         ui.separator();

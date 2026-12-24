@@ -6,7 +6,8 @@
 //! The section edits the settings and puts the engine commands in `out`.
 
 use crate::settings::Settings;
-use crate::widgets::mode_picker::mode_picker;
+use crate::widgets::mode_picker::mode_picker_inline;
+use crate::widgets::phone_bar::TOUCH_H;
 use egui::Ui;
 use rusty_air_sdr_core::{Hz, ModeId};
 use rusty_air_sdr_engine::{Command, SecondSpec, Snapshot};
@@ -55,6 +56,8 @@ impl SecondForm {
 #[derive(Default)]
 pub struct TunerUi {
     second_search: String,
+    /// The mode list in the Second mode pop-up is open.
+    second_list: bool,
 }
 
 /// Rates offered when the radio does not give its list.
@@ -186,19 +189,20 @@ pub fn second_mode(ui: &mut Ui, s: &mut Settings, snap: &Snapshot, t: &mut Tuner
     let f = &mut s.second;
     let name = registry::info(f.mode).map_or(f.mode.0, |i| i.name);
     let label = if f.on { format!("Second: {name} {:.3} MHz", f.freq / 1e6) } else { "Second mode".to_owned() };
+    let phone = crate::widgets::sheet::area(ui.ctx()).is_some();
+    let button = if phone { egui::Button::new(label).min_size(egui::vec2(0.0, TOUCH_H)) } else { egui::Button::new(label).small() };
     let resp = ui
-        .small_button(label)
+        .add(button)
         .on_hover_text("Decode a second mode from the same radio samples.\nIts frequency must lie inside the band the radio captures.");
     let before = f.clone();
-    egui::Popup::from_toggle_button_response(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-        ui.set_max_width(380.0);
+    let shown = egui::Popup::from_toggle_button_response(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+        crate::widgets::sheet::phone(ui);
+        ui.set_max_width((ui.ctx().content_rect().width() - 32.0).clamp(200.0, 380.0));
         ui.weak("A second receiver decodes from the same samples as the first mode; its sound stays off unless chosen.");
-        ui.horizontal(|ui| {
-            if mode_picker(ui, "second-mode-picker", &mut f.mode, &mut t.second_search, false) {
-                f.freq = registry::info(f.mode).map_or(f.freq, |i| i.default_frequency);
-            }
-            ui.label("Mode");
-        });
+        ui.label("Mode");
+        if mode_picker_inline(ui, "second-mode-picker", &mut f.mode, &mut t.second_search, &mut t.second_list) {
+            f.freq = registry::info(f.mode).map_or(f.freq, |i| i.default_frequency);
+        }
         ui.horizontal(|ui| {
             let mut mhz = f.freq / 1e6;
             let d = ui.add(egui::DragValue::new(&mut mhz).speed(0.001).max_decimals(4).range(0.001..=100_000.0));
@@ -236,6 +240,9 @@ pub fn second_mode(ui: &mut Ui, s: &mut Settings, snap: &Snapshot, t: &mut Tuner
             ));
         }
     });
+    if shown.is_none() {
+        t.second_list = false; // the pop-up opens with the list closed
+    }
     // a running second mode follows its changes at once; a stopped one waits for Run
     if *f != before && (f.on || before.on) {
         out.push(Command::SetSecondMode(f.spec()));

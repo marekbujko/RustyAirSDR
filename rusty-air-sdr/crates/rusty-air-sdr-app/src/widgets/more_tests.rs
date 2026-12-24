@@ -121,6 +121,46 @@ fn tuner_rate_and_second_mode() {
     h.get_by_label_contains("Does not fit");
 }
 
+/// The mode list of the pop-up was a drop-down of its own: egui keeps one pop-up open, so opening the list closed the
+/// Second mode pop-up and the mode could not be changed.
+#[test]
+fn the_second_mode_can_be_changed_in_its_pop_up() {
+    let mut s = Settings::default();
+    s.second.mode = ModeId("am");
+    let snap = snap_rtl();
+    let mut h = Harness::builder().with_size(egui::vec2(420.0, 700.0)).build_ui_state(
+        move |ui, (s, t, out): &mut TunerState| second_mode(ui, s, &snap, t, out),
+        (s, TunerUi::default(), Vec::new()),
+    );
+    h.run();
+    h.get_by_label("Second mode").click();
+    h.run();
+    let shown = |id| rusty_air_sdr_modes::registry::name(ModeId(id));
+    combo(&h, shown("am")).click();
+    h.run();
+    h.get_by_label("Play its sound");
+    // the search box has the keyboard, and finds a mode by its other name
+    assert!(h.get_by_label("Search modes").is_focused());
+    h.get_by_label("Search modes").type_text("nbfm");
+    h.run();
+    h.get_by_label(shown("nfm")).click();
+    h.run();
+    assert_eq!(h.state().0.second.mode, ModeId("nfm"));
+    assert!(h.query_by_label("Search modes").is_none(), "a choice closes the list");
+    h.get_by_label("Play its sound");
+    // the button closes the list too, and changes nothing
+    combo(&h, shown("nfm")).click();
+    h.run();
+    h.get_by_label("Search modes");
+    combo(&h, shown("nfm")).click();
+    h.run();
+    assert!(h.query_by_label("Search modes").is_none());
+    assert_eq!(h.state().0.second.mode, ModeId("nfm"));
+    h.get_by_label("Run").click();
+    h.run();
+    assert!(matches!(h.state().2.last(), Some(Command::SetSecondMode(Some(x))) if x.mode == ModeId("nfm")));
+}
+
 #[test]
 fn manual_rate_and_fit_check() {
     use crate::widgets::tuner::{manual_rate, second_fit};
