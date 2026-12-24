@@ -28,6 +28,8 @@ use std::time::{Duration, Instant};
 const USABLE: f64 = 0.9;
 /// Below this width (points) the page is one column.
 const NARROW: f32 = 600.0;
+/// What "+ Channel" said goes when the tuned frequency is this far away, Hz.
+const SAME_HZ: f64 = 1000.0;
 /// Width of the contents of a card on a wide page.
 const CARD_W: f32 = 280.0;
 /// The range of a channel's squelch, dB.
@@ -70,7 +72,9 @@ pub(super) struct ChannelsPanel {
     closing: Vec<(f64, ChannelRecorder)>,
     /// What the engine was told last (id, mode, freq, play, rec).
     sent: Vec<(u32, String, i64, bool, bool)>,
-    /// What happened to the recordings and to "+ Channel", oldest first.
+    /// What "+ Channel" did, with the frequency it was pressed on (0: nothing to say).
+    added: (f64, &'static str),
+    /// What happened to the recordings, oldest first.
     lines: Vec<Line>,
     /// The height kept for the lines, points: see `lines_ui`.
     lines_h: f32,
@@ -87,6 +91,7 @@ impl ChannelsPanel {
             recorders: HashMap::new(),
             closing: Vec::new(),
             sent: Vec::new(),
+            added: (0.0, ""),
             lines: Vec::new(),
             lines_h: 0.0,
         }
@@ -377,12 +382,15 @@ impl Panel for ChannelsPanel {
             }
             if ui.button("+ Channel").on_hover_text("Add a channel on the frequency of the RX tab").clicked() {
                 let mode = cx.mode.0.to_owned();
-                let n = self.saved.set.channels().len();
-                if self.saved.set.add(tuned, &mode, DEFAULT_WIDTH_HZ, MAX_LISTEN).is_none() {
-                    self.tell(tuned, true, &format!("not in the captured band, or the set is full ({MAX_LISTEN})."));
-                } else if self.saved.set.channels().len() == n {
-                    self.tell(tuned, false, "this channel is in the list already.");
-                }
+                let set = &mut self.saved.set;
+                let n = set.channels().len();
+                let what = match set.add(tuned, &mode, DEFAULT_WIDTH_HZ, MAX_LISTEN) {
+                    None if set.in_span(tuned, DEFAULT_WIDTH_HZ) => "not added: no room for more",
+                    None => "is outside the received band",
+                    Some(_) if set.channels().len() == n => "is in the list already",
+                    Some(_) => "added",
+                };
+                self.added = (tuned, what);
             }
             egui::ComboBox::from_id_salt("scan-ch-filter").selected_text(self.saved.filter.name()).width(110.0).show_ui(ui, |ui| {
                 for f in ChannelFilter::ALL {
@@ -399,6 +407,10 @@ impl Panel for ChannelsPanel {
             }
             ui.checkbox(&mut self.saved.from_hunt, "add the catches of the hunt");
         });
+        // beside the button, as the cards can fill the screen; one line that is always there, so that no card moves
+        let (f, what) = self.added;
+        let said = if what.is_empty() || (f - tuned).abs() > SAME_HZ { " ".into() } else { format!("{:.5} MHz {what}", f / 1e6) };
+        ui.add(egui::Label::new(RichText::new(said).weak()).truncate());
         ui.separator();
         if self.saved.set.channels().is_empty() {
             ui.label(RichText::new("No channels. Catches of the hunt and channels added with + Channel appear here.").weak());
@@ -428,6 +440,7 @@ impl Panel for ChannelsPanel {
         }
         for id in remove {
             self.saved.set.remove(id);
+            self.added = (0.0, "");
         }
         self.lines_ui(ui, touch);
     }
