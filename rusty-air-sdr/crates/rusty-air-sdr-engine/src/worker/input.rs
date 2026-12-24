@@ -51,4 +51,31 @@ impl Worker {
             l.forget();
         }
     }
+    /// The spectrum of before is of another band or rate than the one the snapshot now names: no picture until the
+    /// next one comes. One that is of this band stays after Stop, to look at.
+    pub(super) fn forget_picture(&mut self) {
+        self.spec_out.clear();
+        self.spectrum.reset();
+        self.detail.reset();
+        self.faint = Default::default();
+        self.dirty = true;
+    }
+    /// What the last run or the input of before showed as true now. (The images go when the next input opens.)
+    pub(super) fn forget_values(&mut self) {
+        self.forget_picture();
+        self.meter.reset();
+        self.status = RxStatus::default();
+        self.status_stale = false;
+        self.tables.clear();
+        self.tables_out = Arc::default();
+    }
+    /// `Command::Start`.
+    pub(super) fn forget_run(&mut self) {
+        self.forget_values();
+        // Start is a new try: "Starting", not the failure of before
+        self.source_failed = false;
+        if self.error.as_deref().is_some_and(|e| e.starts_with("source")) {
+            self.error = None;
+        }
+    }
 }

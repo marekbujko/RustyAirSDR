@@ -154,6 +154,7 @@ impl AircraftPanel {
             let heard = to_screen(&view, rect, last.lat, last.lon);
             let mut at = heard;
             if s.predict
+                && !self.still
                 && let Some((pla, plo)) = a.predicted(now, PREDICT_MAX_S)
             {
                 at = to_screen(&view, rect, pla, plo);
@@ -255,7 +256,7 @@ impl AircraftPanel {
             resp.on_hover_text(t);
         }
         // the predicted positions move: keep drawing
-        if s.predict && any {
+        if s.predict && !self.still && any {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
         }
     }

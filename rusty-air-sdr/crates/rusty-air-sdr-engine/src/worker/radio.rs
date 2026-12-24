@@ -65,6 +65,7 @@ impl Worker {
         }
         if self.rate_needs_reopen() {
             self.close_source();
+            self.forget_picture();
         }
     }
 
@@ -73,6 +74,7 @@ impl Worker {
         self.rate_request = r.filter(|v| v.is_finite() && *v > 0.0);
         if self.rate_needs_reopen() {
             self.close_source();
+            self.forget_picture();
         }
     }
 

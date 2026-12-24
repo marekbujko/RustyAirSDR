@@ -189,7 +189,7 @@ pub fn toolbar(ui: &mut Ui, s: &mut Settings, st: &ToolbarState<'_>, text: &mut 
                 ui.set_min_width(360.0);
                 egui::ScrollArea::vertical().max_height(480.0).show(ui, |ui| {
                     tune_toggle(ui, &mut s.mode_tunes);
-                    if mode_tree(ui, &mut s.mode, &mut text.mode_search) {
+                    if mode_tree(ui, &mut s.mode, &mut text.mode_search, true) {
                         out.mode_picked = Some(ui.input(|i| i.modifiers.shift));
                         egui::Popup::close_all(ui.ctx());
                     }
@@ -248,7 +248,11 @@ fn toolbar_tail(ui: &mut Ui, s: &mut Settings, st: &ToolbarState<'_>, text: &mut
         s.offset = khz * 1e3;
     }
     ui.separator();
-    adc_meter(ui, st.adc_peak_db, &mut text.adc_hold);
+    if !matches!(st.state, RxState::Searching | RxState::Elsewhere | RxState::Receiving) {
+        // no samples: the level of the last ones says nothing now
+        text.adc_hold = None;
+    }
+    adc_meter(ui, st.adc_peak_db.filter(|_| st.running), &mut text.adc_hold);
     ui.separator();
 
     let icon = if s.muted { Icon::SpeakerOff } else { Icon::Speaker };

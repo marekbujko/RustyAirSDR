@@ -22,15 +22,21 @@ impl AircraftPanel {
             ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text("Search").desired_width(room));
             ui.toggle_value(&mut self.phone_options, "Options");
         });
+        let low = crate::widgets::empty::low_phone(ui);
         if self.phone_options {
             self.options_row(ui, s, station);
         }
-        self.count_row(ui, station);
+        // the list has the count too: on its side a phone keeps the height for it, but not in an emergency
+        if !low || self.phone_options || self.store.iter().any(|a| a.emergency().is_some()) {
+            self.count_row(ui, station);
+        }
         if self.store.is_empty() {
             empty.show(ui);
+        } else {
+            empty.show_old(ui);
         }
         if self.selected.is_some() {
-            egui::ScrollArea::vertical().id_salt("ac_phone_card").max_height(150.0).show(ui, |ui| {
+            egui::ScrollArea::vertical().id_salt("ac_phone_card").max_height(if low { 60.0 } else { 150.0 }).show(ui, |ui| {
                 self.detail(ui, s, station, now);
             });
         }
