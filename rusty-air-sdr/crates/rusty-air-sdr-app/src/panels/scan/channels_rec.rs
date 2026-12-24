@@ -166,11 +166,16 @@ impl Open {
         if storage::LATE_ERRORS { self.wav.sync_file() } else { self.wav.sync() }.map_err(|e| e.to_string())
     }
 
-    /// Close the file, with the header of what is on the disk also after the error `r`, which stays the one to tell.
-    fn close(self, r: Result<(), String>) -> Result<(), Failed> {
-        let closed = self.wav.finish().map_err(|e| e.to_string());
-        let checked = closed.and_then(|_| storage::check(&self.path).map_err(|e| e.to_string()));
-        r.and(checked).map_err(|e| (self.path, e))
+    /// Close the file. After the error `r` it ends where the storage surely has it, and `r` is the one to tell.
+    fn close(mut self, r: Result<(), String>) -> Result<(), Failed> {
+        let r = match r {
+            Ok(()) => self.wav.finish_file().map_err(|e| e.to_string()),
+            Err(e) => {
+                self.wav.failed();
+                Err(e)
+            }
+        };
+        r.map_err(|e| (self.path, e))
     }
 }
 
