@@ -199,7 +199,9 @@ pub fn toolbar(ui: &mut Ui, s: &mut Settings, st: &ToolbarState<'_>, text: &mut 
                 .on_hover_text(registry::info(s.mode).map_or("", |i| i.blurb));
             let ok = Color32::from_rgb(110, 200, 120);
             if st.running {
-                if st.status.locked {
+                if crate::app::plugin_stop::reason(st.status).is_some() {
+                    crate::widgets::tone::Tone::Error.label(ui, "Error");
+                } else if st.status.locked {
                     ui.colored_label(ok, "locked");
                 } else {
                     ui.weak("searching");

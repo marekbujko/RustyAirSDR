@@ -137,6 +137,7 @@ fn mode_row(ui: &mut Ui, s: &mut Settings, st: &ToolbarState<'_>, out: &mut Phon
     }
     let ok = Color32::from_rgb(110, 200, 120);
     match (st.running, st.status.locked) {
+        (true, _) if crate::app::plugin_stop::reason(st.status).is_some() => crate::widgets::tone::Tone::Error.label(ui, "Error"),
         (true, true) => ui.colored_label(ok, "locked"),
         (true, false) => ui.weak("searching"),
         (false, _) => ui.weak("stopped"),

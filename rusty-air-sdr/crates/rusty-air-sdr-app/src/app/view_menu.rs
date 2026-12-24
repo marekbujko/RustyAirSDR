@@ -7,6 +7,7 @@
 
 use super::RustyAirSdrApp;
 use super::palette::PaletteUi;
+use crate::widgets::long_menu::long_menu;
 use egui::{Key, KeyboardShortcut, Modifiers, RichText, Ui, ViewportCommand};
 
 /// The sizes of View > Text.
@@ -29,6 +30,8 @@ pub(super) struct Extras {
     pub panel_top: f32,
     /// "Ask before RustyAirSDR closes": the question is open / the answer was yes.
     pub ask_quit: bool,
+    /// The mode of the last run that is not in the mode list (`lost_mode`).
+    pub lost_mode: Option<rusty_air_sdr_core::ModeId>,
     pub quit_ok: bool,
     pub lessons: super::lessons::LessonsUi,
     pub touch_applied: Option<(bool, bool)>,
@@ -216,7 +219,7 @@ impl RustyAirSdrApp {
             self.run_cmd(ui.ctx(), Cmd::StartStop);
         }
         ui.separator();
-        ui.menu_button("Workspaces", |ui| {
+        long_menu(ui, "Workspaces", |ui| {
             ui.label(RichText::new("All the settings under a name: save, load, delete").weak().small());
             crate::workspaces::ui(ui, &mut self.s);
         });

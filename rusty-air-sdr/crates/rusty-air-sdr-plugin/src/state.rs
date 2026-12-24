@@ -33,6 +33,9 @@ pub struct State {
     pub safe_mode: bool,
     /// The ids of the plugins that are not loaded.
     pub disabled: Vec<String>,
+    /// Why the state file could not be read; empty when it could. `safe_mode` is then on.
+    #[serde(skip)]
+    pub damaged: String,
 }
 
 impl State {
@@ -46,28 +49,46 @@ impl State {
     /// because the list of disabled plugins is then not known.
     pub fn load(dir: &Path) -> State {
         let path = State::path(dir);
-        let Ok(meta) = std::fs::metadata(&path) else {
-            return State::default();
-        };
-        let text = if meta.len() <= MAX_STATE { std::fs::read_to_string(&path).ok() } else { None };
-        match text.and_then(|t| toml::from_str::<State>(&t).ok()) {
-            Some(mut s) => {
+        match State::read(&path) {
+            Ok(mut s) => {
                 s.disabled.retain(|id| is_id(id, 64));
                 s.disabled.truncate(MAX_DISABLED);
                 s
             }
-            None => {
-                log::warn!("{} cannot be read: no plugin is loaded", path.display());
-                State { safe_mode: true, disabled: Vec::new() }
+            Err(why) => {
+                let damaged = format!("{} cannot be read: {why}", path.display());
+                log::warn!("{damaged}. No plugin is loaded");
+                State { safe_mode: true, disabled: Vec::new(), damaged }
             }
         }
     }
 
-    /// Writes the state into a plugin folder (the folder is made).
+    fn read(path: &Path) -> Result<State, String> {
+        let data = match crate::set::read_max(path, MAX_STATE) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(State::default()),
+            Err(e) => return Err(e.to_string()),
+            Ok(None) => return Err(format!("it is larger than {} KiB", MAX_STATE >> 10)),
+            Ok(Some(data)) => data,
+        };
+        let text = String::from_utf8(data).map_err(|_| "it is not UTF-8 text")?;
+        toml::from_str(&text).map_err(|e| crate::manifest::toml_error(&text, &e))
+    }
+
+    /// Where [`State::save`] keeps a state file that could not be read.
+    pub fn kept_path(dir: &Path) -> PathBuf {
+        dir.join(format!("{STATE_FILE}.bad"))
+    }
+
+    /// Writes the state into a plugin folder (the folder is made). The file of a state that is
+    /// `damaged` is copied to [`State::kept_path`] first: the user can still look into it.
     pub fn save(&self, dir: &Path) -> Result<(), String> {
         let text = toml::to_string(self).map_err(|e| e.to_string())?;
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let path = State::path(dir);
+        if !self.damaged.is_empty() {
+            let kept = State::kept_path(dir);
+            std::fs::copy(&path, &kept).map_err(|e| format!("{}: {e}", kept.display()))?;
+        }
         let part = dir.join(format!("{STATE_FILE}.part"));
         std::fs::write(&part, text).and_then(|()| std::fs::rename(&part, &path)).map_err(|e| format!("{}: {e}", path.display()))
     }
