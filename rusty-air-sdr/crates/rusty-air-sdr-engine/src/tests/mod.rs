@@ -30,6 +30,7 @@ mod old_run;
 mod radio;
 mod search;
 mod taps;
+mod tune;
 
 fn info(id: ModeId) -> &'static rusty_air_sdr_core::ModeInfo {
     registry::info(id).expect("registered mode")

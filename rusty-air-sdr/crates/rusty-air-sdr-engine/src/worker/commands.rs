@@ -66,47 +66,8 @@ impl Worker {
                     self.build_pipeline();
                 }
             }
-            Command::SetCenter(f) => {
-                if !f.is_finite() {
-                    return Flow::Go;
-                }
-                let old = self.center.replace(f);
-                if self.source.is_none() && old.is_some_and(|c| (c - f).abs() > 0.5) {
-                    self.forget_picture();
-                }
-                self.search.hand_tune();
-                let conv = &self.radio.converter;
-                if let Some(s) = self.source.as_mut() {
-                    match dc::tune(s.as_mut(), conv, self.beside.shift, f) {
-                        Ok(used) => {
-                            self.center = Some(used);
-                            // the average holds the old frequency: start again
-                            self.spectrum.reset();
-                            self.detail.reset();
-                            if let Some(p) = self.pipeline.as_mut() {
-                                p.channel.reset();
-                                p.rx.reset();
-                            }
-                            self.retuned_by_hand();
-                        }
-                        Err(e) => self.error = Some(format!("tune: {e}")),
-                    }
-                }
-            }
-            Command::SetOffset(o) => {
-                if !o.is_finite() {
-                    return Flow::Go;
-                }
-                self.offset = o;
-                self.search.hand_tune();
-                if let Some(p) = self.pipeline.as_mut() {
-                    p.channel.set_shift(-o);
-                    // no samples of the channel of before (band.rs)
-                    p.channel.reset();
-                    p.rx.reset();
-                }
-                self.retuned_by_hand();
-            }
+            Command::SetCenter(f) => self.set_center(f),
+            Command::SetOffset(o) => self.set_offset(o),
             Command::SetParam { key, value } => self.set_param(key, value),
             Command::ResetParam { key } => self.reset_param(key),
             Command::SetGain(g) => {
@@ -435,7 +396,7 @@ impl Worker {
     }
     /// The user moved the frequency: another input for the receivers, so
     /// one that was stopped after failures may run again.
-    fn retuned_by_hand(&mut self) {
+    pub(super) fn retuned_by_hand(&mut self) {
         self.faults.reset();
         self.second_faults.reset();
         self.tune_receiver();

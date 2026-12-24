@@ -149,7 +149,7 @@ impl Worker {
             }
             match self.cmd_rx.recv_timeout(WAIT_SLICE) {
                 Ok(c) => {
-                    if let Flow::Quit = self.handle(c) {
+                    if let Flow::Quit = self.user_command(c) {
                         return Flow::Quit;
                     }
                     if !self.running || self.source.is_none() {

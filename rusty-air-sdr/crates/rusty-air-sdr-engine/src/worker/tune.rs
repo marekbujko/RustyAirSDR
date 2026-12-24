@@ -1,0 +1,271 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
+//! Tuning by hand. A drag on the screen asks for a new centre many times a second, and each tune of a radio takes
+//! time (about 95 ms for an RTL-SDR Blog V4) and starts the spectrum again: with one tune after the other the
+//! waterfall stood still until the drag ended.
+//!
+//! * The next centre waits until the last one gave a frame of the spectrum (at most [`FRAME_WAIT`]); only the newest
+//!   one waits, with the offset that came after it. The last centre of a drag is thus always applied.
+//! * A source that can (`Source::start_tune`) tunes while the engine reads on. The samples keep the old centre until
+//!   the tune ends; then the centre, the offset and the filters change together, before the next sample.
+//! * The hidden tune beside the DC spike (dc.rs) waits until the channel rests ([`REST`]).
+//!
+//! The commands of the taps (scanner, sweep, trunking) and of the receivers do not come here: they tune at once and
+//! wait for the end of it, as they count the frames after it.
+
+use super::*;
+
+/// A centre waits at most this long for a frame of the last one (a slow source with a long FFT gives none in time).
+const FRAME_WAIT: Duration = Duration::from_millis(300);
+/// The channel rests when its offset did not change for this long.
+const REST: Duration = Duration::from_millis(250);
+/// The first samples after a tune that the source waited for can be of the time before its end: they give no picture.
+const SETTLE_S: f64 = 0.01;
+/// No tune takes this long: the source does not answer.
+const TUNE_MAX: Duration = Duration::from_secs(10);
+
+/// A centre that the user asked for, and the offset that came after it.
+struct Want {
+    center: Hz,
+    offset: Option<Hz>,
+}
+
+/// The tune that the source does now.
+enum Going {
+    Center(Want),
+    /// Tune beside the DC spike: the new shift, and the centre that stays.
+    Beside(Hz, Hz),
+}
+
+#[derive(Default)]
+pub(crate) struct HandTune {
+    waits: Option<Want>,
+    going: Option<Going>,
+    began: Option<Instant>,
+    /// `spec_seq` at the last tune and its time: no frame came since while the number is the same.
+    tuned: Option<(u64, Instant)>,
+    /// When the last spectrum frame was made.
+    frame_at: Option<Instant>,
+    offset_at: Option<Instant>,
+    /// The last tuning came from the user, not from a tap or the start of the source.
+    pub by_hand: bool,
+    /// Samples that still give no picture (`SETTLE_S`).
+    settle: usize,
+}
+
+impl HandTune {
+    /// A spectrum frame was made.
+    pub fn frame(&mut self) {
+        self.frame_at = Some(Instant::now());
+    }
+
+    /// How many of the next `n` samples give no picture.
+    pub fn unsettled(&mut self, n: usize) -> usize {
+        let k = self.settle.min(n);
+        self.settle -= k;
+        k
+    }
+
+    /// True while a centre of the user waits or is tuned.
+    pub fn moves(&self) -> bool {
+        self.waits.is_some() || matches!(self.going, Some(Going::Center(_)))
+    }
+
+    /// True while the DC plan must not move the radio.
+    pub fn holds_dc(&self) -> bool {
+        self.going.is_some() || self.waits.is_some() || (self.by_hand && self.offset_at.is_some_and(|t| t.elapsed() < REST))
+    }
+}
+
+impl Worker {
+    /// A command of the user (the queue of the handle).
+    pub(super) fn user_command(&mut self, c: Command) -> Flow {
+        match c {
+            Command::SetCenter(f) if f.is_finite() && self.source.is_some() => {
+                self.dirty = true;
+                self.search.hand_tune();
+                let offset = self.hand.waits.take().and_then(|w| w.offset);
+                self.hand.waits = Some(Want { center: f, offset });
+                self.hand_tune();
+            }
+            Command::SetOffset(o) if o.is_finite() => {
+                self.dirty = true;
+                self.search.hand_tune();
+                self.hand.by_hand = true;
+                self.hand.offset_at = Some(Instant::now());
+                match (&mut self.hand.waits, &mut self.hand.going) {
+                    (Some(w), _) | (None, Some(Going::Center(w))) => w.offset = Some(o),
+                    _ => self.set_offset(o),
+                }
+            }
+            // these tune the radio too, or open it again
+            Command::SetMode(_) | Command::SetRadioSettings(_) | Command::SetDcMode(_) | Command::SetDcRemoval(_) | Command::SetPpm(_) | Command::SetSampleRate(_) => {
+                self.finish_tune();
+                return self.handle(c);
+            }
+            c => return self.handle(c),
+        }
+        Flow::Go
+    }
+
+    /// Each turn of the loop: take the end of the tune that runs, and start the one that waits.
+    pub(super) fn hand_tune(&mut self) {
+        if self.hand.going.is_some() {
+            let Some(r) = self.poll_tune() else { return };
+            self.tune_ended(r);
+        }
+        let no_frame = |(seq, at): (u64, Instant)| seq == self.spec_seq && at.elapsed() < FRAME_WAIT;
+        if self.source.is_none() || self.hand.tuned.is_some_and(no_frame) {
+            return;
+        }
+        let Some(w) = self.hand.waits.take() else { return };
+        self.hand.by_hand = true;
+        self.center = Some(w.center); // the next open tunes there when this source is lost meanwhile
+        self.begin(self.beside.shift, w.center, Going::Center(w));
+    }
+
+    /// Tune beside the DC spike by `shift`; the centre stays (dc.rs).
+    pub(super) fn begin_beside(&mut self, shift: Hz, center: Hz) {
+        self.begin(shift, center, Going::Beside(shift, center));
+    }
+
+    fn begin(&mut self, shift: Hz, center: Hz, what: Going) {
+        let radio = self.radio.converter.rf_to_if(center - shift);
+        let Some(s) = self.source.as_mut() else { return };
+        self.hand.going = Some(what);
+        self.hand.began = Some(Instant::now());
+        match s.start_tune(radio) {
+            Ok(None) => {}
+            Ok(Some(used)) => {
+                let live = s.is_realtime();
+                self.tune_ended(Ok(used));
+                self.hand.settle = if live { (self.rate * SETTLE_S) as usize } else { 0 };
+            }
+            Err(e) => self.tune_ended(Err(e)),
+        }
+    }
+
+    /// The source is at the new frequency (or not): from the next sample on all is of that one.
+    fn tune_ended(&mut self, r: Result<Hz>) {
+        self.dirty = true;
+        match (self.hand.going.take(), r) {
+            (Some(Going::Center(w)), Ok(used)) => {
+                self.center = Some(self.radio.converter.if_to_rf(used) + self.beside.shift);
+                self.picture_retuned();
+                self.set_offset(w.offset.unwrap_or(self.offset));
+            }
+            (Some(Going::Center(w)), Err(e)) => {
+                self.error = Some(format!("tune: {e}"));
+                if let Some(o) = w.offset {
+                    self.set_offset(o);
+                }
+            }
+            (Some(Going::Beside(shift, _)), Ok(_)) => {
+                self.beside_done(shift);
+                self.picture_retuned();
+            }
+            (Some(Going::Beside(_, center)), Err(e)) => self.beside_failed(&e, center),
+            (None, _) => {}
+        }
+    }
+
+    /// The average holds the old frequency: a new one, and its first frame soon.
+    fn picture_retuned(&mut self) {
+        let since = self.hand.frame_at.map_or(f64::INFINITY, |t| t.elapsed().as_secs_f64());
+        self.spectrum.retuned(since);
+        self.detail.reset();
+        self.hand.settle = 0;
+        self.hand.tuned = Some((self.spec_seq, Instant::now()));
+    }
+
+    /// Wait for the tune that runs: the caller tunes the radio in another way.
+    fn finish_tune(&mut self) {
+        while self.hand.going.is_some() {
+            match self.poll_tune() {
+                Some(r) => self.tune_ended(r),
+                None => std::thread::sleep(Duration::from_millis(1)),
+            }
+        }
+    }
+
+    fn poll_tune(&mut self) -> Option<Result<Hz>> {
+        let r = self.source.as_mut().and_then(|s| s.poll_tune());
+        let late = self.source.is_none() || self.hand.began.is_none_or(|t| t.elapsed() > TUNE_MAX);
+        r.or_else(|| late.then(|| Err(Error::Device("the radio does not answer".into()))))
+    }
+
+    /// A tap or a receiver tunes: it comes after what the user asked for. `center`: it gives a new centre, so the one
+    /// that waits is not tuned any more.
+    pub(super) fn end_hand_tune(&mut self, center: bool) {
+        self.finish_tune();
+        self.hand.tuned = None;
+        if center {
+            if let Some(o) = self.hand.waits.take().and_then(|w| w.offset) {
+                self.set_offset(o);
+            }
+        } else if self.hand.waits.is_some() {
+            self.hand_tune();
+            self.finish_tune();
+            self.hand.tuned = None;
+        }
+        self.hand.by_hand = false;
+        self.hand.settle = 0;
+    }
+
+    /// The source goes: the next one opens at the frequency that the user asked for last.
+    pub(super) fn keep_hand_tune(&mut self) {
+        let h = std::mem::take(&mut self.hand);
+        let going = h.going.and_then(|g| match g {
+            Going::Center(w) => Some(w),
+            Going::Beside(..) => None,
+        });
+        for w in going.into_iter().chain(h.waits) {
+            self.center = Some(w.center);
+            if let Some(o) = w.offset {
+                self.set_offset(o);
+            }
+        }
+    }
+
+    /// `Command::SetCenter` of a tap, or with no source: tune and wait.
+    pub(super) fn set_center(&mut self, f: Hz) {
+        if !f.is_finite() {
+            return;
+        }
+        self.end_hand_tune(true);
+        let old = self.center.replace(f);
+        if self.source.is_none() && old.is_some_and(|c| (c - f).abs() > 0.5) {
+            self.forget_picture();
+        }
+        self.search.hand_tune();
+        let conv = &self.radio.converter;
+        if let Some(s) = self.source.as_mut() {
+            match dc::tune(s.as_mut(), conv, self.beside.shift, f) {
+                Ok(used) => {
+                    self.center = Some(used);
+                    // the average holds the old frequency: start again
+                    self.spectrum.reset();
+                    self.detail.reset();
+                    self.set_offset(self.offset);
+                }
+                Err(e) => self.error = Some(format!("tune: {e}")),
+            }
+        }
+    }
+
+    /// The channel at `o` Hz from the centre, with no samples of the channel of before (band.rs).
+    pub(super) fn set_offset(&mut self, o: Hz) {
+        if !o.is_finite() {
+            return;
+        }
+        self.offset = o;
+        self.search.hand_tune();
+        if let Some(p) = self.pipeline.as_mut() {
+            p.channel.set_shift(-o);
+            p.channel.reset();
+            p.rx.reset();
+        }
+        self.retuned_by_hand();
+    }
+}
