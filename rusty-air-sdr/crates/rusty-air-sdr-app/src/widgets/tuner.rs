@@ -182,6 +182,16 @@ pub fn second_fit(center: Hz, rate: f64, freq: Hz) -> Result<String, String> {
     }
 }
 
+/// The frequency of the second mode after its mode went from `old` to `new`. One that `fits` in the captured band stays:
+/// the default of the new mode is mostly elsewhere, and a second mode that runs would stop. The default comes in place
+/// of a frequency that does not fit, and of the default of the old mode, which the user did not choose.
+fn freq_for(old: ModeId, new: ModeId, freq: Hz, fits: impl Fn(Hz) -> bool) -> Hz {
+    let default = |m| registry::info(m).map(|i| i.default_frequency);
+    let Some(d) = default(new) else { return freq };
+    let chosen = default(old).is_none_or(|o| (o - freq).abs() > 1.0);
+    if fits(freq) && (chosen || !fits(d)) { freq } else { d }
+}
+
 /// The Second mode button and its pop-up.
 pub fn second_mode(ui: &mut Ui, s: &mut Settings, snap: &Snapshot, t: &mut TunerUi, out: &mut Vec<Command>) {
     let first_center = s.center;
@@ -200,8 +210,11 @@ pub fn second_mode(ui: &mut Ui, s: &mut Settings, snap: &Snapshot, t: &mut Tuner
         ui.set_max_width((ui.ctx().content_rect().width() - 32.0).clamp(200.0, 380.0));
         ui.weak("A second receiver decodes from the same samples as the first mode; its sound stays off unless chosen.");
         ui.label("Mode");
+        // the same check the engine makes, with what the radio runs at (or will)
+        let (center, rate) = if snap.sample_rate > 0.0 { (snap.center, snap.sample_rate) } else { (first_center, first_rate) };
+        let old = f.mode;
         if mode_picker_inline(ui, "second-mode-picker", &mut f.mode, &mut t.second_search, &mut t.second_list) {
-            f.freq = registry::info(f.mode).map_or(f.freq, |i| i.default_frequency);
+            f.freq = freq_for(old, f.mode, f.freq, |hz| second_fit(center, rate, hz).is_ok());
         }
         ui.horizontal(|ui| {
             let mut mhz = f.freq / 1e6;
@@ -212,8 +225,6 @@ pub fn second_mode(ui: &mut Ui, s: &mut Settings, snap: &Snapshot, t: &mut Tuner
             d.labelled_by(ui.label("MHz").id);
         });
         ui.checkbox(&mut f.audio, "Play its sound");
-        // the same check the engine makes, with what the radio runs at (or will)
-        let (center, rate) = if snap.sample_rate > 0.0 { (snap.center, snap.sample_rate) } else { (first_center, first_rate) };
         match second_fit(center, rate, f.freq) {
             Ok(t) => ui.weak(t),
             Err(t) => ui.colored_label(ui.visuals().warn_fg_color, t),
