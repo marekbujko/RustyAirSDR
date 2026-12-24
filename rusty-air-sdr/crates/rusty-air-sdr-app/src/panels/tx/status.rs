@@ -25,7 +25,9 @@ impl TxPanel {
                 Ok((s, entry)) => {
                     self.session = Some(s);
                     self.current = Some(entry);
-                    self.message = "sending".into();
+                    if self.session.as_ref().is_some_and(|s| !s.stats().stopped) {
+                        self.message = "sending".into();
+                    }
                     // push to talk was released while the radio opened
                     if self.s.what == What::Voice && self.s.audio == AudioIn::Microphone && self.s.ptt_hold && !self.ptt_down {
                         self.stop();
@@ -33,7 +35,7 @@ impl TxPanel {
                 }
                 Err(e) => {
                     self.live.set_ptt(false);
-                    self.message = if self.cancel.stopped() { "stopped".into() } else { format!("refused: {e}") };
+                    self.message = if self.cancel.stopped() { STOPPED.into() } else { format!("refused: {e}") };
                 }
             }
         }

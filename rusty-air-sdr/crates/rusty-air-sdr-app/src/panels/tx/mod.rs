@@ -59,6 +59,9 @@ pub fn panels() -> Vec<Box<dyn Panel>> {
 /// A WAV file read on its own thread: the path and the audio at the voice rate.
 type WavResult = Result<(PathBuf, Vec<f32>), String>;
 
+/// The message after a stop.
+const STOPPED: &str = "stopped";
+
 /// A session started on the worker thread, with its log line.
 type Started = Result<(TxSession, LogEntry), String>;
 
@@ -263,7 +266,7 @@ impl TxPanel {
         if let Some(s) = &mut self.session {
             s.stop();
         }
-        self.message = "stopped".into();
+        self.message = STOPPED.into();
     }
 
     /// Open the microphone of push to talk (once).
@@ -328,6 +331,14 @@ impl Panel for TxPanel {
     }
     fn group(&self) -> PanelGroup {
         PanelGroup::Radio
+    }
+    fn stop_all(&mut self) {
+        if self.sending() {
+            self.stop();
+        }
+    }
+    fn transmitting(&self) -> Option<String> {
+        self.sending().then(|| self.current.as_ref().map_or_else(|| format!("{:.3} MHz", self.on_air.1), |e| format!("{}  {:.3} MHz", e.label, e.mhz)))
     }
     fn tick(&mut self, cx: &mut PanelCtx<'_>) {
         if self.s.safety.callsign.is_empty() && !cx.station.callsign.is_empty() {

@@ -469,6 +469,14 @@ impl Panel for OperatePanel {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
         }
     }
+    fn stop_all(&mut self) {
+        if self.busy() || self.armed {
+            self.halt();
+        }
+    }
+    fn transmitting(&self) -> Option<String> {
+        (self.armed && self.busy()).then(|| format!("{}  {:.3} MHz", self.s.mode.name(), self.eng.cfg.dial_hz / 1e6))
+    }
     fn save(&self) -> Option<String> {
         serde_json::to_string(&self.s).ok()
     }

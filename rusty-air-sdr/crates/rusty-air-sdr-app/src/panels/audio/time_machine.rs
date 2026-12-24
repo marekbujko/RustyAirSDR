@@ -154,6 +154,9 @@ impl Panel for TimeMachinePanel {
     fn recording(&self) -> bool {
         self.tm.stats().saving
     }
+    fn stop_all(&mut self) {
+        self.tm.finish();
+    }
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
         crate::widgets::sheet::phone(ui);
         ui.label("Keeps the last seconds of the radio's IQ in memory, so you can save what already went past.");
