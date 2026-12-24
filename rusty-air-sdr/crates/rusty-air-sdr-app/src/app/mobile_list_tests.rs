@@ -104,3 +104,29 @@ fn a_frequency_outside_a_file_is_said() {
     let note = crate::notice::current(&app.egui_ctx).expect("a note");
     assert!(note.contains("is not in this file"), "{note}");
 }
+
+#[test]
+fn a_note_with_a_tag_is_saved_as_it_was_typed() {
+    for size in [PHONE, vec2(1400.0, 860.0)] {
+        let dir = recordings(if size == PHONE { "note" } else { "note_wide" });
+        let mut h = phone_with("rec_library", &dir, size);
+        if size == PHONE {
+            h.get_by_label_contains(IQ).click();
+            h.run();
+        }
+        let field = format!("Note of {IQ}");
+        h.get_by_label(&field).click();
+        h.run();
+        for c in "hill #pmr north".chars() {
+            h.event(Event::Text(c.to_string()));
+            h.run();
+        }
+        h.get_by_label("Search the file names and the notes").click();
+        h.run();
+        h.run();
+        let saved = std::fs::read_to_string(dir.join("notes.json")).expect("the notes are saved");
+        assert!(saved.contains("hill #pmr north"), "{size:?}: {saved}");
+        assert!(h.query_by_label("#pmr").is_some(), "the tag can be picked");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

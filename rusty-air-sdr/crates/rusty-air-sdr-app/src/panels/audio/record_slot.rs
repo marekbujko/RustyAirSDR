@@ -27,6 +27,16 @@ fn saved_text(what: &str, files: u32, seconds: f64, name: &str, failed: bool, ga
     })
 }
 
+fn saved_line(ui: &mut Ui, what: &str, path: &Path, files: u32, seconds: f64, failed: bool, gated: bool) {
+    if path.as_os_str().is_empty() {
+        return;
+    }
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    if let Some(line) = saved_text(what, files, seconds, &name, failed, gated) {
+        ui.add(egui::Label::new(egui::RichText::new(line).weak()).wrap()).on_hover_text(path.to_string_lossy());
+    }
+}
+
 /// What the user is told when nothing was recorded for `seconds`, because the app did not run.
 pub(crate) fn pause_text(seconds: f64) -> String {
     let who = if cfg!(target_os = "android") { "Android paused the app" } else { "The app or the computer was paused" };
@@ -167,21 +177,18 @@ impl RecorderPanel {
     }
 
     /// Where the last recording went, until the next one starts.
-    pub(super) fn saved_lines(&self, ui: &mut Ui) {
-        // a recording that did not start: the line of the one before would read as its result
-        if !self.error.is_empty() {
-            return;
+    pub(super) fn saved_audio(&self, ui: &mut Ui) {
+        let a = self.audio.stats();
+        if !a.active && (self.error.is_empty() || self.error_iq) {
+            saved_line(ui, "audio", &a.path, a.files, a.seconds, !a.error.is_empty(), self.s.gated);
         }
-        let (q, a) = (self.iq.stats(), self.audio.stats());
-        let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let iq = ("IQ", q.active, &q.path, u32::from(q.bytes > 0), q.seconds, !q.error.is_empty(), false);
-        let audio = ("audio", a.active, &a.path, a.files, a.seconds, !a.error.is_empty(), self.s.gated);
-        for (what, active, path, files, length, failed, gated) in [iq, audio] {
-            if active || path.as_os_str().is_empty() {
-                continue;
-            }
-            let Some(line) = saved_text(what, files, length, &name(path), failed, gated) else { continue };
-            ui.add(egui::Label::new(egui::RichText::new(line).weak()).wrap()).on_hover_text(path.to_string_lossy());
+    }
+
+    /// See [`Self::saved_audio`]. With an error of the start there is no line: it would read as the result of that start.
+    pub(super) fn saved_iq(&self, ui: &mut Ui) {
+        let q = self.iq.stats();
+        if !q.active && (self.error.is_empty() || !self.error_iq) {
+            saved_line(ui, "IQ", &q.path, u32::from(q.bytes > 0), q.seconds, !q.error.is_empty(), false);
         }
     }
 
@@ -285,7 +292,8 @@ impl RecorderPanel {
         for e in [error_line(0, &q.error), error_line(1, &a.error), own].into_iter().flatten() {
             ui.colored_label(egui::Color32::LIGHT_RED, e);
         }
-        self.saved_lines(ui);
+        self.saved_iq(ui);
+        self.saved_audio(ui);
         // a touch screen shows no hover text, so the phone app tells the folder here
         if crate::filedlg::files_dir().is_some() {
             let calls = if self.s.calls { ", each call in its folder Calls" } else { "" };

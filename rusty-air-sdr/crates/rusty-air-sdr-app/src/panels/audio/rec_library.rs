@@ -114,6 +114,8 @@ pub(super) struct LibraryPanel {
     rows: Vec<RecRow>,
     search: String,
     loaded: bool,
+    /// The tags of the saved notes.
+    tags: Vec<String>,
     /// The recording whose buttons are shown (phone).
     selected: Option<PathBuf>,
     notes: std::collections::BTreeMap<String, String>,
@@ -122,7 +124,7 @@ pub(super) struct LibraryPanel {
 
 impl LibraryPanel {
     pub(super) fn new(dir: Arc<Mutex<String>>) -> LibraryPanel {
-        LibraryPanel { dir, shown_dir: String::new(), rows: Vec::new(), search: String::new(), loaded: false, selected: None, notes: Default::default(), error: String::new() }
+        LibraryPanel { dir, shown_dir: String::new(), rows: Vec::new(), search: String::new(), loaded: false, tags: Vec::new(), selected: None, notes: Default::default(), error: String::new() }
     }
 
     fn reload(&mut self) {
@@ -130,6 +132,14 @@ impl LibraryPanel {
         self.rows = list_recordings(Path::new(&self.shown_dir));
         self.notes = rec_notes::load(Path::new(&self.shown_dir));
         self.loaded = true;
+        self.read_tags();
+    }
+
+    /// The row of tags follows the saved notes, not each key: a new row above the list would move the field one types in.
+    fn read_tags(&mut self) {
+        self.tags = self.notes.values().flat_map(|n| rec_notes::tags(n)).map(str::to_owned).collect();
+        self.tags.sort();
+        self.tags.dedup();
     }
 
     fn matches(&self, r: &RecRow, words: &[String]) -> bool {
@@ -140,13 +150,17 @@ impl LibraryPanel {
     /// The note of a recording; true when it was edited and has to be saved.
     fn note_field(&mut self, ui: &mut Ui, r: &RecRow, width: f32) -> bool {
         let note = self.notes.entry(r.name.clone()).or_default();
-        let e = ui.add(egui::TextEdit::singleline(note).desired_width(width).hint_text("note #tag"));
+        // the file name, not the place in the list: what comes above it must not take the focus away
+        let id = egui::Id::unique(("rec-note", r.name.as_str()));
+        let e = ui.add(egui::TextEdit::singleline(note).id(id).desired_width(width).hint_text("note #tag"));
         e.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, format!("Note of {}", r.name)));
         e.lost_focus()
     }
 
     fn table(&mut self, ui: &mut Ui, shown: &[RecRow]) -> Act {
         let mut act = Act::default();
+        // a bar with its own place: the floating one lies over the last row and does not show that there is more
+        ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
         egui::ScrollArea::both().max_height(380.0).show(ui, |ui| {
             egui::Grid::new("rec-library").striped(true).num_columns(8).show(ui, |ui| {
                 for h in ["", "File", "Date (UTC)", "Length", "Rate", "Centre", "Recorded in", "Note and #tags"] {
@@ -258,13 +272,10 @@ impl Panel for LibraryPanel {
             return;
         }
         let words: Vec<String> = self.search.to_lowercase().split_whitespace().map(str::to_owned).collect();
-        let mut tags: Vec<String> = self.notes.values().flat_map(|n| rec_notes::tags(n)).map(str::to_owned).collect();
-        tags.sort();
-        tags.dedup();
-        if !tags.is_empty() {
+        if !self.tags.is_empty() {
             ui.horizontal_wrapped(|ui| {
                 ui.weak("Tags:");
-                for t in tags.iter().take(24) {
+                for t in self.tags.iter().take(24) {
                     if ui.selectable_label(self.search == *t, t).clicked() {
                         self.search = if self.search == *t { String::new() } else { t.clone() };
                     }
@@ -287,6 +298,7 @@ impl Panel for LibraryPanel {
         let act = if phone { self.phone_rows(ui, &shown) } else { self.table(ui, &shown) };
         if act.save {
             self.error = rec_notes::save(Path::new(&self.shown_dir), &mut self.notes).err().unwrap_or_default();
+            self.read_tags();
         }
         if let Some(p) = act.open {
             cx.requests.open_file = Some(p.to_string_lossy().into_owned());

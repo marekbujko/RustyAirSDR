@@ -68,6 +68,8 @@ pub(super) struct RecorderPanel {
     pub(super) s: RecSaved,
     cleanup: CleanupSettings,
     pub(super) error: String,
+    /// `error` is about the IQ recording, not about the audio.
+    pub(super) error_iq: bool,
     /// The mode and the frequency the audio recording started in.
     pub(super) started: (String, f64),
     /// `Snapshot::follow_seq` of the last look: the moves of the receiver itself.
@@ -92,6 +94,7 @@ impl RecorderPanel {
     /// `live`: the Audio cleanup settings of the mode ("Record the cleaned
     /// sound" of the pop-up); the recorder's own clean-up goes first.
     pub(super) fn start_audio(&mut self, mode: &str, freq: f64, live: &CleanupSettings) {
+        self.error_iq = false;
         let moved = match ready_dir(&mut self.s.dir, "Recordings") {
             Ok(m) => m,
             Err(e) => {
@@ -136,6 +139,7 @@ impl RecorderPanel {
     }
 
     pub(super) fn start_iq(&mut self, cx: &PanelCtx<'_>) {
+        self.error_iq = true;
         let moved = match ready_dir(&mut self.s.dir, "Recordings") {
             Ok(m) => m,
             Err(e) => {
@@ -289,6 +293,11 @@ impl Panel for RecorderPanel {
         if !a.error.is_empty() {
             ui.colored_label(egui::Color32::LIGHT_RED, a.error);
         }
+        // beside its own button: the end of the window is off the screen of a phone
+        if !self.error_iq && !self.error.is_empty() {
+            ui.colored_label(egui::Color32::LIGHT_RED, &self.error);
+        }
+        self.saved_audio(ui);
         ui.separator();
         ui.heading("IQ");
         ui.horizontal_wrapped(|ui| {
@@ -335,11 +344,11 @@ impl Panel for RecorderPanel {
         if !q.error.is_empty() {
             ui.colored_label(egui::Color32::LIGHT_RED, q.error);
         }
-        self.pause_line(ui);
-        if !self.error.is_empty() {
+        if self.error_iq && !self.error.is_empty() {
             ui.colored_label(egui::Color32::LIGHT_RED, &self.error);
         }
-        self.saved_lines(ui);
+        self.saved_iq(ui);
+        self.pause_line(ui);
     }
     fn save(&self) -> Option<String> {
         serde_json::to_string(&(&self.s, &self.cleanup)).ok()
