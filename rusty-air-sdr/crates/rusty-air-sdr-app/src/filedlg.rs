@@ -38,7 +38,29 @@ use std::sync::Mutex;
 /// The environment variable with the files folder (the Android app sets it).
 pub const FILES_DIR_ENV: &str = "RUSTYAIRSDR_FILES_DIR";
 
-static NOTICE: Mutex<Option<String>> = Mutex::new(None);
+/// What the window tells the user about files.
+#[derive(Default)]
+struct Notices {
+    /// The text that the last dialog left.
+    notice: Option<String>,
+    /// The line that the window shows while old recordings are moved.
+    moving: Option<String>,
+    /// The last notices that are not true any more: the phone shows a notice for a while.
+    over: Vec<String>,
+}
+
+#[cfg(not(test))]
+fn notices() -> &'static Mutex<Notices> {
+    static N: Mutex<Notices> = Mutex::new(Notices { notice: None, moving: None, over: Vec::new() });
+    &N
+}
+
+/// Tests: each test thread has its own, so that the window of a test does not take or show a notice of another one.
+#[cfg(test)]
+fn notices() -> &'static Mutex<Notices> {
+    thread_local!(static N: &'static Mutex<Notices> = Box::leak(Box::default()));
+    N.with(|n| *n)
+}
 
 /// The folder that the dialogs use on Android (None on the desktop).
 pub fn files_dir() -> Option<PathBuf> {
@@ -169,17 +191,14 @@ fn moved_text(m: &crate::move_files::Moved, shared: &Path) -> Option<String> {
     }
 }
 
-/// The line that the window shows while old recordings are moved.
-static MOVING: Mutex<Option<String>> = Mutex::new(None);
-
 pub fn moving() -> Option<String> {
-    MOVING.lock().ok().and_then(|m| m.clone())
+    notices().lock().ok().and_then(|n| n.moving.clone())
 }
 
 #[cfg(any(target_os = "android", test))]
 pub(crate) fn set_moving(text: Option<String>) {
-    if let Ok(mut m) = MOVING.lock() {
-        *m = text;
+    if let Ok(mut n) = notices().lock() {
+        n.moving = text;
     }
 }
 
@@ -232,36 +251,29 @@ pub fn check_writable(dir: &Path) -> std::io::Result<()> {
 
 /// The text that the last dialog left for the user (Android), taken once.
 pub fn take_notice() -> Option<String> {
-    NOTICE.lock().ok().and_then(|mut n| n.take())
+    notices().lock().ok().and_then(|mut n| n.notice.take())
 }
 
 pub(crate) fn set_notice(text: String) {
-    if let Ok(mut o) = OVER.lock() {
-        o.retain(|t| *t != text);
-    }
-    if let Ok(mut n) = NOTICE.lock() {
-        *n = Some(text);
+    if let Ok(mut n) = notices().lock() {
+        n.over.retain(|t| *t != text);
+        n.notice = Some(text);
     }
 }
 
-/// The last notices that are not true any more: the phone shows a notice for a while.
-static OVER: Mutex<Vec<String>> = Mutex::new(Vec::new());
-
 /// Take the notice `text` away, also when it is on the screen of the phone.
 pub(crate) fn end_notice(text: String) {
-    if let Ok(mut n) = NOTICE.lock() {
-        n.take_if(|n| *n == text);
-    }
-    if let Ok(mut o) = OVER.lock() {
-        o.push(text);
-        let old = o.len().saturating_sub(8);
-        o.drain(..old);
+    if let Ok(mut n) = notices().lock() {
+        n.notice.take_if(|n| *n == text);
+        n.over.push(text);
+        let old = n.over.len().saturating_sub(8);
+        n.over.drain(..old);
     }
 }
 
 /// [`end_notice`] took this one away.
 pub(crate) fn notice_is_over(text: &str) -> bool {
-    OVER.lock().is_ok_and(|o| o.iter().any(|t| t == text))
+    notices().lock().is_ok_and(|n| n.over.iter().any(|t| t == text))
 }
 
 /// The files of `dir` whose extension is in `extensions` (lower case, no

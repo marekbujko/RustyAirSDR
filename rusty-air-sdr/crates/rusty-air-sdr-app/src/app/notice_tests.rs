@@ -25,7 +25,7 @@ fn has_text(h: &Harness<'static, State>, part: &str) -> bool {
         || h.root().children_recursive().any(|n| n.accesskit_node().value().is_some_and(|v| v.contains(part)))
 }
 
-/// One test at a time: the notice of an exported file goes to the first window that looks, also to that of another test.
+/// One test at a time: they share the files folder of the run, and a look for radios takes time.
 static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[test]

@@ -120,3 +120,28 @@ fn a_slow_screen_follows_in_the_same_time() {
     l.update(-80.0, -30.0, 6);
     assert_eq!(l.shown(), Some((-80.0, -30.0)));
 }
+
+#[test]
+fn a_wandering_peak_is_not_cut_and_seldom_moves_the_top() {
+    // broadcast FM: the peak wanders 7 dB in ten seconds and 4.3 dB in half a second
+    for phase in 0..12 {
+        let mut l = AutoLevels::default();
+        let (mut moves, mut cut, mut longest) = (0, 0, 0);
+        let mut seed = 0x5eedu32 + phase;
+        let mut top = None;
+        for i in 0..30 * 40 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let t = i as f32 / 30.0 + phase as f32;
+            let peak = -40.0 + 1.35 * (t * 0.63).sin() + 1.75 * (t * std::f32::consts::TAU).sin() + 0.8 * ((seed >> 16) as f32 / 65536.0 - 0.5);
+            l.update(-100.0, peak, 1);
+            let p = l.shown().unwrap().1;
+            cut = if peak > p + HEADROOM_DB { cut + 1 } else { 0 };
+            longest = longest.max(cut);
+            if i >= 30 {
+                moves += usize::from(top.is_some_and(|t: f32| (t - p).abs() > 0.1));
+                top = Some(p);
+            }
+        }
+        assert!(moves <= 4 && longest <= 2, "phase {phase}: {moves} moves, cut {longest} frames");
+    }
+}

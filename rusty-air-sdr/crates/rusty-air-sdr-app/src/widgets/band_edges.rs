@@ -7,6 +7,10 @@
 //! under the noise, over 8 % of the band and more on each side. The floor
 //! is a low quantile of the bins (a band mostly filled by signals still
 //! has its noise there), so it would sit on such an edge or on its slope.
+//! At other rates of the same radios the band falls slowly, 10 to 25 dB
+//! over up to 18 % of it. An edge is known by its shape: it falls up to the
+//! end of the band, or it has a very deep flat bottom. The quiet band
+//! beside a wide signal is flat at the noise.
 //! [`BandEdges`] finds the edges in the frames of the whole band, and
 //! [`floor_of`] takes the quantile of the bins between them. The spectrum,
 //! the waterfall and "Identify signal" all use these two.
@@ -28,18 +32,38 @@ const BLOCKS: usize = 128;
 const BLOCK_BINS: usize = 4;
 /// An edge goes in from the end of the band up to where the level is this
 /// near to the inner band, dB.
-const NEAR_DB: f32 = 3.0;
-/// Blocks inside an edge that may be higher (a spur, an alias).
+const NEAR_DB: f32 = 2.0;
+/// Blocks inside an edge that may be higher: a spur, an alias ...
 const GAP: usize = 2;
-/// What an edge can be: at most this share of the band, and somewhere at
-/// least this deep under the inner band, dB. The quiet part beside a wide
-/// signal (a DAB block in 2.048 MS/s leaves 12.5 % on each side) looks the
-/// same as an edge, so a wider one must be deeper than a signal is strong.
-const EDGE: [(f32, f32); 2] = [(0.105, 25.0), (0.15, 35.0)];
-/// An edge that was found stays with this much more width and less depth.
-const KEEP: (f32, f32) = (0.02, 6.0);
+/// ... or a station on the slope: more blocks, one of them this much over
+/// the inner band, or the slope outside of it still this much under it, dB.
+const STATION: (usize, f32) = (10, 4.0);
+/// What an edge with a flat bottom can be: at most this share of the band,
+/// and at least this deep under the inner band, dB. The quiet part beside a
+/// wide signal (a DAB block in 2.048 MS/s leaves 12.5 % on each side) looks
+/// the same, so a wider one must be deeper than a signal is strong.
+const FLAT: [(f32, f32); 2] = [(0.11, 25.0), (0.15, 40.0)];
+/// What an edge that falls up to the end of the band can be.
+const FALLING: (f32, f32) = (0.22, 8.5);
+/// Such an edge has come up by this share of its depth at half its width.
+/// The quiet part beside a signal is still at the noise there.
+const RISE: f32 = 0.35;
+/// The noise between two falling edges is even: its lowest blocks are at
+/// most this much under the level that is taken for it, dB. A station that
+/// fills the band (it falls to both sides as well) has no such level.
+const EVEN_DB: f32 = 3.0;
+/// An edge that was found stays with this much more width, less depth and
+/// less rise.
+const KEEP: (f32, f32, f32) = (0.02, 2.5, 0.15);
+/// The width of an edge that was found moves by more than this many blocks
+/// only: less is the noise on the slope.
+const SAME: usize = 3;
+/// Frames of a new band that the average needs: its edges move freely.
+const FIRST_FRAMES: u32 = 20;
 /// An edge that is not seen any more stays this many frames.
 const KEEP_FRAMES: u32 = 30;
+/// An edge that comes or has another width is taken after this many frames.
+const MOVE_FRAMES: u32 = 15;
 /// Weight of a new frame in the average of the blocks (about 0.3 s).
 const WEIGHT: f32 = 0.1;
 /// A level for a bin without power.
@@ -53,7 +77,9 @@ pub struct BandEdges {
     /// Bins, rate and part with signal: another band starts from nothing.
     band: (usize, u64, (u64, u64)),
     center: u64,
-    /// Blocks of the low and the high edge, and frames since each was seen.
+    /// Frames of this band, up to [`FIRST_FRAMES`].
+    age: u32,
+    /// Blocks of the low and the high edge, and frames since each was seen so.
     edge: [(usize, u32); 2],
 }
 
@@ -89,24 +115,31 @@ impl BandEdges {
             }
         }
         // the noise of the inner band, or the signal that fills it
-        let out = (n as f32 * EDGE[1].0) as usize;
+        let share = |s: f32| (n as f32 * s / (valid.1 - valid.0) as f32).min(n as f32 * 0.3);
+        let out = share(FALLING.0) as usize;
         let mut inner = self.avg[out..n - out].to_vec();
         let k = inner.len() / TRACE_SHARE;
-        let inner = *inner.select_nth_unstable_by(k, f32::total_cmp).1;
-        let low = edge(self.avg.iter(), n, inner, self.edge[0].0 > 0);
-        let high = edge(self.avg.iter().rev(), n, inner, self.edge[1].0 > 0);
-        for ((held, unseen), new) in self.edge.iter_mut().zip([low, high]) {
-            if new > 0 {
+        let (under, &mut inner, _) = inner.select_nth_unstable_by(k, f32::total_cmp);
+        let even = inner - under.iter().copied().fold(inner, f32::min) <= EVEN_DB;
+        let up: Vec<f32> = self.avg.iter().map(|v| inner - v).collect();
+        let down: Vec<f32> = up.iter().rev().copied().collect();
+        let first = self.age < FIRST_FRAMES;
+        self.age = self.age.saturating_add(steps).min(FIRST_FRAMES);
+        for ((held, unseen), under) in self.edge.iter_mut().zip([up, down]) {
+            let new = edge(&under, share, even, *held > 0);
+            // a station there, or one that fills the band, hides an edge: it is not narrower or gone
+            let count = |is: fn(f32) -> bool| under[..*held].iter().filter(|&&v| is(v)).count();
+            let end_up = new == 0 && under[..GAP].iter().all(|&v| v < NEAR_DB) && count(|v| v > NEAR_DB) > GAP;
+            let hidden = !even || end_up || count(|v| v < -NEAR_DB) > GAP;
+            let same = !first && new.abs_diff(*held) <= SAME && (new > 0) == (*held > 0);
+            if same || (new < *held && hidden) {
                 *unseen = 0;
-                // a step of one block is the noise on the slope
-                if *held == 0 || held.abs_diff(new) > 1 {
-                    *held = new;
-                }
-            } else {
-                *unseen = unseen.saturating_add(steps);
-                if *unseen > KEEP_FRAMES {
-                    *held = 0;
-                }
+                continue;
+            }
+            // (while the average goes from one signal to another it has odd shapes)
+            *unseen = unseen.saturating_add(steps);
+            if *unseen > if new == 0 { KEEP_FRAMES } else if first { 0 } else { MOVE_FRAMES } {
+                (*held, *unseen) = (new, 0);
             }
         }
         let w = (valid.1 - valid.0) / n as f64;
@@ -119,24 +152,40 @@ pub fn inner_band(db: &[f32]) -> (f64, f64) {
     BandEdges::default().update(db, WHOLE, 0.0, 0.0, 1)
 }
 
-/// Blocks of the edge at the start of `levels` (`n` of them), 0: none.
-fn edge<'a>(levels: impl Iterator<Item = &'a f32>, n: usize, inner: f32, held: bool) -> usize {
-    let (wider, less) = if held { KEEP } else { (0.0, 0.0) };
-    let most = n as f32 * (EDGE[1].0 + wider);
-    let (mut end, mut deepest) = (0, 0.0f32);
-    for (i, &v) in levels.enumerate() {
-        if inner - v > NEAR_DB {
-            end = i + 1;
-            deepest = deepest.max(inner - v);
-        } else if i - end >= GAP {
-            break;
+/// Blocks of the edge at the start of `under` (how far each block is under
+/// the inner band, dB), 0: none. `share`: the blocks of a share of the band.
+fn edge(under: &[f32], share: impl Fn(f32) -> f32, even: bool, held: bool) -> usize {
+    let (wider, less, flatter) = if held { KEEP } else { (0.0, 0.0, 0.0) };
+    // first with room for a station on the slope
+    for gap in [STATION.0, GAP] {
+        let (mut end, mut least) = (0, 0.0f32);
+        for (i, &v) in under.iter().enumerate() {
+            if i - end > gap {
+                break;
+            }
+            if v > NEAR_DB {
+                if i - end > GAP && -least < STATION.1 && v < STATION.1 {
+                    continue;
+                }
+                (end, least) = (i + 1, 0.0);
+            } else {
+                least = least.min(v);
+            }
         }
-        if end as f32 > most {
+        if end == 0 {
             return 0;
         }
+        let is = |(most, depth): (f32, f32), deepest: f32| end as f32 <= share(most + wider) && deepest >= depth - less;
+        let (outer, rest) = under[..end].split_at(end.div_ceil(2));
+        let deepest = outer.iter().copied().fold(0.0, f32::max);
+        // the low blocks of the inner half, not a station there
+        let half = rest.iter().copied().fold(0.0, f32::max);
+        let falls = deepest - half >= (RISE - flatter) * deepest;
+        if (even && falls && is(FALLING, deepest)) || FLAT.iter().any(|&f| is(f, deepest)) {
+            return end;
+        }
     }
-    let is = EDGE.iter().any(|&(share, depth)| end as f32 <= n as f32 * (share + wider) && deepest >= depth - less);
-    if is { end } else { 0 }
+    0
 }
 
 /// The mean of the levels in dB (a carrier in one bin hardly moves it).
@@ -182,3 +231,6 @@ pub fn floor_and_peak(db: &[f32], span: (f64, f64), inner: (f64, f64)) -> Option
 #[cfg(test)]
 #[path = "band_edges_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "band_edges_rates.rs"]
+mod rates;

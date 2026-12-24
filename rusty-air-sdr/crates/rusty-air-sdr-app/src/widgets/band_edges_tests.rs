@@ -57,6 +57,17 @@ fn signals_do_not_hide_or_make_an_edge() {
     for (quiet, snr) in [(0.125, 30.0), (0.10, 20.0), (0.2, 50.0)] {
         assert_eq!(inner_of(band(4096, quiet, 0.002, snr)), WHOLE, "{quiet} {snr}");
     }
+    // the shoulders of a strong transmitter fall to the noise beside it
+    for (quiet, snr) in [(0.125, 38.0), (0.10, 24.0), (0.2, 50.0)] {
+        for shoulder in [5.0, 10.0, 15.0] {
+            let mut s = band(4096, quiet, 0.002, snr);
+            for (i, v) in s.iter_mut().enumerate() {
+                let x = i.min(4095 - i) as f32 / 4096.0;
+                *v += if x < quiet - 0.002 { shoulder * (x / quiet).powi(2) } else { 0.0 };
+            }
+            assert_eq!(inner_of(s), WHOLE, "{quiet} {snr} {shoulder}");
+        }
+    }
     // a strong signal just inside one edge, a DC spike, a spur in an edge
     let mut s = band(4096, 0.08, 0.002, 45.0);
     s[340..700].fill(-40.0);
