@@ -313,3 +313,40 @@ fn receiver_retune_requests_and_station() {
     );
     assert_eq!(s.station.locator().as_deref(), Some("KO24pq"));
 }
+
+/// Asks for a move in its first block, and lets itself be reset.
+struct AskOnce(bool);
+
+impl Receiver for AskOnce {
+    fn mode(&self) -> ModeId {
+        ModeId("ais")
+    }
+    fn process(&mut self, _iq: &[Complex32], out: &mut RxOutput) {
+        if std::mem::take(&mut self.0) {
+            out.retune = Some(RetuneRequest::Offset(10_000.0));
+        }
+    }
+    fn status(&self) -> RxStatus {
+        RxStatus::default()
+    }
+    fn reset(&mut self) {}
+}
+
+/// The scanner (a tap) tunes in the same block in which the receiver asks to
+/// move: the move was for the frequency of before, so it is not made.
+#[test]
+fn a_retune_request_does_not_undo_a_tuning_command() {
+    let (mut f, _) = factories(tone_src(1000.0), 0, None);
+    f.make_receiver = Box::new(|_| Some(Box::new(AskOnce(true)) as Box<dyn Receiver>));
+    let e = Engine::spawn_with(cfg(ModeId("ais"), 0.0, false), false, f);
+    let (mut tap, seen) = count_tap(TapMask::IQ);
+    tap.command = Some(Command::SetOffset(50_000.0));
+    e.add_tap(tap).unwrap();
+    assert!(e.send(Command::Start));
+    let s = wait_for(&e, 5.0, |s| s.tune_seq >= 1);
+    assert!(has(&seen, "iq"));
+    assert_eq!((s.offset, s.follow_seq), (50_000.0, 0));
+    std::thread::sleep(Duration::from_millis(100));
+    let s = e.snapshot();
+    assert_eq!((s.offset, s.follow_seq), (50_000.0, 0));
+}

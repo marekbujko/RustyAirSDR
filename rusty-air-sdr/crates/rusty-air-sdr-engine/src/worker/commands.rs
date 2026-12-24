@@ -394,6 +394,7 @@ impl Worker {
         Some(rx)
     }
     pub(super) fn build_pipeline(&mut self) {
+        self.retune = None;
         self.faults.reset();
         let Some(info) = self.mode_info() else {
             self.pipeline = None;
@@ -429,8 +430,10 @@ impl Worker {
         }
     }
     /// The user moved the frequency: another input for the receivers, so
-    /// one that was stopped after failures may run again.
+    /// one that was stopped after failures may run again. A move the receiver
+    /// asked for on the frequency of before is dropped.
     fn retuned_by_hand(&mut self) {
+        self.retune = None;
         self.faults.reset();
         self.second_faults.reset();
         self.tune_receiver();
