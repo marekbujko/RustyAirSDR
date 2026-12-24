@@ -65,6 +65,34 @@ fn clean_and_noisy() {
     }
 }
 
+/// The end of a call and the header of the next one are lost, and the frames go on in step: the IDs in the voice frames
+/// name another caller.
+#[test]
+fn another_caller_is_another_call() {
+    use crate::call_check::field;
+    use super::signal::{RATE, tx_symbols};
+    let tx = |own| {
+        let mut t = schedule()[0].clone();
+        t.own = own;
+        t.dur_s = 1.6;
+        tx_symbols(&t)
+    };
+    // two header frames (192 symbols each with the preamble), 20 voice frames of 192, the end frame
+    let mut s = tx(1001)[..(2 + 20) * 192].to_vec();
+    s.extend_from_slice(&tx(4099)[2 * 192..]);
+    let mut m = crate::fsk::FskMod::new(RATE, 20.0, crate::fsk::rc_taps(20.0, 4, 0.2), 350.0, 0.05);
+    m.push(&vec![None; 720]);
+    m.push(&s.into_iter().map(Some).collect::<Vec<_>>());
+    m.push(&vec![None; 2400]);
+    let mut iq = vec![Complex32::default(); 48_000 * 4];
+    let n = m.read(&mut iq);
+    let mut out = RxOutput::default();
+    rx::DpmrRx::new().process(&iq[..n], &mut out);
+    let got: Vec<_> = out.decodes.iter().map(|d| (field(d, "src"), field(d, "dst"), field(d, "voice"))).collect();
+    let want = [("1001", "200", "on"), ("1001", "200", ""), ("4099", "200", "on"), ("4099", "200", "")];
+    assert_eq!(got, want, "{:#?}", out.decodes);
+}
+
 #[test]
 fn block_sizes() {
     let s = |b: usize| {

@@ -40,6 +40,10 @@ struct Call {
     late: bool,
     /// The decode of the start was sent.
     told: bool,
+    /// The ID parts of the superframe that comes in (a frame that was lost is -1).
+    parts: [i32; 4],
+    /// The two ends that the last whole superframe named, when they are not those of the call.
+    other: Option<(i64, i64)>,
 }
 
 struct Data {

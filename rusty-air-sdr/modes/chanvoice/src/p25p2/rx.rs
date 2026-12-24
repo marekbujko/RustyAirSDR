@@ -73,6 +73,8 @@ struct Call {
     start_s: f64,
     /// The decode of the start was sent.
     told: bool,
+    /// Another caller, called one and "a group" that the last user message named; a second such message is believed.
+    other: Option<(i64, i64, bool)>,
 }
 
 #[derive(Default)]

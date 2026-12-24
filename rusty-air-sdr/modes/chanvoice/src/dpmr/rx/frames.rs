@@ -181,6 +181,7 @@ impl DpmrRx {
                 if let Some(c) = &cch
                     && self.call.is_some()
                 {
+                    self.other_call(c);
                     self.id_halves[(c.frame & 3) as usize] = c.id_part;
                     let hv = self.id_halves;
                     let cc = self.cc;
@@ -207,6 +208,29 @@ impl DpmrRx {
             None => {}
         }
         (ok, cch.map(|c| c.frame))
+    }
+
+    /// Another call, when the end of the last one and the header of this one were lost: two superframes, each with its four
+    /// ID parts, name the same two other ends. (The check of a frame has 7 bits: one frame alone can be a wrong one.)
+    fn other_call(&mut self, c: &Cch) {
+        let Some(call) = &mut self.call else { return };
+        if c.frame == 0 {
+            call.parts = [-1; 4];
+        }
+        call.parts[(c.frame & 3) as usize] = c.id_part;
+        if c.frame != 3 {
+            return;
+        }
+        let p = std::mem::replace(&mut call.parts, [-1; 4]).map(i64::from);
+        if p.contains(&-1) || call.src < 0 || call.dst < 0 {
+            return;
+        }
+        let (dst, src) = ((p[0] << 12) | p[1], (p[2] << 12) | p[3]);
+        if (src, dst) == (call.src, call.dst) {
+            call.other = None;
+        } else if call.other.replace((src, dst)) == Some((src, dst)) {
+            self.start_call(src, dst, c.call_type, c.comm_mode, c.emergency, true);
+        }
     }
 
     /// The four AMBE+2 frames of the TCH of the frame at `s`: 144 symbols, hard bits (the first bit of a dibit is 1 below
@@ -274,6 +298,8 @@ impl DpmrRx {
             voice: 0,
             late,
             told: false,
+            parts: [-1; 4],
+            other: None,
         });
         self.tell_start();
     }

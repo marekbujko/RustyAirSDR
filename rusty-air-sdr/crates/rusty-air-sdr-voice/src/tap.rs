@@ -52,6 +52,11 @@ fn yes(v: &str) -> bool {
     )
 }
 
+/// False for what a receiver writes when an ID did not come: that is no caller's name.
+fn known(v: &str) -> bool {
+    !matches!(v, "" | "?" | "-" | "-1")
+}
+
 /// Reads a call from the decode fields. None when the decode has no call
 /// (no source and no destination).
 pub fn call_from_decode(d: &Decode) -> Option<(CallInfo, bool)> {
@@ -61,14 +66,14 @@ pub fn call_from_decode(d: &Decode) -> Option<(CallInfo, bool)> {
     for (k, v) in &d.fields {
         let v = v.trim();
         match k.as_str() {
-            "source" | "src" | "from" => {
+            "source" | "src" | "from" if known(v) => {
                 any = true;
                 match v.parse::<u32>() {
                     Ok(n) => c.src = n,
                     Err(_) => c.src_text = v.into(),
                 }
             }
-            "destination" | "dst" | "to" | "talkgroup" | "tg" => {
+            "destination" | "dst" | "to" | "talkgroup" | "tg" if known(v) => {
                 any = true;
                 if k == "talkgroup" || k == "tg" {
                     c.group = true;
@@ -338,6 +343,10 @@ mod tests {
             ("N0CALL", "ALL")
         );
         assert!(call_from_decode(&dec(&[("cc", "1")])).is_none());
+        // an ID that did not come is no name
+        let (c, _) = call_from_decode(&dec(&[("src", "-1"), ("dst", "9")])).unwrap();
+        assert_eq!((c.src, c.src_text.as_str(), c.dst), (0, "", 9));
+        assert!(call_from_decode(&dec(&[("src", "?"), ("dst", "-1")])).is_none());
     }
 
     #[test]
