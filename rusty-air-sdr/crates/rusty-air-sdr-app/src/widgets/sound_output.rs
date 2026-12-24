@@ -79,8 +79,10 @@ pub(crate) fn read(ctx: &egui::Context, say: bool, list: fn() -> Vec<OutputDevic
                 let n = v.len();
                 {
                     let mut g = sh.lock().unwrap_or_else(|e| e.into_inner());
-                    g.list = Some(v);
-                    g.reading = false;
+                    // not over a list that was put there meanwhile (a test)
+                    if std::mem::take(&mut g.reading) {
+                        g.list = Some(v);
+                    }
                 }
                 if say {
                     crate::notice::show(&ctx, format!("{n} sound outputs found"));
@@ -127,6 +129,18 @@ pub fn chosen_text(id: &str, list: &[OutputDevice]) -> String {
         Some(d) => label(d, many),
         None => format!("{id} (not found: plays on the default)"),
     }
+}
+
+/// True when the outputs `copy` and `main` (ids of the list, "": the system default) are one device. The main sound
+/// plays on the default when its own output is not there; a copy does not. None: not known until the list is read.
+pub fn same_output(copy: &str, main: &str, list: Option<&[OutputDevice]>) -> Option<bool> {
+    if copy == main {
+        return Some(true);
+    }
+    let list = list?;
+    let default = list.iter().find(|d| d.default);
+    let find = |id: &str| if id.is_empty() { default } else { list.iter().find(|d| d.id == id || d.name == id) };
+    Some(find(copy).is_some_and(|c| find(main).or(default).is_some_and(|m| m.id == c.id)))
 }
 
 fn many_hosts(list: &[OutputDevice]) -> bool {
@@ -220,6 +234,21 @@ mod tests {
             dev("jack:y", "Card", "JACK", false),
         ];
         assert_eq!(chosen_text("jack:y", &two), "Card (JACK)");
+    }
+
+    #[test]
+    fn the_same_output_under_two_names() {
+        let v = vec![dev("wasapi:a", "Speakers", "WASAPI", true), dev("wasapi:b", "Line 1", "WASAPI", false)];
+        let same = |copy, main| same_output(copy, main, Some(&v));
+        assert_eq!(same("", "wasapi:a"), Some(true));
+        assert_eq!(same("wasapi:a", ""), Some(true));
+        assert_eq!(same("Line 1", "wasapi:b"), Some(true), "a name saved by an older version");
+        assert_eq!(same("wasapi:b", ""), Some(false));
+        assert_eq!(same("", "wasapi:gone"), Some(true), "the main sound plays on the default then");
+        assert_eq!(same("wasapi:gone", ""), Some(false), "the copy does not: it says what is wrong");
+        assert_eq!(same_output("wasapi:b", "", None), None);
+        assert_eq!(same_output("", "", None), Some(true));
+        assert_eq!(same_output("wasapi:b", "", Some(&[])), Some(false), "no list to compare with");
     }
 
     fn slow_list() -> Vec<OutputDevice> {

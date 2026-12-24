@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 //! Lists inside pop-ups (egui keeps one pop-up open, so a drop-down in a
-//! pop-up closed it).
+//! pop-up closed it), and the copy of the sound on a second output.
 
 use super::*;
 use egui::accesskit::Role;
@@ -92,5 +92,58 @@ fn the_simtx_antenna_changes_on_the_phone() {
         h.get_by_label("Long wire").click();
         h.run();
         assert_eq!(h.state().0.s.prefs.simtx.antenna, "LONGWIRE");
+    }
+}
+
+const COPY: &str = "Also play a copy on a second output";
+const SAME: &str = "This output already plays the sound. Pick another output for the copy.";
+
+/// The saved settings of the copy.
+fn copy(h: &Harness<'static, State>) -> serde_json::Value {
+    let t = h.state().0.panels.iter().find(|p| p.id() == "audio_output").and_then(|p| p.save()).expect("the copy panel");
+    serde_json::from_str(&t).expect("JSON")
+}
+
+fn volume(h: &Harness<'static, State>) -> f64 {
+    copy(h)["volume"].as_f64().expect("a number")
+}
+
+/// It began at once at full volume on the system default, which already played the sound.
+#[test]
+fn the_copy_begins_at_the_main_volume_and_not_on_the_same_output() {
+    let dev = |id: &str, name: &str, default| rusty_air_sdr_engine::OutputDevice { id: id.into(), name: name.into(), host: "WASAPI".into(), default };
+    for size in [DESKTOP, PHONE, SMALL] {
+        let mut h = harness(new_app(), size);
+        crate::widgets::sound_output::set_devices(&h.ctx, vec![dev("wasapi:spk", "Speakers", true), dev("wasapi:vac1", "Line 1", false)]);
+        h.state_mut().0.s.volume = 0.3;
+        h.run();
+        if size != DESKTOP {
+            h.get_by_label("Radio").click();
+            h.run();
+        }
+        h.get_by_label(COPY).scroll_to_me();
+        h.run();
+        h.get_by_label(COPY).click();
+        h.run();
+        assert!((volume(&h) - 0.3).abs() < 1e-6, "{}", copy(&h));
+        let slider = h.get_by(|n| n.role() == Role::Slider && n.label().is_some_and(|l| l == "Copy volume")).rect();
+        assert!(slider.right() <= size.x + 0.5, "{slider:?}");
+        assert!(h.query_by_label(SAME).is_some(), "both are the system default");
+        // the main sound on another output: the copy may play on the default
+        h.state_mut().0.s.audio_device = "wasapi:vac1".into();
+        h.run();
+        assert!(h.query_by_label(SAME).is_none());
+        // the default by its own name is the same output
+        h.state_mut().0.s.audio_device = "wasapi:spk".into();
+        h.run();
+        assert!(h.query_by_label(SAME).is_some());
+        // a later switch-on keeps the volume of the copy
+        h.get_by_label(COPY).click();
+        h.run();
+        h.state_mut().0.s.volume = 0.9;
+        h.run();
+        h.get_by_label(COPY).click();
+        h.run();
+        assert!((volume(&h) - 0.3).abs() < 1e-6, "{}", copy(&h));
     }
 }

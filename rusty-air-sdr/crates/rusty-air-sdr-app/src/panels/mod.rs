@@ -127,12 +127,13 @@ pub trait Panel {
     fn in_menu(&self) -> bool {
         true
     }
+    /// The main sound now (`Settings::volume`, `Settings::audio_device`); called each frame before [`Panel::tick`].
+    fn main_sound(&mut self, _ctx: &egui::Context, _volume: f32, _device: &str) {}
     /// The size of the window when it first opens.
     fn window_size(&self) -> [f32; 2] {
         [420.0, 320.0]
     }
-    /// The smallest the window can be on a desktop (a window remembered
-    /// smaller from an older version grows to it).
+    /// The smallest the window can be on a desktop (a window remembered smaller from an older version grows to it).
     fn window_min_size(&self) -> [f32; 2] {
         [0.0, 0.0]
     }
@@ -141,8 +142,7 @@ pub trait Panel {
     fn attach(&mut self, engine: &mut EngineHost<'_>) {
         let _ = engine;
     }
-    /// Called each frame, open or not: take what is new (for example to
-    /// raise an alert). Must be quick.
+    /// Called each frame, open or not: take what is new (for example to raise an alert). Must be quick.
     fn tick(&mut self, cx: &mut PanelCtx<'_>) {
         let _ = cx;
     }
