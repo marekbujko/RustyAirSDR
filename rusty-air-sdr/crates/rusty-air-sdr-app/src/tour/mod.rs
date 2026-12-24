@@ -52,10 +52,18 @@ pub struct Step {
     pub anchor: Anchor,
     pub title: &'static str,
     pub text: &'static str,
+    /// The text of the phone layout, where it is another one: no mouse, and other parts.
+    pub phone: Option<&'static str>,
 }
 
 const fn step(anchor: Anchor, title: &'static str, text: &'static str) -> Step {
-    Step { anchor, title, text }
+    Step { anchor, title, text, phone: None }
+}
+
+impl Step {
+    const fn phone(self, text: &'static str) -> Step {
+        Step { phone: Some(text), ..self }
+    }
 }
 
 /// A short guided tour of Help > Guided tours.
@@ -78,17 +86,19 @@ pub const FIRST_RUN: &[Step] = &[
         Anchor::Spectrum,
         "Spectrum and waterfall",
         "Click a signal to listen there. Hold Ctrl and scroll to zoom. Peak hold (the Spectrum button above the plot) keeps the strongest level seen on each frequency.",
-    ),
+    )
+    .phone("Tap a signal to listen there. Zoom with two fingers."),
     step(Anchor::Panel, "Mode panel", "Each mode has its own tabs for what it receives: calls, decodes, text, images, tables. Reception says how good the signal is, Settings has the options of the mode."),
     step(Anchor::Memory, "Memory", "Memory opens the list of the stored frequencies. The star after the frequency stores the tuned frequency with its mode."),
     step(Anchor::Receivers, "Receivers", "Each receiver pairs a radio with a mode. This strip switches between them and chooses which one plays sound."),
     step(Anchor::Audio, "Audio", "Mute and the volume are here. The button after the volume opens the audio cleanup."),
-    step(Anchor::Workspace, "Pages", "RX is this page. TX, Ham and Scan are pages of their own."),
+    step(Anchor::Workspace, "Pages", "RX is this page. TX, Ham and Scan are pages of their own.").phone("Transmit, Ham and Scan are pages of their own. The tabs at the bottom lead back."),
     step(
         Anchor::View,
         "Interface and windows",
         "View shows and hides the panels, and sets the theme and the spectrum. Docking arranges the panels and saves layouts. The menus after View open the tool windows.",
-    ),
+    )
+    .phone("View sets the theme and the spectrum. The menus after it open the tool windows: move the row to the side to see them all."),
     step(Anchor::Help, "Help", "The voice codecs and the credits are here. Guided tours starts a tour again."),
 ];
 
@@ -110,9 +120,11 @@ pub const TOURS: &[Tour] = &[
                 Anchor::Spectrum,
                 "Spectrum and waterfall",
                 "The top shows the spectrum, and the waterfall scrolls its history below. Click a signal to tune to it.",
-            ),
+            )
+            .phone("The top shows the spectrum, and the waterfall scrolls its history below. Tap a signal to tune to it."),
             step(Anchor::Tuning, "Sample rate", "The sample rate sets how wide the spectrum is. A wider view shows more signals at once."),
-            step(Anchor::View, "Layout", "View sets the theme and opens the settings of the spectrum and the waterfall. Docking arranges the spectrum and the panels."),
+            step(Anchor::View, "Layout", "View sets the theme and opens the settings of the spectrum and the waterfall. Docking arranges the spectrum and the panels.")
+                .phone("View sets the theme and opens the settings of the spectrum and the waterfall."),
         ],
     },
     Tour {
@@ -157,9 +169,16 @@ pub struct Anchors {
     at: [Option<(Rect, u64)>; ANCHORS],
     /// The part of the step on the screen: a part inside a scroll area brings itself into view.
     wanted: Option<Anchor>,
+    /// The parts that are on another tab of the phone layout: the tour opens that tab.
+    elsewhere: [bool; ANCHORS],
 }
 
 impl Anchors {
+    /// In the phone layout, `a` is on a tab that can be opened.
+    pub fn can_open(&mut self, a: Anchor) {
+        self.elsewhere[a as usize] = true;
+    }
+
     pub fn set(&mut self, a: Anchor, r: Rect, frame: u64) {
         self.at[a as usize] = Some((r, frame));
     }
@@ -173,7 +192,7 @@ impl Anchors {
     }
 
     fn shown(&self, steps: &[Step], i: usize, frame: u64) -> bool {
-        steps.get(i).is_some_and(|s| self.has(s.anchor, frame))
+        steps.get(i).is_some_and(|s| self.has(s.anchor, frame) || self.elsewhere[s.anchor as usize])
     }
 
     /// The step after (`forward`) or before `cur` that can be shown.

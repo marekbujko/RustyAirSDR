@@ -96,14 +96,9 @@ impl MemoriesPanel {
         saves::later(p2, "memory lists", lists.into_bytes());
     }
 
-    pub(super) fn import(&mut self) {
-        let Some(path) = crate::filedlg::FileDialog::new()
-            .set_title("Import memories")
-            .add_filter("Frequency lists", &["json", "csv", "xml", "txt"])
-            .pick_file()
-        else {
-            return;
-        };
+    pub(super) fn import(&mut self, clicked: bool) {
+        let dialog = || crate::filedlg::FileDialog::new().set_title("Import memories").add_filter("Frequency lists", &["json", "csv", "xml", "txt"]);
+        let Some(path) = crate::filedlg::read_file("memories", clicked, dialog) else { return };
         match std::fs::read(&path) {
             Ok(b) => {
                 let text = String::from_utf8_lossy(&b).into_owned();
@@ -429,9 +424,8 @@ impl Panel for MemoriesPanel {
             });
         });
         ui.horizontal(|ui| {
-            if ui.button("Import...").clicked() {
-                self.import();
-            }
+            let clicked = ui.button("Import...").clicked();
+            self.import(clicked);
             egui::ComboBox::from_id_salt("store-mem-fmt")
                 .selected_text(self.export_fmt.name())
                 .show_ui(ui, |ui| {

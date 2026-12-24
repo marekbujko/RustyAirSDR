@@ -107,9 +107,8 @@ impl Panel for CapturePanel {
             ));
         }
         ui.horizontal(|ui| {
-            if ui.button("Load IQ file...").clicked()
-                && let Some(p) = crate::filedlg::FileDialog::new().pick_file()
-            {
+            let clicked = ui.button("Load IQ file...").clicked();
+            if let Some(p) = crate::filedlg::read_file("capture-iq", clicked, crate::filedlg::FileDialog::new) {
                 match capture::load_file(&p, MAX_CLIP, 0) {
                     Ok(c) => {
                         self.msg = format!("Loaded {:.2} s.", c.duration());

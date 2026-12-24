@@ -10,7 +10,7 @@ mod file;
 #[cfg(test)]
 mod file_tests;
 mod log_tools;
-use log_tools::label_or;
+use log_tools::{label_or, open_button};
 
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default)]
@@ -377,9 +377,7 @@ impl Panel for LogPanel {
             } else {
                 &self.s.path
             });
-            if ui.button("Open...").clicked()
-                && let Some(p) = pick_file("Open log", &["adi", "adif"])
-            {
+            if let Some(p) = open_button(ui) {
                 self.open(p.to_string_lossy().into_owned());
             }
             if ui.button("New...").clicked()
@@ -387,9 +385,8 @@ impl Panel for LogPanel {
             {
                 self.new_file(p.to_string_lossy().into_owned());
             }
-            if ui.button("Import ADIF...").clicked()
-                && let Some(p) = pick_file("Import ADIF", &["adi", "adif"])
-            {
+            let clicked = ui.button("Import ADIF...").clicked();
+            if let Some(p) = read_file(clicked, "Import ADIF", &["adi", "adif"]) {
                 match std::fs::read(&p) {
                     Ok(b) => {
                         let r = self.book.import_adif_bytes(&b, true);

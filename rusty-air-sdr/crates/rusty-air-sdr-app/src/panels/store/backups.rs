@@ -85,11 +85,8 @@ impl Panel for BackupPanel {
                 self.job = Some(rx);
                 self.status = "making the backup...".into();
             }
-            if ui.button("Open a backup...").clicked()
-                && let Some(path) = crate::filedlg::FileDialog::new()
-                    .add_filter("RustyAirSDR backup", &["onairbackup", "zip"])
-                    .pick_file()
-            {
+            let clicked = ui.button("Open a backup...").clicked();
+            if let Some(path) = crate::filedlg::read_file("backup", clicked, || crate::filedlg::FileDialog::new().add_filter("RustyAirSDR backup", &["onairbackup", "zip"])) {
                 match std::fs::read(&path)
                     .map_err(|e| e.to_string())
                     .and_then(|b| backup::open(&b, env!("CARGO_PKG_VERSION")))
@@ -254,13 +251,10 @@ impl Panel for PacksPanel {
                 Err(e) => e,
             };
         }
-        if ui
+        let clicked = ui
             .button("Add packs from a catalog file (TSV)...")
-            .clicked()
-            && let Some(path) = crate::filedlg::FileDialog::new()
-                .add_filter("Pack catalog", &["tsv", "txt"])
-                .pick_file()
-        {
+            .clicked();
+        if let Some(path) = crate::filedlg::read_file("pack-catalog", clicked, || crate::filedlg::FileDialog::new().add_filter("Pack catalog", &["tsv", "txt"])) {
             let text = std::fs::read_to_string(&path).unwrap_or_default();
             let (extra, errs) = packs::parse_catalog_tsv(&text);
             let mut c = mgr.catalog().to_vec();

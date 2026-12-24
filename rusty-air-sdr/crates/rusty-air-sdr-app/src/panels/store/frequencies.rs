@@ -183,14 +183,9 @@ impl FrequenciesPanel {
         }
     }
 
-    fn import_file(&mut self) {
-        let Some(path) = crate::filedlg::FileDialog::new()
-            .set_title("Import frequencies")
-            .add_filter("Frequency lists", &["json", "csv", "txt"])
-            .pick_file()
-        else {
-            return;
-        };
+    fn import_file(&mut self, clicked: bool) {
+        let dialog = || crate::filedlg::FileDialog::new().set_title("Import frequencies").add_filter("Frequency lists", &["json", "csv", "txt"]);
+        let Some(path) = crate::filedlg::read_file("frequencies", clicked, dialog) else { return };
         match std::fs::read(&path) {
             Ok(b) => self.import_text(&String::from_utf8_lossy(&b)),
             Err(e) => self.status = format!("cannot read {}: {e}", path.display()),
@@ -403,9 +398,8 @@ impl FrequenciesPanel {
                     (self.add.mhz, self.add.mode) = (memory::freq_mhz_text(e.hz), e.mode.clone());
                 }
             }
-            if ui.button("Import…").on_hover_text("Reads a CSV or JSON file written by Export or by the Memory window, a plain list of 'frequency,name' lines (MHz), or a broadcast schedule (EiBi). Entries on a frequency and mode that exist already are skipped.").clicked() {
-                self.import_file();
-            }
+            let clicked = ui.button("Import…").on_hover_text("Reads a CSV or JSON file written by Export or by the Memory window, a plain list of 'frequency,name' lines (MHz), or a broadcast schedule (EiBi). Entries on a frequency and mode that exist already are skipped.").clicked();
+            self.import_file(clicked);
             let mine = self.all.len() > self.n_builtin;
             if ui.add_enabled(mine, egui::Button::new("Export CSV…")).on_hover_text("Exports your own entries (not the built-in ones)").on_disabled_hover_text("You have no own entries yet").clicked() {
                 let text = user::export_csv(self.mine());

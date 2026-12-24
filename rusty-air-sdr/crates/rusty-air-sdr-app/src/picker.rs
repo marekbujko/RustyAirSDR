@@ -20,6 +20,33 @@ pub enum PickFor {
     Codecs,
     /// An IQ recording to play.
     IqFile,
+    /// The file for one button of a page (`filedlg::read_file`), by its number ([`button`]).
+    Button(u64),
+}
+
+/// The number of the button with this name.
+pub fn button(name: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::hash::DefaultHasher::new();
+    name.hash(&mut h);
+    h.finish()
+}
+
+/// The files that were picked for buttons and not taken yet.
+static GIVEN: Mutex<Vec<(u64, PathBuf)>> = Mutex::new(Vec::new());
+
+/// The picked file waits until the page of its button is drawn.
+pub fn give(button: u64, file: PathBuf) {
+    let mut given = GIVEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    given.retain(|g| g.0 != button);
+    given.push((button, file));
+}
+
+/// The file that was picked for this button, once.
+pub fn take(button: u64) -> Option<PathBuf> {
+    let mut given = GIVEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let i = given.iter().position(|g| g.0 == button)?;
+    Some(given.remove(i).1)
 }
 
 /// The answer of the picker: the paths of the files (none when the user

@@ -15,8 +15,9 @@
 //! which file managers cannot open on Android 11 and later. There:
 //! * "save" writes the file with the proposed name into that folder;
 //! * "choose a folder" gives that folder;
-//! * "open" gives nothing; the Source section lists the recordings of the
-//!   folder ([`list_files`]).
+//! * "open" gives nothing: a button asks [`read_file`] or [`keep_file`],
+//!   which use the picker of Android, and the Source section lists the
+//!   recordings of the folder ([`list_files`]).
 //!
 //! Each call on Android leaves a notice ([`take_notice`]) that the app shows.
 
@@ -29,8 +30,10 @@ pub use fallback::FileDialog;
 
 mod access;
 mod export;
+mod open;
 pub use access::*;
 pub use export::written;
+pub use open::{keep_file, read_file};
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -355,7 +358,7 @@ mod fallback {
 
         pub fn pick_file(self) -> Option<PathBuf> {
             set_notice(match self.folder() {
-                Some(d) => format!("Android has no file dialog here. Copy the file to {} and open it from the Source section.", d.display()),
+                Some(d) => format!("Android has no file dialog here. The app can read the files in {}: type the path.", d.display()),
                 None => "No folder for files is available.".to_owned(),
             });
             None
@@ -415,7 +418,7 @@ mod tests {
         take_notice();
         assert_eq!(FolderDialog::new().in_dir(&dir).pick_folder().as_deref(), Some(dir.as_path()));
         assert!(FolderDialog::new().in_dir(&dir).pick_file().is_none());
-        assert!(take_notice().unwrap().contains("Source"));
+        assert!(take_notice().unwrap().contains("type the path"));
         assert!(take_notice().is_none());
 
         std::fs::write(dir.join("b.cs8"), b"1").unwrap();

@@ -100,12 +100,11 @@ impl LogPanel {
                     ui.selectable_value(&mut self.qsl_src, i, s.name());
                 }
             });
-            if ui
+            let clicked = ui
                 .button("Import QSL confirmations...")
                 .on_hover_text("Reads a downloaded ADIF file (LoTW, eQSL, a card list) and marks the matching QSOs confirmed")
-                .clicked()
-                && let Some(p) = pick_file("QSL confirmations", &["adi", "adif"])
-            {
+                .clicked();
+            if let Some(p) = read_file(clicked, "QSL confirmations", &["adi", "adif"]) {
                 match std::fs::read(&p) {
                     Ok(b) => {
                         let r = merge_confirmations(&mut self.book, &String::from_utf8_lossy(&b), QslSource::ALL[self.qsl_src.min(2)]);
@@ -119,9 +118,8 @@ impl LogPanel {
             let q = qsl_summary(self.book.qsos());
             ui.label(RichText::new(format!("QSL: {} confirmed, {} LoTW, {} sent and waiting", q.confirmed, q.lotw, q.pending)).weak());
             ui.separator();
-            if ui.button("Country file...").on_hover_text("Load a cty.dat file you have; this program never downloads it").clicked()
-                && let Some(p) = pick_file("Country file", &["dat"])
-            {
+            let clicked = ui.button("Country file...").on_hover_text("Load a cty.dat file you have; this program never downloads it").clicked();
+            if let Some(p) = keep_file(clicked, "Country file", &["dat"]) {
                 self.s.cty_path = p.to_string_lossy().into_owned();
                 self.load_cty();
             }
@@ -134,6 +132,37 @@ impl LogPanel {
         });
     }
 }
+
+/// "Open...": the log to open. The log is written in its place, so a copy from the picker of Android would not do: there
+/// the button lists the logs of the shared folder.
+#[cfg(not(any(target_os = "android", test)))]
+pub(super) fn open_button(ui: &mut Ui) -> Option<PathBuf> {
+    if ui.button("Open...").clicked() { dialog("Open log", &["adi", "adif"]).pick_file() } else { None }
+}
+
+#[cfg(any(target_os = "android", test))]
+pub(super) fn open_button(ui: &mut Ui) -> Option<PathBuf> {
+    let mut picked = None;
+    crate::widgets::long_menu::long_menu(ui, "Open...", |ui| {
+        let Some(dir) = crate::filedlg::shared_dir().or_else(crate::filedlg::files_dir) else { return };
+        let logs = crate::filedlg::list_files(&dir, &["adi", "adif"], MAX_LOGS);
+        for p in &logs {
+            if ui.button(p.file_name().unwrap_or_default().to_string_lossy()).clicked() {
+                picked = Some(p.clone());
+                ui.close();
+            }
+        }
+        if logs.is_empty() {
+            ui.label(format!("No logs in {}.", crate::filedlg::folder_text(&dir.to_string_lossy())));
+        }
+        ui.add(egui::Label::new(RichText::new("A log of another app: use Import ADIF...").weak()).wrap());
+    });
+    picked
+}
+
+/// Most logs in the list of "Open...", the newest first.
+#[cfg(any(target_os = "android", test))]
+const MAX_LOGS: usize = 50;
 
 #[cfg(test)]
 mod tests {
@@ -156,5 +185,22 @@ mod tests {
         let c = cabrillo_all(&[q], "K1ABC", "FN42");
         assert!(c.contains("CALLSIGN: K1ABC\nGRID-LOCATOR: FN42\n"));
         assert!(c.contains("QSO: 14074 DG 2026-11-12 1205 K1ABC         -10        W9XYZ         -05"));
+    }
+
+    /// On Android "Open..." did nothing, so after "New..." nothing led back to an older log.
+    #[test]
+    fn the_logs_of_the_folder_are_in_the_open_button() {
+        use egui_kittest::kittest::Queryable;
+        let dir = crate::filedlg::shared_dir().or_else(crate::filedlg::files_dir).expect("the tests have a files folder");
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("open-button-test.adi");
+        std::fs::write(&log, "<EOH>").unwrap();
+        let mut h = egui_kittest::Harness::new_ui_state(|ui, p: &mut Option<PathBuf>| *p = open_button(ui).or(p.take()), None);
+        h.get_by_label("Open...").click();
+        h.run();
+        h.get_by_label("open-button-test.adi").click();
+        h.run();
+        assert_eq!(h.state().as_ref(), Some(&log));
+        let _ = std::fs::remove_file(log);
     }
 }

@@ -85,9 +85,8 @@ impl TxPanel {
             AudioIn::Microphone => self.mic_ui(ui),
             AudioIn::Wav => {
                 ui.horizontal_wrapped(|ui| {
-                    if ui.button("WAV file...").clicked()
-                        && let Some(p) = crate::filedlg::FileDialog::new().add_filter("WAV", &["wav"]).pick_file()
-                    {
+                    let clicked = ui.button("WAV file...").clicked();
+                    if let Some(p) = crate::filedlg::keep_file("tx-wav", clicked, || crate::filedlg::FileDialog::new().add_filter("WAV", &["wav"])) {
                         self.s.wav = Some(p);
                         self.wav_audio = None;
                     }

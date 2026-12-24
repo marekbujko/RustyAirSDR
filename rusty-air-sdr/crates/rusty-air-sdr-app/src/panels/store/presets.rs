@@ -226,11 +226,8 @@ impl Panel for PresetsPanel {
                 self.name.clear();
                 self.persist();
             }
-            if ui.button("Import...").clicked()
-                && let Some(path) = crate::filedlg::FileDialog::new()
-                    .add_filter("RustyAirSDR preset", &["onairpreset", "json"])
-                    .pick_file()
-            {
+            let clicked = ui.button("Import...").clicked();
+            if let Some(path) = crate::filedlg::read_file("preset", clicked, || crate::filedlg::FileDialog::new().add_filter("RustyAirSDR preset", &["onairpreset", "json"])) {
                 let r = std::fs::read_to_string(&path)
                     .map_err(|e| e.to_string())
                     .and_then(|t| preset::import_text(&t));

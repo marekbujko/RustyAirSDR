@@ -303,3 +303,27 @@ fn the_line_of_a_saved_file_fits_a_phone_and_its_tab() {
     let line = h.get_by_label(text).rect();
     assert!(line.right() <= PHONE.x, "{line:?}");
 }
+
+/// Each step of a tour opens the tab of its part; before, "First steps" did nothing on a phone.
+#[test]
+fn a_guided_tour_goes_through_the_tabs_of_the_phone() {
+    for (which, tabs) in [
+        (Some(0), vec![PhoneTab::Radio, PhoneTab::Modes, PhoneTab::Radio, PhoneTab::Radio]),
+        (Some(3), vec![PhoneTab::More, PhoneTab::More, PhoneTab::Spectrum]),
+    ] {
+        let mut h = harness(new_app(), PHONE);
+        h.state_mut().0.show_phone_tab(PhoneTab::More);
+        h.run();
+        h.state_mut().0.tour_start(which);
+        for (i, tab) in tabs.iter().enumerate() {
+            h.run();
+            let app = &h.state().0;
+            assert_eq!((app.tour_state(), app.mobile.tab), (Some((which, Some(i))), *tab), "{which:?} step {i}");
+            let next = h.get_by_label(if i + 1 == tabs.len() { "Finish" } else { "Next" });
+            assert!(next.rect().height() >= 44.0 && next.rect().right() <= PHONE.x, "{:?}", next.rect());
+            next.click();
+        }
+        h.run();
+        assert_eq!(h.state().0.tour_state(), None);
+    }
+}
