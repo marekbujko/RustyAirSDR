@@ -55,6 +55,7 @@ impl LogPanel {
                 self.load_cty();
             }
             Err(e) => {
+                crate::filedlg::forget_kept(std::path::Path::new(&path));
                 let name = std::path::Path::new(&path).file_name().unwrap_or_default().to_string_lossy();
                 self.status = format!("{name} was not taken: {e}. The country table is the same as before.");
             }
@@ -117,8 +118,11 @@ impl LogPanel {
                 match std::fs::read(&p) {
                     Ok(b) => {
                         let r = merge_confirmations(&mut self.book, &String::from_utf8_lossy(&b), QslSource::ALL[self.qsl_src.min(2)]);
-                        self.status =
-                            format!("{} matched, {} newly confirmed, {} not in the log", r.matched, r.newly_confirmed, r.unmatched);
+                        self.status = if r.matched + r.unmatched == 0 {
+                            format!("No QSOs in {}: it is not an ADIF file, or it is empty.", p.file_name().unwrap_or_default().to_string_lossy())
+                        } else {
+                            format!("{} matched, {} newly confirmed, {} not in the log", r.matched, r.newly_confirmed, r.unmatched)
+                        };
                         self.changed();
                     }
                     Err(e) => self.status = e.to_string(),

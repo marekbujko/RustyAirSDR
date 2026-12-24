@@ -58,6 +58,8 @@ pub(super) struct LogPanel {
     /// The country table of the loaded country file.
     cty: Option<Arc<DxccDb>>,
     cty_info: String,
+    /// The file is read from the shared folder of Android for the first time.
+    moved: bool,
     qsl_src: usize,
 }
 
@@ -68,6 +70,7 @@ impl LogPanel {
             publish: true,
             cty: None,
             cty_info: String::new(),
+            moved: false,
             qsl_src: 0,
             s: LogSettings::default(),
             book: new_logbook(),
@@ -347,10 +350,18 @@ impl Panel for LogPanel {
         // on Android the start can still move the file to the shared folder
         if !self.loaded && !self.s.path.is_empty() && !self.load_job.running() && crate::filedlg::moving().is_none() {
             let p = crate::filedlg::moved_file(&self.s.path);
+            self.moved = p != self.s.path;
             self.open(p);
         }
         if let Some(r) = self.load_job.poll() {
             self.loaded_log(r);
+            if std::mem::take(&mut self.moved) {
+                // an older version did not note the new name, so this can be another log
+                self.status += &format!(
+                    ". The log is now read from {}. If contacts are missing, use \"Open...\"",
+                    crate::filedlg::folder_text(&self.s.path)
+                );
+            }
         }
         if let Some(r) = self.save_job.poll()
             && let Err(e) = self.saved_log(r)

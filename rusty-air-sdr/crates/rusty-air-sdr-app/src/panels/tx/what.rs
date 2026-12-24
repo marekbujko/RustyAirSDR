@@ -148,6 +148,7 @@ impl TxPanel {
                     // the one of before stays, and a file that cannot be read is not read again in each frame
                     let bad = self.s.wav.take().unwrap_or_default();
                     self.s.wav = self.wav_audio.as_ref().map(|(p, _)| p.clone()).filter(|p| *p != bad);
+                    crate::filedlg::forget_kept(&bad);
                     self.wav_error = format!("{} cannot be used: {e}", bad.file_name().unwrap_or_default().to_string_lossy());
                 }
             }
