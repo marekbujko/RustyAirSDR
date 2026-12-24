@@ -6,17 +6,23 @@
 //!
 //! The vendor requests are those of the open-source host library
 //! (`airspyhf_commands.h`, `airspyhf.c`, BSD-3-Clause, Youssef Touil and
-//! Ian Gilmour); no code is copied. The radio tunes in whole kHz; some rates
-//! run with a low IF (the LO a quarter of the rate above the centre). The
-//! driver moves the rest (the kHz rounding, the low IF, the calibration) in
-//! software with a mixer on the reader thread. Samples are signed 16-bit I/Q.
+//! Ian Gilmour); no code is copied. The samples are on alternate setting 1 of
+//! interface 0. The radio tunes in whole kHz; at a zero-IF rate the LO goes
+//! 5 kHz above the centre, to keep the DC spike off it, at a low-IF rate the
+//! radio does the shift itself. The driver moves the rest (the kHz rounding,
+//! the 5 kHz, the calibration, the error the radio reports for its LO) in
+//! software with a mixer on the reader thread. Samples are signed 16-bit, Q
+//! before I.
+//!
+//! Not ported: the IQ balancer that libairspyhf runs at zero-IF rates, so a
+//! strong signal there shows a weak mirror image. `use=vendor` has it.
 //!
 //! Arguments: `serial=`, `index=`, `gain=` (0..48 dB: the attenuator in 6 dB
 //! steps), `preamp=on` (the +6 dB preamp: only ever switched by the user), `agc=off|low|high`,
 //! `bias=on`, `ppm=`.
 
 use crate::args::Args;
-use crate::feed::{self, Feed, Reader, lock};
+use crate::feed::{self, ByteStream, Feed, Reader, lock};
 use crate::usb::{Control, UsbDev};
 use rusty_air_sdr_core::{Complex32, Error, Hz, Result, Source};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -38,13 +44,27 @@ pub mod req {
     pub const SET_ATT: u8 = 12;
     pub const SET_LNA: u8 = 13;
     pub const GET_SAMPLERATE_ARCHITECTURES: u8 = 14;
+    pub const GET_FILTER_GAIN: u8 = 15;
+    pub const GET_FREQ_DELTA: u8 = 16;
+    pub const SET_VCTCXO_CALIBRATION: u8 = 17;
+    pub const SET_FRONTEND_OPTIONS: u8 = 18;
     pub const GET_BIAS_TEE_COUNT: u8 = 20;
     pub const SET_BIAS_TEE: u8 = 22;
 }
 
 /// The flash configuration holds a calibration when it starts with this word.
 pub const CALIBRATION_MAGIC: u32 = 0xa5ca_71b0;
+/// The alternate setting of interface 0 that has the sample endpoint.
+pub const ALT_RX: u8 = 1;
 pub const RX_ENDPOINT: u8 = 0x81;
+const TRANSFERS: usize = 16;
+/// The rate (zero IF) of a radio that does not list its rates.
+pub const DEFAULT_RATE: u32 = 768_000;
+/// At a zero-IF rate the LO goes this far above the centre.
+pub const IF_SHIFT_HZ: f64 = 5000.0;
+/// The lowest LO at a zero-IF and at a low-IF rate.
+pub const MIN_ZERO_IF_KHZ: u32 = 180;
+pub const MIN_LOW_IF_KHZ: u32 = 84;
 pub const GAIN_MAX_DB: f32 = 48.0;
 pub const ATT_STEP_DB: f32 = 6.0;
 
@@ -60,16 +80,25 @@ pub fn att_for(db: f32, preamp: bool) -> (u8, bool) {
     (att, preamp)
 }
 
-/// The tuning word in kHz and the offset (Hz) that the mixer must remove.
-pub fn tuning(center: f64, ppb: i32, rate: f64, low_if: bool) -> (u32, f64) {
+/// The LO in kHz for `center`, and where the centre is then in the stream
+/// (Hz), which the mixer must remove.
+pub fn tuning(center: f64, ppb: i32, low_if: bool) -> (u32, f64) {
     let adj = center * (1.0 + f64::from(ppb) * 1e-9);
-    let lo = adj + if low_if { rate / 4.0 } else { 0.0 };
-    let khz = if lo.is_finite() {
-        (lo / 1000.0).round().clamp(0.0, 4e6) as u32
+    let adj = if adj.is_finite() { adj } else { 0.0 };
+    let (shift, min) = if low_if {
+        (0.0, MIN_LOW_IF_KHZ)
     } else {
-        0
+        (IF_SHIFT_HZ, MIN_ZERO_IF_KHZ)
     };
+    let khz = ((adj + shift) / 1000.0).round().clamp(f64::from(min), 4e6) as u32;
     (khz, adj - f64::from(khz) * 1000.0)
+}
+
+/// The size of one transfer: about 6.5 ms of samples in whole 512-byte packets
+/// (as libairspyhf).
+pub fn transfer_bytes(rate: u32) -> usize {
+    let packets = (f64::from(rate) * 16384.0 / 625_000.0 / 512.0).round();
+    (packets as usize).max(1) * 512
 }
 
 fn dev_err(what: &str, e: String) -> Error {
@@ -88,22 +117,22 @@ pub mod proto {
         out(c, "receiver mode", req::RECEIVER_MODE, u16::from(on))
     }
 
-    fn u32s(c: &mut dyn Control, r: u8, what: &str) -> Result<Vec<u32>> {
-        let n = c.vendor_in(r, 0, 0, 4).map_err(|e| dev_err(what, e))?;
-        if n.len() < 4 {
-            return Err(dev_err(what, "short answer".into()));
+    /// The rates, or None when the radio does not list them.
+    pub fn samplerates(c: &mut dyn Control) -> Option<Vec<u32>> {
+        let n = c.vendor_in(req::GET_SAMPLERATES, 0, 0, 4).ok()?;
+        let count = u32::from_le_bytes(n.try_into().ok()?);
+        if !(1..=100).contains(&count) {
+            return None;
         }
-        let count = u32::from_le_bytes([n[0], n[1], n[2], n[3]]).min(32) as u16;
+        let len = count as usize * 4;
         let v = c
-            .vendor_in(r, 0, count, usize::from(count) * 4)
-            .map_err(|e| dev_err(what, e))?;
-        Ok(v.chunks_exact(4)
-            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-            .collect())
-    }
-
-    pub fn samplerates(c: &mut dyn Control) -> Result<Vec<u32>> {
-        u32s(c, req::GET_SAMPLERATES, "sample rate list")
+            .vendor_in(req::GET_SAMPLERATES, 0, count as u16, len)
+            .ok()?;
+        (v.len() == len).then(|| {
+            v.chunks_exact(4)
+                .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+                .collect()
+        })
     }
 
     /// Per rate: true for a low-IF rate. Old firmware: all zero IF.
@@ -115,27 +144,70 @@ pub mod proto {
     }
 
     pub fn set_samplerate_index(c: &mut dyn Control, index: u16) -> Result<()> {
-        c.vendor_in(req::SET_SAMPLERATE, 0, index, 1)
-            .map(|_| ())
+        c.vendor_out(req::SET_SAMPLERATE, 0, index, &[])
             .map_err(|e| dev_err("set sample rate", e))
     }
 
-    /// The calibration in ppb stored in the radio (0 when none).
-    pub fn calibration(c: &mut dyn Control) -> i32 {
-        match c.vendor_in(req::CONFIG_READ, 0, 0, 256) {
-            Ok(v)
-                if v.len() >= 8
-                    && u32::from_le_bytes([v[0], v[1], v[2], v[3]]) == CALIBRATION_MAGIC =>
-            {
-                i32::from_le_bytes([v[4], v[5], v[6], v[7]])
-            }
-            _ => 0,
+    /// What the samples of the current rate are multiplied by (1 when the
+    /// radio does not say).
+    pub fn filter_gain(c: &mut dyn Control) -> f32 {
+        match c.vendor_in(req::GET_FILTER_GAIN, 0, 0, 1).as_deref() {
+            Ok(&[db]) => 10f32.powf(-f32::from(db) / 20.0),
+            _ => 1.0,
         }
+    }
+
+    /// The factory settings in the radio's flash.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+    pub struct FlashConfig {
+        /// The error of the reference in ppb.
+        pub ppb: i32,
+        pub vctcxo: u16,
+        pub frontend: u32,
+    }
+
+    /// None when the flash holds no calibration. Only read, never written.
+    pub fn flash_config(c: &mut dyn Control) -> Option<FlashConfig> {
+        let v = c.vendor_in(req::CONFIG_READ, 0, 0, 256).ok()?;
+        if v.len() != 256 {
+            return None;
+        }
+        let word = |i: usize| u32::from_le_bytes([v[i], v[i + 1], v[i + 2], v[i + 3]]);
+        (word(0) == CALIBRATION_MAGIC).then(|| FlashConfig {
+            ppb: word(4) as i32,
+            vctcxo: word(8) as u16,
+            frontend: word(12),
+        })
+    }
+
+    pub fn set_vctcxo(c: &mut dyn Control, v: u16) -> Result<()> {
+        out(c, "reference calibration", req::SET_VCTCXO_CALIBRATION, v)
+    }
+
+    pub fn set_frontend_options(c: &mut dyn Control, flags: u32) -> Result<()> {
+        c.vendor_out(
+            req::SET_FRONTEND_OPTIONS,
+            flags as u16,
+            (flags >> 16) as u16,
+            &[],
+        )
+        .map_err(|e| dev_err("front end options", e))
     }
 
     pub fn set_freq_khz(c: &mut dyn Control, khz: u32) -> Result<()> {
         c.vendor_out(req::SET_FREQ, 0, 0, &khz.to_be_bytes())
             .map_err(|e| dev_err("set frequency", e))
+    }
+
+    /// How far the LO is off the kHz it was set to (Hz): a signed 24-bit
+    /// number of kHz after a byte that says how many bits are the fraction.
+    pub fn freq_delta(c: &mut dyn Control) -> Option<f64> {
+        let v = c.vendor_in(req::GET_FREQ_DELTA, 0, 0, 4).ok()?;
+        let &[bits, lo, mid, hi] = v.as_slice() else {
+            return None;
+        };
+        let n = i32::from_le_bytes([0, lo, mid, hi]) >> 8;
+        Some(f64::from(n) * 1000.0 / 2f64.powi(i32::from(bits)))
     }
 
     pub fn set_agc(c: &mut dyn Control, on: bool, high: bool) -> Result<()> {
@@ -200,9 +272,10 @@ impl HfConfig {
     }
 }
 
-/// Signed 16-bit I/Q, then a mixer by the offset in `offset` (f64 bits, Hz).
-fn mixing_converter(rate: f64, offset: Arc<AtomicU64>) -> feed::Converter {
-    let mut raw = feed::cs16_converter(32768.0);
+/// Signed 16-bit samples, Q before I, times `gain`; then a mixer by the offset
+/// in `offset` (f64 bits, Hz).
+fn mixing_converter(rate: f64, gain: f32, offset: Arc<AtomicU64>) -> feed::Converter {
+    let mut raw = feed::cs16_converter(32768.0 / gain);
     let mut phase = 0f64;
     let mut tmp = Vec::new();
     Box::new(move |b: &[u8], out: &mut Vec<Complex32>| {
@@ -212,6 +285,7 @@ fn mixing_converter(rate: f64, offset: Arc<AtomicU64>) -> feed::Converter {
         // the signal at the wanted centre is at `off` Hz: move it to 0
         let step = -2.0 * std::f64::consts::PI * off / rate;
         out.extend(tmp.iter().map(|&s| {
+            let s = Complex32::new(s.im, s.re);
             let r = s * Complex32::new(phase.cos() as f32, phase.sin() as f32);
             phase = (phase + step) % (2.0 * std::f64::consts::PI);
             r
@@ -219,14 +293,63 @@ fn mixing_converter(rate: f64, offset: Arc<AtomicU64>) -> feed::Converter {
     })
 }
 
+/// The USB interface of the radio, as far as the driver needs it (a trait so
+/// that the tests see the whole start sequence).
+pub trait Port: Control {
+    fn select_alt(&mut self, alt: u8) -> Result<()>;
+    /// Clears a halt that the last program left on the sample endpoint.
+    fn clear_rx_halt(&mut self) -> Result<()>;
+    fn rx_stream(&mut self, transfers: usize, size: usize) -> Result<Box<dyn ByteStream>>;
+}
+
+impl Port for UsbDev {
+    fn select_alt(&mut self, alt: u8) -> Result<()> {
+        self.set_alt(alt)
+    }
+
+    fn clear_rx_halt(&mut self) -> Result<()> {
+        self.clear_halt_in(RX_ENDPOINT)
+    }
+
+    fn rx_stream(&mut self, transfers: usize, size: usize) -> Result<Box<dyn ByteStream>> {
+        self.bulk_in(RX_ENDPOINT, transfers, size)
+    }
+}
+
+/// What the radio is tuned to.
+#[derive(Debug, Clone, Copy)]
+struct Tuner {
+    low_if: bool,
+    ppb: i32,
+    /// The LO last set (0: none yet).
+    khz: u32,
+    /// The error the radio reported for it (Hz).
+    delta: f64,
+}
+
+impl Tuner {
+    /// Tunes to `center`; returns the offset for the mixer.
+    fn tune(&mut self, c: &mut dyn Control, center: Hz) -> Result<f64> {
+        let (khz, off) = tuning(center, self.ppb, self.low_if);
+        if khz != self.khz {
+            proto::set_freq_khz(c, khz)?;
+            self.khz = khz;
+            // no answer: the last one stays, as in libairspyhf
+            if let Some(d) = proto::freq_delta(c) {
+                self.delta = d;
+            }
+        }
+        Ok(off + self.delta)
+    }
+}
+
 /// An Airspy HF+ receiving.
 pub struct AirspyHfSource {
-    ctl: Arc<Mutex<Box<dyn Control>>>,
+    ctl: Arc<Mutex<Box<dyn Port>>>,
     reader: Reader,
     cfg: HfConfig,
     rate: f64,
-    low_if: bool,
-    ppb: i32,
+    tuner: Tuner,
     center: Hz,
     offset: Arc<AtomicU64>,
     has_bias: bool,
@@ -248,28 +371,50 @@ impl AirspyHfSource {
             rusty_air_sdr_core::serial_tail(&f.serial)
         );
         let dev = UsbDev::open(f, 0, &name)?;
-        let stream = dev.bulk_in(RX_ENDPOINT, 8, 65_536)?;
-        Self::start(Box::new(dev), stream, name, cfg)
+        Self::start(Box::new(dev), name, cfg)
     }
 
-    pub fn start(
-        mut ctl: Box<dyn Control>,
-        stream: Box<dyn feed::ByteStream>,
-        name: String,
-        cfg: HfConfig,
-    ) -> Result<AirspyHfSource> {
-        let c = ctl.as_mut();
+    /// Sets the radio up in the order of libairspyhf and starts the stream.
+    pub fn start(mut port: Box<dyn Port>, name: String, cfg: HfConfig) -> Result<AirspyHfSource> {
+        let c = port.as_mut();
+        c.select_alt(ALT_RX)?;
+        // the radio may still stream for a program that ended without stopping it
         let _ = proto::set_receiver(c, false);
-        let rates = proto::samplerates(c)?;
-        let arch = proto::architectures(c, rates.len());
+        let (rates, arch) = match proto::samplerates(c) {
+            Some(r) => {
+                let a = proto::architectures(c, r.len());
+                (r, a)
+            }
+            None => (vec![DEFAULT_RATE], vec![false]),
+        };
         let (idx, r) = crate::airspy::pick_rate(&rates, cfg.rate)
             .ok_or_else(|| Error::Device("Airspy HF+: the radio lists no sample rates".into()))?;
-        proto::set_samplerate_index(c, idx as u16)?;
         let rate = f64::from(r);
-        let low_if = arch.get(idx).copied().unwrap_or(false);
-        let ppb = proto::calibration(c) - (cfg.ppm * 1000.0).round() as i32;
-        let (khz, off) = tuning(cfg.center, ppb, rate, low_if);
-        proto::set_freq_khz(c, khz)?;
+        let flash = proto::flash_config(c);
+        if let Some(f) = flash {
+            for r in [
+                proto::set_vctcxo(c, f.vctcxo),
+                proto::set_frontend_options(c, f.frontend),
+            ] {
+                if let Err(e) = r {
+                    log::warn!("{e}");
+                }
+            }
+        }
+        let mut tuner = Tuner {
+            low_if: arch.get(idx).copied().unwrap_or(false),
+            ppb: flash.unwrap_or_default().ppb - (cfg.ppm * 1000.0).round() as i32,
+            khz: 0,
+            delta: 0.0,
+        };
+        let _ = c.clear_rx_halt();
+        if !tuner.low_if {
+            // the radio must not be below the lowest LO of the new rate
+            proto::set_freq_khz(c, MIN_ZERO_IF_KHZ)?;
+        }
+        proto::set_samplerate_index(c, idx as u16)?;
+        let gain = proto::filter_gain(c);
+        let off = tuner.tune(c, cfg.center)?;
         match cfg.agc {
             Some(high) => proto::set_agc(c, true, high)?,
             None => {
@@ -277,31 +422,34 @@ impl AirspyHfSource {
                 proto::set_att(c, att_for(cfg.gain, cfg.preamp).0)?;
             }
         }
-        // off unless the user asked for it, whatever the radio was left in
+        // off unless the user asked for it, whatever the radio was left in and
+        // whatever the front end options do: so always after them
         proto::set_lna(c, cfg.preamp)?;
         let has_bias = proto::bias_tee_count(c) > 0;
         let bias_on = cfg.bias && has_bias;
         if bias_on {
             proto::set_bias_tee(c, true)?;
         }
-        proto::set_receiver(c, true)?;
         let offset = Arc::new(AtomicU64::new(off.to_bits()));
+        proto::set_receiver(c, false)?;
+        let _ = c.clear_rx_halt();
+        let stream = c.rx_stream(TRANSFERS, transfer_bytes(r))?;
         let feed = Feed::new(name, feed::DEFAULT_QUEUE);
         let reader = Reader::bytes(
             feed,
             "rusty-air-sdr-airspyhf",
             stream,
-            mixing_converter(rate, Arc::clone(&offset)),
+            mixing_converter(rate, gain, Arc::clone(&offset)),
             Duration::from_secs(3),
         )?;
+        proto::set_receiver(c, true)?;
         Ok(AirspyHfSource {
-            ctl: Arc::new(Mutex::new(ctl)),
+            ctl: Arc::new(Mutex::new(port)),
             reader,
             center: cfg.center,
             cfg,
             rate,
-            low_if,
-            ppb,
+            tuner,
             offset,
             has_bias,
             bias_on,
@@ -310,7 +458,7 @@ impl AirspyHfSource {
 
     /// True when the rate in use runs with a low IF.
     pub fn low_if(&self) -> bool {
-        self.low_if
+        self.tuner.low_if
     }
 
     pub fn set_bias_tee(&mut self, on: bool) -> Result<()> {
@@ -335,8 +483,7 @@ impl Source for AirspyHfSource {
     }
 
     fn set_center_frequency(&mut self, f: Hz) -> Result<Hz> {
-        let (khz, off) = tuning(f, self.ppb, self.rate, self.low_if);
-        proto::set_freq_khz(lock(&self.ctl).as_mut(), khz)?;
+        let off = self.tuner.tune(lock(&self.ctl).as_mut(), f)?;
         self.offset.store(off.to_bits(), Ordering::Relaxed);
         self.center = f;
         Ok(f)
@@ -396,7 +543,7 @@ impl Source for AirspyHfSource {
         self.reader.feed.describe(&format!(
             "{} kHz{}, {g}",
             self.rate / 1e3,
-            if self.low_if { " low IF" } else { "" }
+            if self.tuner.low_if { " low IF" } else { "" }
         ))
     }
 }

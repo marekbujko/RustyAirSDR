@@ -2,46 +2,64 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 use super::*;
-use crate::usb::fake::{ChanStream, Log, Req, log_of};
+use crate::usb::fake::ChanStream;
 use std::sync::mpsc;
 use std::time::Instant;
 
+type Answer = std::result::Result<Vec<u8>, String>;
+
+/// What the driver did to the radio, in order.
+#[derive(Debug, Clone, PartialEq)]
+enum Ev {
+    Alt(u8),
+    ClearHalt,
+    Stream(usize, usize),
+    /// Request, wIndex.
+    In(u8, u16),
+    /// Request, wValue, wIndex, data.
+    Out(u8, u16, u16, Vec<u8>),
+}
+
+/// A radio that refuses every request that libairspyhf would not send: a
+/// wrong direction, wValue, wIndex or length, a too low LO, a stream without
+/// the alternate setting. Zero IF at 912 and 768 kHz, else low IF.
 struct FakeHf {
-    log: Log,
-    cal: i32,
+    log: Arc<Mutex<Vec<Ev>>>,
+    /// The answer to GET_FREQ_DELTA; the test may change it.
+    delta: Arc<Mutex<Answer>>,
+    lists_rates: bool,
+    filter_gain: Answer,
+    flash: Vec<u8>,
+    rx: Option<mpsc::Receiver<Vec<u8>>>,
+    alt: u8,
+    khz: u32,
+    rate: Option<usize>,
 }
 
 const RATES: [u32; 4] = [912_000, 768_000, 384_000, 192_000];
+const LOW_IF: [u8; 4] = [0, 0, 1, 1];
+
+fn stall() -> Answer {
+    Err("the radio refused the request".into())
+}
 
 impl Control for FakeHf {
-    fn vendor_in(
-        &mut self,
-        request: u8,
-        value: u16,
-        index: u16,
-        len: usize,
-    ) -> std::result::Result<Vec<u8>, String> {
-        lock(&self.log).push(Req {
-            dir_in: true,
-            request,
-            value,
-            index,
-            data: vec![],
-        });
-        Ok(match request {
-            req::GET_SAMPLERATES if index == 0 => 4u32.to_le_bytes().to_vec(),
-            req::GET_SAMPLERATES => RATES.iter().flat_map(|r| r.to_le_bytes()).collect(),
-            req::GET_SAMPLERATE_ARCHITECTURES => vec![0, 1, 1, 1],
-            req::CONFIG_READ => {
-                let mut v = CALIBRATION_MAGIC.to_le_bytes().to_vec();
-                v.extend_from_slice(&self.cal.to_le_bytes());
-                v.resize(len, 0xff);
-                v
+    fn vendor_in(&mut self, request: u8, value: u16, index: u16, len: usize) -> Answer {
+        lock(&self.log).push(Ev::In(request, index));
+        match (request, value, index, len) {
+            (req::GET_SAMPLERATES, 0, 0, 4) if self.lists_rates => Ok(4u32.to_le_bytes().to_vec()),
+            (req::GET_SAMPLERATES, 0, 4, 16) if self.lists_rates => {
+                Ok(RATES.iter().flat_map(|r| r.to_le_bytes()).collect())
             }
-            req::GET_BIAS_TEE_COUNT => 1i32.to_le_bytes().to_vec(),
-            _ => vec![1; len.min(1)],
-        })
+            (req::GET_SAMPLERATE_ARCHITECTURES, 0, 4, 4) => Ok(LOW_IF.to_vec()),
+            (req::CONFIG_READ, 0, 0, 256) => Ok(self.flash.clone()),
+            (req::GET_FILTER_GAIN, 0, 0, 1) => self.filter_gain.clone(),
+            (req::GET_FREQ_DELTA, 0, 0, 4) => lock(&self.delta).clone(),
+            (req::GET_BIAS_TEE_COUNT, 0, 0, 4) => Ok(1i32.to_le_bytes().to_vec()),
+            _ => stall(),
+        }
     }
+
     fn vendor_out(
         &mut self,
         request: u8,
@@ -49,19 +67,143 @@ impl Control for FakeHf {
         index: u16,
         data: &[u8],
     ) -> std::result::Result<(), String> {
-        lock(&self.log).push(Req {
-            dir_in: false,
-            request,
-            value,
-            index,
-            data: data.to_vec(),
-        });
-        Ok(())
+        lock(&self.log).push(Ev::Out(request, value, index, data.to_vec()));
+        let zero_if = |i: usize| LOW_IF[i] == 0;
+        let ok = match (request, value, index, data.len()) {
+            (req::SET_FREQ, 0, 0, 4) => {
+                self.khz = u32::from_be_bytes(data.try_into().unwrap());
+                let zero = self.rate.is_none_or(zero_if);
+                self.khz
+                    >= if zero {
+                        MIN_ZERO_IF_KHZ
+                    } else {
+                        MIN_LOW_IF_KHZ
+                    }
+            }
+            (req::SET_SAMPLERATE, 0, 0..4, 0) => {
+                let i = usize::from(index);
+                self.rate = Some(i);
+                !zero_if(i) || self.khz >= MIN_ZERO_IF_KHZ
+            }
+            (req::RECEIVER_MODE, 0, 0, 0) => true,
+            // on: only once the stream is open
+            (req::RECEIVER_MODE, 1, 0, 0) => self.rx.is_none(),
+            (
+                req::SET_AGC | req::SET_AGC_THRESHOLD | req::SET_LNA | req::SET_BIAS_TEE,
+                0..=1,
+                0,
+                0,
+            ) => true,
+            (req::SET_ATT, 0..=8, 0, 0) => true,
+            (req::SET_VCTCXO_CALIBRATION, _, 0, 0) => true,
+            (req::SET_FRONTEND_OPTIONS, _, _, 0) => true,
+            _ => false,
+        };
+        if ok { Ok(()) } else { stall().map(|_| ()) }
     }
 }
 
-fn reqs(l: &[Req], r: u8) -> Vec<&Req> {
-    l.iter().filter(|x| x.request == r).collect()
+impl Port for FakeHf {
+    fn select_alt(&mut self, alt: u8) -> Result<()> {
+        lock(&self.log).push(Ev::Alt(alt));
+        self.alt = alt;
+        Ok(())
+    }
+
+    fn clear_rx_halt(&mut self) -> Result<()> {
+        lock(&self.log).push(Ev::ClearHalt);
+        Ok(())
+    }
+
+    fn rx_stream(&mut self, transfers: usize, size: usize) -> Result<Box<dyn ByteStream>> {
+        lock(&self.log).push(Ev::Stream(transfers, size));
+        match self.rx.take() {
+            Some(rx) if self.alt == ALT_RX => Ok(Box::new(ChanStream(rx))),
+            _ => Err(Error::Device("specified endpoint does not exist".into())),
+        }
+    }
+}
+
+fn flash(magic: u32, ppb: i32, vctcxo: u32, frontend: u32) -> Vec<u8> {
+    let mut v = [magic, ppb as u32, vctcxo, frontend]
+        .map(u32::to_le_bytes)
+        .concat();
+    v.resize(256, 0xff);
+    v
+}
+
+/// A fake with a blank flash and an exact LO, and the sender of its samples.
+fn fake() -> (FakeHf, mpsc::Sender<Vec<u8>>) {
+    let (tx, rx) = mpsc::channel();
+    let f = FakeHf {
+        log: Arc::default(),
+        delta: Arc::new(Mutex::new(Ok(vec![0; 4]))),
+        lists_rates: true,
+        filter_gain: Ok(vec![0]),
+        flash: vec![0xff; 256],
+        rx: Some(rx),
+        alt: 0,
+        khz: 0,
+        rate: None,
+    };
+    (f, tx)
+}
+
+fn start(f: FakeHf, args: &str) -> AirspyHfSource {
+    let cfg = HfConfig::from_args(&Args::parse(args), 768e3).unwrap();
+    AirspyHfSource::start(Box::new(f), "Airspy HF+ 1".into(), cfg).unwrap()
+}
+
+/// The values of the OUT request `r`, in order.
+fn sent(log: &Mutex<Vec<Ev>>, r: u8) -> Vec<u16> {
+    let values = |e: &Ev| match e {
+        Ev::Out(q, v, ..) if *q == r => Some(*v),
+        _ => None,
+    };
+    lock(log).iter().filter_map(values).collect()
+}
+
+/// The LOs set (kHz), in order.
+fn tuned(log: &Mutex<Vec<Ev>>) -> Vec<u32> {
+    let khz = |e: &Ev| match e {
+        Ev::Out(req::SET_FREQ, _, _, d) => Some(u32::from_be_bytes(d[..].try_into().unwrap())),
+        _ => None,
+    };
+    lock(log).iter().filter_map(khz).collect()
+}
+
+fn offset(s: &AirspyHfSource) -> f64 {
+    f64::from_bits(s.offset.load(Ordering::Relaxed))
+}
+
+/// `n` samples of a tone at `hz` as the radio sends them: Q, then I.
+fn wire_tone(hz: f64, rate: f64, n: usize) -> Vec<u8> {
+    (0..n)
+        .flat_map(|k| {
+            let p = 2.0 * std::f64::consts::PI * hz * k as f64 / rate;
+            let i = (16000.0 * p.cos()) as i16;
+            let q = (16000.0 * p.sin()) as i16;
+            [q.to_le_bytes(), i.to_le_bytes()].concat()
+        })
+        .collect()
+}
+
+fn read_n(s: &mut AirspyHfSource, n: usize) -> Vec<Complex32> {
+    let mut got = Vec::new();
+    let mut buf = vec![Complex32::default(); 4096];
+    let until = Instant::now() + Duration::from_secs(5);
+    while got.len() < n && Instant::now() < until {
+        let k = s.read(&mut buf).unwrap();
+        got.extend_from_slice(&buf[..k]);
+    }
+    assert_eq!(got.len(), n);
+    got
+}
+
+/// The frequency of a clean tone, from the mean phase step.
+fn tone_hz(v: &[Complex32], rate: f64) -> f64 {
+    let step: Complex32 = v.windows(2).map(|w| w[1] * w[0].conj()).sum();
+    f64::from(step.arg()) * rate / (2.0 * std::f64::consts::PI)
 }
 
 #[test]
@@ -71,97 +213,176 @@ fn gain_and_tuning_words() {
     assert_eq!(att_for(42.0, false), (1, false));
     assert_eq!(att_for(0.0, true), (8, true));
     assert_eq!(att_for(f32::NAN, false), (8, false));
-    assert_eq!(tuning(7_100_000.0, 0, 768e3, false), (7100, 0.0));
-    let (k, off) = tuning(7_100_300.0, 0, 768e3, true);
-    assert_eq!(k, 7292);
-    assert!((off - (7_100_300.0 - 7_292_000.0)).abs() < 1e-6);
-    let (k, _) = tuning(10e6, 1000, 192e3, false);
-    assert_eq!(k, 10_000);
+    // zero IF: 5 kHz above; low IF: on the centre
+    assert_eq!(tuning(7_100_000.0, 0, false), (7105, -5000.0));
+    assert_eq!(tuning(7_100_300.0, 0, false), (7105, -4700.0));
+    assert_eq!(tuning(7_100_300.0, 0, true), (7100, 300.0));
+    assert_eq!(tuning(7_100_700.0, 0, true), (7101, -300.0));
+    // the lowest LO
+    assert_eq!(tuning(100_000.0, 0, false), (180, -80_000.0));
+    assert_eq!(tuning(60_000.0, 0, true), (84, -24_000.0));
+    assert_eq!(tuning(f64::NAN, 0, true), (84, -84_000.0));
+    // 10 MHz + 50 ppm
+    let (k, off) = tuning(10e6, 50_000, true);
+    assert_eq!(k, 10_001);
+    assert!((off + 500.0).abs() < 1e-6);
+    // the sizes of libairspyhf
+    assert_eq!(transfer_bytes(768_000), 39 * 512);
+    assert_eq!(transfer_bytes(192_000), 10 * 512);
+    assert_eq!(transfer_bytes(1), 512);
     assert!(HfConfig::from_args(&Args::parse("agc=sometimes"), 1e6).is_err());
 }
 
 #[test]
-fn setup_mixes_the_offset_and_shuts_down() {
-    let log = Log::default();
-    let (tx, rx) = mpsc::channel();
-    let cfg = HfConfig::from_args(&Args::parse("freq=7.1003M,gain=30,bias=on"), 700e3).unwrap();
-    let mut s = AirspyHfSource::start(
-        Box::new(FakeHf {
-            log: log.clone(),
-            cal: 0,
-        }),
-        Box::new(ChanStream(rx)),
-        "Airspy HF+ 1".into(),
-        cfg,
-    )
-    .unwrap();
-    assert_eq!(s.sample_rate(), 768e3);
-    assert!(s.low_if());
-    let l = log_of(&log);
-    assert_eq!(reqs(&l, req::SET_SAMPLERATE)[0].index, 1);
-    assert_eq!(reqs(&l, req::SET_FREQ)[0].data, 7292u32.to_be_bytes());
-    assert_eq!(reqs(&l, req::SET_ATT)[0].value, 3);
-    assert_eq!(reqs(&l, req::SET_LNA)[0].value, 0);
-    assert_eq!(reqs(&l, req::SET_BIAS_TEE)[0].value, 1);
-    // a carrier at the wanted centre: in the raw stream it is at the
-    // offset; after the mixer at 0 Hz (constant phase)
-    let off = 7_100_300.0 - 7_292_000.0;
-    let bytes: Vec<u8> = (0..4000)
-        .flat_map(|n| {
-            let p = 2.0 * std::f64::consts::PI * off * n as f64 / 768e3;
-            let i = (16000.0 * p.cos()) as i16;
-            let q = (16000.0 * p.sin()) as i16;
-            [i.to_le_bytes(), q.to_le_bytes()].concat()
-        })
-        .collect();
-    tx.send(bytes).unwrap();
-    let mut got = Vec::new();
-    let mut buf = vec![Complex32::default(); 4096];
-    let until = Instant::now() + Duration::from_secs(5);
-    while got.len() < 4000 && Instant::now() < until {
-        let k = s.read(&mut buf).unwrap();
-        got.extend_from_slice(&buf[..k]);
-    }
-    assert_eq!(got.len(), 4000);
-    for z in &got {
-        assert!(
-            (z.re - 16000.0 / 32768.0).abs() < 2e-3 && z.im.abs() < 2e-3,
-            "{z}"
-        );
-    }
-    s.set_center_frequency(14.074e6).unwrap();
-    s.set_gain(None).unwrap();
-    assert!(s.describe().contains("AGC low"));
+fn start_sequence() {
+    let (mut f, _tx) = fake();
+    f.flash = flash(CALIBRATION_MAGIC, 0, 0x8123, 0x0002_0005);
+    let log = f.log.clone();
+    let s = start(f, "freq=7.1M,gain=30");
+    let out = |r, v| Ev::Out(r, v, 0, vec![]);
+    let freq = |khz: u32| Ev::Out(req::SET_FREQ, 0, 0, khz.to_be_bytes().to_vec());
+    let want = vec![
+        Ev::Alt(1),
+        out(req::RECEIVER_MODE, 0),
+        Ev::In(req::GET_SAMPLERATES, 0),
+        Ev::In(req::GET_SAMPLERATES, 4),
+        Ev::In(req::GET_SAMPLERATE_ARCHITECTURES, 4),
+        Ev::In(req::CONFIG_READ, 0),
+        out(req::SET_VCTCXO_CALIBRATION, 0x8123),
+        Ev::Out(req::SET_FRONTEND_OPTIONS, 5, 2, vec![]),
+        Ev::ClearHalt,
+        freq(180),
+        Ev::Out(req::SET_SAMPLERATE, 0, 1, vec![]),
+        Ev::In(req::GET_FILTER_GAIN, 0),
+        freq(7105),
+        Ev::In(req::GET_FREQ_DELTA, 0),
+        out(req::SET_AGC, 0),
+        out(req::SET_ATT, 3),
+        // after the front end options
+        out(req::SET_LNA, 0),
+        Ev::In(req::GET_BIAS_TEE_COUNT, 0),
+        out(req::RECEIVER_MODE, 0),
+        Ev::ClearHalt,
+        Ev::Stream(16, 39 * 512),
+        out(req::RECEIVER_MODE, 1),
+    ];
+    assert_eq!(*lock(&log), want);
     drop(s);
-    let l = log_of(&log);
-    assert_eq!(
-        reqs(&l, req::SET_FREQ).last().unwrap().data,
-        (14_074u32 + 192).to_be_bytes()
-    );
-    assert_eq!(reqs(&l, req::SET_AGC).last().unwrap().value, 1);
-    assert_eq!(reqs(&l, req::RECEIVER_MODE).last().unwrap().value, 0);
-    assert_eq!(reqs(&l, req::SET_BIAS_TEE).last().unwrap().value, 0);
+    assert_eq!(lock(&log)[want.len()..], [out(req::RECEIVER_MODE, 0)]);
+}
+
+#[test]
+fn a_tone_above_the_centre_stays_above_it() {
+    // zero IF and low IF, with an LO that is 250 Hz off
+    for (rate, lo) in [(768e3, 7_105_000.0), (192e3, 7_100_000.0)] {
+        let (f, tx) = fake();
+        *lock(&f.delta) = Ok(vec![2, 1, 0, 0]);
+        let mut s = start(f, &format!("freq=7.1003M,rate={rate}"));
+        assert_eq!(s.sample_rate(), rate);
+        assert_eq!(s.low_if(), rate < 700e3);
+        for tone in [0.0, 12_000.0, -12_000.0] {
+            let raw = 7_100_300.0 + tone - lo + 250.0;
+            tx.send(wire_tone(raw, rate, 4000)).unwrap();
+            let v = read_n(&mut s, 4000);
+            let hz = tone_hz(&v, rate);
+            assert!((hz - tone).abs() < 5.0, "{rate} {tone}: {hz}");
+            assert!((v[100].norm() - 16000.0 / 32768.0).abs() < 1e-3);
+        }
+    }
+}
+
+#[test]
+fn the_filter_gain_scales_the_samples() {
+    for (answer, k) in [(Ok(vec![20]), 0.1), (stall(), 1.0), (Ok(vec![]), 1.0)] {
+        let (mut f, tx) = fake();
+        f.filter_gain = answer;
+        let mut s = start(f, "freq=7M");
+        tx.send(wire_tone(0.0, 768e3, 10)).unwrap();
+        let v = read_n(&mut s, 10);
+        assert!((v[5].norm() - k * 16000.0 / 32768.0).abs() < 1e-4, "{k}");
+    }
+}
+
+#[test]
+fn retune_uses_the_reported_delta() {
+    let (f, _tx) = fake();
+    let (log, delta) = (f.log.clone(), f.delta.clone());
+    // -1.5 kHz: -3 with one bit of fraction
+    *lock(&delta) = Ok(vec![1, 0xfd, 0xff, 0xff]);
+    let mut s = start(f, "freq=14M,rate=192k");
+    assert_eq!(tuned(&log), [14_000]);
+    assert_eq!(offset(&s), -1500.0);
+    // the same kHz: only the mixer moves
+    s.set_center_frequency(14_000_200.0).unwrap();
+    assert_eq!(tuned(&log), [14_000]);
+    assert_eq!(offset(&s), -1300.0);
+    // no answer or a short one: the last delta stays
+    for (answer, khz) in [(stall(), 14_074), (Ok(vec![0; 3]), 14_080)] {
+        *lock(&delta) = answer;
+        s.set_center_frequency(f64::from(khz) * 1e3).unwrap();
+        assert_eq!(tuned(&log).last(), Some(&khz));
+        assert_eq!(offset(&s), -1500.0);
+    }
+    *lock(&delta) = Ok(vec![8, 0x00, 0x01, 0x00]);
+    s.set_center_frequency(50_000.0).unwrap();
+    assert_eq!(tuned(&log).last(), Some(&84));
+    assert_eq!(offset(&s), -33_000.0);
 }
 
 #[test]
 fn stored_calibration_is_used() {
-    let log = Log::default();
-    let (_tx, rx) = mpsc::channel();
-    let cfg = HfConfig::from_args(&Args::parse("freq=10M"), 912e3).unwrap();
-    let s = AirspyHfSource::start(
-        Box::new(FakeHf {
-            log: log.clone(),
-            cal: 50_000,
-        }),
-        Box::new(ChanStream(rx)),
-        "x".into(),
-        cfg,
-    )
-    .unwrap();
+    // 10 MHz * (1 + 50 ppm - 10 ppm) = 10.0004 MHz
+    let (mut f, _tx) = fake();
+    f.flash = flash(CALIBRATION_MAGIC, 50_000, 7, 0);
+    let log = f.log.clone();
+    let s = start(f, "freq=10M,rate=192k,ppm=10");
+    assert_eq!(tuned(&log), [10_000]);
+    assert!((offset(&s) - 400.0).abs() < 1e-6);
+    assert_eq!(sent(&log, req::SET_VCTCXO_CALIBRATION), [7]);
+    assert_eq!(sent(&log, req::SET_FRONTEND_OPTIONS), [0]);
+    // another magic, or a short answer: nothing of it is used
+    let short = flash(CALIBRATION_MAGIC, 50_000, 7, 1)[..16].to_vec();
+    for flash in [flash(1, 50_000, 7, 1), short] {
+        let (mut f, _tx) = fake();
+        f.flash = flash;
+        let log = f.log.clone();
+        let s = start(f, "freq=10M,rate=192k");
+        assert_eq!(offset(&s), 0.0);
+        assert!(sent(&log, req::SET_VCTCXO_CALIBRATION).is_empty());
+        assert!(sent(&log, req::SET_FRONTEND_OPTIONS).is_empty());
+    }
+}
+
+#[test]
+fn a_radio_without_a_rate_list_runs_at_768k() {
+    let (mut f, _tx) = fake();
+    f.lists_rates = false;
+    let log = f.log.clone();
+    let s = start(f, "freq=7M,rate=192k");
+    assert_eq!(s.sample_rate(), 768e3);
     assert!(!s.low_if());
-    // 10 MHz * (1 + 50 ppm) = 10.0005 MHz -> 10001 kHz (rounded)
-    assert_eq!(
-        reqs(&log_of(&log), req::SET_FREQ)[0].data,
-        10_001u32.to_be_bytes()
-    );
+    assert!(lock(&log).contains(&Ev::Out(req::SET_SAMPLERATE, 0, 0, vec![])));
+    assert_eq!(tuned(&log), [180, 7005]);
+}
+
+#[test]
+fn only_the_user_switches_the_preamp() {
+    let (mut f, _tx) = fake();
+    f.flash = flash(CALIBRATION_MAGIC, 0, 0, u32::MAX);
+    let log = f.log.clone();
+    let mut s = start(f, "freq=7M,gain=48,bias=on");
+    s.set_gain(None).unwrap();
+    assert!(s.describe().contains("AGC low"));
+    s.set_gain(Some(48.0)).unwrap();
+    s.set_center_frequency(14e6).unwrap();
+    assert_eq!(sent(&log, req::SET_LNA), [0]);
+    assert_eq!(sent(&log, req::SET_AGC), [0, 1, 0]);
+    assert_eq!(sent(&log, req::SET_AGC_THRESHOLD), [0]);
+    s.set_amp(true).unwrap();
+    assert_eq!(sent(&log, req::SET_LNA), [0, 1]);
+    drop(s);
+    assert_eq!(sent(&log, req::SET_BIAS_TEE), [1, 0]);
+    assert_eq!(sent(&log, req::RECEIVER_MODE), [0, 0, 1, 0]);
+    // the flash is never written
+    assert!(!lock(&log).iter().any(|e| matches!(e, Ev::Out(6, ..))));
 }
