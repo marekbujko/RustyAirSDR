@@ -59,6 +59,7 @@ impl RustyAirSdrApp {
                 new_memories: &self.memories_in,
                 requests: &mut req,
             };
+            p.main_sound(ctx, self.s.volume, &self.s.audio_device);
             p.tick(&mut cx);
             let id = p.id().to_owned();
             let mut open = self.open_set().contains(&id);

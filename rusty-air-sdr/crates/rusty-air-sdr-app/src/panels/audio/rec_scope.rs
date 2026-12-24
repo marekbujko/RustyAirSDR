@@ -7,7 +7,8 @@
 //! second mode that plays is saved instead of the first. Without a line on
 //! the screen the user would expect the file to hold what is heard.
 
-use rusty_air_sdr_engine::Snapshot;
+use rusty_air_sdr_core::Hz;
+use rusty_air_sdr_engine::{SecondSpec, Snapshot};
 use rusty_air_sdr_modes::registry;
 
 /// The hover text of "Record audio".
@@ -17,9 +18,19 @@ pub(super) const TIP: &str = "Record the sound of the tuned channel. The channel
 pub(super) const RECORD: &str = "Record audio saves";
 pub(super) const COPY: &str = "The copy plays";
 
+/// The second mode, while its sound plays (and is recorded) in place of the sound of the first.
+fn second(s: &Snapshot) -> Option<SecondSpec> {
+    s.second.spec.filter(|m| m.audio && s.second.active && s.running)
+}
+
+/// The mode and the frequency of the sound that is recorded, for the name of its file; `mode` and `freq` are the tuned ones.
+pub(super) fn recorded<'a>(s: &Snapshot, mode: &'a str, freq: Hz) -> (&'a str, Hz) {
+    second(s).map_or((mode, freq), |m| (m.mode.0, m.freq))
+}
+
 /// What `who` takes now; None when only the tuned channel can play.
 fn text(s: &Snapshot, who: &str) -> Option<String> {
-    if let Some(m) = s.second.spec.filter(|m| m.audio && s.second.active && s.running) {
+    if let Some(m) = second(s) {
         return Some(format!("{who} the second mode ({}, {:.5} MHz), which plays now.", registry::name(m.mode), m.freq / 1e6));
     }
     (!s.listen.is_empty()).then(|| {
