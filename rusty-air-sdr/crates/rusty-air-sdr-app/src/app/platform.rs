@@ -287,7 +287,7 @@ impl RustyAirSdrApp {
                     match value.filter(|v| v.is_finite()) {
                         Some(v) => {
                             // the first stage by hand keeps the others where they are
-                            for st in &self.snap.gain_stages {
+                            for st in self.snap.gain_stages.iter().filter(|st| !st.auto) {
                                 self.s.stage_gains.entry(st.key.clone()).or_insert(st.value);
                             }
                             self.s.stage_gains.insert(key, v);

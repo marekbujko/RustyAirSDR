@@ -36,6 +36,10 @@ impl RustyAirSdrApp {
             audio_device: self.s.audio_device.clone(),
             unpaced: false,
         };
+        if self.sent.source.as_ref().is_some_and(|old| *old != source) {
+            // the source form changed while no engine ran
+            self.forget_power_switches();
+        }
         self.engine = EngineSlot::spawn(cfg, start_now);
         self.tune_seq = 0;
         self.sent = Sent {
@@ -141,6 +145,20 @@ impl RustyAirSdrApp {
         }
     }
 
+    /// Another radio: the switches of the amp and of the antenna power were for
+    /// the old one.
+    fn forget_power_switches(&mut self) {
+        // Nothing is sent: the new radio opens with its own default (off unless
+        // its arguments say on), and the switch shows it from the snapshot.
+        self.s.rf_amp = false;
+        self.sent.rf_amp = None;
+        // the same for antenna power: DC on another radio's antenna
+        // socket only when the user turns it on there
+        self.s.bias_tee = false;
+        self.s.bias_tee_radio = None;
+        self.sent.bias_tee = None;
+    }
+
     /// Send the source form to the engine (or show what is wrong with it).
     pub(super) fn apply_source(&mut self) {
         match self.s.source.to_kind() {
@@ -157,16 +175,7 @@ impl RustyAirSdrApp {
                     self.sent.center = None;
                 }
                 if self.sent.source.as_ref().is_some_and(|old| *old != k) {
-                    // another radio: the amp switch was for the old one. Nothing is
-                    // sent: the new radio opens with its own default (off unless its
-                    // arguments say on), and the switch shows it from the snapshot.
-                    self.s.rf_amp = false;
-                    self.sent.rf_amp = None;
-                    // the same for antenna power: DC on another radio's antenna
-                    // socket only when the user turns it on there
-                    self.s.bias_tee = false;
-                    self.s.bias_tee_radio = None;
-                    self.sent.bias_tee = None;
+                    self.forget_power_switches();
                 }
                 if self.engine.is_ok() && self.send(Command::SetSource(k.clone())) {
                     // a KiwiSDR, OpenWebRX ... server goes to the top of the saved

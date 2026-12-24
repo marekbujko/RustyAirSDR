@@ -110,3 +110,26 @@ fn the_settings_gain_row_shows_the_stages_of_the_radio() {
         assert!(h.state().0.s.stage_gains.is_empty(), "drawing alone changes no stage");
     }
 }
+
+/// A stage in the hands of the radio's own AGC says "auto", not a number the
+/// radio did not give, on the desktop and on the phone.
+#[test]
+fn a_stage_under_the_radio_s_agc_says_auto() {
+    use rusty_air_sdr_core::GainStage;
+    for size in [vec2(1400.0, 840.0), PHONE] {
+        let mut app = new_app();
+        let mut lna = GainStage::new("airspy.lna", "LNA", (0.0, 14.0), 1.0, "", 0.0);
+        lna.auto = true;
+        let vga = GainStage::new("airspy.vga", "VGA", (0.0, 15.0), 1.0, "", 5.0);
+        app.snap = Arc::new(Snapshot { running: true, sample_rate: 2.5e6, gain_stages: vec![lna, vga], ..Snapshot::default() });
+        (app.s.gain_auto, app.settings_window.open, app.settings_window.cat) = (true, true, Category::Radio);
+        let mut h = harness(app, size);
+        h.run();
+        let autos = h.query_all_by(|n| n.value().as_deref() == Some("auto")).count();
+        // the left panel draws them too on the desktop; the VGA keeps its number
+        let want = if size == PHONE { 1 } else { 2 };
+        assert_eq!(autos, want, "{size:?}: only the LNA says auto");
+        let values: Vec<String> = h.query_all_by(|n| n.value().is_some()).filter_map(|n| n.value()).collect();
+        assert!(values.iter().any(|v| v.trim_end_matches(".0") == "5"), "{size:?}: {values:?}");
+    }
+}
