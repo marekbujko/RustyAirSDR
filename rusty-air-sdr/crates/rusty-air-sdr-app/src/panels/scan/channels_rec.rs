@@ -150,7 +150,7 @@ fn write(path: &Path, rx: &Receiver<AudioBlock>, error: &Mutex<String>, stop: &A
             return;
         }
     }
-    if let Some(Err(e)) = w.map(|(x, _)| x.finish_file()) {
+    if let Some(Err(e)) = w.map(|(x, watch)| x.finish_file().and_then(|()| Ok(watch.check_end()?))) {
         fail(e.to_string());
     }
 }
