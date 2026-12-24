@@ -386,6 +386,10 @@ one tab inside it.
 - **P5.** A table that needs more than three columns shows each row as two lines: the main thing, then the details.
 - **P6.** The reason why something is greyed is visible as text.
 - **P7.** A picked item leads to its result: after picking a mode or a file, the Spectrum tab opens.
+- **P8.** A finger on the spectrum or the waterfall moves the view. Only a drag that starts within 22 points of the
+  channel line, where the handle on the waterfall is, moves the channel (`app/plot_touch/marker.rs`). The start of
+  the touch decides it, until the finger is up; a second finger makes it a pinch. Anything else on the plot that a
+  finger can drag needs a handle that shows, too.
 
 A feature that makes no sense on a phone (docking) is left out on purpose, and the pull request says so.
 

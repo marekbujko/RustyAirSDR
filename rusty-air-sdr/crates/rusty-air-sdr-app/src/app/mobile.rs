@@ -51,6 +51,8 @@ pub(super) struct MobileUi {
     pub notice: Option<(String, f64)>,
     /// When a finger was last on the screen (seconds of egui's clock).
     pub last_touch: f64,
+    /// What the finger on the spectrum or the waterfall moves.
+    pub grab: super::plot_touch::marker::Grab,
     /// The row of the receivers is not on the screen: the More tab can add one. And it was asked to.
     pub offer_receiver: bool,
     pub add_receiver: bool,

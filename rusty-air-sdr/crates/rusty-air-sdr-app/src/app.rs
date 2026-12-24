@@ -185,8 +185,8 @@ pub struct RustyAirSdrApp {
     /// The user's speech codec plug-ins (installed for the voice modes at start) and Help > Voice codecs.
     codecs: Arc<rusty_air_sdr_codecs::Codecs>,
     codecs_window: crate::widgets::codecs::CodecsWindow,
-    /// The band centre that the waterfall history is lined up with.
-    waterfall_center: Option<Hz>,
+    /// The band centre that the waterfall history is lined up with, and the centre of its newest row.
+    waterfall_center: Option<(Hz, Hz)>,
     /// The part of the band that the spectrum shows (fractions), for the engine.
     spectrum_view: Option<(f64, f64)>,
     /// `Options::zoom`, until it is set.

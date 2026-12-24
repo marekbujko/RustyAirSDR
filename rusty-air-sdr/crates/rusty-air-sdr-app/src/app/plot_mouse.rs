@@ -101,7 +101,7 @@ impl RustyAirSdrApp {
             if resp.clicked_by(PointerButton::Primary)
                 && let Some(p) = resp.interact_pointer_pos()
             {
-                self.identify_click(self.band(), axis, p.x);
+                self.identify_click(self.picture().0, axis, p.x);
             }
             if resp.hovered() {
                 ui.ctx().set_cursor_icon(CursorIcon::Help);
@@ -154,7 +154,7 @@ impl RustyAirSdrApp {
         };
         ui.weak(format_freq(freq));
         if ui.button("Identify signal").on_hover_text("Find out what the signal at this frequency is (the Signal identifier window)").clicked() {
-            let (lo, hi) = self.identify_rf(self.band(), axis, freq);
+            let (lo, hi) = self.identify_rf(self.picture().0, axis, freq);
             self.ask_identify(crate::panels::IdentifyAsk::Region(lo, hi));
             ui.close();
         }

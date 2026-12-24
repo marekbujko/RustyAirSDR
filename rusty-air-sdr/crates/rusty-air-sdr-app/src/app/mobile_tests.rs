@@ -16,6 +16,8 @@ use egui_kittest::kittest::Queryable;
 mod sheets;
 #[path = "mobile_floor_tests.rs"]
 mod floor;
+#[path = "mobile_marker_tests.rs"]
+mod marker;
 #[path = "mobile_display_tests.rs"]
 mod display;
 
