@@ -108,6 +108,10 @@ impl<T: Send + 'static> Job<T> {
     fn running(&self) -> bool {
         self.0.is_some()
     }
+    /// The answer of a job that runs, when it is there.
+    fn wait(&mut self) -> Option<T> {
+        self.0.take()?.recv().ok()
+    }
     fn poll(&mut self) -> Option<T> {
         let r = self.0.as_ref()?.try_recv();
         match r {

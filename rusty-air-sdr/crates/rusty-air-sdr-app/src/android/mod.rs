@@ -110,6 +110,13 @@ pub(crate) fn inset_panels(ui: &mut egui::Ui) {
     let ppp = ui.ctx().pixels_per_point();
     let window_px = ui.ctx().viewport_rect().height() * ppp;
     let (top, bottom) = insets::insets(activity, insets_of(window_px, (r.top, r.bottom), ppp), ppp, MAX_INSET);
+    // upright, the screen keyboard is an inset too: the page ends above it
+    let bottom = if keyboard::upright_typing(ui.ctx()) {
+        ui.ctx().request_repaint_after(insets::REFRESH);
+        insets::bottom(activity, ppp, 0.6 * window_px / ppp).max(bottom)
+    } else {
+        bottom
+    };
     if top > 0.0 {
         egui::Panel::top("android-inset-top").exact_size(top).show_separator_line(false).show(ui, |_| {});
     }

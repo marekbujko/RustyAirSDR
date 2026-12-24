@@ -26,6 +26,7 @@ impl egui::Plugin for Keyboard {
 
     fn on_end_pass(&mut self, ui: &mut Ui) {
         let typing = ui.output(|o| o.ime.is_some());
+        ui.data_mut(|d| d.insert_temp(typing_id(), typing));
         let size = ui.ctx().viewport_rect().size();
         // a tap into the field shows it again after the user has closed it
         let tap = ui.input(|i| i.pointer.any_click());
@@ -37,6 +38,16 @@ impl egui::Plugin for Keyboard {
             call(false);
         }
     }
+}
+
+fn typing_id() -> egui::Id {
+    egui::Id::unique("android-typing")
+}
+
+/// A text field had the keyboard in the last frame, and the phone is upright.
+pub(super) fn upright_typing(ctx: &egui::Context) -> bool {
+    let size = ctx.viewport_rect().size();
+    size.y > size.x && ctx.data(|d| d.get_temp(typing_id())).unwrap_or(false)
 }
 
 fn call(on: bool) {

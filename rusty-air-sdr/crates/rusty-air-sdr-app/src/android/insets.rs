@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 /// The height of the status bar when Android gives no value, points.
 const DEFAULT_TOP: f32 = 28.0;
 /// The time between two reads (the insets change when the screen turns).
-const REFRESH: Duration = Duration::from_millis(700);
+pub(super) const REFRESH: Duration = Duration::from_millis(700);
 
 /// The insets of the window in pixels (`None`: Android gave none).
 type WindowInsets = Option<Sides>;
@@ -100,6 +100,11 @@ pub(super) fn combine(content: (f32, f32), window: Option<(i32, i32)>, pixels_pe
 /// `activity`: the number of the current activity (`super::current`).
 pub(super) fn insets(activity: u64, content: (f32, f32), pixels_per_point: f32, max: f32) -> (f32, f32) {
     combine(content, read(activity).map(|s| (s.top, s.bottom)), pixels_per_point, max)
+}
+
+/// What covers the bottom of the window, with the screen keyboard, points.
+pub(super) fn bottom(activity: u64, pixels_per_point: f32, max: f32) -> f32 {
+    read(activity).map_or(0.0, |s| combine((0.0, 0.0), Some((0, s.bottom)), pixels_per_point, max).1)
 }
 
 /// The same at the sides: (left, right), points.

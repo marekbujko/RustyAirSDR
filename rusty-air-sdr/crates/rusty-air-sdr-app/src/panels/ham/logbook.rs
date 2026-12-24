@@ -6,6 +6,8 @@
 use super::hub::Hub;
 use super::*;
 
+#[cfg(test)]
+mod file_tests;
 mod log_tools;
 use log_tools::label_or;
 
@@ -32,7 +34,8 @@ pub(super) struct LogPanel {
     loaded: bool,
     load_job: Job<Result<Logbook, String>>,
     save_job: Job<Result<(), String>>,
-    /// The log file is being read or could not be read: it is not written.
+    /// The log file is being read or could not be read: it is not written. Meanwhile, and without a file, `book` holds
+    /// only QSOs that are in no file.
     unread: bool,
     /// An export (ADIF, Cabrillo): its own job, so neither it nor the autosave loses its note.
     export_job: Job<Result<String, String>>,
@@ -85,7 +88,49 @@ impl LogPanel {
 }
 
 impl LogPanel {
+    /// Before another file: `book` keeps the QSOs that are in no file, and they go into the next one. The QSOs of a
+    /// file leave it, the last ones written first. False: they could not be written, and nothing changed.
+    fn leave_file(&mut self) -> bool {
+        if self.s.path.is_empty() || self.unread {
+            return true;
+        }
+        // the running save holds an older text of the same file: this one must come after it
+        let failed = self.save_job.wait().and_then(Result::err);
+        if (self.dirty || failed.is_some())
+            && let Err(e) = write_atomic(PathBuf::from(&self.s.path), self.book.export_adif())
+        {
+            self.dirty = true;
+            self.status = format!("The log stays open, it could not be saved: {e}");
+            return false;
+        }
+        self.dirty = false;
+        self.book = new_logbook();
+        self.book.enrich = self.enricher();
+        true
+    }
+
+    /// "New...": a file for a new log.
+    fn new_file(&mut self, path: String) {
+        if !self.leave_file() {
+            return;
+        }
+        self.loaded = true;
+        self.load_job = Job::none();
+        self.s.path = path;
+        self.unread = false;
+        self.status = match self.book.len() {
+            0 => String::new(),
+            n => format!("New log with the {n} QSOs that were not in a file yet."),
+        };
+        self.changed();
+    }
+
     pub(super) fn open(&mut self, path: String) {
+        if !self.leave_file() {
+            return;
+        }
+        self.loaded = true;
+        self.hits_for = "\u{0}".into();
         self.s.path = path.clone();
         self.unread = true;
         self.load_job = Job::start(move || {
@@ -116,19 +161,21 @@ impl LogPanel {
 
     pub(super) fn log_ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
         // quick entry
-        ui.horizontal_wrapped(|ui| {
+        let mut typing = false;
+        let row = ui.horizontal_wrapped(|ui| {
             ui.label("Call");
             let r = ui.add(egui::TextEdit::singleline(&mut self.entry.call).desired_width(90.0));
+            typing |= r.has_focus();
             let name_lbl = ui.label("Mode");
-            ui.add(egui::TextEdit::singleline(&mut self.entry.mode).desired_width(50.0)).labelled_by(name_lbl.id);
+            typing |= ui.add(egui::TextEdit::singleline(&mut self.entry.mode).desired_width(50.0)).labelled_by(name_lbl.id).has_focus();
             let name_lbl = ui.label("Sent");
-            ui.add(egui::TextEdit::singleline(&mut self.entry.rst_sent).desired_width(40.0)).labelled_by(name_lbl.id);
+            typing |= ui.add(egui::TextEdit::singleline(&mut self.entry.rst_sent).desired_width(40.0)).labelled_by(name_lbl.id).has_focus();
             let name_lbl = ui.label("Rcvd");
-            ui.add(egui::TextEdit::singleline(&mut self.entry.rst_rcvd).desired_width(40.0)).labelled_by(name_lbl.id);
+            typing |= ui.add(egui::TextEdit::singleline(&mut self.entry.rst_rcvd).desired_width(40.0)).labelled_by(name_lbl.id).has_focus();
             let name_lbl = ui.label("Grid");
-            ui.add(egui::TextEdit::singleline(&mut self.entry.grid).desired_width(60.0)).labelled_by(name_lbl.id);
+            typing |= ui.add(egui::TextEdit::singleline(&mut self.entry.grid).desired_width(60.0)).labelled_by(name_lbl.id).has_focus();
             let name_lbl = ui.label("Comment");
-            ui.add(egui::TextEdit::singleline(&mut self.entry.comment).desired_width(120.0)).labelled_by(name_lbl.id);
+            typing |= ui.add(egui::TextEdit::singleline(&mut self.entry.comment).desired_width(120.0)).labelled_by(name_lbl.id).has_focus();
             let freq = cx.center + cx.offset;
             let band = band_name_for(freq);
             ui.label(format!("{:.3} MHz {band}", freq / 1e6));
@@ -154,6 +201,7 @@ impl LogPanel {
                 self.changed();
             }
         });
+        crate::widgets::sheet::keep_in_view(ui, egui::Id::unique("ham-log-entry"), row.response.rect, typing);
         let call = self.entry.call.trim();
         if !call.is_empty() {
             let hit = DxccDb::builtin().lookup(call);
@@ -344,7 +392,6 @@ impl Panel for LogPanel {
     }
     fn tick(&mut self, _cx: &mut PanelCtx<'_>) {
         if !self.loaded && !self.s.path.is_empty() && !self.load_job.running() {
-            self.loaded = true;
             let p = self.s.path.clone();
             self.open(p);
         }
@@ -353,9 +400,20 @@ impl Panel for LogPanel {
                 Ok(mut lb) => {
                     self.unread = false;
                     lb.enrich = self.enricher();
-                    self.book = lb;
+                    let extra = std::mem::replace(&mut self.book, lb);
+                    let mut added = 0;
+                    for q in extra.qsos() {
+                        if self.book.find_dupe(&q.call, &q.band, &q.mode, true, true, q.start_utc, 60.0, 0).is_none() {
+                            self.book.add(q.clone());
+                            added += 1;
+                        }
+                    }
                     self.publish = true;
                     self.status = format!("{} QSOs", self.book.len());
+                    if added > 0 {
+                        self.dirty = true;
+                        self.status += &format!(", {added} of them were not in a file yet");
+                    }
                     self.hits_for = "\u{0}".into();
                 }
                 Err(e) => self.status = format!("Cannot open the log: {e}. New QSOs are not saved until it opens."),
@@ -388,18 +446,12 @@ impl Panel for LogPanel {
             if ui.button("Open...").clicked()
                 && let Some(p) = pick_file("Open log", &["adi", "adif"])
             {
-                self.loaded = true;
                 self.open(p.to_string_lossy().into_owned());
             }
             if ui.button("New...").clicked()
                 && let Some(p) = save_file("New log", "rusty-air-sdr-log.adi")
             {
-                self.loaded = true;
-                self.book = new_logbook();
-                self.book.enrich = self.enricher();
-                self.s.path = p.to_string_lossy().into_owned();
-                self.unread = false;
-                self.changed();
+                self.new_file(p.to_string_lossy().into_owned());
             }
             if ui.button("Import ADIF...").clicked()
                 && let Some(p) = pick_file("Import ADIF", &["adi", "adif"])
@@ -446,8 +498,12 @@ impl Panel for LogPanel {
         serde_json::to_string(&self.s).ok()
     }
     fn load(&mut self, saved: &str) {
+        // the log of the settings before (a workspace is loaded while the app runs)
+        self.leave_file();
         self.s = load_json(saved);
         self.loaded = false;
+        self.load_job = Job::none();
+        self.unread = !self.s.path.is_empty();
         self.load_cty();
     }
 }
