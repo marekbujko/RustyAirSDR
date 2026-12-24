@@ -495,8 +495,10 @@ fn a_gap_in_a_recording_is_told_in_the_width_of_the_phone() {
     h.run();
     crate::filedlg::set_notice(crate::panels::audio::pause_text(49.4));
     h.step();
+    h.step(); // the bar has the height of the note from the second frame on
     let r = h.get_by_label_contains("paused for 49 s").rect();
     assert!(r.left() >= 0.0 && r.right() <= PHONE.x, "{r:?}");
     let ok = h.get_by_label("OK").rect();
-    assert!(ok.right() <= PHONE.x && ok.bottom() <= PHONE.y, "{ok:?}");
+    assert!(ok.right() <= PHONE.x && ok.bottom() <= PHONE.y && ok.height() >= 44.0, "{ok:?}");
+    assert!(ok.top() > 600.0 && r.right() <= ok.left(), "beside the text, and the note is not higher than it: {r:?} {ok:?}");
 }

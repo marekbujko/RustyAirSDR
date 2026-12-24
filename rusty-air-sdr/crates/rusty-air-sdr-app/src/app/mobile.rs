@@ -281,9 +281,13 @@ impl RustyAirSdrApp {
             return;
         }
         let mut close = false;
-        ui.horizontal_wrapped(|ui| {
-            ui.label(text);
-            close = ui.small_button("OK").clicked();
+        ui.horizontal_top(|ui| {
+            let w = ui.available_width() - TOUCH_H - ui.spacing().item_spacing.x;
+            ui.vertical(|ui| {
+                ui.set_width(w);
+                ui.add(egui::Label::new(text).wrap());
+            });
+            close = ui.add_sized(vec2(TOUCH_H, TOUCH_H), egui::Button::new("OK")).clicked();
         });
         if close {
             self.mobile.notice = None;
