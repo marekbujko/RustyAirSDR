@@ -304,7 +304,32 @@ fn a_damaged_part_and_one_copy_of_it() {
         let mut p = LogPanel::new(Hub::default());
         p.open(d.file("a.adi"));
         settle(&mut p);
-        assert!(p.status.contains("1 records"), "{}", p.status);
+        assert!(p.status.contains("2 records"), "{}", p.status);
     }
     assert!(has(&d.file("a-original.adi"), "40m") && !std::path::Path::new(&d.file("a-original-2.adi")).exists());
+}
+
+#[test]
+fn a_file_that_another_program_spoils_gets_all_contacts_again() {
+    let d = Dir::new("spoiled");
+    let mut p = LogPanel::new(Hub::default());
+    let all = ["K1ABC", "W2XYZ", "DL1AA", "F5AAA"];
+    for c in all {
+        log(&mut p, c);
+    }
+    p.new_file(d.file("a.adi"));
+    settle(&mut p);
+    let text = std::fs::read_to_string(d.file("a.adi")).expect("log");
+    let second = text.find("W2XYZ").expect("the second contact");
+    let first = text[..second].to_ascii_uppercase().rfind("<EOR>").expect("its end") + 5;
+    // emptied, cut in a record, cut behind a record, and the new log of another window
+    for (n, left) in ["", &text[..second + 12], &text[..first], "<EOH><CALL:5>G0AAA<BAND:3>40m<MODE:2>CW<QSO_DATE:8>20260101<TIME_ON:6>120000<EOR>"].into_iter().enumerate() {
+        std::fs::write(d.file("a.adi"), left).expect("file");
+        let new = format!("N{n}NEW");
+        log(&mut p, &new);
+        settle(&mut p);
+        assert!(all.iter().chain([&new.as_str()]).all(|c| calls(&p).iter().filter(|x| *x == c).count() == 1 && has(&d.file("a.adi"), c)), "{n}: {:?}", calls(&p));
+        assert!(p.status.contains("in it again"), "{n}: {}", p.status);
+    }
+    assert!(calls(&p).contains(&"G0AAA"));
 }

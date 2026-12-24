@@ -25,7 +25,12 @@ pub(super) struct Written {
     /// What another window did to the file: the QSOs that it logged and those that it deleted.
     added: Vec<LogQso>,
     removed: HashSet<Key>,
+    /// The QSOs that the file had lost in another way, and has again.
+    restored: usize,
 }
+
+/// More QSOs than this at once are no work of a person in another window.
+const MOST_DELETED: usize = 10;
 
 /// One contact in two copies of a log: call, band, mode, start.
 type Key = (String, String, String, i64);
@@ -43,7 +48,7 @@ fn stamp(p: &Path) -> Stamp {
 pub(super) fn write_log(path: PathBuf, text: String, seen: Option<Seen>) -> Saved {
     let _one = lock(&path);
     let now = stamp(&path);
-    let (mut text, mut added, mut removed) = (text, Vec::new(), HashSet::new());
+    let (mut text, mut added, mut removed, mut restored) = (text, Vec::new(), HashSet::new(), 0);
     if let Some(seen) = seen.filter(|s| now.is_some() && now != s.0) {
         let mut other = Logbook::new();
         let left_out = other.load(&path).map_err(|e| format!("another program changed the file, and it cannot be read now: {e}"))?;
@@ -58,14 +63,22 @@ pub(super) fn write_log(path: PathBuf, text: String, seen: Option<Seen>) -> Save
         let keys = |b: &Logbook| b.qsos().iter().map(key).collect::<HashSet<Key>>();
         let (mine, before) = (book(&text), keys(&book(&seen.1)));
         let (in_file, in_mine) = (keys(&other), keys(&mine));
-        added = other.qsos().iter().filter(|q| !in_mine.contains(&key(q)) && !before.contains(&key(q))).cloned().collect();
+        // a file that was cut: its last record can have a wrong time
+        let whole = std::fs::read(&path).is_ok_and(|b| b.trim_ascii_end().to_ascii_uppercase().ends_with(b"<EOR>"));
+        let theirs = &other.qsos()[..if whole { other.len() } else { other.len().saturating_sub(1) }];
+        added = theirs.iter().filter(|q| !in_mine.contains(&key(q)) && !before.contains(&key(q))).cloned().collect();
         removed = before.iter().filter(|k| in_mine.contains(*k) && !in_file.contains(*k)).cloned().collect();
+        // another program emptied, cut or replaced the file: nobody deleted these
+        if left_out > 0 || !whole || removed.len() > MOST_DELETED || removed.len() > before.intersection(&in_file).count() {
+            restored = removed.len();
+            removed.clear();
+        }
         let mut all = Logbook::new();
         mine.qsos().iter().filter(|q| !removed.contains(&key(q))).chain(&added).for_each(|q| all.add_from_file(q.clone()));
         text = all.export_adif();
     }
     write_atomic(path.clone(), text.clone())?;
-    Ok(Written { seen: Arc::new((stamp(&path), text)), added, removed })
+    Ok(Written { seen: Arc::new((stamp(&path), text)), added, removed, restored })
 }
 
 /// Only one window at a time reads and writes the log `path`, until the file that this gives is dropped. Where the system
@@ -106,8 +119,11 @@ impl LogPanel {
 
     /// The end of a save.
     pub(super) fn saved_log(&mut self, r: Saved) -> Result<(), String> {
-        self.retry_at = r.is_err().then(|| Instant::now() + RETRY);
+        let failed = std::mem::replace(&mut self.retry_at, r.is_err().then(|| Instant::now() + RETRY)).is_some();
         let w = r?;
+        if failed {
+            self.status = "The log is saved again.".into();
+        }
         self.seen = Some(w.seen);
         if !w.added.is_empty() || !w.removed.is_empty() {
             self.status = format!("Another window or program uses this file: {} QSOs came from it, {} were deleted there.", w.added.len(), w.removed.len());
@@ -121,6 +137,9 @@ impl LogPanel {
             }
             self.publish = true;
             self.hits_for = "\u{0}".into();
+        }
+        if w.restored > 0 {
+            self.status = format!("Another program emptied, cut or replaced the log file: the {} QSOs that were missing are in it again.", w.restored);
         }
         Ok(())
     }

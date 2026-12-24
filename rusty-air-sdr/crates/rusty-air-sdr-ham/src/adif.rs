@@ -234,6 +234,8 @@ pub fn scan(s: &[u8]) -> (Vec<AdifFields>, bool) {
     }
     if cur.contains_key("CALL") {
         out.push(cur);
+        // its end is missing, and maybe more of it
+        damaged = true;
     } else {
         damaged |= !cur.is_empty();
     }
