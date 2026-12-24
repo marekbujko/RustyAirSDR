@@ -74,7 +74,7 @@ impl Receivers {
         let ctx = cc.egui_ctx.clone();
         ctx.add_plugin(crate::widgets::touch_scroll::TouchScroll::default());
         #[cfg(target_os = "android")]
-        ctx.add_plugin(crate::android::Keyboard::default());
+        crate::android::add_plugins(&ctx);
         let mut store = opts.store.take();
         let st = store.as_ref().map(|s| s as &dyn eframe::Storage);
         let first = RustyAirSdrApp::with_id(&ctx, st, opts, 1);

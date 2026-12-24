@@ -93,13 +93,47 @@ fn hosts(default: cpal::HostId) -> Vec<cpal::HostId> {
     v
 }
 
+/// The output that Android plays media on, from the kind and the connection of each output; None: not known. cpal gives
+/// Android's default as a device of its own that is not in the list. Android plays on what was connected last, else on
+/// the speaker, so only two connected outputs leave a doubt.
+#[cfg(any(test, target_os = "android"))]
+fn media_output(outputs: &[(cpal::DeviceType, cpal::InterfaceType)]) -> Option<usize> {
+    use cpal::{DeviceType as D, InterfaceType as I};
+    // a Bluetooth headset is there twice: for music (no kind) and for calls (a headset)
+    let music = outputs.contains(&(D::Unknown, I::Bluetooth));
+    let connected = |&(kind, by): &(D, I)| match by {
+        I::Bluetooth => !(music && kind == D::Headset),
+        I::Usb | I::Hdmi | I::Line => true,
+        _ => matches!(kind, D::Headset | D::Headphones | D::HearingAid),
+    };
+    let mut plugged = outputs.iter().enumerate().filter(|(_, o)| connected(o)).map(|(i, _)| i);
+    match (plugged.next(), plugged.next()) {
+        (None, _) => outputs.iter().position(|o| *o == (D::Speaker, I::BuiltIn)),
+        (one, None) => one,
+        _ => None,
+    }
+}
+
+/// The id of the default output of the system.
+#[cfg(not(target_os = "android"))]
+fn default_id(host: &cpal::Host) -> Option<String> {
+    host.default_output_device().map(|d| device_id(&d))
+}
+
+#[cfg(target_os = "android")]
+fn default_id(host: &cpal::Host) -> Option<String> {
+    let devs: Vec<_> = host.output_devices().ok()?.collect();
+    let kinds: Vec<_> = devs.iter().map(|d| d.description().map(|d| (d.device_type(), d.interface_type())).unwrap_or_default()).collect();
+    media_output(&kinds).map(|i| device_id(&devs[i]))
+}
+
 /// The sound outputs of every host API that this build has (Windows:
 /// WASAPI; Linux: ALSA; macOS: CoreAudio; Android: AAudio), the default
 /// output of the default host first. Never fails: a host that cannot list
 /// its devices adds none.
 pub fn output_devices() -> Vec<OutputDevice> {
     let default_host = cpal::default_host();
-    let default_id = default_host.default_output_device().map(|d| device_id(&d));
+    let default_id = default_id(&default_host);
     let mut v: Vec<OutputDevice> = Vec::new();
     for hid in hosts(default_host.id()) {
         let Ok(host) = cpal::host_from_id(hid) else {
@@ -212,4 +246,29 @@ fn stream<T: SizedSample + FromSample<f32>>(
         None,
     )
     .map_err(|e| format!("audio stream: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::media_output;
+    use cpal::{DeviceType as D, InterfaceType as I};
+
+    #[test]
+    fn the_output_of_android_is_the_connected_one_or_the_speaker() {
+        let (ear, speaker) = ((D::Earpiece, I::BuiltIn), (D::Speaker, I::BuiltIn));
+        let (music, calls) = ((D::Unknown, I::Bluetooth), (D::Headset, I::Bluetooth));
+        let (usb, wired, phone) = ((D::Headset, I::Usb), (D::Headphones, I::Unknown), (D::Unknown, I::Unknown));
+        for (outputs, want) in [
+            (vec![ear, speaker, phone], Some(1)),
+            (vec![speaker, calls, music], Some(2)),
+            (vec![speaker, calls], Some(1)),
+            (vec![ear, speaker, usb], Some(2)),
+            (vec![wired, speaker], Some(0)),
+            (vec![speaker, usb, music], None),
+            (vec![ear], None),
+            (vec![], None),
+        ] {
+            assert_eq!(media_output(&outputs), want, "{outputs:?}");
+        }
+    }
 }

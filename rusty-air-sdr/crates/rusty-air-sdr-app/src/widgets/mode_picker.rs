@@ -7,7 +7,7 @@
 //! app's mode browser).
 
 use crate::widgets::decodes::group_color;
-use crate::widgets::inline_list::{inline_list, name_box};
+use crate::widgets::inline_list::{inline_list, name_box, rows};
 use crate::widgets::phone_bar::is_touch;
 use egui::{PopupCloseBehavior, RichText, Ui};
 use rusty_air_sdr_core::ModeId;
@@ -65,23 +65,25 @@ fn mode_list(ui: &mut Ui, salt: &str, mode: &mut ModeId, search: &mut String, ne
     ui.separator();
     let groups = matching(search, need_generator);
     egui::ScrollArea::vertical().id_salt((salt, "list")).max_height(height).auto_shrink([false, true]).show(ui, |ui| {
-        if groups.is_empty() {
-            ui.weak("No mode matches");
-        }
-        for (group, defs) in groups {
-            ui.label(RichText::new(group.to_uppercase()).small().strong().color(group_color(group, dark)));
-            for d in defs {
-                let r =
-                    ui.selectable_label(*mode == d.info.id, d.info.name).on_hover_text(format!("{}\nid: {}", d.info.blurb, d.info.id));
-                if opened && *mode == d.info.id {
-                    r.scroll_to_me(Some(egui::Align::Center));
-                }
-                if r.clicked() {
-                    *mode = d.info.id;
-                    picked = true;
+        rows(ui, |ui| {
+            if groups.is_empty() {
+                ui.weak("No mode matches");
+            }
+            for (group, defs) in groups {
+                ui.label(RichText::new(group.to_uppercase()).small().strong().color(group_color(group, dark)));
+                for d in defs {
+                    let r =
+                        ui.selectable_label(*mode == d.info.id, d.info.name).on_hover_text(format!("{}\nid: {}", d.info.blurb, d.info.id));
+                    if opened && *mode == d.info.id {
+                        r.scroll_to_me(Some(egui::Align::Center));
+                    }
+                    if r.clicked() {
+                        *mode = d.info.id;
+                        picked = true;
+                    }
                 }
             }
-        }
+        });
     });
     if picked {
         search.clear();
@@ -89,8 +91,15 @@ fn mode_list(ui: &mut Ui, salt: &str, mode: &mut ModeId, search: &mut String, ne
     picked
 }
 
-/// [`mode_picker`] for use inside a pop-up ([`super::inline_list`]). `open` is kept by the caller between frames.
-pub fn mode_picker_inline(ui: &mut Ui, salt: &str, mode: &mut ModeId, search: &mut String, open: &mut bool) -> bool {
+/// The height that [`mode_picker_inline`] adds around its list of modes: the frame, the search box and the line.
+pub fn around_inline(ui: &Ui) -> f32 {
+    let s = ui.spacing();
+    egui::Frame::group(ui.style()).total_margin().sum().y + s.interact_size.y + 6.0 + 3.0 * s.item_spacing.y
+}
+
+/// [`mode_picker`] for use inside a pop-up ([`super::inline_list`]), with a list of at most `height`. `open` is kept by
+/// the caller between frames.
+pub fn mode_picker_inline(ui: &mut Ui, salt: &str, mode: &mut ModeId, search: &mut String, open: &mut bool, height: f32) -> bool {
     let before = *mode;
     let selected = registry::name(*mode);
     inline_list(ui, "Mode", selected, open, |ui, opened| {
@@ -98,8 +107,6 @@ pub fn mode_picker_inline(ui: &mut Ui, salt: &str, mode: &mut ModeId, search: &m
             search.clear();
         }
         let touch = is_touch(ui);
-        // the rest of the pop-up stays on the screen of a phone
-        let height = if touch { (ui.ctx().content_rect().height() - 440.0).clamp(110.0, 300.0) } else { 260.0 };
         // no focus on a phone: the keyboard of the screen would cover the list
         mode_list(ui, salt, mode, search, false, height, opened && !touch, opened)
     });

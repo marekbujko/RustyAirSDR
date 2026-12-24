@@ -16,6 +16,11 @@ pub(super) fn name_box(ui: &Ui, resp: &egui::Response, name: &str, selected: &st
     });
 }
 
+/// The rows of a list: each is as wide as the list, so that it takes a click beside its name too.
+pub(super) fn rows(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
+    ui.with_layout(egui::Layout::top_down_justified(egui::Align::LEFT), content);
+}
+
 /// The button and, while `open`, the list that `list` draws; that gets true in the frame in which the list opens, and
 /// gives true when the user picked something: the list then closes.
 pub fn inline_list(ui: &mut Ui, name: &str, selected: &str, open: &mut bool, list: impl FnOnce(&mut Ui, bool) -> bool) {
@@ -39,7 +44,7 @@ pub fn choice_inline(ui: &mut Ui, name: &str, value: &mut String, choices: &[(&s
     let selected = choices.iter().find(|c| c.0 == value.as_str()).map_or_else(|| value.clone(), |c| c.1.to_owned());
     inline_list(ui, name, &selected, open, |ui, _| {
         let mut picked = false;
-        ui.vertical(|ui| {
+        rows(ui, |ui| {
             for (key, name) in choices {
                 picked |= ui.selectable_value(value, (*key).to_owned(), *name).clicked();
             }

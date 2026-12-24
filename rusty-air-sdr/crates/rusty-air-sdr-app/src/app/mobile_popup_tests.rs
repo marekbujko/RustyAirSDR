@@ -32,14 +32,16 @@ fn the_second_mode_changes_on_the_phone() {
         h.run();
         combo(&h, name("am")).click();
         h.run();
-        // the list is open and the whole pop-up is on the screen, finger sized
+        // the list is open and the whole pop-up is on the screen, finger sized; on the small phone the list has the
+        // place of the rest
         let screen = egui::Rect::from_min_size(Pos2::ZERO, size).expand(0.5);
         // the page under the pop-up has a search box of its own
         let search = |h: &Harness<'static, State>| h.query_all_by_label("Search modes").count();
         let boxes = search(&h);
         let r = h.query_all_by_label("Search modes").find(|n| n.rect().height() >= 44.0).expect("the search box").rect();
         assert!(screen.contains_rect(r) && r.height() >= 44.0, "{size:?} the search box: {r:?}");
-        for l in ["Play its sound", "Run", "Off"] {
+        assert_eq!(h.query_by_label("Play its sound").is_some(), size == PHONE);
+        for l in ["Play its sound", "Run", "Off"].into_iter().filter(|_| size == PHONE) {
             let r = h.get_by_label(l).rect();
             assert!(screen.contains_rect(r) && r.height() >= 44.0, "{size:?} {l}: {r:?}");
         }
@@ -78,6 +80,162 @@ fn the_simtx_antenna_changes_in_the_settings_pop_up() {
     h.get_by_label("Antenna height"); // the pop-up stays
 }
 
+/// [`harness`] in a window whose sides the system bars of Android cover: the panels of `android::inset_panels` and the
+/// safe area that egui gets from them.
+fn barred(app: RustyAirSdrApp, size: egui::Vec2, bars: egui::epaint::MarginF32) -> Harness<'static, State> {
+    let mut h = Harness::builder().with_size(size).with_max_steps(60).with_accessibility_check(false).build_ui_state(
+        |ui, (app, frame): &mut State| {
+            let b = ui.input(|i| i.safe_area_insets()).0;
+            egui::Panel::top("bar-top").exact_size(b.top).show_separator_line(false).show(ui, |_| {});
+            egui::Panel::bottom("bar-bottom").exact_size(b.bottom).show_separator_line(false).show(ui, |_| {});
+            egui::Panel::right("bar-right").exact_size(b.right).resizable(false).show_separator_line(false).show(ui, |_| {});
+            app.ui(ui, frame);
+        },
+        (app, eframe::Frame::_new_kittest()),
+    );
+    h.input_mut().safe_area_insets = Some(egui::SafeAreaInsets(bars));
+    h.run();
+    h
+}
+
+const fn bars(right: f32, top: f32, bottom: f32) -> egui::epaint::MarginF32 {
+    egui::epaint::MarginF32 { left: 0.0, right, top, bottom }
+}
+
+/// The phone upright, a small one, and on its side with the buttons below and beside the page.
+const BARRED: [(egui::Vec2, egui::epaint::MarginF32); 4] = [
+    (PHONE, bars(0.0, 28.0, 48.0)),
+    (SMALL, bars(0.0, 28.0, 48.0)),
+    (vec2(800.0, 390.0), bars(0.0, 28.0, 24.0)),
+    (vec2(800.0, 390.0), bars(48.0, 28.0, 0.0)),
+];
+
+fn second_mode_of(h: &mut Harness<'static, State>, mode: &'static str) {
+    h.state_mut().0.s.second.mode = ModeId(mode);
+    h.state_mut().0.show_phone_tab(PhoneTab::Radio);
+    h.run();
+    h.get_by_label("Second mode").scroll_to_me();
+    h.run();
+    h.get_by_label("Second mode").click();
+    h.run();
+}
+
+/// The pop-up went under the buttons of Android, and on its side it was higher than the screen, with two rows.
+#[test]
+fn the_second_mode_pop_up_stays_between_the_system_bars() {
+    let name = |id| rusty_air_sdr_modes::registry::name(ModeId(id));
+    for (size, bar) in BARRED {
+        let mut h = barred(new_app(), size, bar);
+        second_mode_of(&mut h, "am");
+        let free = (egui::Rect::from_min_size(Pos2::ZERO, size) - bar).expand(0.5);
+        let popup = |h: &Harness<'static, State>| {
+            let id = h.state().0.more.tuner.popup_id().expect("the pop-up is open");
+            h.ctx.memory(|m| m.area_rect(id)).expect("its place")
+        };
+        let r = popup(&h);
+        assert!(free.contains_rect(r), "{size:?} closed: {r:?}");
+        for l in ["Play its sound", "Run"] {
+            h.get_by_label(l).scroll_to_me();
+            h.run();
+            let r = h.get_by_label(l).rect();
+            assert!(free.contains_rect(r) && r.height() >= 44.0, "{size:?} {l}: {r:?}");
+        }
+        combo(&h, name("am")).scroll_to_me();
+        h.run();
+        combo(&h, name("am")).click();
+        h.run();
+        let r = popup(&h);
+        assert!(free.contains_rect(r), "{size:?} open: {r:?}");
+        let list = h.query_all_by_label("Search modes").map(|n| n.rect()).find(|r| r.height() >= 44.0).expect("the search box");
+        assert!(free.contains_rect(list), "{size:?} the search box: {list:?}");
+        let rows = rusty_air_sdr_modes::registry::all().iter().filter(|d| {
+            h.query_all_by_label(d.info.name).map(|n| n.rect()).any(|q| r.contains_rect(q) && q.top() > list.bottom() && q.height() >= 44.0)
+        });
+        assert!(rows.count() >= 3, "{size:?}: a usable number of rows");
+        // a tap at the right end of a row picks it
+        h.query_all_by_label("Search modes").find(|n| n.rect().height() >= 44.0).expect("the search box").click();
+        h.run();
+        // the screen keyboard takes a part of the page: the text field stays the active one
+        if size.y > size.x {
+            h.input_mut().safe_area_insets = Some(egui::SafeAreaInsets(egui::epaint::MarginF32 { bottom: 0.4 * size.y, ..bar }));
+            h.run();
+            let r = popup(&h);
+            assert!(r.bottom() <= 0.6 * size.y + 0.5, "{size:?} over the keyboard: {r:?}");
+        }
+        h.event(Event::Text("nbfm".to_owned()));
+        h.run();
+        let r = h.get_by_label(name("nfm")).rect();
+        assert!(r.width() > 200.0 && r.bottom() <= popup(&h).bottom(), "{size:?} the whole row: {r:?}");
+        tap(&mut h, pos2(r.right() - 6.0, r.center().y));
+        assert_eq!(h.state().0.s.second.mode, ModeId("nfm"), "{size:?}");
+        h.input_mut().safe_area_insets = Some(egui::SafeAreaInsets(bar));
+        h.run();
+        h.get_by_label("Run").scroll_to_me();
+        h.run();
+        assert!(free.contains_rect(h.get_by_label("Run").rect()), "{size:?} the rest is back");
+    }
+}
+
+fn tap(h: &mut Harness<'static, State>, pos: Pos2) {
+    for pressed in [true, false] {
+        h.event(Event::PointerMoved(pos));
+        h.event(Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Default::default() });
+    }
+    h.run();
+}
+
+/// Only the name of a mode or an antenna took the click, not the rest of its row.
+#[test]
+fn a_whole_row_of_a_list_takes_the_click() {
+    let mut h = harness(new_app(), DESKTOP);
+    h.run();
+    h.get_by_label("SimTX game").click();
+    h.run();
+    h.get_by_label("SimTX settings").click();
+    h.run();
+    combo(&h, "Dipole").click();
+    h.run();
+    let r = h.get_by_label("Long wire").rect();
+    let x = h.get_by_label("Antenna height").rect().left() + 200.0;
+    tap(&mut h, pos2(x, r.center().y));
+    assert_eq!(h.state().0.s.prefs.simtx.antenna, "LONGWIRE");
+
+    let mut h = harness(new_app(), DESKTOP);
+    second_mode_of(&mut h, "am");
+    combo(&h, rusty_air_sdr_modes::registry::name(ModeId("am"))).click();
+    h.run();
+    h.event(Event::Text("nbfm".to_owned()));
+    h.run();
+    let name = rusty_air_sdr_modes::registry::name(ModeId("nfm"));
+    let r = h.query_all_by_label(name).map(|n| n.rect()).max_by(|a, b| a.width().total_cmp(&b.width())).expect("the row");
+    let x = h.get_by_label("Play its sound").rect().left() + 280.0;
+    tap(&mut h, pos2(x, r.center().y));
+    assert_eq!(h.state().0.s.second.mode, ModeId("nfm"));
+}
+
+/// Back closed the whole pop-up while its list was open.
+#[test]
+fn back_closes_the_list_before_the_pop_up() {
+    let mut h = harness(new_app(), PHONE);
+    second_mode_of(&mut h, "am");
+    combo(&h, rusty_air_sdr_modes::registry::name(ModeId("am"))).click();
+    h.run();
+    let back = |h: &mut Harness<'static, State>| {
+        h.event(Event::Key { key: egui::Key::BrowserBack, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() });
+        h.run();
+    };
+    let boxes = |h: &Harness<'static, State>| h.query_all_by_label("Search modes").count();
+    let open = boxes(&h);
+    back(&mut h);
+    assert_eq!(boxes(&h), open - 1, "the list is closed");
+    h.get_by_label("Play its sound");
+    back(&mut h);
+    assert!(h.query_by_label("Play its sound").is_none(), "then the pop-up");
+    assert_eq!(h.state().0.mobile.tab, PhoneTab::Radio);
+    back(&mut h);
+    assert_eq!(h.state().0.mobile.tab, PhoneTab::Spectrum);
+}
+
 /// The list opens with the selected mode in view, also when that is far down.
 #[test]
 fn the_second_mode_list_opens_at_the_selected_mode() {
@@ -97,9 +255,9 @@ fn the_second_mode_list_opens_at_the_selected_mode() {
         combo(&h, last.name).click();
         h.run();
         let rows: Vec<_> = h.query_all_by_label(last.name).map(|n| n.rect()).collect();
-        let play = h.get_by_label("Play its sound").rect();
+        let play = h.query_by_label("Play its sound").map_or(size.y, |n| n.rect().top());
         let open = combo(&h, last.name).rect();
-        assert!(rows.iter().any(|r| r.top() > open.bottom() && r.bottom() < play.top()), "{size:?} {open:?} {rows:?} {play:?}");
+        assert!(rows.iter().any(|r| r.top() > open.bottom() && r.bottom() < play), "{size:?} {open:?} {rows:?} {play:?}");
     }
 }
 
