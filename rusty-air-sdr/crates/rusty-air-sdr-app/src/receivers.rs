@@ -105,6 +105,19 @@ impl Receivers {
         }
     }
 
+    /// Runs the receivers without the window (Android, while another app is on the screen).
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn run_hidden(&mut self) {
+        for a in &mut self.apps {
+            a.run_hidden();
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn first(&mut self) -> &mut RustyAirSdrApp {
+        &mut self.apps[0]
+    }
+
     /// Stops receiver `id` (not the first) and lets its radio go.
     fn close(&mut self, id: u8) {
         if id < 2 {
@@ -298,6 +311,88 @@ impl eframe::App for Receivers {
         }
         // the last changes go to the disk before the program ends
         saves::wait(Duration::from_secs(10));
+    }
+}
+
+#[cfg(any(target_os = "android", test))]
+impl crate::away::Workers for Receivers {
+    fn work(&self) -> crate::away::Work {
+        let works: Vec<_> = self.apps.iter().map(RustyAirSdrApp::work).filter(|w| w.any()).collect();
+        let mut all = crate::away::Work::default();
+        // the text is of the receiver that does the most important work, as the title
+        if let Some(w) = works.iter().rev().max_by_key(|w| (w.transmitting, w.recording)) {
+            all.what = if works.len() > 1 { format!("{} and {} more", w.what, works.len() - 1) } else { w.what.clone() };
+        }
+        for w in works {
+            all.receiving |= w.receiving;
+            all.recording |= w.recording;
+            all.transmitting |= w.transmitting;
+            all.radio |= w.radio;
+        }
+        all
+    }
+    fn stop_all(&mut self) {
+        self.apps.iter_mut().for_each(RustyAirSdrApp::stop_all);
+    }
+    fn finish(&mut self) {
+        self.apps.iter_mut().for_each(RustyAirSdrApp::finish);
+    }
+}
+
+/// The receivers for the window (`eframe::App`) and for the event loop
+/// around it, which runs them while the window draws nothing.
+#[cfg(target_os = "android")]
+#[derive(Default, Clone)]
+pub struct Shared(std::rc::Rc<std::cell::RefCell<Option<(Receivers, crate::away::Away)>>>);
+
+/// The window's side of [`Shared`]: the receivers go when the window goes.
+#[cfg(target_os = "android")]
+pub struct SharedApp(Shared);
+
+#[cfg(target_os = "android")]
+impl Shared {
+    pub fn open(&self, cc: &eframe::CreationContext<'_>, opts: Options) -> SharedApp {
+        *self.0.borrow_mut() = Some((Receivers::new(cc, opts), crate::away::Away::default()));
+        SharedApp(self.clone())
+    }
+
+    /// Runs the receivers when the window did not. True: look again soon.
+    pub fn run_hidden(&self) -> bool {
+        let Some((r, away)) = &mut *self.0.borrow_mut() else { return false };
+        let now = std::time::Instant::now();
+        if away.due(now) {
+            r.run_hidden();
+            away.step(now, r, &mut crate::android::AndroidService);
+        }
+        away.busy()
+    }
+}
+
+#[cfg(target_os = "android")]
+impl eframe::App for SharedApp {
+    fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
+        if let Some((r, away)) = &mut *self.0.0.borrow_mut() {
+            r.ui(ui, frame);
+            let now = std::time::Instant::now();
+            away.frame(now);
+            away.step(now, r, &mut crate::android::AndroidService);
+            if away.busy() {
+                // a stopped receiver draws nothing new, and the service must end then
+                ui.ctx().request_repaint_after(Duration::from_millis(500));
+            }
+        }
+    }
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        if let Some((r, _)) = &mut *self.0.0.borrow_mut() {
+            r.save(storage);
+        }
+    }
+    fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
+        if let Some((mut r, _)) = self.0.0.borrow_mut().take() {
+            r.on_exit(gl);
+            // the end of the process waits for this
+            crate::away::Service::finished(&mut crate::android::AndroidService);
+        }
     }
 }
 

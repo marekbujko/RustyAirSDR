@@ -15,6 +15,8 @@ mod central;
 mod no_signal;
 mod docking;
 mod docking_menu;
+#[cfg(any(target_os = "android", test))]
+mod leave;
 mod lessons;
 mod link;
 mod lost_mode;
@@ -446,8 +448,7 @@ impl eframe::App for RustyAirSdrApp {
             self.lessons_ui(&ctx);
         }
         self.tour_ui(&ctx);
-        // a copy or a save that shows nothing else gets a note above the bottom bars
-        crate::notice::ui(&ctx, if self.mobile.on { 84.0 } else { 60.0 });
+        self.notices(&ctx);
 
         self.sync();
 

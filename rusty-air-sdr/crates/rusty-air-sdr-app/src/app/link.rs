@@ -4,7 +4,7 @@
 //! The app's side of the engine: start it, send it each setting once per
 //! change, and read its latest state. The app never waits on the engine.
 
-use super::{CENTER_PERIOD, DECODES_PER_FRAME, DEVICE_PERIOD, GRACE, RustyAirSdrApp, SPECTRUM_FPS, Sent, TEXT_PER_FRAME, central};
+use super::{CENTER_PERIOD, DECODES_PER_FRAME, DEVICE_PERIOD, GRACE, RustyAirSdrApp, SPECTRUM_FPS, Sent, TEXT_PER_FRAME, central, sent::Begun};
 use crate::engine_slot::EngineSlot;
 use crate::settings::SourceType;
 use rusty_air_sdr_core::SourceKind;
@@ -44,6 +44,7 @@ impl RustyAirSdrApp {
             offset: Some(self.s.offset),
             fft: Some(self.s.fft_size),
             server: super::sent::PendingServer::of(&self.s.source),
+            begun: (start_now && self.engine.is_ok()).then(Begun::now),
             audio_device: Some(self.s.audio_device.clone()),
             ..Sent::default()
         };
@@ -183,7 +184,7 @@ impl RustyAirSdrApp {
         self.apply_source();
         if self.source_error.is_none() {
             self.sync();
-            self.send(Command::Start);
+            self.sent.begun = self.send(Command::Start).then(Begun::now);
         }
     }
 
@@ -196,6 +197,7 @@ impl RustyAirSdrApp {
     }
 
     pub(super) fn stop(&mut self) {
+        self.sent.begun = None;
         self.send(Command::Stop);
     }
 
@@ -325,6 +327,9 @@ impl RustyAirSdrApp {
             // the text and the decodes of this frame can still be of the mode before
             let was = self.snap.mode;
             self.snap = snap;
+            if self.sent.begun.as_mut().is_some_and(|b| b.answered(&self.snap)) {
+                self.sent.begun = None;
+            }
             let mode = self.snap.mode.unwrap_or(self.s.mode);
             let switched = was.is_some_and(|m| m != mode);
             if self.sent.server.as_mut().is_some_and(|p| p.heard(&self.snap))
@@ -370,6 +375,7 @@ impl RustyAirSdrApp {
         } else if had_engine {
             // the engine failed just now: show it as stopped
             self.snap = Arc::new(Snapshot::default());
+            self.sent.begun = None;
         }
     }
 

@@ -114,6 +114,15 @@ impl RustyAirSdrApp {
         self.snap.running || self.snap.starting
     }
 
+    /// A notice of a recording or a file, on the phone a line of its own (`mobile.rs`). A copy or a save that shows
+    /// nothing else gets a note above the bottom bars.
+    pub(super) fn notices(&self, ctx: &egui::Context) {
+        if !self.mobile.on && let Some(t) = crate::filedlg::take_notice() {
+            crate::notice::show(ctx, t);
+        }
+        crate::notice::ui(ctx, if self.mobile.on { 84.0 } else { 60.0 });
+    }
+
     pub(super) fn status_bar(&self, ui: &mut Ui) {
         // the clock first, at the right; the rest wraps to a second line in
         // the room left of it, so a narrow window draws nothing over another
