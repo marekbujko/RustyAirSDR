@@ -188,6 +188,10 @@ impl UsbTransfer for AnyUsb {
     fn delay_ms(&mut self, ms: u32) {
         self.0.delay_ms(ms)
     }
+    fn frequency_moves(&mut self) {
+        self.0.frequency_moves();
+        self.1.frequency_moves();
+    }
 }
 
 impl NusbStream {
@@ -282,7 +286,10 @@ pub(super) fn reader(sh: Arc<Shared>, mut stream: Box<dyn ByteStream>) {
         let mut got = false;
         let r = stream.next_block(&mut |b: &[u8]| {
             got = true;
-            sh.queue.push(conv.convert(b));
+            let samples = conv.convert(b); // each block, for the odd byte
+            if sh.gate.lets_in() {
+                sh.queue.push(samples);
+            }
         });
         if let Err(why) = r {
             log::warn!("{}: {why}", sh.name);

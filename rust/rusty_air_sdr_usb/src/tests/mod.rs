@@ -17,6 +17,7 @@ use crate::rtl::{RtlSdr, Tuner};
 use crate::transfer::UsbTransfer;
 use std::vec::Vec;
 
+mod moves;
 mod replay;
 mod v4_xtal;
 

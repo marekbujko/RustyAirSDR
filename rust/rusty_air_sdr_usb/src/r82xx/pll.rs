@@ -21,6 +21,11 @@ impl<T: UsbTransfer> RtlSdr<T> {
         if rc < 0 {
             return rc;
         }
+        // another input filter (and always on the HF input of a V4, which goes around it): the level is wrong from here
+        let filter = (self.r82_read_cache_reg(0x1a) & 0xc3, self.r82_read_cache_reg(0x1b));
+        if filter != (i32::from(range.2 & 0xc3), i32::from(range.3)) {
+            self.usb.frequency_moves();
+        }
         // RF_MUX,Polymux
         rc = self.r82_write_reg_mask(0x1a, range.2, 0xc3);
         if rc < 0 {
@@ -105,6 +110,7 @@ impl<T: UsbTransfer> RtlSdr<T> {
         } else if vco_fine_tune < vco_power_ref {
             div_num = div_num.wrapping_add(1);
         }
+        self.usb.frequency_moves();
         rc = self.r82_write_reg_mask(0x10, ((div_num as u32) << 5) as u8, 0xe0);
         if rc < 0 {
             return rc;

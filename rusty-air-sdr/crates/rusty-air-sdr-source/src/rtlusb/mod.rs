@@ -14,7 +14,8 @@
 //!   so `read` never waits.
 //! * Control calls (retune, gain, rate) go to the device from the caller's
 //!   thread through a mutex that the reader thread never takes. A failed
-//!   control call is tried once more.
+//!   control call is tried once more. A retune can also run on a thread of
+//!   its own, with the old frequency in `read` meanwhile (`retune`).
 //! * When the dongle is unplugged or stops sending, `read` returns
 //!   `Error::Device`; the engine then drops the source and opens it again,
 //!   which enumerates again.
@@ -29,6 +30,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 mod model;
+mod retune;
 mod source;
 mod transfer;
 mod v4;
@@ -116,7 +118,14 @@ struct NusbTransfer {
 }
 
 /// Any transport, so the source is not generic (the tests use `rusty_air_sdr_usb::fake`).
-pub(crate) struct AnyUsb(Box<dyn UsbTransfer + Send>);
+/// The gate shuts when the driver says that the frequency moves.
+pub(crate) struct AnyUsb(Box<dyn UsbTransfer + Send>, Arc<retune::Gate>);
+
+impl AnyUsb {
+    fn new(usb: impl UsbTransfer + Send + 'static) -> AnyUsb {
+        AnyUsb(Box::new(usb), Arc::default())
+    }
+}
 
 type Dev = RtlSdr<AnyUsb>;
 
@@ -187,6 +196,7 @@ struct Shared {
     name: String,
     tuner: Tuner,
     queue: SampleQueue,
+    gate: Arc<retune::Gate>,
     dev: Mutex<Option<Dev>>,
     settings: Mutex<Settings>,
     radio: Mutex<RtlRadio>,
@@ -200,6 +210,8 @@ struct Shared {
 pub struct RtlUsbSource {
     shared: Arc<Shared>,
     thread: Option<JoinHandle<()>>,
+    /// The tune that runs, or that ended and was not told yet.
+    tune: Option<retune::Tune>,
 }
 
 #[cfg(test)]

@@ -27,7 +27,7 @@ fn fake_source(chip: FakeChip, cfg: &RtlUsbConfig) -> (RtlUsbSource, mpsc::Sende
         f.vendor = "RTLSDRBlog";
         f.product = "Blog V4";
     }
-    let dev = RtlSdr::open(AnyUsb(Box::new(f))).map_err(|e| e.0).unwrap();
+    let dev = RtlSdr::open(AnyUsb::new(f)).map_err(|e| e.0).unwrap();
     let (tx, rx) = mpsc::channel();
     let s = RtlUsbSource::start(dev, Box::new(ChanStream(rx)), "fake".into(), cfg).unwrap();
     (s, tx)
@@ -309,7 +309,7 @@ fn r828d(vendor: &'static str, product: &'static str) -> Dev {
     let mut f = FakeRtl::new(FakeChip::R828D);
     f.vendor = vendor;
     f.product = product;
-    RtlSdr::open(AnyUsb(Box::new(f))).map_err(|e| e.0).unwrap()
+    RtlSdr::open(AnyUsb::new(f)).map_err(|e| e.0).unwrap()
 }
 
 #[test]
@@ -345,7 +345,7 @@ fn v4_crystal_when_its_strings_were_not_read() {
     let mut f = FakeRtl::new(FakeChip::R820T);
     f.vendor = "";
     f.product = "";
-    let mut d = RtlSdr::open(AnyUsb(Box::new(f))).map_err(|e| e.0).unwrap();
+    let mut d = RtlSdr::open(AnyUsb::new(f)).map_err(|e| e.0).unwrap();
     v4_model(&mut d, "fake", false, None);
     assert_eq!(d.get_xtal_freq().1, 28_800_000);
     assert!(!d.check_dongle_model("RTLSDRBlog", "Blog V4"));
@@ -397,7 +397,7 @@ impl UsbTransfer for Unlocked {
 fn a_tuner_that_does_not_lock_is_told() {
     let lock = Arc::new(AtomicBool::new(true));
     let usb = Unlocked(FakeRtl::new(FakeChip::R820T), lock.clone());
-    let dev = RtlSdr::open(AnyUsb(Box::new(usb))).map_err(|e| e.0).unwrap();
+    let dev = RtlSdr::open(AnyUsb::new(usb)).map_err(|e| e.0).unwrap();
     let (_tx, rx) = mpsc::channel();
     let cfg = RtlUsbConfig::default();
     let mut s = RtlUsbSource::start(dev, Box::new(ChanStream(rx)), "fake".into(), &cfg).unwrap();
@@ -410,3 +410,6 @@ fn a_tuner_that_does_not_lock_is_told() {
     s.set_center_frequency(446e6).unwrap();
     assert!(s.notes().is_empty(), "{:?}", s.notes());
 }
+
+#[path = "retune_tests.rs"]
+mod retune_tests;

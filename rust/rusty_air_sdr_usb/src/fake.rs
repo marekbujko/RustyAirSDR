@@ -60,6 +60,8 @@ pub struct FakeRtl {
     pub product: &'static str,
     /// Number of transfers served so far.
     pub transfers: u32,
+    /// `transfers` at the last [`UsbTransfer::frequency_moves`].
+    pub moved_at: Option<u32>,
     /// When non-zero, every n-th transfer is answered wrongly.
     pub corrupt_every: u32,
     seed: u32,
@@ -81,6 +83,7 @@ impl FakeRtl {
             vendor: "Realtek",
             product: "RTL2838UHIDIR",
             transfers: 0,
+            moved_at: None,
             corrupt_every: 0,
             seed: 0x1234_5678,
         };
@@ -202,6 +205,9 @@ impl FakeRtl {
 }
 
 impl UsbTransfer for FakeRtl {
+    fn frequency_moves(&mut self) {
+        self.moved_at.get_or_insert(self.transfers);
+    }
     fn control_in(&mut self, _rt: u8, _req: u8, value: u16, index: u16, buf: &mut [u8], _timeout_ms: u32) -> i32 {
         let bad = self.corrupt();
         let mut ret = buf.len() as i32;
