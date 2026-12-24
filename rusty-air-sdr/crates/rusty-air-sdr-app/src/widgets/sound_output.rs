@@ -17,6 +17,9 @@ use std::sync::{Arc, Mutex};
 /// The text of the system default in the list.
 pub const DEFAULT_TEXT: &str = "System default";
 
+/// The hover text of the list.
+const TIP: &str = "Where the receiver's sound plays: a sound card, or a virtual cable (VAC, VB-Cable) for another program";
+
 /// The text of the list while it is being read.
 pub const READING_TEXT: &str = "Reading the sound outputs\u{2026}";
 
@@ -161,12 +164,20 @@ pub fn picker(ui: &mut Ui, id: &mut String, width: Option<f32>, salt: &str) -> b
         None if id.is_empty() => DEFAULT_TEXT.to_owned(),
         None => id.clone(),
     };
+    // a long name: the phone has no hover text, so it shows the whole name on more lines; the desktop cuts it and
+    // shows it whole on hover
+    let phone = crate::widgets::sheet::area(ui.ctx()).is_some();
+    let tip = if phone || id.is_empty() { TIP.to_owned() } else { format!("{text}\n{TIP}") };
     let mut combo = egui::ComboBox::from_id_salt(("sound-output", salt)).selected_text(text);
     if let Some(w) = width {
         combo = combo.width(w);
     }
-    combo
-        .show_ui(ui, |ui| {
+    combo = if phone { combo.wrap() } else { combo.truncate() };
+    ui.scope(|ui| {
+        if let Some(w) = width.filter(|_| !phone) {
+            ui.set_max_width(w);
+        }
+        combo.show_ui(ui, |ui| {
             ui.selectable_value(id, String::new(), DEFAULT_TEXT);
             if read.is_none() {
                 ui.weak(READING_TEXT);
@@ -176,7 +187,8 @@ pub fn picker(ui: &mut Ui, id: &mut String, width: Option<f32>, salt: &str) -> b
             }
         })
         .response
-        .on_hover_text("Where the receiver's sound plays: a sound card, or a virtual cable (VAC, VB-Cable) for another program");
+        .on_hover_text(tip);
+    });
     *id != before
 }
 
@@ -273,5 +285,37 @@ mod tests {
         let v = devices(&ctx).expect("read");
         assert_eq!(v.len(), 1);
         assert_eq!(v[0].id, "wasapi:b");
+    }
+
+    /// A long name made the button two or three lines high in the left panel.
+    #[test]
+    fn a_long_name_is_one_line_on_the_desktop_and_whole_on_the_phone() {
+        use egui_kittest::kittest::Queryable;
+        const LONG: &str = "Headphones (Very Long Product Name 7.1 Wireless Gaming Headset, second endpoint)";
+        for phone in [false, true] {
+            let area = phone.then(|| egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(390.0, 300.0)));
+            let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(390.0, 300.0)).build_ui_state(
+                move |ui, id: &mut String| {
+                    crate::widgets::sheet::set_area(ui.ctx(), area);
+                    ui.horizontal_wrapped(|ui| picker(ui, id, Some(170.0), "test"));
+                },
+                "wasapi:long".to_owned(),
+            );
+            set_devices(&h.ctx, vec![dev("wasapi:a", "Speakers", "WASAPI", true), dev("wasapi:long", LONG, "WASAPI", false)]);
+            h.run();
+            let node = h.get_by(|n| n.role() == egui::accesskit::Role::ComboBox);
+            let r = node.rect();
+            assert_eq!(node.value().as_deref(), Some(LONG));
+            assert!(r.right() <= 390.0, "{r:?}");
+            if phone {
+                assert!(r.height() > 30.0, "the whole name, on more lines: {r:?}");
+                continue;
+            }
+            assert!(r.height() < 30.0 && r.width() < 200.0, "one line: {r:?}");
+            node.hover();
+            h.run_steps(60);
+            let tip = h.query_by(|n| n.role() == egui::accesskit::Role::Label && n.value().is_some_and(|v| v.starts_with(LONG)));
+            assert!(tip.is_some(), "the full name on hover");
+        }
     }
 }
