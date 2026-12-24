@@ -47,6 +47,8 @@ impl Worker {
             Ok(a) => {
                 let rs = AudioResampler::new(a.rate());
                 self.make_cleanup(a.rate());
+                // the sound that waits, and the channels' resamplers, are at the rate of the output of before
+                self.clear_mix();
                 self.audio = Some((a, rs));
                 self.audio_error = None;
             }
