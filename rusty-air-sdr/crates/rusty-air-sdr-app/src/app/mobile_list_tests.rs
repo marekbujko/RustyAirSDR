@@ -177,3 +177,32 @@ fn the_lessons_of_a_first_start_fit_a_phone() {
         assert!(bad.is_empty(), "{size:?}: {bad:#?}");
     }
 }
+
+#[test]
+fn transcripts_fit_a_phone_after_accepting() {
+    let mut bad = Vec::new();
+    for size in [vec2(320.0, 568.0), vec2(360.0, 780.0), PHONE] {
+        let mut app = new_app();
+        let on = |settings: bool| serde_json::json!({ "privacy_accepted": true, "show_settings": settings }).to_string();
+        for settings in [false, true] {
+            app.panels.iter_mut().find(|p| p.id() == "audio_transcripts").expect("the panel").load(&on(settings));
+            let mut h = harness(app, size);
+            h.run();
+            h.state_mut().0.open_panel("audio_transcripts");
+            h.run();
+            h.run();
+            let small = h.get_by_label(if settings { "Hide settings" } else { "Delete all ..." }).rect();
+            assert!(small.height() >= 44.0, "{small:?}");
+            for tab in if settings { &["", "Speech model", "Other program", "Subtitles and captions"][..] } else { &[""] } {
+                if !tab.is_empty() {
+                    h.get_by_label(tab).click();
+                    h.run();
+                    h.run();
+                }
+                bad.extend(too_wide(&h, size).into_iter().map(|t| format!("{} {settings} {tab}: {t}", size.x)));
+            }
+            app = new_app();
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+}
