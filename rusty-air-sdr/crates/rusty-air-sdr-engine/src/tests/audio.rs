@@ -179,14 +179,15 @@ fn a_command_just_before_the_wait_for_a_stalled_device_is_answered() {
     let sent = Arc::new(AtomicU64::new(0));
     e.add_tap(Box::new(OffsetTap(sent.clone()))).unwrap();
     // the ring is full after 0.5 s of sound, then one block waits 0.5 s
-    let (t0, mut seen) = (Instant::now(), Instant::now());
+    // since when the command `last` waits for its answer; while the engine runs, the next one follows soon
+    let (t0, mut since, mut last) = (Instant::now(), Instant::now(), 0);
     while t0.elapsed() < Duration::from_millis(1500) {
         // the command of the last block is not handled before the next one
         let handled = sent.load(Ordering::Relaxed).saturating_sub(1);
-        if e.snapshot().offset >= handled as f64 {
-            seen = Instant::now();
+        if handled != last || e.snapshot().offset >= handled as f64 {
+            (since, last) = (Instant::now(), handled);
         }
-        assert!(seen.elapsed() < Duration::from_millis(400), "{handled} is not shown: {}", e.snapshot().offset);
+        assert!(since.elapsed() < Duration::from_millis(400), "{handled} is not shown: {}", e.snapshot().offset);
         std::thread::sleep(Duration::from_millis(1));
     }
 }
