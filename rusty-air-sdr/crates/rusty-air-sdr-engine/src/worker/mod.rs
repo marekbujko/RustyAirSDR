@@ -265,6 +265,8 @@ pub(crate) struct Worker {
     was_reading: bool,
     /// A source was closed since the taps were told the state: the samples of the next one do not follow its own.
     reopened: bool,
+    /// The open source gave samples.
+    gave: bool,
     /// The FFT size is automatic (`Command::SetFftSize(0)`), else the size
     /// asked for.
     fft_auto: bool,

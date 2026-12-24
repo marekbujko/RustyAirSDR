@@ -207,6 +207,7 @@ impl Worker {
             last_tuning: None,
             was_reading: false,
             reopened: false,
+            gave: false,
             search: finder::Search::new(),
             fft_auto: cfg.fft_size == 0,
             fft_asked: if cfg.fft_size == 0 {
@@ -258,7 +259,6 @@ impl Worker {
             {
                 self.publish(); // the open can block for seconds
                 self.open();
-                self.tell_state(); // before the first block of the new source
             }
             if self.running && self.source.is_some() {
                 self.ensure_audio();

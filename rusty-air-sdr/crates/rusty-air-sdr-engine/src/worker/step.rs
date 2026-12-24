@@ -116,6 +116,9 @@ impl Worker {
             return self.wait_until(Instant::now() + Duration::from_millis(2));
         }
         self.backoff = BACKOFF_FIRST;
+        if !std::mem::replace(&mut self.gave, true) {
+            self.tell_state(); // before anything of the first block
+        }
         // One pass: finite samples, the peak and the DC removal. The
         // blocks after it (spectrum, channelizer, taps) get finite samples.
         let dc = self.dc_remove.then_some(&mut self.dc);

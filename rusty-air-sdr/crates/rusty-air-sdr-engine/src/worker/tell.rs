@@ -9,16 +9,20 @@ use super::*;
 
 impl Worker {
     /// Tell the taps what changed, and the new taps what is. The loop calls this between two blocks, and
-    /// after a source opens: `Started` comes before the first block of each opened source.
+    /// `step` when an opened source gives its first samples: `Started` comes before that block. A source that is
+    /// open but gave nothing yet is not told: it can fail at its first read, again and again.
     pub(super) fn tell_state(&mut self) {
-        let reading = self.running && self.source.is_some();
-        let reopened = std::mem::take(&mut self.reopened);
-        let state = if reading { TapEvent::Started } else { TapEvent::Stopped };
-        if reading != self.was_reading || (reading && reopened) {
-            self.was_reading = reading;
-            self.emit_state(&state);
-        } else if reading {
-            self.emit_fresh(&state);
+        let open = self.running && self.source.is_some();
+        let reading = open && self.gave;
+        if reading || !open {
+            let reopened = std::mem::take(&mut self.reopened);
+            let state = if reading { TapEvent::Started } else { TapEvent::Stopped };
+            if reading != self.was_reading || (reading && reopened) {
+                self.was_reading = reading;
+                self.emit_state(&state);
+            } else if reading {
+                self.emit_fresh(&state);
+            }
         }
         let t = self.tuning();
         if self.last_tuning != Some(t) {

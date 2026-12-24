@@ -115,3 +115,29 @@ fn a_new_tap_is_told_the_state_and_the_others_nothing() {
     wait_for(&e, 5.0, |_| has(&third, "tuned"));
     assert_eq!(*third.lock().unwrap(), ["tuned"]);
 }
+
+/// A radio that opens but gives nothing: no history is thrown away for it at each try.
+#[test]
+fn a_source_that_gives_no_sample_is_not_told_as_started() {
+    let (mut f, counts) = factories(tone_src(1000.0), 0, None);
+    let c2 = counts.clone();
+    // the first and the fifth open give samples (the first one for a while), the others fail at the first read
+    f.open_source = Box::new(move |_k: &SourceKind, _r: &crate::deps::OpenRequest| {
+        let n = c2.opens.fetch_add(1, Ordering::SeqCst) + 1;
+        let c = FakeCfg { realtime: true, fail_read: (2..5).contains(&n), len: None, ..tone_src(1000.0) };
+        Ok(Box::new(FakeSource { c, n: 0, center: 100e6 }) as Box<dyn Source>)
+    });
+    let mut c = cfg(ModeId("ais"), 0.0, false);
+    c.source = SourceKind::RtlTcp { host: "fake".into(), port: 1 };
+    let e = Engine::spawn_with(c, true, f);
+    let (tap, seen) = break_tap(&counts);
+    e.add_tap(tap).unwrap();
+    wait_for(&e, 5.0, |_| has(&seen, "source 1"));
+    for n in 2..=5 {
+        // each Start tries at once
+        assert!(e.send(Command::Stop) && e.send(Command::Start));
+        wait_for(&e, 5.0, |s| counts.opens.load(Ordering::SeqCst) == n && (s.failed || n == 5));
+    }
+    wait_for(&e, 5.0, |_| has(&seen, "source 5"));
+    assert_eq!(no_tuning(&seen), ["started", "source 1", "stopped", "started", "source 5"]);
+}
