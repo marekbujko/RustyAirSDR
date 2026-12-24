@@ -250,6 +250,6 @@ impl Panel for PresetsPanel {
                 }
             }
         });
-        ui.label(&self.status);
+        ui.add(egui::Label::new(&self.status).wrap());
     }
 }

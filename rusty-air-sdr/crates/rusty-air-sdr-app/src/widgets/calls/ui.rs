@@ -182,7 +182,7 @@ impl CallsPanel {
         if shown == count && self.message.is_none() {
             return;
         }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if shown < count {
                 ui.weak(format!("{} of {count} calls", shown));
             }

@@ -282,3 +282,24 @@ fn back_closes_what_is_open_then_goes_to_the_spectrum() {
         assert_eq!(h.state().0.mobile.tab, tab);
     }
 }
+
+/// The path of a saved file is longer than a phone is wide; the line of the tables is only on their tab.
+#[test]
+fn the_line_of_a_saved_file_fits_a_phone_and_its_tab() {
+    let text = "Saved 12 calls to /storage/emulated/0/Download/RustyAirSDR/rusty-air-sdr-calls_2.csv";
+    let mut h = harness(new_app(), PHONE);
+    let app = &mut h.state_mut().0;
+    app.s.mode = rusty_air_sdr_core::ModeId("dmr");
+    app.mode_picked(false);
+    app.calls.message = Some((text.into(), false));
+    app.save_message = Some(("Saved 4 tables".into(), false));
+    app.show_phone_tab(PhoneTab::Results);
+    app.tab = crate::app::right::Tab::Tables;
+    h.step();
+    assert!(h.query_by_label("Saved 4 tables").is_some());
+    h.state_mut().0.tab = crate::app::right::Tab::Calls;
+    h.run();
+    assert!(h.query_by_label("Saved 4 tables").is_none() && h.state().0.save_message.is_none());
+    let line = h.get_by_label(text).rect();
+    assert!(line.right() <= PHONE.x, "{line:?}");
+}

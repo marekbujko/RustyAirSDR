@@ -202,8 +202,13 @@ impl RustyAirSdrApp {
                 }
             }
         });
-        if let Some((m, err)) = &self.save_message {
+        if tab == Tab::Tables
+            && let Some((m, err)) = &self.save_message
+        {
             ui.colored_label(if *err { ui.visuals().error_fg_color } else { ui.visuals().weak_text_color() }, m);
+        }
+        if tab != Tab::Tables {
+            self.save_message = None;
         }
         ui.separator();
         let empty = self.empty_text(tab, mode);
