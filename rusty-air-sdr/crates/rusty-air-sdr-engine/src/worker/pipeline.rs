@@ -9,7 +9,7 @@ impl Default for Factories {
             open_source: Box::new(deps::open_source),
             make_receiver: Box::new(deps::make_receiver),
             rate_follows_mode: deps::rate_follows_mode,
-            open_audio: Box::new(AudioOut::open),
+            open_audio: Arc::new(AudioOut::open),
         }
     }
 }
@@ -177,6 +177,8 @@ impl Worker {
             audio_tried: false,
             audio_at: None,
             audio_gone: false,
+            audio_fails: 0,
+            audio_opening: None,
             audio_device: cfg.audio_device.clone(),
             audio_frames: Vec::new(),
             cleanup_bank: CleanupBank::default(),

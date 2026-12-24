@@ -10,7 +10,7 @@ use super::{AudioCtl, OutputDevice};
 use super::ring::{RingReader, RingWriter, ring};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample};
-use crossbeam_channel::{Sender, bounded};
+use crossbeam_channel::{RecvTimeoutError, Sender, bounded};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
@@ -18,6 +18,9 @@ use std::time::Duration;
 
 /// Ring length in seconds of audio.
 const RING_SECONDS: f64 = 0.5;
+
+/// How often the output the user chose is looked for while the default one plays in its place.
+const LOOK_EVERY: Duration = Duration::from_secs(5);
 
 /// The open device: dropped, it stops the stream and its thread.
 pub(crate) struct Device {
@@ -28,17 +31,19 @@ pub(crate) struct Device {
 impl Device {
     /// Open the output `want` (an id of [`output_devices`], or a device
     /// name; "" or a device that is gone: the default output); gives the
-    /// device, its rate and the ring. `gone` becomes true when the device is
-    /// not there any more.
-    pub(crate) fn open(want: &str, ctl: Arc<AudioCtl>, gone: Arc<AtomicBool>) -> Result<(Device, u32, RingWriter), String> {
+    /// device and what is open. `gone` becomes true when the device is not
+    /// there any more, or when `want` is there again. Waits as long as the
+    /// driver takes.
+    pub(crate) fn open(want: &str, ctl: Arc<AudioCtl>, gone: Arc<AtomicBool>) -> Result<(Device, Opened), String> {
         let want = want.to_owned();
-        let (ready_tx, ready_rx) = bounded::<Result<(u32, RingWriter), String>>(1);
+        let (ready_tx, ready_rx) = bounded::<Result<Opened, String>>(1);
         let (stop_tx, stop_rx) = bounded::<()>(1);
         let thread = std::thread::Builder::new()
             .name("rusty-air-sdr-audio".into())
-            .spawn(move || match build(&want, ctl, gone) {
-                Ok((stream, rate, ring)) => {
-                    let _ = ready_tx.send(Ok((rate, ring)));
+            .spawn(move || match build(&want, ctl, gone.clone()) {
+                Ok((stream, opened)) => {
+                    let _watch = opened.fallback.then(|| look_for(want, gone));
+                    let _ = ready_tx.send(Ok(opened));
                     let _ = stop_rx.recv(); // until the engine drops the Device
                     drop(stream);
                 }
@@ -47,22 +52,19 @@ impl Device {
                 }
             })
             .map_err(|e| format!("cannot start the audio thread: {e}"))?;
-        match ready_rx.recv_timeout(Duration::from_secs(5)) {
-            Ok(Ok((rate, ring))) => {
+        match ready_rx.recv() {
+            Ok(Ok(opened)) => {
                 let dev = Device {
                     stop: Some(stop_tx),
                     thread: Some(thread),
                 };
-                Ok((dev, rate, ring))
+                Ok((dev, opened))
             }
             Ok(Err(e)) => {
                 let _ = thread.join();
                 Err(e)
             }
-            Err(_) => {
-                drop(stop_tx);
-                Err("the audio device did not open".into())
-            }
+            Err(_) => Err("the audio thread stopped".into()),
         }
     }
 }
@@ -188,11 +190,39 @@ fn find(want: &str) -> Option<cpal::Device> {
     })
 }
 
-fn build(want: &str, ctl: Arc<AudioCtl>, gone: Arc<AtomicBool>) -> Result<(cpal::Stream, u32, RingWriter), String> {
-    let dev = match find(want) {
+/// Looks for the output `want`, on a thread of its own because listing the outputs can take long, and sets `back` once
+/// it is there and answers. It ends when the sender this gives is dropped.
+fn look_for(want: String, back: Arc<AtomicBool>) -> Sender<()> {
+    let (tx, rx) = bounded::<()>(0);
+    let look = move || {
+        while rx.recv_timeout(LOOK_EVERY) == Err(RecvTimeoutError::Timeout) {
+            if find(&want).is_some_and(|d| d.default_output_config().is_ok()) {
+                back.store(true, Ordering::Relaxed);
+                return;
+            }
+        }
+    };
+    if let Err(e) = std::thread::Builder::new().name("rusty-air-sdr-audio-look".into()).spawn(look) {
+        log::warn!("audio: cannot look for the chosen output: {e}");
+    }
+    tx
+}
+
+/// What [`Device::open`] opened.
+pub(crate) struct Opened {
+    pub rate: u32,
+    pub ring: RingWriter,
+    /// The default output, because the chosen one is not there.
+    pub fallback: bool,
+}
+
+fn build(want: &str, ctl: Arc<AudioCtl>, gone: Arc<AtomicBool>) -> Result<(cpal::Stream, Opened), String> {
+    let found = find(want);
+    let fallback = found.is_none() && !want.is_empty();
+    let dev = match found {
         Some(d) => d,
         None => {
-            if !want.is_empty() {
+            if fallback {
                 log::warn!("audio: the output {want} is not there, playing on the default output");
             }
             cpal::default_host()
@@ -215,7 +245,7 @@ fn build(want: &str, ctl: Arc<AudioCtl>, gone: Arc<AtomicBool>) -> Result<(cpal:
         f => return Err(format!("audio sample format {f:?} is not supported")),
     }?;
     stream.play().map_err(|e| format!("audio play: {e}"))?;
-    Ok((stream, rate, tx))
+    Ok((stream, Opened { rate, ring: tx, fallback }))
 }
 
 /// True when the stream must be opened again: its device is gone, or (Windows) the default output is another one now.

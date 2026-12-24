@@ -8,6 +8,18 @@ use super::*;
 
 /// Least time between two opens of an output that is gone, or that does not come back.
 const REOPEN_EVERY: Duration = Duration::from_secs(2);
+/// The longest time between two tries of an output that does not come back.
+const REOPEN_MAX: Duration = Duration::from_secs(30);
+/// How long the receiver waits for an output that the user asked for. A lost one opens while the receiver goes on.
+const OPEN_WAIT: Duration = Duration::from_secs(5);
+
+/// An output that opens on a thread of its own: which one, and where its result comes.
+pub(super) type Opening = (String, ChanRx<std::result::Result<AudioOut, String>>);
+
+/// The time to the next try after `fails` failed ones: 2, 4, 8 ... 30 s.
+fn reopen_wait(fails: u32) -> Duration {
+    (REOPEN_EVERY * (1 << fails.saturating_sub(1).min(4))).min(REOPEN_MAX)
+}
 
 impl Worker {
     pub(super) fn ensure_audio(&mut self) {
@@ -15,15 +27,60 @@ impl Worker {
         if !self.cfg.audio || !audio {
             return;
         }
-        if self.audio_tried && !self.audio_again() {
+        if self.audio.as_ref().is_some_and(|(a, _)| a.lost.load(Ordering::Relaxed)) {
+            self.audio = None;
+            self.clear_mix();
+            self.audio_gone = true;
+        }
+        // one open at a time, also when the driver takes minutes
+        if !self.opened_audio(Duration::ZERO) {
             return;
         }
-        // what the user asked for again (a start, another mode) does not wait and is not a retry
-        let retry = self.audio_tried;
+        let again = self.audio_gone && self.audio_at.is_none_or(|t| t.elapsed() >= reopen_wait(self.audio_fails));
+        if self.audio_tried && !again {
+            return;
+        }
+        if !self.audio_tried {
+            // the user asked for it (a start, another mode or output)
+            self.audio_fails = 0;
+        }
         self.audio_tried = true;
+        self.open_audio();
+        if !self.audio_gone && !self.opened_audio(OPEN_WAIT) {
+            // it can still open: then it plays
+            self.audio_failed("the audio device did not open");
+        }
+    }
+
+    /// Opens the output on a thread of its own: a driver can take seconds, and a radio does not wait.
+    fn open_audio(&mut self) {
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        let (open, dev, ctl) = (self.f.open_audio.clone(), self.audio_device.clone(), self.audio_ctl.clone());
+        let failed = tx.clone();
+        let spawned = std::thread::Builder::new().name("rusty-air-sdr-audio-open".into()).spawn(move || {
+            let _ = tx.send(open(&dev, ctl));
+        });
+        if let Err(e) = spawned {
+            let _ = failed.send(Err(format!("cannot start the audio thread: {e}")));
+        }
+        self.audio_opening = Some((self.audio_device.clone(), rx));
+    }
+
+    /// Takes the result of the open that runs, waiting `wait` for it; false while it still runs.
+    fn opened_audio(&mut self, wait: Duration) -> bool {
+        let Some((_, rx)) = &self.audio_opening else {
+            return true;
+        };
+        let res = match rx.recv_timeout(wait) {
+            Ok(r) => r,
+            Err(RecvTimeoutError::Timeout) => return false,
+            Err(RecvTimeoutError::Disconnected) => Err("the audio thread stopped".into()),
+        };
+        if self.audio_opening.take().is_some_and(|(dev, _)| dev != self.audio_device) {
+            return true; // the user chose another one meanwhile
+        }
         self.audio_at = Some(Instant::now());
-        self.audio_gone = false;
-        match (self.f.open_audio)(&self.audio_device, self.audio_ctl.clone()) {
+        match res {
             Ok(a) => {
                 let rs = AudioResampler::new(a.rate());
                 self.make_cleanup(a.rate());
@@ -31,27 +88,27 @@ impl Worker {
                 self.clear_mix();
                 self.audio = Some((a, rs));
                 self.audio_error = None;
+                self.audio_tried = true;
+                self.audio_gone = false;
+                self.audio_fails = 0;
+                self.dirty = true;
             }
             Err(e) => {
-                let e = format!("audio: {e}");
-                if self.audio_error.as_ref() != Some(&e) {
-                    log::warn!("{e}");
-                }
-                self.audio_error = Some(e);
-                self.audio_gone = retry;
+                // a lost output stays lost: the tries go on
+                self.audio_fails += 1;
+                self.audio_failed(&e);
             }
         }
-        self.dirty = true;
+        true
     }
 
-    /// Closes an output that is gone; true when it is time to open it again.
-    fn audio_again(&mut self) -> bool {
-        if self.audio.as_ref().is_some_and(|(a, _)| a.lost.load(Ordering::Relaxed)) {
-            self.audio = None;
-            self.clear_mix();
-            self.audio_gone = true;
+    fn audio_failed(&mut self, e: &str) {
+        let e = format!("audio: {e}");
+        if self.audio_error.as_ref() != Some(&e) {
+            log::warn!("{e}");
         }
-        self.audio_gone && self.audio_at.is_none_or(|t| t.elapsed() >= REOPEN_EVERY)
+        self.audio_error = Some(e);
+        self.dirty = true;
     }
 
     /// Another sound output: it opens when the receiver next plays.
@@ -65,5 +122,17 @@ impl Worker {
             self.audio_error = None;
             self.dirty = true;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reopen_wait;
+
+    #[test]
+    fn the_tries_of_a_lost_output_get_seldom() {
+        let s: Vec<u64> = (0..8).map(|n| reopen_wait(n).as_secs()).collect();
+        assert_eq!(s, [2, 2, 4, 8, 16, 30, 30, 30]);
+        assert_eq!(reopen_wait(u32::MAX).as_secs(), 30);
     }
 }

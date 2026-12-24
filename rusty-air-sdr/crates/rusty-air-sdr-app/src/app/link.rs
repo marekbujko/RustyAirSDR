@@ -329,6 +329,10 @@ impl RustyAirSdrApp {
                 self.sent.offset = Some(snap.offset);
             }
             self.follow_amp(&snap);
+            if snap.audio_fallback != self.snap.audio_fallback {
+                // the chosen sound output went away, or is back: the picker says so from the list
+                crate::widgets::sound_output::refresh(&self.egui_ctx, false);
+            }
             // the text and the decodes of this frame can still be of the mode before
             let was = self.snap.mode;
             self.snap = snap;
@@ -343,8 +347,8 @@ impl RustyAirSdrApp {
                 self.s.source.remember_server(crate::widgets::source::is_network);
             }
             self.keep_channel_in_band();
-            // at a change of mode the whole backlog: the rest would come as if from the new mode
-            let (max_d, max_t) = if switched { (usize::MAX, usize::MAX) } else { (DECODES_PER_FRAME, TEXT_PER_FRAME) };
+            // at a change of mode and at a stop the whole backlog: the rest would come as if from the new mode or run
+            let (max_d, max_t) = if switched || !self.snap.running { (usize::MAX, usize::MAX) } else { (DECODES_PER_FRAME, TEXT_PER_FRAME) };
             let d = self.engine.take_decodes(max_d);
             let t = self.engine.take_text(max_t);
             self.frame_decodes.clear();
@@ -356,15 +360,8 @@ impl RustyAirSdrApp {
             // at a change of mode, what came in the old one (also from its second receiver) stays with it
             let (before, d): (Vec<_>, Vec<_>) = d.into_iter().partition(|d| switched && d.mode != mode);
             self.calls.push(&before);
-            if !self.snap.running {
-                // what the receiver still gave at its stop ends the calls it heard: before they are over
-                self.calls.push(&d);
-            }
             // a stop, another mode or another frequency: the calls of before are over
-            self.calls.scope(self.snap.running, self.snap.mode, self.snap.center + self.snap.offset);
-            if self.snap.running {
-                self.calls.push(&d);
-            }
+            self.calls.take(&d, self.snap.running, self.snap.mode, self.snap.center + self.snap.offset);
             self.calls.tick(std::time::SystemTime::now());
             self.calls.publish(std::time::SystemTime::now());
             self.aircraft.feed(&before);

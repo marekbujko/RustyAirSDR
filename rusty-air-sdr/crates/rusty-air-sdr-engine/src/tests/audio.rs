@@ -17,7 +17,7 @@ fn engine(realtime: bool) -> (Engine, crate::audio::RingReader) {
     let (mut f, _) = factories(src, 0, None);
     let reader = Arc::new(Mutex::new(None));
     let r2 = reader.clone();
-    f.open_audio = Box::new(move |_dev, _ctl| {
+    f.open_audio = Arc::new(move |_dev, _ctl| {
         let (out, r) = AudioOut::for_test(48_000, 24_000);
         *r2.lock().unwrap() = Some(r);
         Ok(out)
@@ -99,7 +99,7 @@ fn another_sound_output_reopens_the_device_on_it() {
     let (mut f, _) = factories(src, 0, None);
     let opened = Arc::new(Mutex::new(Vec::<String>::new()));
     let o2 = opened.clone();
-    f.open_audio = Box::new(move |dev, _ctl| {
+    f.open_audio = Arc::new(move |dev, _ctl| {
         o2.lock().unwrap().push(dev.to_owned());
         let (out, r) = AudioOut::for_test(48_000, 24_000);
         std::mem::forget(r);
@@ -133,7 +133,7 @@ fn the_chosen_sound_output_opens_first() {
     let (mut f, _) = factories(src, 0, None);
     let opened = Arc::new(Mutex::new(Vec::<String>::new()));
     let o2 = opened.clone();
-    f.open_audio = Box::new(move |dev, _ctl| {
+    f.open_audio = Arc::new(move |dev, _ctl| {
         o2.lock().unwrap().push(dev.to_owned());
         let (out, r) = AudioOut::for_test(48_000, 24_000);
         std::mem::forget(r);
@@ -202,7 +202,7 @@ fn unpluggable(realtime: bool, fail: usize) -> (Engine, Opens) {
     let (mut f, _) = factories(src, 0, None);
     let opens = Opens::default();
     let o2 = opens.clone();
-    f.open_audio = Box::new(move |_dev, _ctl| {
+    f.open_audio = Arc::new(move |_dev, _ctl| {
         let (out, r) = AudioOut::for_test(48_000, 24_000);
         let mut o = o2.lock().unwrap();
         let works = o.is_empty() || o.len() > fail;
@@ -259,4 +259,47 @@ fn an_output_that_stays_away_is_tried_seldom() {
             assert!(w[1].0 - w[0].0 >= Duration::from_millis(1900), "{:?}", w[1].0 - w[0].0);
         }
     }
+}
+
+/// A radio whose lost output does not come back and whose driver takes long to say so: the radio reads on, one open
+/// runs at a time, and a new start or another mode does not end the tries.
+#[test]
+fn a_slow_open_of_a_lost_output_does_not_stop_the_radio() {
+    let mut src = tone_src(10e3);
+    src.realtime = true;
+    let (mut f, _) = factories(src, 0, None);
+    let opens = Opens::default();
+    let busy = Arc::new(AtomicU64::new(0));
+    let (o2, b2) = (opens.clone(), busy.clone());
+    f.open_audio = Arc::new(move |_dev, _ctl| {
+        assert_eq!(b2.fetch_add(1, Ordering::SeqCst), 0, "two opens at a time");
+        let (out, r) = AudioOut::for_test(48_000, 24_000);
+        let first = {
+            let mut o = o2.lock().unwrap();
+            o.push((Instant::now(), out.lost.clone(), Some(r)));
+            o.len() == 1
+        };
+        if !first {
+            std::thread::sleep(Duration::from_millis(1500));
+        }
+        b2.fetch_sub(1, Ordering::SeqCst);
+        if first { Ok(out) } else { Err("the audio device did not open".into()) }
+    });
+    let mut c = cfg(ModeId("fm"), 0.0, false);
+    c.audio = true;
+    let e = Engine::spawn_with(c, true, f);
+    until(&opens, 1);
+    opens.lock().unwrap()[0].1.store(true, Ordering::Relaxed);
+    until(&opens, 2);
+    std::thread::sleep(Duration::from_millis(100));
+    let s0 = e.stream_seconds();
+    std::thread::sleep(Duration::from_millis(1000));
+    let read = e.stream_seconds() - s0;
+    assert!(read > 0.2, "the radio gave {read:.2} s in 1 s");
+    // a new start and another mode while the output is away
+    assert!(e.send(Command::Stop) && e.send(Command::Start));
+    until(&opens, 3);
+    assert!(e.send(Command::SetMode(ModeId("am"))));
+    until(&opens, 5);
+    assert!(e.snapshot().running);
 }

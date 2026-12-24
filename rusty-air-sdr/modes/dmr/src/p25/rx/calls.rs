@@ -81,6 +81,12 @@ impl P25Receiver {
         self.dirty = true;
     }
 
+    /// The input ended: the call on the air ends with it.
+    pub fn flush(&mut self) -> RxOutput {
+        self.end_call(false);
+        RxOutput { decodes: std::mem::take(&mut self.out), ..RxOutput::default() }
+    }
+
     /// The frequency of a channel number and, on a TDMA (phase 2) carrier, its slot. A TDMA identifier counts
     /// slots, not carriers: channel 2654 of a two-slot identifier is slot 0 of carrier 1327 (TIA-102.AABC).
     pub(super) fn freq_of(&self, ch: i64) -> Option<(f64, Option<u32>)> {

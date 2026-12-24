@@ -17,6 +17,7 @@ mod amp;
 mod audio;
 mod band;
 mod breaks;
+mod calls;
 mod commands;
 mod counts;
 mod dc;
@@ -184,7 +185,7 @@ fn factories(
             }) as Box<dyn Receiver>)
         }),
         rate_follows_mode: |_| false,
-        open_audio: Box::new(crate::audio::AudioOut::open),
+        open_audio: Arc::new(crate::audio::AudioOut::open),
     };
     (f, counts)
 }

@@ -29,7 +29,7 @@ impl Worker {
         }
         Flow::Go
     }
-    /// The user stops the receiver: the decodes, the text and the pictures it holds back come out (a picture half
+    /// The user stops the receiver, or its signal goes away: the decodes, the text and the pictures it holds back come out (a picture half
     /// received stayed "receiving" and was lost). No sound: the user wants it quiet.
     pub(super) fn finish_receiver(&mut self) {
         if !self.running || self.source.is_none() {
@@ -57,6 +57,14 @@ impl Worker {
                 registry::name(self.mode),
                 panic_text(e.as_ref())
             ),
+        }
+    }
+    /// The signal goes away (a retune, a lost or another source): the calls on the air end, while their receiver and their
+    /// frequency are still known. Only for the modes with calls (and the plugins, which are not measured): others hold
+    /// long pictures and messages, and a drag of the dial comes here many times a second.
+    pub(super) fn end_calls(&mut self) {
+        if rusty_air_sdr_modes::outputs::measured(self.mode).is_none_or(|o| o.calls) {
+            self.finish_receiver();
         }
     }
     fn flush_receiver(&mut self) -> Flow {

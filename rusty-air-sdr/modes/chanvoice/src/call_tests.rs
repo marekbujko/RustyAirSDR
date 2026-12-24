@@ -55,6 +55,10 @@ fn nxdn_calls() {
     let mut g = nxdn::signal::NxdnGen::new(nxdn::ID, nxdn::signal::schedule(), 25.0, 0.0, 0.0);
     let p = play(&mut g, &mut nxdn::rx::NxdnRx::new(), 12.0, 0.5);
     assert_eq!(who(&p)[0], ("1001", "200"));
+    // the input ends in the first call
+    let mut g = nxdn::signal::NxdnGen::new(nxdn::ID, nxdn::signal::schedule(), 25.0, 0.0, 0.0);
+    let p = play(&mut g, &mut nxdn::rx::NxdnRx::new(), 2.5, 0.5);
+    assert_eq!(who(&p), [("1001", "200")]);
 }
 
 fn p25p2_play(sc: &p25p2::signal::Scene, cut: (f64, f64), secs: f64) -> Vec<Pair> {

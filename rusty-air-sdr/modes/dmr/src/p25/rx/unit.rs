@@ -87,6 +87,21 @@ impl P25Receiver {
         ok
     }
 
+    /// The encryption sync of the call. A call that was told as clear, or without its algorithm, is told again: the list
+    /// and the recorder take it as an event of the same call.
+    fn crypto(&mut self, c: &Crypto) {
+        let Some(call) = &mut self.call else { return };
+        let news = call.announced && call.alg != c.alg_id && c.alg_id != 0x80;
+        call.alg = c.alg_id;
+        call.key = c.key_id;
+        if news {
+            let c = call.clone();
+            let d = self.call_decode(&c, Self::call_text(&c)).field("voice", "on");
+            self.emit(d);
+            self.dirty = true;
+        }
+    }
+
     pub(super) fn unit(&mut self, p: &Pend, duid: i32, nac: i32) {
         let now = self.ring.n;
         match duid {
@@ -201,10 +216,7 @@ impl P25Receiver {
                 } else {
                     let mut c = Crypto::default();
                     es_parse(&hex, &mut c);
-                    if let Some(call) = &mut self.call {
-                        call.alg = c.alg_id;
-                        call.key = c.key_id;
-                    }
+                    self.crypto(&c);
                 }
                 self.ldu_voice(&frames);
             }
@@ -300,6 +312,28 @@ impl P25Receiver {
                 self.emit(d);
             }
             _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A call that began as clear and turns out to be encrypted is told again, once.
+    #[test]
+    fn a_call_found_to_be_encrypted_is_told_again() {
+        let mut rx = P25Receiver::new();
+        let aes = Crypto { alg_id: 0x84, key_id: 7, ..Crypto::default() };
+        rx.crypto(&aes);
+        rx.call = Some(Call { src: 5, dst: 9, group: true, alg: 0x80, announced: true, ..Call::default() });
+        rx.crypto(&Crypto { alg_id: 0x80, ..Crypto::default() });
+        assert!(rx.out.is_empty(), "nothing new");
+        rx.crypto(&aes);
+        rx.crypto(&aes);
+        assert_eq!(rx.out.len(), 1);
+        for (k, v) in [("voice", "on"), ("encrypted", "yes"), ("source", "5")] {
+            assert!(rx.out[0].fields.contains(&(k.into(), v.into())), "{:?}", rx.out[0]);
         }
     }
 }

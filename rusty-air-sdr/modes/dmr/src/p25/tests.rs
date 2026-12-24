@@ -228,3 +228,10 @@ fn voice_to_codec_clear_calls_only() {
     );
     assert_eq!(rx.voice_frames_decoded(), got);
 }
+
+/// The input goes away in a call: `flush` gives the end of it, with its two ends and its length.
+#[test]
+fn a_call_ends_with_its_input() {
+    let mut g = P25Gen::new(GenOptions::default());
+    crate::common::ends_with_its_input(&mut g, &mut P25Receiver::new(), 48_000);
+}

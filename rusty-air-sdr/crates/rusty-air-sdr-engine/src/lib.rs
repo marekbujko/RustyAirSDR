@@ -218,16 +218,14 @@ pub struct Snapshot {
     pub offset: Hz,
     /// Power spectrum in dBFS, DC in the middle (bin 0 = centre - rate/2).
     pub spectrum: Vec<f32>,
-    /// Resolution bandwidth of one spectrum bin, Hz (bin width times the
-    /// window's noise bandwidth). `spectrum[i] - 10 log10(rbw)` is dBFS/Hz,
-    /// the unit of the C++ app's plot.
+    /// Resolution bandwidth of one spectrum bin, Hz (bin width times the window's noise bandwidth).
+    /// `spectrum[i] - 10 log10(rbw)` is dBFS/Hz, the unit of the C++ app's plot.
     pub spectrum_rbw_hz: f64,
     /// The FFT size is automatic (`Command::SetFftSize(0)`).
     pub fft_auto: bool,
     /// Increments each time `spectrum` is new (the waterfall adds a row then).
     pub spectrum_seq: u64,
-    /// A finer spectrum of the part that the plot shows, when the plot is
-    /// zoomed in far enough to need it (`Command::SetSpectrumView`).
+    /// A finer spectrum of the part a zoomed-in plot shows (`Command::SetSpectrumView`).
     pub detail: Option<Arc<SpectrumDetail>>,
     /// Signals that the long average of the spectrum shows, also those too
     /// faint to see (None: not searched yet since the last retune).
@@ -253,6 +251,8 @@ pub struct Snapshot {
     pub error: Option<String>,
     /// `error` ended the reception (no source is open); another error, such as one of the sound card, does not.
     pub failed: bool,
+    /// The sound plays on the default output, because the chosen one is not there.
+    pub audio_fallback: bool,
     /// The source is being opened; a radio can take seconds. `running` is false meanwhile, but not at a reopen.
     pub starting: bool,
     /// Blocks or decodes that a slow consumer lost since the last start, source or mode (a file waits for the sound card).

@@ -33,6 +33,8 @@ mod ui;
 mod view;
 
 #[cfg(test)]
+mod take_tests;
+#[cfg(test)]
 mod tests;
 
 pub use listen::{Listen, ListenCaps, SetParam};
@@ -269,14 +271,27 @@ impl CallsPanel {
         }
     }
 
+    /// The decodes of a frame, and what the receiver listens to at its end. What came at a stop, and the ends of calls
+    /// that came with a new frequency (the receiver gives them before it leaves), are of the calls of before.
+    pub fn take(&mut self, d: &[Decode], running: bool, mode: Option<ModeId>, tuned_hz: f64) {
+        let left = |t: (Option<ModeId>, f64)| t.0 == mode && (t.1 - tuned_hz).abs() > RETUNE_HZ;
+        let before = match running {
+            false => d.len(),
+            true if self.tuned.is_some_and(left) => d.iter().rposition(|d| get(d, "duration_s").is_some()).map_or(0, |i| i + 1),
+            true => 0,
+        };
+        self.push(&d[..before]);
+        self.scope(running, mode, tuned_hz);
+        self.push(&d[before..]);
+    }
+
     /// What the receiver listens to now. A stop, another mode or another frequency ends the calls of before: the
     /// decodes that come after are never tied to them, whatever call identifier or addresses they carry.
     pub fn scope(&mut self, running: bool, mode: Option<ModeId>, tuned_hz: f64) {
         let now = running.then_some((mode, tuned_hz));
         let same = match (self.tuned, now) {
             (Some(a), Some(b)) => a.0 == b.0 && (a.1 - b.1).abs() <= RETUNE_HZ,
-            (None, None) => true,
-            _ => false,
+            _ => false, // also while stopped: a call that comes late is over too
         };
         if !same {
             let mode_kept = matches!((self.tuned, now), (Some(a), Some(b)) if a.0 == b.0);

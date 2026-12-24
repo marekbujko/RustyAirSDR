@@ -429,6 +429,30 @@ pub fn dmr_burst_frames(burst: &[u8; 264]) -> [Vec<u8>; 3] {
     })
 }
 
+/// Plays `g` to `rx` until a call is on the air, then ends the input: one end decode of the same two ends must come.
+#[cfg(test)]
+pub fn ends_with_its_input(g: &mut dyn rusty_air_sdr_core::Generator, rx: &mut dyn rusty_air_sdr_core::Receiver, rate: usize) {
+    let field = |d: &rusty_air_sdr_core::Decode, k: &str| d.fields.iter().find(|f| f.0 == k).map(|f| f.1.clone());
+    let mut buf = vec![Complex32::default(); rate / 100];
+    let mut out = rusty_air_sdr_core::RxOutput::default();
+    let mut start = None;
+    for _ in 0..2000 {
+        g.generate(&mut buf);
+        out.clear();
+        rx.process(&buf, &mut out);
+        start = out.decodes.drain(..).find(|d| field(d, "voice").as_deref() == Some("on"));
+        if start.is_some() {
+            break;
+        }
+    }
+    let start = start.expect("a call");
+    let ends: Vec<_> = rx.flush().decodes.into_iter().filter(|d| field(d, "duration_s").is_some()).collect();
+    assert_eq!(ends.len(), 1, "{ends:?}");
+    for k in ["source", "destination", "slot"] {
+        assert_eq!(field(&ends[0], k), field(&start, k), "{k}");
+    }
+}
+
 /// A codec for the tests: 160 samples of silence per frame; it counts the frames and checks their size.
 #[cfg(test)]
 pub mod test_codec {
