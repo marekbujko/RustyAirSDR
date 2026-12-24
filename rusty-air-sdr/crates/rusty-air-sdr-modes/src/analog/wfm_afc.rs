@@ -21,7 +21,10 @@
 //!   some countries 50 kHz).
 //! * **Check:** the next second must show that the error went away. If it is
 //!   smaller but not gone, one more step follows. If it is not, the channel
-//!   goes back to the user's frequency and stays there.
+//!   goes back to the user's frequency and stays there. Windows that do not
+//!   count (a fade) say nothing about the move: the channel stays where it is
+//!   and waits. The longer it waits, the more windows must agree that the
+//!   move was wrong, for the signal after a long fade may be another one.
 //! * **Hold:** a station in tune is left alone. Only an error of more than
 //!   5 kHz that lasts 5 s (twice as long after each such move) moves the
 //!   channel again: a radio that drifts, a new frequency correction.
@@ -50,12 +53,16 @@ const SKIP: u32 = 4_800;
 const FIND: usize = 4;
 const HOLD: usize = 20;
 const HOLD_MAX: usize = 320;
-/// Windows in which a move must show its result (5 s).
+/// After each so many windows without a result of a move (5 s), twice as many
+/// must agree that it did not help, at most [`HOLD`].
 const CHECK: usize = 20;
 /// The envelope (standard deviation over mean) of a slice with one carrier.
 /// Noise alone gives 0.52, two equal carriers 0.46, a carrier 8 dB over the
 /// noise about 0.27.
 const STEADY_CV: f32 = 0.3;
+/// The same while the stereo pilot is locked: that is a carrier for sure,
+/// only a weaker one or one with an echo.
+const STEADY_CV_PILOT: f32 = 0.4;
 /// Slices of a window that may be less steady (a click, a short fade).
 const UNSTEADY_MAX: u32 = 2;
 
@@ -76,6 +83,8 @@ enum State {
 #[derive(Debug, Clone)]
 pub(super) struct Afc {
     pub on: bool,
+    /// The stereo pilot of the signal is locked.
+    pub pilot: bool,
     center: Hz,
     offset: Hz,
     /// The channel the user chose (Hz, absolute); None: the next tuning is it.
@@ -104,6 +113,7 @@ impl Default for Afc {
     fn default() -> Self {
         Afc {
             on: true,
+            pilot: false,
             center: 0.0,
             offset: 0.0,
             chosen: None,
@@ -210,7 +220,7 @@ impl Afc {
             1.0
         };
         (self.env, self.pow, self.slice_n) = (0.0, 0.0, 0);
-        self.unsteady += u32::from(self.cv >= STEADY_CV);
+        self.unsteady += u32::from(self.cv >= if self.pilot { STEADY_CV_PILOT } else { STEADY_CV });
         self.slices += 1;
         if self.slices == SLICES {
             let mean = (self.sum / (n * f64::from(SLICES))) as f32;
@@ -258,13 +268,16 @@ impl Afc {
             State::Check { before, windows } => match self.error(FIND) {
                 Some(e) if e.abs() < IN_TUNE => self.settle(),
                 Some(e) if e.abs() <= 0.5 * before.abs() => self.pull(e),
-                None if windows < CHECK => {
+                _ => {
+                    let need = (FIND << (windows / CHECK).min(3)).min(HOLD);
+                    if self.error(need).is_some() {
+                        return self.give_up();
+                    }
                     self.state = State::Check {
                         before,
                         windows: windows + 1,
                     }
                 }
-                _ => self.give_up(),
             },
         }
     }
@@ -279,6 +292,10 @@ impl Afc {
         let to = self.offset + f64::from(e);
         let chosen = self.chosen.unwrap_or(self.center + self.offset);
         if (self.center + to - chosen).abs() > PULL_MAX {
+            // another station, and no move to take back: the user's may still come
+            if matches!(self.state, State::Find) {
+                return self.windows.clear();
+            }
             return self.give_up();
         }
         self.chosen = Some(chosen);

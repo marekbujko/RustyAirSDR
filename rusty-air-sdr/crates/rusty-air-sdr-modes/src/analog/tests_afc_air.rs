@@ -275,6 +275,41 @@ fn a_station_off_the_channel_gets_one_move() {
     }
 }
 
+/// A station with much noise or a strong echo: its envelope is not steady, but
+/// the pilot tells that it is a carrier.
+#[test]
+fn a_disturbed_station_with_a_pilot_gets_its_move() {
+    let echo = Station {
+        echo: (12, 0.5),
+        ..at(20e3, 0.0)
+    };
+    for (name, noise, s) in [
+        ("6 dB over the noise", 0.0, at(20e3, 0.0)),
+        ("strong echo", -30.0, echo),
+    ] {
+        let [_, now] = both(name, &band(noise, &[s], 6.0, 11));
+        assert_eq!(now.len(), 1, "{name}: {now:?}");
+        assert!((now[0].1 - s.at).abs() < 1_500.0, "{name}: {now:?}");
+    }
+}
+
+/// The hunting cases for a long time: not one slow move either.
+#[test]
+fn weak_stations_do_not_wander_for_long() {
+    let weak = Station {
+        fade: (6.0, 0.13),
+        ..at(0.0, -28.0)
+    };
+    let cases = [
+        ("fading pair", band(-55.0, &[weak, at(-100e3, -25.0), at(-300e3, 0.0)], 20.0, 21)),
+        ("station 50 kHz higher", band(-45.0, &[at(0.0, -12.0), at(50e3, 0.0)], 20.0, 22)),
+    ];
+    for (name, x) in &cases {
+        let now = listen(x, 0.0, Rule::Now);
+        assert!(now.is_empty(), "{name}: {now:?}");
+    }
+}
+
 /// Bass far below the audio band swings the mean by 8 kHz each way.
 #[test]
 fn slow_bass_is_not_a_tuning_error() {

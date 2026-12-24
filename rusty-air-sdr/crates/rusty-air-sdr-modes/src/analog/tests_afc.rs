@@ -158,15 +158,58 @@ fn afc_moves_that_do_not_help_are_taken_back_once() {
     let mut b = Bench::new(1_000.0, 0.0);
     b.run(60.0, true, |_| 12_000.0);
     assert_eq!(b.moves, [13_000.0, 1_000.0]);
-    // the same when the signal is not steady after the move
-    let mut b = Bench::new(0.0, 12_000.0);
-    b.run(1.1, true, |e| e);
-    b.run(60.0, false, |e| e);
-    assert_eq!(b.moves, [12_000.0, 0.0]);
     // a move that nobody makes (a second receiver) is asked for once
     let mut b = Bench::new(0.0, 12_000.0);
     b.obey = false;
     b.run(60.0, true, |e| e);
+    assert_eq!(b.moves, [12_000.0]);
+}
+
+#[test]
+fn afc_keeps_a_good_move_over_a_fade() {
+    for fade in [4.0, 6.0, 60.0] {
+        let mut b = Bench::new(0.0, 12_000.0);
+        b.run(1.1, true, |e| e);
+        // the fade says nothing about the move, however long it is
+        b.run(fade, false, |e| e);
+        assert_eq!(b.moves, [12_000.0], "{fade} s");
+        // the station is back, in tune, and a later drift is still followed
+        b.run(2.0, true, |e| e);
+        b.carrier = 20_000.0;
+        b.run(6.0, true, |e| e);
+        assert!(
+            b.moves.len() == 2 && (b.moves[1] - 20_000.0).abs() < 200.0,
+            "{fade} s: {:?}",
+            b.moves
+        );
+    }
+}
+
+#[test]
+fn afc_after_a_fade_goes_back_once_and_only_for_a_lasting_error() {
+    let mut b = Bench::new(0.0, 12_000.0);
+    b.run(1.1, true, |e| e);
+    b.run(30.0, false, |e| e);
+    // another station for 3 s at a time, between fades: no move
+    for _ in 0..10 {
+        b.run(3.0, true, |_| -30_000.0);
+        b.run(3.0, false, |e| e);
+    }
+    assert_eq!(b.moves, [12_000.0]);
+    // it stays: back to the user's frequency, and nothing more in five minutes
+    for _ in 0..10 {
+        b.run(20.0, true, |_| -30_000.0);
+        b.run(10.0, false, |e| e);
+    }
+    assert_eq!(b.moves, [12_000.0, 0.0]);
+}
+
+#[test]
+fn afc_finds_the_station_after_another_one_too_far_away() {
+    let mut b = Bench::new(0.0, 12_000.0);
+    b.run(20.0, true, |_| 60_000.0);
+    assert!(b.moves.is_empty());
+    b.run(1.6, true, |e| e);
     assert_eq!(b.moves, [12_000.0]);
 }
 

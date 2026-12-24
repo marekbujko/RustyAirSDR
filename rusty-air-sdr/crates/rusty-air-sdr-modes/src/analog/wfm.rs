@@ -202,6 +202,7 @@ impl WfmReceiver {
     fn mpx_sample(&mut self, x: Complex32) {
         let fs = FS;
         let y = self.fm.process_sample(x);
+        self.afc.pilot = self.pilot_locked;
         self.afc.sample(x.norm(), y * 75_000.0);
         self.dc += (y - self.dc) * (1.0 / (0.3 * fs));
         if !self.dc.is_finite() {
