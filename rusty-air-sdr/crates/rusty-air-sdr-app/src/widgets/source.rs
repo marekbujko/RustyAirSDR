@@ -73,10 +73,10 @@ impl DeviceLists {
         }
     }
 
-    /// A look that ends when the test says so.
+    /// A look after Refresh that ends when the test says so.
     #[cfg(test)]
     pub fn look_with(&mut self, rx: Receiver<Lists>) {
-        self.pending = Some(rx);
+        (self.asked, self.pending) = (true, Some(rx));
     }
 
     /// Refresh from the button: the result shows beside the button.
