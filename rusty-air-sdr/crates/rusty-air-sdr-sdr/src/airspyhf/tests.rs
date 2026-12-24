@@ -28,6 +28,8 @@ struct FakeHf {
     /// The answer to GET_FREQ_DELTA; the test may change it.
     delta: Arc<Mutex<Answer>>,
     lists_rates: bool,
+    /// False: the request that switches the receiver on fails.
+    starts: bool,
     filter_gain: Answer,
     flash: Vec<u8>,
     rx: Option<mpsc::Receiver<Vec<u8>>>,
@@ -87,7 +89,7 @@ impl Control for FakeHf {
             }
             (req::RECEIVER_MODE, 0, 0, 0) => true,
             // on: only once the stream is open
-            (req::RECEIVER_MODE, 1, 0, 0) => self.rx.is_none(),
+            (req::RECEIVER_MODE, 1, 0, 0) => self.starts && self.rx.is_none(),
             (
                 req::SET_AGC | req::SET_AGC_THRESHOLD | req::SET_LNA | req::SET_BIAS_TEE,
                 0..=1,
@@ -139,6 +141,7 @@ fn fake() -> (FakeHf, mpsc::Sender<Vec<u8>>) {
         log: Arc::default(),
         delta: Arc::new(Mutex::new(Ok(vec![0; 4]))),
         lists_rates: true,
+        starts: true,
         filter_gain: Ok(vec![0]),
         flash: vec![0xff; 256],
         rx: Some(rx),
@@ -261,6 +264,7 @@ fn start_sequence() {
         // after the front end options
         out(req::SET_LNA, 0),
         Ev::In(req::GET_BIAS_TEE_COUNT, 0),
+        out(req::SET_BIAS_TEE, 0),
         out(req::RECEIVER_MODE, 0),
         Ev::ClearHalt,
         Ev::Stream(16, 39 * 512),
@@ -405,11 +409,21 @@ fn dc_is_removed_only_at_zero_if() {
 
 #[test]
 fn a_failed_start_leaves_receiver_and_antenna_power_off() {
-    let (mut f, _tx) = fake();
-    f.rx = None;
-    let log = f.log.clone();
-    let cfg = HfConfig::from_args(&Args::parse("freq=7M,bias=on"), 768e3).unwrap();
-    assert!(AirspyHfSource::start(Box::new(f), "x".into(), cfg).is_err());
-    assert_eq!(sent(&log, req::SET_BIAS_TEE), [1, 0]);
-    assert_eq!(sent(&log, req::RECEIVER_MODE).last(), Some(&0));
+    // no stream; then a receiver that may be on although the request failed
+    for stream in [false, true] {
+        let (mut f, tx) = fake();
+        if stream {
+            f.starts = false;
+        } else {
+            f.rx = None;
+        }
+        let log = f.log.clone();
+        let cfg = HfConfig::from_args(&Args::parse("freq=7M,bias=on"), 768e3).unwrap();
+        assert!(AirspyHfSource::start(Box::new(f), "x".into(), cfg).is_err());
+        assert_eq!(sent(&log, req::SET_BIAS_TEE), [1, 0]);
+        let receiver: &[u16] = if stream { &[0, 0, 1, 0] } else { &[0, 0, 0] };
+        assert_eq!(sent(&log, req::RECEIVER_MODE), receiver);
+        // the reader has let go of the stream
+        assert!(tx.send(vec![0; 4]).is_err());
+    }
 }

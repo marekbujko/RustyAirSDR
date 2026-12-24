@@ -474,8 +474,9 @@ impl AirspyHfSource {
         proto::set_lna(c, cfg.preamp)?;
         let has_bias = proto::bias_tee_count(c) > 0;
         let bias_on = cfg.bias && has_bias;
-        if bias_on {
-            proto::set_bias_tee(c, true)?;
+        if has_bias {
+            // also off: the radio may still have it on from another program
+            proto::set_bias_tee(c, bias_on)?;
         }
         let offset = Arc::new(AtomicU64::new(off.to_bits()));
         proto::set_receiver(c, false)?;
