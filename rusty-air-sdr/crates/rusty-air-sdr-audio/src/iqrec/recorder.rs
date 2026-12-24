@@ -214,15 +214,16 @@ impl Default for IqRecOptions {
 }
 
 impl IqRecTap {
-    fn take(&self, samples: &[Complex32], t: &Tuning, channel: bool) {
+    fn take(&mut self, samples: &[Complex32], t: &Tuning, channel: bool) {
         let sh = &self.shared;
-        if !sh.active.load(Ordering::Relaxed) || sh.channel.load(Ordering::Relaxed) != channel {
+        if !sh.active.load(Ordering::Relaxed) || sh.channel.load(Ordering::Relaxed) != channel || samples.is_empty() {
             return;
         }
         let bytes = std::mem::size_of_val(samples);
         if sh.queued.load(Ordering::Relaxed) + bytes > QUEUE_BYTES {
             sh.dropped
                 .fetch_add(samples.len() as u64, Ordering::Relaxed);
+            self.cut = true;
             return;
         }
         let (rate, center) = if channel {
@@ -230,6 +231,9 @@ impl IqRecTap {
         } else {
             (t.source_rate, t.center)
         };
+        let long = if rate > 0.0 { samples.len() as f64 / rate } else { 0.0 };
+        let now = SystemTime::now();
+        let at = now.checked_sub(Duration::from_secs_f64(long)).unwrap_or(now);
         sh.queued.fetch_add(bytes, Ordering::Relaxed);
         if self
             .tx
@@ -237,6 +241,8 @@ impl IqRecTap {
                 samples: samples.to_vec(),
                 rate,
                 center,
+                at,
+                cut: std::mem::take(&mut self.cut),
             })
             .is_err()
         {
@@ -250,12 +256,13 @@ impl Tap for IqRecTap {
         "IQ recorder"
     }
     fn wants(&self) -> TapMask {
-        TapMask::IQ | TapMask::CHANNEL_IQ
+        TapMask::IQ | TapMask::CHANNEL_IQ | TapMask::STATE
     }
     fn event(&mut self, ev: &TapEvent<'_>, _ctx: &mut TapCtx) {
         match ev {
             TapEvent::Iq { samples, tuning } => self.take(samples, tuning, false),
             TapEvent::ChannelIq { samples, tuning } => self.take(samples, tuning, true),
+            TapEvent::Started | TapEvent::Stopped => self.cut = true,
             _ => {}
         }
     }
@@ -285,6 +292,7 @@ impl IqRecorder {
         Box::new(IqRecTap {
             tx: self.tx.clone(),
             shared: self.shared.clone(),
+            cut: false,
         })
     }
 

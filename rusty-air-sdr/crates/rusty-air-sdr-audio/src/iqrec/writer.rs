@@ -4,7 +4,8 @@
 //! The writer thread of an IQ recording. The file must be good at each
 //! moment, because the app can be ended from outside (Android does that): the
 //! SigMF meta file is there from the first block, and the samples go to the
-//! file at least once per second.
+//! file at least once per second. A new capture goes into the meta file as
+//! often, after its samples.
 
 use super::*;
 use crate::storage::{LATE_ERRORS, PERIOD, Syncer, Watch};
@@ -17,7 +18,7 @@ pub(super) struct Job {
     pub stop: Arc<AtomicBool>,
     pub path: PathBuf,
     pub o: IqRecOptions,
-    /// The start, for the meta file.
+    /// The start, for the meta file of a recording without samples.
     pub when: String,
     pub clock: crate::pause::Clock,
 }
@@ -67,6 +68,10 @@ impl Job {
         let mut paused = 0.0;
         // a pause since the last block
         let mut resumed = false;
+        // the centre of the last block
+        let mut center = 0.0;
+        // the meta file on the disk does not have all captures
+        let mut late = false;
         loop {
             let stopping = self.stop.load(Ordering::Relaxed);
             let (got, pause) = crate::pause::recv(&self.rx, Duration::from_millis(20), self.clock);
@@ -85,20 +90,21 @@ impl Job {
                 if first {
                     info.rate = b.rate;
                     info.center = b.center;
+                    info.datetime = iso_ms(b.at);
+                    center = b.center;
                 } else if (b.rate - info.rate).abs() > 1e-6 * info.rate {
                     self.fail(&mut error, "the sample rate changed: the recording ends here".into());
                     self.close(&mut info, &mut error, &mut sync, &watch);
                     closed = true;
                     continue;
                 }
-                if std::mem::take(&mut resumed) {
-                    info.resumed.push(Resumed { sample_start: self.w.samples_written(), datetime: Utc::now().iso(), center: b.center });
+                if (std::mem::take(&mut resumed) | b.cut | (b.center != center)) && !first {
+                    center = b.center;
+                    info.resumed.push(Resumed { sample_start: self.w.samples_written(), datetime: iso_ms(b.at), center });
+                    late = true;
                 }
-                if self.o.sigmf && (first || info.resumed.last().is_some_and(|r| r.sample_start == self.w.samples_written())) {
-                    // not an error yet: the end of the recording tries again and tells
-                    if let Err(e) = write_sigmf_beside(&self.path, info.clone()) {
-                        log::warn!("the SigMF file of a running recording: {e}");
-                    }
+                if self.o.sigmf && first {
+                    self.write_meta(&info);
                 }
                 let room = self.o.max_bytes.saturating_sub(self.w.samples_written() * bps) / bps;
                 let n = (b.samples.len() as u64).min(room) as usize;
@@ -129,6 +135,9 @@ impl Job {
                 if r.is_ok() && flushed.is_none_or(|t| t.elapsed() >= PERIOD) {
                     flushed = Some(Instant::now());
                     r = watch.check().map_err(Into::into).and_then(|()| self.w.flush());
+                    if r.is_ok() && std::mem::take(&mut late) && self.o.sigmf && watch.sees() {
+                        self.write_meta(&info);
+                    }
                     if LATE_ERRORS {
                         sync.start();
                     }
@@ -148,9 +157,18 @@ impl Job {
         }
     }
 
+    fn write_meta(&self, info: &SigmfInfo) {
+        // not an error yet: the end of the recording tries again and tells
+        if let Err(e) = write_sigmf_beside(&self.path, info.clone()) {
+            log::warn!("the SigMF file of a running recording: {e}");
+        }
+    }
+
     /// The recording is over: the file is complete, and nothing touches it later.
     fn close(&mut self, info: &mut SigmfInfo, error: &mut String, sync: &mut Syncer, watch: &Watch) {
         info.samples = self.w.samples_written();
+        // the size limit or an error can leave a capture without samples
+        info.resumed.retain(|r| r.sample_start < info.samples);
         if let Err(e) = self.save(sync)
             && error.is_empty()
         {
