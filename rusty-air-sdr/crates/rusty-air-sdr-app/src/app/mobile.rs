@@ -166,6 +166,7 @@ impl RustyAirSdrApp {
 
     /// One frame of the phone layout.
     pub(super) fn phone_ui(&mut self, ui: &mut Ui) {
+        self.phone_back(ui.ctx());
         let snap = Arc::clone(&self.snap);
         let st = ToolbarState {
             running: self.runs(),

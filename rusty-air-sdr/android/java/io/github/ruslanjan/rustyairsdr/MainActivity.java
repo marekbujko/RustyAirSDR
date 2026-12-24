@@ -8,6 +8,7 @@ import android.app.AlertDialog;
 import android.app.DownloadManager;
 import android.app.NativeActivity;
 import android.content.ClipData;
+import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -19,6 +20,13 @@ import android.os.Process;
 import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
+import android.text.InputType;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.inputmethod.BaseInputConnection;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
+import android.view.inputmethod.InputMethodManager;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -48,6 +56,11 @@ public class MainActivity extends NativeActivity {
     private static final int MOST_QUESTIONS = 3;
     /** Most bytes of a picked file (a long IQ recording). */
     private static final long MAX_BYTES = 8L * 1024 * 1024 * 1024;
+
+    /** Asks for the keyboard while the phone is on its side (see keyboard()); made at the first use. */
+    private KeyView keys;
+    /** What had the focus before "keys": the view of the native code. */
+    private View before;
 
     /** How often the question for the notification permission came in this run. */
     private int questions;
@@ -83,6 +96,53 @@ public class MainActivity extends NativeActivity {
     static void endProcess() {
         ReceiverService.finishFiles();
         Process.killProcess(Process.myPid());
+    }
+
+    /**
+     * Shows or hides the screen keyboard for a phone on its side. There a keyboard fills the whole screen with a text
+     * field of its own, or refuses to come, unless the view that has the focus says that it does not want that. The
+     * view of NativeActivity cannot say it, so a view of one pixel takes the focus. Its keys go to the native code as
+     * before. Called from the native thread.
+     */
+    public void keyboard(final boolean on) {
+        runOnUiThread(new Runnable() {
+            @Override public void run() {
+                InputMethodManager m = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+                if (on) {
+                    if (keys == null) {
+                        keys = new KeyView(MainActivity.this);
+                        addContentView(keys, new ViewGroup.LayoutParams(1, 1));
+                    }
+                    if (!keys.isFocused()) {
+                        before = getCurrentFocus();
+                        keys.requestFocus();
+                    }
+                    m.showSoftInput(keys, 0);
+                } else if (keys != null) {
+                    m.hideSoftInputFromWindow(keys.getWindowToken(), 0);
+                    if (before != null) before.requestFocus();
+                }
+            }
+        });
+    }
+
+    /** The view of keyboard(): each typed character becomes a key event. */
+    private static final class KeyView extends View {
+        KeyView(Context c) {
+            super(c);
+            setFocusable(true);
+            setFocusableInTouchMode(true);
+        }
+
+        @Override public boolean onCheckIsTextEditor() {
+            return true;
+        }
+
+        @Override public InputConnection onCreateInputConnection(EditorInfo info) {
+            info.inputType = InputType.TYPE_NULL;
+            info.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN | EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_ACTION_NONE;
+            return new BaseInputConnection(this, false);
+        }
     }
 
     /**

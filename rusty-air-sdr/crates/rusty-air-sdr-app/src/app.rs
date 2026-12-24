@@ -27,6 +27,7 @@ mod mode_pick;
 mod more;
 mod options;
 mod palette;
+mod phone_back;
 pub(crate) mod plugin_stop;
 mod pages;
 mod platform;

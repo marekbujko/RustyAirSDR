@@ -16,11 +16,13 @@
 //!   layout and the touch interface (`app::mobile`).
 
 mod insets;
+mod keyboard;
 mod picker;
 mod service;
 mod storage;
 mod usb;
 
+pub(crate) use keyboard::Keyboard;
 pub(crate) use picker::{pick_copied, pick_file, take_picked};
 pub(crate) use service::AndroidService;
 pub(crate) use storage::{open_folder, shared_dir};
