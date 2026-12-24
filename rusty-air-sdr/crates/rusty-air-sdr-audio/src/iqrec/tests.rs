@@ -477,3 +477,29 @@ fn the_wait_for_the_file_has_an_end() {
     assert_eq!(captures(&d.join("x.sigmf-meta")).len(), 1);
     std::fs::remove_dir_all(d).ok();
 }
+
+/// More moves than the list of small ones holds: a real retune still gets its capture, at both points.
+#[test]
+fn a_retune_after_a_thousand_moves_has_its_frequency() {
+    let d = tmp("retunes");
+    for (name, point) in [("radio", IqTapPoint::Radio), ("channel", IqTapPoint::Channel)] {
+        let mut r = IqRecorder::new();
+        let mut tap = r.tap();
+        r.start(&d.join(format!("{name}.cs8")), IqRecOptions { point, ..Default::default() }).unwrap();
+        let mut t = tuning(1e6);
+        for _ in 0..1100 {
+            t.center += 25e3;
+            feed(&mut tap, &t, 100, 1);
+        }
+        t.center = 433e6;
+        feed(&mut tap, &t, 100, 1);
+        r.stop();
+        let caps = captures(&d.join(format!("{name}.sigmf-meta")));
+        let offset = if point == IqTapPoint::Channel { t.offset } else { 0.0 };
+        let block = if point == IqTapPoint::Channel { 10 } else { 100 };
+        assert_eq!(caps.len(), 1101, "{name}");
+        let last = caps.last().unwrap();
+        assert_eq!((last.0, last.2), (1100 * block, 433e6 + offset), "{name}");
+    }
+    std::fs::remove_dir_all(d).ok();
+}

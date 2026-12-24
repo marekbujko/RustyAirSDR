@@ -10,11 +10,14 @@
 use super::*;
 use crate::storage::{LATE_ERRORS, PERIOD, Syncer, Watch};
 
-/// Most captures for a new centre alone. After them, only a break in the samples makes one.
+/// After so many captures for a new centre alone, the small moves of a channel make no more ([`SMALL_MOVE`]).
 const MAX_MOVES: usize = 1000;
 /// A move of the recorded channel by less than this part of its width makes no capture (an automatic frequency
 /// control moves it all the time).
 const CHANNEL_DRIFT: f64 = 1e-3;
+/// The same after [`MAX_MOVES`]: the capture of before still names a frequency inside the channel. A real retune is
+/// more, and always makes a capture. So does each move of the radio.
+const SMALL_MOVE: f64 = 0.1;
 /// So many captures are written again in each [`PERIOD`]: a longer list goes to the disk less often.
 const CAPTURES_PER_PERIOD: usize = 200;
 
@@ -78,7 +81,6 @@ impl Job {
         // the centre of the last capture
         let mut center = 0.0;
         let mut moves = 0;
-        let drift = if self.o.point == IqTapPoint::Channel { CHANNEL_DRIFT } else { 0.0 };
         // the meta file on the disk does not have all captures
         let mut late = false;
         let mut meta_at = Instant::now();
@@ -109,7 +111,12 @@ impl Job {
                     continue;
                 }
                 let broken = std::mem::take(&mut resumed) | b.cut;
-                let moved = (b.center - center).abs() > drift * info.rate && moves < MAX_MOVES;
+                let drift = match self.o.point {
+                    IqTapPoint::Radio => 0.0,
+                    IqTapPoint::Channel if moves < MAX_MOVES => CHANNEL_DRIFT,
+                    IqTapPoint::Channel => SMALL_MOVE,
+                };
+                let moved = (b.center - center).abs() > drift * info.rate;
                 if (broken || moved) && !first {
                     moves += usize::from(!broken);
                     center = b.center;
