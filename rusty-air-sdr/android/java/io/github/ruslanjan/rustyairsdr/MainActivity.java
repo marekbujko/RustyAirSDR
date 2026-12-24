@@ -23,6 +23,7 @@ import android.provider.Settings;
 import android.text.InputType;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
@@ -121,13 +122,34 @@ public class MainActivity extends NativeActivity {
                     m.showSoftInput(keys, 0);
                 } else if (keys != null) {
                     m.hideSoftInputFromWindow(keys.getWindowToken(), 0);
-                    if (before != null) before.requestFocus();
-                    before = null;
-                    // it must not keep the focus: Android would open the keyboard for it at the next return to the app
-                    keys.setFocusable(false);
+                    leaveKeys();
                 }
             }
         });
+    }
+
+    /** "keys" must not keep the focus without a keyboard: Android would open one for it at the next return to the app. */
+    private void leaveKeys() {
+        if (before != null) before.requestFocus();
+        before = null;
+        keys.setFocusable(false);
+    }
+
+    /**
+     * The user leaves the app. A keyboard that they closed with Back stays closed when they return, also when the text
+     * field is still active: a tap into the field calls keyboard(true) again.
+     */
+    @Override
+    protected void onPause() {
+        if (keys != null && keys.isFocused() && !keyboardVisible()) leaveKeys();
+        super.onPause();
+    }
+
+    private boolean keyboardVisible() {
+        WindowInsets i = keys.getRootWindowInsets();
+        if (i == null) return false;
+        if (Build.VERSION.SDK_INT >= 30) return i.isVisible(WindowInsets.Type.ime());
+        return i.getSystemWindowInsetBottom() > i.getStableInsetBottom();
     }
 
     /** The view of keyboard(): each typed character becomes a key event. */
