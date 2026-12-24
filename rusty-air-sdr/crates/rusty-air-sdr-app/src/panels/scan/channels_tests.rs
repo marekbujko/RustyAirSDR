@@ -4,6 +4,7 @@
 //! Tests of the Channels tab: drawn headless, fed by a snapshot.
 
 use super::*;
+use std::time::Duration;
 use crate::panels::scan::harness::{Rig, harness};
 use egui_kittest::kittest::{NodeT, Queryable};
 use rusty_air_sdr_engine::ListenState;

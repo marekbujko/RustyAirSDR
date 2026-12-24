@@ -16,8 +16,9 @@ mod no_signal;
 mod docking;
 mod docking_menu;
 mod file_list;
+pub(crate) mod ending;
 #[cfg(any(target_os = "android", test))]
-mod leave;
+pub(crate) mod leave;
 mod lessons;
 mod link;
 mod lost_mode;
@@ -478,11 +479,9 @@ impl eframe::App for RustyAirSdrApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        self.panels.iter_mut().for_each(|p| p.exit());
-        self.engine.shutdown();
+        ending::close_all(std::slice::from_mut(self));
     }
 }
-
 
 #[cfg(test)]
 mod act_button_tests;

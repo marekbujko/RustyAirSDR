@@ -20,7 +20,7 @@ fn follows_a_grant_and_stops_at_off() {
     let snap = Snapshot { running: true, center: 851.5e6, sample_rate: 2.4e6, ..Default::default() };
     let g = Decode::new(ModeId("p25"), "grant").field("type", "grant").field("tg", "101").field("freq_hz", "851012500");
     let (_, r) = with_snap(&snap, &[g], &Station::default(), 851.5e6, |cx| p.step(cx, 1.0));
-    assert!(matches!(r.commands.as_slice(), [Command::SetSecondMode(Some(s))] if s.freq == 851_012_500.0), "{:?}", r.commands);
+    assert!(matches!(r.commands.as_slice(), [Command::SetSecondMode(Some(s))] if s.freq == 851_012_500.0 && s.call), "{:?}", r.commands);
     assert_eq!(p.f.pool.now_talking().len(), 1);
     // A channel plan from CSV is kept as its export.
     let m = p.take_csv("chan,5,460.125\n", false);
@@ -80,6 +80,7 @@ fn retunes_through_the_top_bar_for_a_call_outside_and_back() {
     let r = radio_frame(&mut p, &snap, &[g], home, 1.0);
     // The capture moves through the top bar (centre request), never as a raw command.
     assert_eq!(r.center, Some(428.0e6));
+    assert!(r.follow, "no change by the user");
     assert!(matches!(r.commands.as_slice(), [Command::SetSecondMode(Some(s))] if s.freq == 428.0e6), "{:?}", r.commands);
     draw(&mut p, &Station::default());
     // Off while on the call: the capture goes back to the control channel.
@@ -87,6 +88,7 @@ fn retunes_through_the_top_bar_for_a_call_outside_and_back() {
     let away = Snapshot { center: 428.0e6, ..snap.clone() };
     let r = radio_frame(&mut p, &away, &[], 428.0e6, 2.0);
     assert_eq!(r.center, Some(home));
+    assert!(r.follow);
     assert!(matches!(r.commands.as_slice(), [Command::SetSecondMode(None)]), "{:?}", r.commands);
     // A recording (the helper's source is none) never retunes.
     let mut q = TrunkingPanel::new(temp_dir("trunking-file"));

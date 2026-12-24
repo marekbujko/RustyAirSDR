@@ -13,6 +13,7 @@
 use super::RustyAirSdrApp;
 use super::central::Axis;
 use crate::settings::{SourceForm, SourceType};
+use crate::widgets::inline_list::choice_inline;
 use crate::widgets::toolbar::workspace_tabs;
 use egui::{Color32, Rect, Stroke, Ui, pos2};
 use rusty_air_sdr_sdr::simtx::{ANTENNAS, proto, stations::StationPoller};
@@ -81,6 +82,8 @@ pub(crate) struct SimTxState {
     poller: StationPoller,
     /// The source before SimTX, put back by Real.
     prev: Option<SourceForm>,
+    /// The list of antennas in the settings is open.
+    antennas: bool,
 }
 
 /// The colour of the marks of SimTX transmitters.
@@ -173,7 +176,10 @@ impl RustyAirSdrApp {
         let list = ui.add(egui::Button::new(format!("{n} on air")).min_size(egui::vec2(0.0, h))).on_hover_text("Who transmits in SimTX now: click one to tune to it.");
         egui::Popup::from_toggle_button_response(&list).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| self.simtx_list_ui(ui));
         let set = ui.add(egui::Button::new("SimTX settings").min_size(egui::vec2(0.0, h))).on_hover_text("The SimTX server and where your receiver stands in the SimTX world.");
-        egui::Popup::from_toggle_button_response(&set).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| self.simtx_settings_ui(ui));
+        let shown = egui::Popup::from_toggle_button_response(&set).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| self.simtx_settings_ui(ui));
+        if shown.is_none() {
+            self.extras.simtx.antennas = false; // the pop-up opens with the list closed
+        }
     }
 
     /// The SimTX part of the phone layout's More tab: the switch as two big buttons, then (in SimTX)
@@ -204,7 +210,10 @@ impl RustyAirSdrApp {
                 self.show_phone_tab(PhoneTab::Spectrum);
             }
         }
-        egui::CollapsingHeader::new("SimTX settings").id_salt("simtx-phone-settings").show(ui, |ui| self.simtx_settings_ui(ui));
+        egui::CollapsingHeader::new("SimTX settings").id_salt("simtx-phone-settings").show(ui, |ui| {
+            crate::widgets::phone_bar::touch_sized(ui);
+            self.simtx_settings_ui(ui)
+        });
     }
 
     fn simtx_list_ui(&mut self, ui: &mut Ui) {
@@ -245,18 +254,12 @@ impl RustyAirSdrApp {
             ui.label("Longitude");
             ui.add(egui::DragValue::new(&mut p.lon).range(-180.0..=180.0).speed(0.01).suffix("°"));
             ui.end_row();
-            ui.label("Antenna");
-            let shown = ANTENNAS.iter().find(|a| a.0 == p.antenna).map_or(p.antenna.as_str(), |a| a.1);
-            egui::ComboBox::from_id_salt("simtx-antenna").selected_text(shown).show_ui(ui, |ui| {
-                for (key, name) in ANTENNAS {
-                    ui.selectable_value(&mut p.antenna, key.to_owned(), name);
-                }
-            });
-            ui.end_row();
             ui.label("Antenna height");
             ui.add(egui::DragValue::new(&mut p.height_m).range(1.0..=300.0).suffix(" m"));
             ui.end_row();
         });
+        ui.label("Antenna");
+        choice_inline(ui, "Antenna", &mut p.antenna, &ANTENNAS, &mut self.extras.simtx.antennas);
         ui.weak("Where your receiver stands in the SimTX world. 0 and 0: the centre of Budapest.\nYour own location is never sent.");
         ui.separator();
         ui.weak("SimTX is made by the SimTX team. To transmit and run your own stations, get the SimTX app:");

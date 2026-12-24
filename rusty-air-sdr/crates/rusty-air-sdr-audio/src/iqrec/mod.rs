@@ -5,12 +5,13 @@
 //! `iq_record`), for bug reports and for replaying a signal later. An engine
 //! tap copies each block into a bounded queue (a byte budget); a writer
 //! thread converts and writes with `rusty_air_sdr_source::IqWriter`. When the queue
-//! is full the block is dropped and counted. A SigMF meta file can go beside
+//! is full the block is dropped and counted. After each break the SigMF file
+//! gets a capture with the time of the next sample, taken at the tap. A SigMF meta file can go beside
 //! the recording (with SigMF on, the samples go into the `.sigmf-data` file of the pair).
 //! The file name has the mode, the frequency and the rate, so a replay can
 //! read them back.
 
-use crate::timefmt::{Utc, safe_id};
+use crate::timefmt::{Utc, iso_ms, safe_id};
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use rusty_air_sdr_core::{Complex32, Hz};
 use rusty_air_sdr_engine::{Tap, TapCtx, TapEvent, TapMask, Tuning};
@@ -19,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime};
 
 mod recorder;
 mod writer;
@@ -50,7 +51,7 @@ pub struct SigmfInfo {
     pub rate: f64,
     /// 0: not known (left out).
     pub center: Hz,
-    /// "2026-10-13T09:15:30Z" ("" leaves it out).
+    /// The time of the first sample, "2026-10-13T09:15:30.250Z" ("" leaves it out).
     pub datetime: String,
     /// The data file's own name (core:dataset; "" leaves it out).
     pub data_file: String,
@@ -61,11 +62,13 @@ pub struct SigmfInfo {
     pub hw: String,
     /// core:geolocation (only when the user allows it).
     pub position: Option<(f64, f64)>,
-    /// One more capture for each pause.
+    /// One more capture for each break in the samples and each new centre (of a channel: when it moved by 0.1 % of
+    /// its width).
     pub resumed: Vec<Resumed>,
 }
 
-/// Where a recording goes on after a pause (see [`crate::pause`]).
+/// Where a recording goes on after a break (a pause of the app, see
+/// [`crate::pause`], a lost radio, a full queue) or at another centre.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Resumed {
     pub sample_start: u64,
@@ -113,11 +116,16 @@ struct Blk {
     samples: Vec<Complex32>,
     rate: f64,
     center: Hz,
+    /// When the first sample came.
+    at: SystemTime,
+    /// Samples are missing before this block.
+    cut: bool,
 }
 
 #[derive(Default)]
 struct Shared {
     active: AtomicBool,
+    taps: AtomicUsize,
     channel: AtomicBool,
     queued: AtomicUsize,
     dropped: AtomicU64,
@@ -128,6 +136,9 @@ struct Shared {
 pub struct IqRecTap {
     tx: Sender<Blk>,
     shared: Arc<Shared>,
+    stop: Arc<AtomicBool>,
+    /// The radio stopped, or a block was lost, after the last block that was sent.
+    cut: bool,
 }
 
 /// The UI side of the IQ recorder.

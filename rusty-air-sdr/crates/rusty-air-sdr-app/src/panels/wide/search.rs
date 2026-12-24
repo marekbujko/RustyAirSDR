@@ -163,7 +163,7 @@ impl Search {
             return;
         }
         if let Some(hz) = self.follower.pick(now, cx.center + cx.offset, &carriers) {
-            cx.tune(None, Some(hz - cx.center));
+            cx.follow_tune(None, Some(hz - cx.center));
             self.followed = format!("Followed a call to {} MHz", mhz(hz));
         }
     }

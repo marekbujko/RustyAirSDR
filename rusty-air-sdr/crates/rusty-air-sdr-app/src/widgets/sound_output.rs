@@ -17,6 +17,9 @@ use std::sync::{Arc, Mutex};
 /// The text of the system default in the list.
 pub const DEFAULT_TEXT: &str = "System default";
 
+/// The hover text of the list.
+const TIP: &str = "Where the receiver's sound plays: a sound card, or a virtual cable (VAC, VB-Cable) for another program";
+
 /// The text of the list while it is being read.
 pub const READING_TEXT: &str = "Reading the sound outputs\u{2026}";
 
@@ -79,8 +82,10 @@ pub(crate) fn read(ctx: &egui::Context, say: bool, list: fn() -> Vec<OutputDevic
                 let n = v.len();
                 {
                     let mut g = sh.lock().unwrap_or_else(|e| e.into_inner());
-                    g.list = Some(v);
-                    g.reading = false;
+                    // not over a list that was put there meanwhile (a test)
+                    if std::mem::take(&mut g.reading) {
+                        g.list = Some(v);
+                    }
                 }
                 if say {
                     crate::notice::show(&ctx, format!("{n} sound outputs found"));
@@ -129,6 +134,18 @@ pub fn chosen_text(id: &str, list: &[OutputDevice]) -> String {
     }
 }
 
+/// True when the outputs `copy` and `main` (ids of the list, "": the system default) are one device. The main sound
+/// plays on the default when its own output is not there; a copy does not. None: not known until the list is read.
+pub fn same_output(copy: &str, main: &str, list: Option<&[OutputDevice]>) -> Option<bool> {
+    if copy == main {
+        return Some(true);
+    }
+    let list = list?;
+    let default = list.iter().find(|d| d.default);
+    let find = |id: &str| if id.is_empty() { default } else { list.iter().find(|d| d.id == id || d.name == id) };
+    Some(find(copy).is_some_and(|c| find(main).or(default).is_some_and(|m| m.id == c.id)))
+}
+
 fn many_hosts(list: &[OutputDevice]) -> bool {
     list.first()
         .is_some_and(|f| list.iter().any(|d| d.host != f.host))
@@ -147,12 +164,20 @@ pub fn picker(ui: &mut Ui, id: &mut String, width: Option<f32>, salt: &str) -> b
         None if id.is_empty() => DEFAULT_TEXT.to_owned(),
         None => id.clone(),
     };
+    // a long name: the phone has no hover text, so it shows the whole name on more lines; the desktop cuts it and
+    // shows it whole on hover
+    let phone = crate::widgets::sheet::area(ui.ctx()).is_some();
+    let tip = if phone || id.is_empty() { TIP.to_owned() } else { format!("{text}\n{TIP}") };
     let mut combo = egui::ComboBox::from_id_salt(("sound-output", salt)).selected_text(text);
     if let Some(w) = width {
         combo = combo.width(w);
     }
-    combo
-        .show_ui(ui, |ui| {
+    combo = if phone { combo.wrap() } else { combo.truncate() };
+    ui.scope(|ui| {
+        if let Some(w) = width.filter(|_| !phone) {
+            ui.set_max_width(w);
+        }
+        combo.show_ui(ui, |ui| {
             ui.selectable_value(id, String::new(), DEFAULT_TEXT);
             if read.is_none() {
                 ui.weak(READING_TEXT);
@@ -162,7 +187,8 @@ pub fn picker(ui: &mut Ui, id: &mut String, width: Option<f32>, salt: &str) -> b
             }
         })
         .response
-        .on_hover_text("Where the receiver's sound plays: a sound card, or a virtual cable (VAC, VB-Cable) for another program");
+        .on_hover_text(tip);
+    });
     *id != before
 }
 
@@ -222,6 +248,21 @@ mod tests {
         assert_eq!(chosen_text("jack:y", &two), "Card (JACK)");
     }
 
+    #[test]
+    fn the_same_output_under_two_names() {
+        let v = vec![dev("wasapi:a", "Speakers", "WASAPI", true), dev("wasapi:b", "Line 1", "WASAPI", false)];
+        let same = |copy, main| same_output(copy, main, Some(&v));
+        assert_eq!(same("", "wasapi:a"), Some(true));
+        assert_eq!(same("wasapi:a", ""), Some(true));
+        assert_eq!(same("Line 1", "wasapi:b"), Some(true), "a name saved by an older version");
+        assert_eq!(same("wasapi:b", ""), Some(false));
+        assert_eq!(same("", "wasapi:gone"), Some(true), "the main sound plays on the default then");
+        assert_eq!(same("wasapi:gone", ""), Some(false), "the copy does not: it says what is wrong");
+        assert_eq!(same_output("wasapi:b", "", None), None);
+        assert_eq!(same_output("", "", None), Some(true));
+        assert_eq!(same_output("wasapi:b", "", Some(&[])), Some(false), "no list to compare with");
+    }
+
     fn slow_list() -> Vec<OutputDevice> {
         std::thread::sleep(std::time::Duration::from_millis(300));
         vec![dev("wasapi:b", "Line 1 (Virtual Audio Cable)", "WASAPI", false)]
@@ -244,5 +285,37 @@ mod tests {
         let v = devices(&ctx).expect("read");
         assert_eq!(v.len(), 1);
         assert_eq!(v[0].id, "wasapi:b");
+    }
+
+    /// A long name made the button two or three lines high in the left panel.
+    #[test]
+    fn a_long_name_is_one_line_on_the_desktop_and_whole_on_the_phone() {
+        use egui_kittest::kittest::Queryable;
+        const LONG: &str = "Headphones (Very Long Product Name 7.1 Wireless Gaming Headset, second endpoint)";
+        for phone in [false, true] {
+            let area = phone.then(|| egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(390.0, 300.0)));
+            let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(390.0, 300.0)).build_ui_state(
+                move |ui, id: &mut String| {
+                    crate::widgets::sheet::set_area(ui.ctx(), area);
+                    ui.horizontal_wrapped(|ui| picker(ui, id, Some(170.0), "test"));
+                },
+                "wasapi:long".to_owned(),
+            );
+            set_devices(&h.ctx, vec![dev("wasapi:a", "Speakers", "WASAPI", true), dev("wasapi:long", LONG, "WASAPI", false)]);
+            h.run();
+            let node = h.get_by(|n| n.role() == egui::accesskit::Role::ComboBox);
+            let r = node.rect();
+            assert_eq!(node.value().as_deref(), Some(LONG));
+            assert!(r.right() <= 390.0, "{r:?}");
+            if phone {
+                assert!(r.height() > 30.0, "the whole name, on more lines: {r:?}");
+                continue;
+            }
+            assert!(r.height() < 30.0 && r.width() < 200.0, "one line: {r:?}");
+            node.hover();
+            h.run_steps(60);
+            let tip = h.query_by(|n| n.role() == egui::accesskit::Role::Label && n.value().is_some_and(|v| v.starts_with(LONG)));
+            assert!(tip.is_some(), "the full name on hover");
+        }
     }
 }
