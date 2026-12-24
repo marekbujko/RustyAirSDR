@@ -19,6 +19,8 @@ pub(super) struct LogSettings {
     my_grid: String,
     /// A country file (cty.dat) that replaces the built-in table; "" none.
     cty_path: String,
+    /// The log that is read from the shared folder of Android now, until this page has said so; "" none.
+    moved: String,
 }
 
 #[derive(PartialEq, Eq, Clone, Copy, Default)]
@@ -58,8 +60,8 @@ pub(super) struct LogPanel {
     /// The country table of the loaded country file.
     cty: Option<Arc<DxccDb>>,
     cty_info: String,
-    /// The file is read from the shared folder of Android for the first time.
-    moved: bool,
+    /// `LogSettings::moved`, while the page says it: to the end of the run, or until another log is open.
+    say_moved: String,
     qsl_src: usize,
 }
 
@@ -70,7 +72,7 @@ impl LogPanel {
             publish: true,
             cty: None,
             cty_info: String::new(),
-            moved: false,
+            say_moved: String::new(),
             qsl_src: 0,
             s: LogSettings::default(),
             book: new_logbook(),
@@ -350,18 +352,13 @@ impl Panel for LogPanel {
         // on Android the start can still move the file to the shared folder
         if !self.loaded && !self.s.path.is_empty() && !self.load_job.running() && crate::filedlg::moving().is_none() {
             let p = crate::filedlg::moved_file(&self.s.path);
-            self.moved = p != self.s.path;
+            if p != self.s.path {
+                self.s.moved = p.clone();
+            }
             self.open(p);
         }
         if let Some(r) = self.load_job.poll() {
             self.loaded_log(r);
-            if std::mem::take(&mut self.moved) {
-                // an older version did not note the new name, so this can be another log
-                self.status += &format!(
-                    ". The log is now read from {}. If contacts are missing, use \"Open...\"",
-                    crate::filedlg::folder_text(&self.s.path)
-                );
-            }
         }
         if let Some(r) = self.save_job.poll()
             && let Err(e) = self.saved_log(r)
@@ -422,6 +419,14 @@ impl Panel for LogPanel {
             ui.add(egui::TextEdit::singleline(&mut self.s.my_grid).desired_width(60.0)).labelled_by(name_lbl.id);
         });
         self.tools_ui(ui);
+        if !self.s.moved.is_empty() {
+            self.say_moved = std::mem::take(&mut self.s.moved);
+        }
+        if !self.say_moved.is_empty() && self.say_moved == self.s.path {
+            // an older version did not note the new name, so this can be another log
+            let place = crate::filedlg::folder_text(&self.s.path);
+            ui.label(format!("The log is now read from {place}. If contacts are missing, use \"Open...\"."));
+        }
         if !self.status.is_empty() {
             ui.label(&self.status);
         }

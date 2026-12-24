@@ -347,3 +347,27 @@ fn a_contact_of_another_program_with_text_behind_it_is_kept() {
     settle(&mut p);
     assert!(["K1ABC", "W2XYZ", "OT1H"].iter().all(|c| has(&d.file("a.adi"), c)), "{:?}", calls(&p));
 }
+
+/// The run in which the log moved can end before the user opens this page.
+#[test]
+fn the_page_says_that_the_log_moved_when_it_is_open_at_last() {
+    let d = Dir::new("moved");
+    let mut p = LogPanel::new(Hub::default());
+    p.open(d.file("a.adi"));
+    p.s.moved = d.file("a.adi");
+    settle(&mut p);
+    let draw = |p: &mut LogPanel| {
+        let _ = egui::Context::default().run_ui(egui::RawInput::default(), |ui| with_cx(&[], |cx| p.ui(ui, cx)));
+    };
+    // the next start
+    let mut next = LogPanel::new(Hub::default());
+    next.load(&p.save().expect("settings"));
+    assert_eq!(next.s.moved, d.file("a.adi"));
+    draw(&mut next);
+    assert!(next.say_moved == d.file("a.adi") && next.s.moved.is_empty());
+    // and not at the start after it
+    let mut last = LogPanel::new(Hub::default());
+    last.load(&next.save().expect("settings"));
+    draw(&mut last);
+    assert!(last.say_moved.is_empty());
+}
