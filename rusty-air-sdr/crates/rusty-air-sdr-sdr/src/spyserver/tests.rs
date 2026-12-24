@@ -161,6 +161,7 @@ fn loopback_server_stream_retune_and_reconnect() {
         std::thread::sleep(Duration::from_millis(2));
     }
     assert_eq!(got.len(), 4);
+    assert_eq!(src.controls().bits, 8);
     assert_eq!(got[1], Complex32::new(127.0 / 128.0, -1.0));
     assert_eq!(src.lost_messages(), 1);
     src.set_center_frequency(137.5e6).unwrap();

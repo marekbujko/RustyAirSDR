@@ -3,25 +3,25 @@
 
 //! "Time machine" (port of the C++ `time_machine`): a rolling memory of the
 //! last seconds of the radio's IQ, so the signal from just BEFORE an event
-//! can be saved too. The engine tap converts each block to 8 bits and copies
-//! it into a ring that is allocated in advance (no lock, no allocation,
-//! never waits). A trigger names how much to keep before it and how much to
+//! can be saved too. The engine tap converts each block to 16 bits (to 8 for a
+//! radio that gives no more, at its full rate) and copies it into a ring that is allocated in advance (no lock, no
+//! allocation, never waits). A trigger names how much to keep before it and how much to
 //! wait after it; a save thread copies that window out of the ring and
-//! writes one `.cs8` file with SigMF metadata. A memory budget limits the
+//! writes one `.cs16` or `.cs8` file with SigMF metadata. A memory budget limits the
 //! ring; a decimation (boxcar mean of 2, 4, 8 or 16) stretches it. A retune
 //! throws the history away (it was at another centre frequency), and so does
 //! a source that starts again (its samples do not follow the ones of
 //! before). A retune and a radio that stops end a clip that waits for its
 //! last seconds.
 
-use crate::iqrec::{SigmfInfo, write_sigmf_beside};
+use crate::iqrec::{Empty, IqTapPoint, SigmfInfo, write_sigmf_beside};
 use crate::timefmt::iso_ms;
 use rusty_air_sdr_core::{Complex32, Hz};
 use rusty_air_sdr_engine::{Tap, TapCtx, TapEvent, TapMask};
 use rusty_air_sdr_source::IqFormat;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering, fence};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, Ordering, fence};
 use std::sync::{Arc, Mutex, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -30,7 +30,7 @@ mod machine;
 mod save;
 
 #[cfg(test)]
-use machine::q8;
+use machine::{q8, q16};
 
 /// At the end of the app, a clip has this long to write what is in memory.
 const LAST_CLIP: Duration = Duration::from_secs(2);
@@ -38,9 +38,14 @@ const LAST_CLIP: Duration = Duration::from_secs(2);
 /// A saved file never gets bigger than this.
 pub const MAX_FILE_BYTES: u64 = 4 << 30;
 
+/// One stored sample per entry: I in the low half, Q in the high half.
+enum Data {
+    Bits8(Box<[AtomicU16]>),
+    Bits16(Box<[AtomicU32]>),
+}
+
 struct Ring {
-    /// One stored sample per entry: I in the low byte, Q in the high byte.
-    data: Box<[AtomicU16]>,
+    data: Data,
     decim: u32,
     rate: f64,
     /// Stored samples written so far (the position of the next one).
@@ -51,6 +56,8 @@ struct Ring {
     head_ms: AtomicU64,
     /// History older than this is not valid (a retune).
     base: AtomicU64,
+    /// After the last block with a sample that was not zero when it came.
+    alive: AtomicU64,
     /// A clip ends at this position, for this reason ([`Reason::at`]; `u64::MAX`: none).
     cut: AtomicU64,
     /// The save that runs ends at once, with what it wrote.
@@ -107,6 +114,8 @@ pub struct TimeMachineStats {
     pub filled_seconds: f64,
     /// Memory the ring holds.
     pub bytes: u64,
+    /// The format of the ring and of its clips (None: off).
+    pub format: Option<IqFormat>,
     /// A save waits for its "after" part, or writes.
     pub saving: bool,
     /// Progress of the save, 0..100.
@@ -121,6 +130,8 @@ pub struct TimeMachineStats {
     pub error: String,
     /// Why the last clip, which is saved, is shorter than asked.
     pub early: Option<&'static str>,
+    /// The last clip, which is saved, holds nothing.
+    pub empty: Option<Empty>,
 }
 
 #[derive(Default)]
@@ -131,6 +142,7 @@ struct Results {
     last_missing: u64,
     error: String,
     early: Option<&'static str>,
+    empty: Option<Empty>,
 }
 
 #[derive(Default)]
@@ -165,5 +177,7 @@ pub struct TimeMachine {
     saving: Weak<Ring>,
 }
 
+#[cfg(test)]
+mod depth_tests;
 #[cfg(test)]
 mod tests;

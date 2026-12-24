@@ -16,13 +16,17 @@ pub(super) fn save(
     sigmf: bool,
 ) {
     let mut when = r.time_of(start);
+    let format = r.format();
+    let bps = format.bytes_per_sample();
     let mut err = String::new();
     // the clip ends before its time
     let mut early = None;
     let (mut written, mut missing, mut gap) = (0u64, 0u64, 0u64);
+    // a sample in the file that is not zero, and one that was not when it came
+    let (mut kept, mut alive) = (false, false);
     let meta = |when: SystemTime, samples: u64| {
         let info = SigmfInfo {
-            format: Some(IqFormat::Cs8),
+            format: Some(format),
             rate: r.rate,
             center,
             datetime: iso_ms(when),
@@ -51,7 +55,7 @@ pub(super) fn save(
             let mut pos = start;
             let mut last_head = r.head.load(Ordering::Acquire);
             let mut last_move = Instant::now();
-            let mut blk = Vec::with_capacity(1 << 21);
+            let mut blk = Vec::with_capacity(bps << 20);
             while pos < end {
                 if r.cancel.load(Ordering::Relaxed) {
                     early = Some(Reason::Stopped);
@@ -86,7 +90,7 @@ pub(super) fn save(
                 let n = (upto - pos).min(1 << 20);
                 blk.clear();
                 for p in pos..pos + n {
-                    blk.extend_from_slice(&r.get(p));
+                    r.get(p, &mut blk);
                 }
                 // the first samples can be overwritten while we copied: with a full ring the oldest ones always go
                 let lost = r.oldest().saturating_sub(pos).min(n);
@@ -94,7 +98,7 @@ pub(super) fn save(
                 if written == 0 {
                     // the file starts later
                     pos += lost;
-                    blk.drain(..2 * lost as usize);
+                    blk.drain(..bps * lost as usize);
                     if blk.is_empty() {
                         continue;
                     }
@@ -102,13 +106,15 @@ pub(super) fn save(
                 } else {
                     // keep the timing of what follows
                     gap += lost;
-                    blk[..2 * lost as usize].fill(0);
+                    blk[..bps * lost as usize].fill(0);
                 }
                 if let Err(e) = f.write_all(&blk) {
                     err = format!("cannot write {} (disk full?): {e}", path.display());
                     break;
                 }
-                let n = blk.len() as u64 / 2;
+                let n = (blk.len() / bps) as u64;
+                kept |= blk.iter().any(|b| *b != 0);
+                alive |= r.alive.load(Ordering::Relaxed) > pos;
                 written += n;
                 pos += n;
                 sh.save_pos.store(pos - start, Ordering::Relaxed);
@@ -148,6 +154,7 @@ pub(super) fn save(
         res.last_missing = missing;
     }
     res.error = err;
+    res.empty = (ok && !kept).then_some(if alive { Empty::TooWeak { format, auto: false } } else { Empty::Zeros(IqTapPoint::Radio) });
     res.early = early.filter(|_| ok).map(Reason::text);
     drop(res);
     sh.busy.store(false, Ordering::Release);

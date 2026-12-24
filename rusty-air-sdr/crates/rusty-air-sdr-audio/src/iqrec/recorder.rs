@@ -98,6 +98,12 @@ pub fn data_path(path: &Path, sigmf: bool) -> PathBuf {
     }
 }
 
+/// `path`, or `path` with a number when it is taken: two starts in one second have the same name, and both recordings stay.
+pub(super) fn free_path(path: &Path, sigmf: bool) -> PathBuf {
+    let taken = |p: &PathBuf| p.exists() || (sigmf && p.with_extension("sigmf-meta").exists());
+    (1..).map(|n| nth_path(path, n)).find(|p| !taken(p)).unwrap_or_else(|| path.to_path_buf())
+}
+
 /// The file extension of a recording format.
 pub fn extension(f: IqFormat) -> &'static str {
     match f {
@@ -202,7 +208,7 @@ pub fn iq_file_name(
 impl Default for IqRecOptions {
     fn default() -> Self {
         IqRecOptions {
-            format: IqFormat::Cs8,
+            format: None,
             point: IqTapPoint::Radio,
             sigmf: true,
             description: String::new(),
@@ -214,7 +220,7 @@ impl Default for IqRecOptions {
 }
 
 impl IqRecTap {
-    fn take(&mut self, samples: &[Complex32], t: &Tuning, channel: bool) {
+    fn take(&mut self, samples: &[Complex32], t: &Tuning, channel: bool, bits: u8) {
         let sh = &self.shared;
         if !sh.active.load(Ordering::Relaxed) || sh.channel.load(Ordering::Relaxed) != channel || samples.is_empty() {
             return;
@@ -243,6 +249,7 @@ impl IqRecTap {
                 center,
                 at,
                 cut: std::mem::take(&mut self.cut),
+                bits,
             })
             .is_err()
         {
@@ -258,10 +265,10 @@ impl Tap for IqRecTap {
     fn wants(&self) -> TapMask {
         TapMask::IQ | TapMask::CHANNEL_IQ | TapMask::STATE
     }
-    fn event(&mut self, ev: &TapEvent<'_>, _ctx: &mut TapCtx) {
+    fn event(&mut self, ev: &TapEvent<'_>, ctx: &mut TapCtx) {
         match ev {
-            TapEvent::Iq { samples, tuning } => self.take(samples, tuning, false),
-            TapEvent::ChannelIq { samples, tuning } => self.take(samples, tuning, true),
+            TapEvent::Iq { samples, tuning } => self.take(samples, tuning, false, ctx.bits),
+            TapEvent::ChannelIq { samples, tuning } => self.take(samples, tuning, true, ctx.bits),
             TapEvent::Started | TapEvent::Stopped => self.cut = true,
             _ => {}
         }
@@ -309,22 +316,23 @@ impl IqRecorder {
 
     /// Starts a recording to `path` (to [`data_path`] with SigMF on: see
     /// [`IqRecStats::path`] for the file); the file opens with the first block
-    /// (its rate and centre go into the SigMF file). A change of the sample
-    /// rate ends the recording.
+    /// (its rate and centre go into the SigMF file). With the format Auto and no SigMF, the file then gets the
+    /// extension of its format. A change of the sample rate ends the recording.
     pub fn start(&mut self, path: &Path, o: IqRecOptions) -> Result<(), String> {
         self.stop();
         let f = match o.format {
-            IqFormat::Cs8
-            | IqFormat::Cu8
-            | IqFormat::Ci16 { big_endian: false }
-            | IqFormat::Cf32 { big_endian: false } => o.format,
-            other => return Err(format!("{other} cannot be recorded")),
+            None => IqFormat::CI16, // until the first samples come
+            Some(
+                f @ (IqFormat::Cs8
+                | IqFormat::Cu8
+                | IqFormat::Ci16 { big_endian: false }
+                | IqFormat::Cf32 { big_endian: false }),
+            ) => f,
+            Some(other) => return Err(format!("{other} cannot be recorded")),
         };
         // with SigMF on, only the SigMF pair is written (B7)
         let path = &data_path(path, o.sigmf);
-        // two starts in one second have the same name: both recordings stay
-        let taken = |p: &PathBuf| p.exists() || (o.sigmf && p.with_extension("sigmf-meta").exists());
-        let path = &(1..).map(|n| nth_path(path, n)).find(|p| !taken(p)).unwrap_or_else(|| path.clone());
+        let path = &free_path(path, o.sigmf);
         if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
             std::fs::create_dir_all(dir).map_err(|e| format!("cannot create the folder: {e}"))?;
         }
@@ -349,6 +357,7 @@ impl IqRecorder {
             shared: sh.clone(),
             stop: self.stop.clone(),
             path: path.to_path_buf(),
+            format: f,
             o,
             when: Utc::now().iso(),
             clock: self.clock,

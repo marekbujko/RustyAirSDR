@@ -45,7 +45,7 @@ pub(crate) mod second;
 mod step;
 mod tell;
 
-use pipeline::dispatch;
+use pipeline::{dispatch, dispatch_iq};
 #[cfg(test)]
 pub(crate) use step::auto_fft_size as step_auto_fft_size;
 use step::{coalesce, describe_kind, fft_size, guarded, panic_text, push_drop_oldest};

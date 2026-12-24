@@ -20,7 +20,7 @@ use crate::net::{self, Writer};
 use rusty_air_sdr_core::{Complex32, Error, Hz, Result, Source};
 use rusty_air_sdr_net::spy;
 use std::net::TcpStream;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -160,6 +160,8 @@ struct Shared {
     info: Mutex<SpyInfo>,
     /// The rate in use (f64 bits).
     rate: AtomicU64,
+    /// The samples are 8-bit without a digital gain of the server, which makes the steps finer.
+    coarse: AtomicBool,
 }
 
 fn send_setting(w: &Writer, id: u32, v: u32) -> bool {
@@ -277,6 +279,7 @@ fn session(
                 } else {
                     1.0
                 };
+                sh.coarse.store(ty == MSG_IQ_UINT8 && flags == 0, Ordering::Relaxed);
                 out.clear();
                 convert(ty, &body, scale, &mut out);
                 feed.push(&out);
@@ -313,6 +316,7 @@ impl SpyServerSource {
             wanted: Mutex::new(wanted),
             info: Mutex::new(SpyInfo::default()),
             rate: AtomicU64::new(0),
+            coarse: AtomicBool::new(false),
         });
         // the first connect here, so a wrong address is reported at once
         let probe = Feed::new("probe", 1);
@@ -392,6 +396,11 @@ impl Source for SpyServerSource {
 
     fn is_realtime(&self) -> bool {
         true
+    }
+
+    fn controls(&self) -> rusty_air_sdr_core::SourceControls {
+        let eight = self.sh.coarse.load(Ordering::Relaxed);
+        rusty_air_sdr_core::SourceControls { bits: if eight { 8 } else { 0 }, ..Default::default() }
     }
 
     fn describe(&self) -> String {

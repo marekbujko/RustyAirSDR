@@ -5,17 +5,46 @@ use super::save::save;
 use super::*;
 use crate::wav::nth_path;
 
+impl Data {
+    fn new(format: IqFormat, cap: usize) -> Data {
+        match format {
+            IqFormat::Cs8 => Data::Bits8((0..cap).map(|_| AtomicU16::new(0)).collect()),
+            _ => Data::Bits16((0..cap).map(|_| AtomicU32::new(0)).collect()),
+        }
+    }
+}
+
 impl Ring {
     fn cap(&self) -> u64 {
-        self.data.len() as u64
+        match &self.data {
+            Data::Bits8(d) => d.len() as u64,
+            Data::Bits16(d) => d.len() as u64,
+        }
     }
-    fn put(&self, pos: u64, i: i8, q: i8) {
-        let v = u16::from(i as u8) | (u16::from(q as u8) << 8);
-        self.data[(pos % self.cap()) as usize].store(v, Ordering::Relaxed);
+    pub(super) fn format(&self) -> IqFormat {
+        match &self.data {
+            Data::Bits8(_) => IqFormat::Cs8,
+            Data::Bits16(_) => IqFormat::CI16,
+        }
     }
-    pub(super) fn get(&self, pos: u64) -> [u8; 2] {
-        let v = self.data[(pos % self.cap()) as usize].load(Ordering::Relaxed);
-        [v as u8, (v >> 8) as u8]
+    fn put(&self, pos: u64, i: f32, q: f32) {
+        match &self.data {
+            Data::Bits8(d) => {
+                let v = u16::from(q8(i) as u8) | (u16::from(q8(q) as u8) << 8);
+                d[(pos % d.len() as u64) as usize].store(v, Ordering::Relaxed);
+            }
+            Data::Bits16(d) => {
+                let v = u32::from(q16(i) as u16) | (u32::from(q16(q) as u16) << 16);
+                d[(pos % d.len() as u64) as usize].store(v, Ordering::Relaxed);
+            }
+        }
+    }
+    /// Appends the bytes of the sample at `pos`, as they go to the file.
+    pub(super) fn get(&self, pos: u64, out: &mut Vec<u8>) {
+        match &self.data {
+            Data::Bits8(d) => out.extend_from_slice(&d[(pos % d.len() as u64) as usize].load(Ordering::Relaxed).to_le_bytes()),
+            Data::Bits16(d) => out.extend_from_slice(&d[(pos % d.len() as u64) as usize].load(Ordering::Relaxed).to_le_bytes()),
+        }
     }
     /// Samples before this position are overwritten, or can be at this moment.
     /// Call it after the samples are read, to know which of them are good.
@@ -38,6 +67,14 @@ impl Ring {
 pub(super) fn q8(v: f32) -> i8 {
     if v.is_finite() {
         (v * 127.0).round().clamp(-127.0, 127.0) as i8
+    } else {
+        0
+    }
+}
+
+pub(super) fn q16(v: f32) -> i16 {
+    if v.is_finite() {
+        (v * 32768.0).round().clamp(-32768.0, 32767.0) as i16
     } else {
         0
     }
@@ -66,9 +103,11 @@ impl TimeMachineTap {
         let mut h = r.head.load(Ordering::Relaxed);
         r.filling.store(h + (x.len() as u64 + u64::from(self.acc_n)) / u64::from(r.decim), Ordering::Relaxed);
         fence(Ordering::Release);
+        let mut alive = false;
         if r.decim == 1 {
             for s in x {
-                r.put(h, q8(s.re), q8(s.im));
+                alive |= s.re != 0.0 || s.im != 0.0;
+                r.put(h, s.re, s.im);
                 h += 1;
             }
         } else {
@@ -79,10 +118,11 @@ impl TimeMachineTap {
                 } else {
                     Complex32::default()
                 };
+                alive |= v.re != 0.0 || v.im != 0.0;
                 self.acc += v;
                 self.acc_n += 1;
                 if self.acc_n == r.decim {
-                    r.put(h, q8(self.acc.re * inv), q8(self.acc.im * inv));
+                    r.put(h, self.acc.re * inv, self.acc.im * inv);
                     self.acc = Complex32::default();
                     self.acc_n = 0;
                     h += 1;
@@ -91,6 +131,9 @@ impl TimeMachineTap {
         }
         let ms = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
         r.head_ms.store(ms, Ordering::Relaxed);
+        if alive {
+            r.alive.store(h, Ordering::Relaxed);
+        }
         r.head.store(h, Ordering::Release);
     }
 
@@ -186,7 +229,8 @@ impl TimeMachine {
 
     /// Makes the ring. `want_seconds` <= 0 (or no rate) switches it off and
     /// frees the ring. `decimate`: 1, 2, 4, 8 or 16. The window is cut to
-    /// fit `budget_mb` (16..65536 MB). Returns the window in seconds (0 when
+    /// fit `budget_mb` (16..65536 MB). `bits`: [`rusty_air_sdr_core::SourceControls::bits`] of the radio; with 8 and
+    /// no decimation (its mean has finer steps) the ring keeps 8 bits, else 16. Returns the window in seconds (0 when
     /// off). A clip that is being saved ends here and is kept: its thread
     /// writes what the old ring holds, and nothing waits for it.
     pub fn configure(
@@ -195,6 +239,7 @@ impl TimeMachine {
         radio_rate: f64,
         decimate: u32,
         budget_mb: u32,
+        bits: u8,
     ) -> f64 {
         {
             let mut g = self.shared.ring.lock().unwrap_or_else(|e| e.into_inner());
@@ -215,20 +260,22 @@ impl TimeMachine {
         };
         let rate = radio_rate / f64::from(d);
         let budget = f64::from(budget_mb.clamp(16, 64 * 1024)) * 1_048_576.0;
-        let want = want_seconds.min(24.0 * 3600.0) * rate * 2.0;
-        let cap = (want.min(budget) / 2.0) as usize;
+        let format = if bits == 8 && d == 1 { IqFormat::Cs8 } else { IqFormat::CI16 };
+        let bps = format.bytes_per_sample() as f64;
+        let want = want_seconds.min(24.0 * 3600.0) * rate * bps;
+        let cap = (want.min(budget) / bps) as usize;
         if cap < 1024 {
             return 0.0;
         }
-        let data: Box<[AtomicU16]> = (0..cap).map(|_| AtomicU16::new(0)).collect();
         let r = Arc::new(Ring {
-            data,
+            data: Data::new(format, cap),
             decim: d,
             rate,
             head: AtomicU64::new(0),
             filling: AtomicU64::new(0),
             head_ms: AtomicU64::new(0),
             base: AtomicU64::new(0),
+            alive: AtomicU64::new(0),
             cut: AtomicU64::new(u64::MAX),
             cancel: AtomicBool::new(false),
             enough: AtomicBool::new(false),
@@ -242,7 +289,7 @@ impl TimeMachine {
     }
 
     pub fn off(&mut self) {
-        self.configure(0.0, 0.0, 1, 0);
+        self.configure(0.0, 0.0, 1, 0, 0);
     }
 
     pub(super) fn ring(&self) -> Option<Arc<Ring>> {
@@ -266,7 +313,7 @@ impl TimeMachine {
     }
 
     /// Saves the last `pre` seconds and the next `post` seconds around now
-    /// to `path` (a `.cs8` file; a `.sigmf-meta` beside it when `sigmf`), or
+    /// to `path` (a file of the format [`TimeMachineStats::format`]; a `.sigmf-meta` beside it when `sigmf`), or
     /// to `path` with a number when a clip has that name already (see
     /// [`TimeMachineStats::last_path`]). Returns at once.
     pub fn trigger(
@@ -294,7 +341,7 @@ impl TimeMachine {
         if end <= start {
             return Err("nothing to save yet".into());
         }
-        if (end - start) * 2 > MAX_FILE_BYTES {
+        if (end - start) * r.format().bytes_per_sample() as u64 > MAX_FILE_BYTES {
             return Err("the file would be bigger than 4 GB: choose a shorter time".into());
         }
         if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
@@ -362,6 +409,7 @@ impl TimeMachine {
             last_missing: res.last_missing,
             error: res.error.clone(),
             early: res.early,
+            empty: res.empty,
             ..Default::default()
         };
         drop(res);
@@ -382,7 +430,8 @@ impl TimeMachine {
         s.radio_rate = f64::from_bits(self.shared.radio_rate.load(Ordering::Relaxed));
         s.window_seconds = r.cap() as f64 / r.rate;
         s.filled_seconds = head.saturating_sub(base).min(r.cap()) as f64 / r.rate;
-        s.bytes = r.cap() * 2;
+        s.format = Some(r.format());
+        s.bytes = r.cap() * r.format().bytes_per_sample() as u64;
         s
     }
 }

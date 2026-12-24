@@ -55,6 +55,12 @@ impl<W: Write> IqWriter<W> {
         self.format
     }
 
+    /// Another format for the samples that come. Call it before the first [`IqWriter::write`]: a file has one format.
+    pub fn set_format(&mut self, format: IqFormat) {
+        debug_assert_eq!(self.samples, 0);
+        self.format = format;
+    }
+
     /// Samples written so far.
     pub fn samples_written(&self) -> u64 {
         self.samples

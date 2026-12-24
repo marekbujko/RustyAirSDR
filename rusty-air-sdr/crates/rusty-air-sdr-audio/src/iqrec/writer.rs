@@ -7,6 +7,8 @@
 //! file at least once per second. A new capture goes into the meta file as
 //! often, after its samples; with hundreds of captures, seldomer.
 
+use super::auto::Kept;
+use super::recorder::free_path;
 use super::*;
 use crate::storage::{LATE_ERRORS, PERIOD, Syncer, Watch};
 
@@ -27,6 +29,8 @@ pub(super) struct Job {
     pub shared: Arc<Shared>,
     pub stop: Arc<AtomicBool>,
     pub path: PathBuf,
+    /// The format of the file. With Auto it is fixed at the first samples.
+    pub format: IqFormat,
     pub o: IqRecOptions,
     /// The start, for the meta file of a recording without samples.
     pub when: String,
@@ -58,10 +62,29 @@ impl Job {
         self.w.sync()
     }
 
+    /// The first samples came: fixes the format of Auto. A raw file gets the extension of that format.
+    fn fix_format(&mut self, b: &Blk) -> std::io::Result<()> {
+        if self.o.format.is_some() {
+            return Ok(());
+        }
+        self.format = auto_format(b.bits, b.rate, self.o.point);
+        self.w.set_format(self.format);
+        let ext = extension(self.format);
+        if self.o.sigmf || self.path.extension().is_some_and(|e| e == ext) {
+            return Ok(());
+        }
+        let path = free_path(&self.path.with_extension(ext), false);
+        std::fs::rename(&self.path, &path)?;
+        self.path = path;
+        self.set(|s| s.path.clone_from(&self.path));
+        Ok(())
+    }
+
     pub fn run(mut self) {
-        let bps = self.o.format.bytes_per_sample() as u64;
+        let mut bps = self.format.bytes_per_sample() as u64;
+        let mut kept = Kept::default();
         let mut info = SigmfInfo {
-            format: Some(self.o.format),
+            format: Some(self.format),
             datetime: self.when.clone(),
             description: self.o.description.clone(),
             hw: self.o.hw.clone(),
@@ -70,7 +93,7 @@ impl Job {
         };
         let mut error = String::new();
         let mut sync = Syncer::new(if LATE_ERRORS { self.w.file() } else { None });
-        let watch = Watch::new(&self.path);
+        let mut watch = Watch::new(&self.path);
         let mut cap = false;
         let mut closed = false;
         // the first block goes to the file at once
@@ -100,6 +123,12 @@ impl Job {
                 }
                 let first = info.rate == 0.0;
                 if first {
+                    if let Err(e) = self.fix_format(&b) {
+                        self.fail(&mut error, format!("cannot rename {}: {e}", self.path.display()));
+                    }
+                    watch = Watch::new(&self.path);
+                    bps = self.format.bytes_per_sample() as u64;
+                    info.format = Some(self.format);
                     info.rate = b.rate;
                     info.center = b.center;
                     info.datetime = iso_ms(b.at);
@@ -135,7 +164,9 @@ impl Job {
                     cap = true;
                     self.end();
                 }
+                kept.add(&b.samples[..n], self.format);
                 let written = self.w.samples_written();
+                let empty = kept.empty(written, self.format, auto_format(b.bits, b.rate, self.o.point), self.o.point);
                 let q = self.shared.queued.load(Ordering::Relaxed) as u64;
                 self.set(|s| {
                     s.seconds = if info.rate > 0.0 { written as f64 / info.rate } else { 0.0 };
@@ -143,6 +174,7 @@ impl Job {
                     s.rate = info.rate;
                     s.center = info.center;
                     s.cap_reached = cap;
+                    s.empty = empty;
                 });
                 if stopping && self.rx.is_empty() {
                     break;
@@ -212,7 +244,7 @@ impl Job {
             *error = format!("cannot write the SigMF file: {e}");
         }
         self.end();
-        let bytes = info.samples * self.o.format.bytes_per_sample() as u64;
+        let bytes = info.samples * self.format.bytes_per_sample() as u64;
         self.set(|s| {
             s.bytes = bytes;
             s.error.clone_from(error);

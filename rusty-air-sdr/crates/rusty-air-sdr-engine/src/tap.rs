@@ -178,6 +178,8 @@ pub const MAX_TAP_COMMANDS: usize = 16;
 /// mode, a setting). The engine runs them after the event, in order.
 #[derive(Debug, Default)]
 pub struct TapCtx {
+    /// With [`TapEvent::Iq`] and [`TapEvent::ChannelIq`]: [`rusty_air_sdr_core::SourceControls::bits`] of the source.
+    pub bits: u8,
     pub(crate) commands: Vec<Command>,
     /// The shared copy of the samples of this event and the address of the
     /// samples it was made from (see [`TapCtx::share`]).

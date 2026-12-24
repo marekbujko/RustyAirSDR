@@ -282,6 +282,9 @@ pub struct SourceControls {
     pub fm_notch: bool,
     /// See `fm_notch`.
     pub dab_notch: bool,
+    /// 8: each I and each Q is one of 256 steps between -1 and 1, so an 8-bit file keeps all of it.
+    /// 0: not known, or the steps are finer: only a file of 16 bits or more keeps a weak signal.
+    pub bits: u8,
 }
 
 /// The radio settings of one radio (saved per radio by the UI, and in

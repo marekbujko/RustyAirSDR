@@ -212,11 +212,7 @@ impl RecorderPanel {
                 }
             }
             ui.add_enabled_ui(!on, |ui| {
-                egui::ComboBox::from_id_salt("side-iq-fmt").selected_text(self.s.iq_format.clone()).width(64.0).show_ui(ui, |ui| {
-                    for (n, _) in IQ_FORMATS {
-                        ui.selectable_value(&mut self.s.iq_format, (*n).to_owned(), *n);
-                    }
-                });
+                self.format_list(ui, "side-iq-fmt", cx);
             });
             ui.checkbox(&mut self.s.sigmf, "SigMF").on_hover_text(TIP_SIGMF);
         });
@@ -287,6 +283,7 @@ impl RecorderPanel {
             ui.colored_label(egui::Color32::LIGHT_RED, e);
         }
         self.saved_iq(ui);
+        self.empty_line(ui);
         self.saved_audio(ui);
         // a touch screen shows no hover text, so the phone app tells the folder here
         if crate::filedlg::files_dir().is_some() {

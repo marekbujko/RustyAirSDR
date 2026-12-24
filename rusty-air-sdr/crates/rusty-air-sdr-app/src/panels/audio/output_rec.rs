@@ -15,7 +15,12 @@ pub(super) struct RecSaved {
     pub(super) gate_db: f64,
     pub(super) hang_sec: f64,
     pub(super) clean: bool,
+    /// [`iq_format::AUTO`] or a name of [`iq_format::IQ_FORMATS`].
+    #[serde(rename = "iq_file_format")]
     pub(super) iq_format: String,
+    /// The format as older versions saved it (read only, see [`RecSaved::take_old`]).
+    #[serde(rename = "iq_format", skip_serializing)]
+    pub(super) old_iq_format: Option<String>,
     pub(super) iq_channel: bool,
     pub(super) sigmf: bool,
     pub(super) pattern: String,
@@ -36,7 +41,8 @@ impl Default for RecSaved {
             gate_db: a.gate_db,
             hang_sec: a.hang_sec,
             clean: false,
-            iq_format: "cs8".into(),
+            iq_format: iq_format::AUTO.into(),
+            old_iq_format: None,
             iq_channel: false,
             sigmf: true,
             pattern: String::new(),
@@ -45,20 +51,6 @@ impl Default for RecSaved {
             calls: false,
         }
     }
-}
-
-pub(super) const IQ_FORMATS: &[(&str, IqFormat)] = &[
-    ("cu8", IqFormat::Cu8),
-    ("cs8", IqFormat::Cs8),
-    ("cs16", IqFormat::CI16),
-    ("cf32", IqFormat::CF32),
-];
-
-pub(super) fn iq_format(s: &str) -> IqFormat {
-    IQ_FORMATS
-        .iter()
-        .find(|f| f.0 == s)
-        .map_or(IqFormat::Cs8, |f| f.1)
 }
 
 #[derive(Default)]
@@ -92,6 +84,8 @@ pub(super) struct RecorderPanel {
     pub(super) pause_told: [f64; 2],
     /// The errors of the IQ and the audio recording that the user was told.
     pub(super) errors_told: super::record_slot::ErrorsTold,
+    /// Why the last IQ recording is empty, when the user was told.
+    pub(super) empty_told: Option<rusty_air_sdr_audio::Empty>,
 }
 
 impl RecorderPanel {
@@ -157,14 +151,15 @@ impl RecorderPanel {
                 return;
             }
         };
-        let f = iq_format(&self.s.iq_format);
+        let f = iq_format::named(&self.s.iq_format);
         let rate = cx.snapshot.sample_rate;
         let st = cx.station;
         let p = Path::new(&self.s.dir).join(iq_file_name(
             cx.mode.0,
             cx.center,
             rate,
-            f,
+            // the recorder corrects it when the first samples show another radio
+            f.or(self.auto_now(cx.snapshot, cx.mode)).unwrap_or(IqFormat::CI16),
             &self.s.pattern,
             Utc::now(),
         ));
@@ -206,6 +201,7 @@ impl Panel for RecorderPanel {
     fn tick(&mut self, cx: &mut PanelCtx<'_>) {
         self.tell_pause();
         self.tell_error();
+        self.tell_empty();
         crate::filedlg::end_access_text(&mut self.error);
         if self.keep_or_stop(cx) {
             crate::filedlg::set_notice(self.ended.clone()); // the Record section can be out of sight
@@ -329,13 +325,7 @@ impl Panel for RecorderPanel {
         ui.separator();
         ui.heading("IQ");
         ui.horizontal_wrapped(|ui| {
-            egui::ComboBox::from_id_salt("audio_iq_fmt")
-                .selected_text(self.s.iq_format.clone())
-                .show_ui(ui, |ui| {
-                    for (n, _) in IQ_FORMATS {
-                        ui.selectable_value(&mut self.s.iq_format, (*n).to_owned(), *n);
-                    }
-                });
+            self.format_list(ui, "audio_iq_fmt", cx);
             ui.checkbox(&mut self.s.iq_channel, "Channel only (small files)");
             ui.checkbox(&mut self.s.sigmf, "SigMF").on_hover_text(TIP_SIGMF);
         });
@@ -376,6 +366,7 @@ impl Panel for RecorderPanel {
             ui.colored_label(egui::Color32::LIGHT_RED, &self.error);
         }
         self.saved_iq(ui);
+        self.empty_line(ui);
         self.pause_line(ui);
     }
     fn save(&self) -> Option<String> {
@@ -383,7 +374,7 @@ impl Panel for RecorderPanel {
     }
     fn load(&mut self, saved: &str) {
         if let Ok((s, c)) = serde_json::from_str::<(RecSaved, CleanupSettings)>(saved) {
-            self.s = s;
+            self.s = s.take_old();
             self.cleanup = c.clamped();
         }
     }
