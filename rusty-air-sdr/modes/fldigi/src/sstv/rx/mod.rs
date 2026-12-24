@@ -20,6 +20,8 @@ const LOWPASS_HZ: f64 = 950.0;
 const RING: usize = 1 << 17;
 const BOX: u64 = 32;
 const LAP_BINS: usize = 1024;
+/// The largest tuning error a picture is received with: the outermost guess finds signals this far off.
+const MOST_OFF_HZ: f64 = 400.0;
 
 use pulses::{GUESSES, PulseLog};
 
