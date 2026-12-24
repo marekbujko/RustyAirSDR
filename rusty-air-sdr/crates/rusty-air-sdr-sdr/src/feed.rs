@@ -20,6 +20,9 @@ pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// Default queue size: about one second at 2 Msps.
 pub const DEFAULT_QUEUE: usize = 1 << 21;
 
+/// How long a loss of samples is shown.
+const LOSS_NOTE: Duration = Duration::from_secs(10);
+
 /// The state the reader thread and the source share.
 pub struct Feed {
     /// The radio's name, for messages.
@@ -34,6 +37,8 @@ pub struct Feed {
     /// What the queue had dropped at the first `read`: until then the program
     /// was still starting, and nothing was missed.
     unread: OnceLock<u64>,
+    /// The loss last noted, and when it grew.
+    loss_seen: Mutex<(u64, Option<Instant>)>,
 }
 
 impl Feed {
@@ -46,6 +51,7 @@ impl Feed {
             ending: AtomicBool::new(false),
             lost: AtomicU64::new(0),
             unread: OnceLock::new(),
+            loss_seen: Mutex::new((0, None)),
         })
     }
 
@@ -62,16 +68,26 @@ impl Feed {
         self.push(s);
     }
 
-    /// `Source::notes` of a radio whose `lost` counts samples: how many of
-    /// them never reached the receivers. Empty while there are none.
+    /// `Source::notes` of a radio whose `lost` counts samples: that some never
+    /// reached the receivers. Gone [`LOSS_NOTE`] after the last one: a short
+    /// pause (a new mode, another sound output) is not a lasting fault.
     pub fn loss_note(&self) -> Vec<String> {
+        self.loss_note_at(Instant::now())
+    }
+
+    fn loss_note_at(&self, now: Instant) -> Vec<String> {
         let unread = self.unread.get().copied();
         let queue = unread.map_or(0, |u| self.queue.dropped().saturating_sub(u));
-        match self.lost.load(Ordering::Relaxed).saturating_add(queue) {
-            0 => Vec::new(),
-            n => vec![format!(
-                "{n} samples lost since the start: the computer did not keep up with the radio"
+        let n = self.lost.load(Ordering::Relaxed).saturating_add(queue);
+        let mut seen = lock(&self.loss_seen);
+        if n > seen.0 {
+            *seen = (n, Some(now));
+        }
+        match seen.1 {
+            Some(t) if now.saturating_duration_since(t) < LOSS_NOTE => vec![format!(
+                "Samples lost a moment ago ({n} since the start): the computer did not keep up with the radio"
             )],
+            _ => Vec::new(),
         }
     }
 
@@ -382,7 +398,12 @@ mod tests {
         // 7 by the library, 30 by the queue (90 + 40 of 100)
         feed.push_after(7, &[Complex32::default(); 40]);
         let n = feed.loss_note();
-        assert!(n.len() == 1 && n[0].starts_with("37 samples lost"), "{n:?}");
+        assert!(n.len() == 1 && n[0].contains("37 since the start"), "{n:?}");
+        // it goes away by itself, and comes back with the next loss
+        let later = Instant::now() + LOSS_NOTE;
+        assert!(feed.loss_note_at(later).is_empty());
+        feed.push_after(5, &[]);
+        assert!(feed.loss_note_at(later)[0].contains("42 since"));
     }
 
     #[test]
