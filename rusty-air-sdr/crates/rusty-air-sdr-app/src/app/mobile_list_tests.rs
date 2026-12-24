@@ -282,3 +282,17 @@ fn back_closes_what_is_open_then_goes_to_the_spectrum() {
         assert_eq!(h.state().0.mobile.tab, tab);
     }
 }
+
+#[test]
+fn the_phone_says_that_rewind_starts_again_after_a_lost_radio() {
+    let mut app = new_app();
+    let at = app.panels.iter().position(|p| p.id() == "audio_time_machine").expect("Rewind");
+    app.panels[at] = crate::panels::audio::rewind_came_back(1e4);
+    app.snap = Arc::new(Snapshot { running: true, sample_rate: 1e4, ..Snapshot::default() });
+    let mut h = harness(app, vec2(320.0, 568.0));
+    h.run();
+    h.get_by_label("Radio").click();
+    h.run();
+    let line = h.get_by_label("The radio came back: Rewind starts again.").rect();
+    assert!(line.left() >= 0.0 && line.right() <= 320.0, "{line:?}");
+}

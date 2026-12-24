@@ -31,8 +31,23 @@ impl Default for TmSaved {
     }
 }
 
+/// The line about a radio that was lost and came back goes when Rewind holds this much again.
+const BACK_LINE_S: f64 = 10.0;
+
+/// A radio that is lost takes the history with it when it comes back: its samples do not follow the ones of before.
+#[derive(Default, Clone, Copy, Debug, PartialEq)]
+enum Lost {
+    #[default]
+    No,
+    /// The radio is lost, and Rewind holds these seconds.
+    Holds(f64),
+    /// It came back: Rewind started again.
+    Back,
+}
+
 #[derive(Default)]
 pub(super) struct TimeMachinePanel {
+    lost: Lost,
     tm: TimeMachine,
     s: TmSaved,
     rate: f64,
@@ -56,8 +71,24 @@ impl TimeMachinePanel {
 }
 
 impl TimeMachinePanel {
-    /// What became of the last clip, beside the button that saves it.
+    /// Each frame: whether the radio was lost and came back.
+    fn watch(&mut self, running: bool, failed: bool) {
+        let st = self.tm.stats();
+        let has = st.filled_seconds;
+        self.lost = match self.lost {
+            _ if !running || !st.enabled => Lost::No,
+            _ if failed && has > 0.0 => Lost::Holds(has),
+            Lost::Holds(s) if !failed && has < s => Lost::Back,
+            Lost::Back if has >= BACK_LINE_S.min(st.window_seconds) => Lost::No,
+            l => l,
+        };
+    }
+
+    /// Why the history is gone, and what became of the last clip, beside the button that saves it.
     fn clip_lines(&self, ui: &mut Ui, st: &rusty_air_sdr_audio::TimeMachineStats) {
+        if self.lost == Lost::Back {
+            ui.add(egui::Label::new(egui::RichText::new("The radio came back: Rewind starts again.").weak()).wrap());
+        }
         if st.saving {
             ui.add(egui::ProgressBar::new((st.save_pct / 100.0) as f32).desired_width(200.0_f32.min(ui.available_width())));
         } else if st.saves > 0 && self.error.is_empty() && st.error.is_empty() {
@@ -117,6 +148,7 @@ impl Panel for TimeMachinePanel {
         if r != self.rate {
             self.apply(r);
         }
+        self.watch(cx.snapshot.running, cx.snapshot.failed);
     }
     fn slot_ui(&mut self, slot: Slot, ui: &mut Ui, cx: &mut PanelCtx<'_>) -> bool {
         if slot != Slot::Record {
@@ -238,5 +270,58 @@ impl Panel for TimeMachinePanel {
             self.s = s;
             self.rate = -1.0;
         }
+    }
+}
+
+/// Rewind of a radio that was lost and came back, at the sample rate `rate` (tests).
+#[cfg(test)]
+pub(super) fn came_back(rate: f64) -> TimeMachinePanel {
+    use rusty_air_sdr_engine::{TapCtx, TapEvent, Tuning};
+    let mut p = TimeMachinePanel::default();
+    (p.s.on, p.s.seconds) = (true, 20.0);
+    p.apply(rate);
+    let mut tap = p.tm.tap();
+    let tuning = Tuning { mode: rusty_air_sdr_core::ModeId("fm"), center: 1e8, offset: 0.0, source_rate: rate, channel_rate: 48e3, dc_shift: 0.0 };
+    let second = vec![rusty_air_sdr_core::Complex32::default(); rate as usize];
+    let mut ctx = TapCtx::default();
+    let iq = TapEvent::Iq { samples: &second, tuning: &tuning };
+    tap.event(&TapEvent::Started, &mut ctx);
+    tap.event(&iq, &mut ctx);
+    tap.event(&iq, &mut ctx);
+    p.watch(true, false);
+    assert_eq!(p.lost, Lost::No);
+    tap.event(&TapEvent::Stopped, &mut ctx);
+    p.watch(true, true);
+    // the radio is open again, but gave nothing yet: the history is still there
+    p.watch(true, false);
+    assert_eq!(p.lost, Lost::Holds(2.0));
+    tap.event(&TapEvent::Started, &mut ctx);
+    tap.event(&iq, &mut ctx);
+    p.watch(true, false);
+    assert_eq!(p.lost, Lost::Back);
+    p
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_radio_that_came_back_is_told_for_a_while() {
+        use rusty_air_sdr_engine::{TapCtx, TapEvent, Tuning};
+        let mut p = came_back(1e4);
+        let mut tap = p.tm.tap();
+        let tuning = Tuning { mode: rusty_air_sdr_core::ModeId("fm"), center: 1e8, offset: 0.0, source_rate: 1e4, channel_rate: 48e3, dc_shift: 0.0 };
+        let some = vec![rusty_air_sdr_core::Complex32::default(); 50_000];
+        for want in [Lost::Back, Lost::No] {
+            tap.event(&TapEvent::Iq { samples: &some, tuning: &tuning }, &mut TapCtx::default());
+            p.watch(true, false);
+            assert_eq!(p.lost, want, "{}", p.tm.stats().filled_seconds);
+        }
+        // Stop while the radio is lost: the user knows
+        p.watch(true, true);
+        assert!(matches!(p.lost, Lost::Holds(_)));
+        p.watch(false, true);
+        assert_eq!(p.lost, Lost::No);
     }
 }
