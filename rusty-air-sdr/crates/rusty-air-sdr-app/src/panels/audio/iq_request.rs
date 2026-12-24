@@ -20,7 +20,7 @@ impl RecorderPanel {
             } else if !cx.snapshot.running {
                 (self.error, self.error_iq) = (record_slot::STOPPED.to_owned(), true);
             } else {
-                self.start_audio(cx.mode.0, cx.center + cx.offset, &cx.snapshot.cleanup.settings);
+                self.start_audio(cx.mode.0, cx.center + cx.offset, cx.snapshot);
             }
         }
     }
@@ -56,6 +56,51 @@ mod tests {
         crate::panels::iq_request::post_audio_toggle();
         p.take_record_iq(&cx);
         assert!(!p.audio.active() && p.error == record_slot::STOPPED);
+    }
+
+    /// The file was named after the tuned channel, also while the sound of a second mode was saved in it.
+    #[test]
+    fn the_audio_file_has_the_mode_and_the_frequency_of_the_sound_in_it() {
+        use rusty_air_sdr_engine::{SecondSpec, Snapshot};
+        let dir = std::env::temp_dir().join(format!("rec-second-name-test-{}", std::process::id()));
+        let st = Station::default();
+        for (audio, active) in [(true, true), (false, true), (true, false)] {
+            let mut p = RecorderPanel::default();
+            p.s.dir = dir.to_string_lossy().into_owned();
+            let mut snap = Snapshot { running: true, sample_rate: 2.4e6, ..Default::default() };
+            snap.second.spec = Some(SecondSpec { mode: ModeId("nfm"), freq: 88.9e6, audio });
+            snap.second.active = active;
+            let mut req = crate::panels::Requests::default();
+            let cx = PanelCtx {
+                snapshot: &snap,
+                new_decodes: &[],
+                new_text: &[],
+                mode: ModeId("fm"),
+                center: 89.0e6,
+                offset: 0.6e6,
+                station: &st,
+                identify: None,
+                identify_all: None,
+                whole_span: false,
+                follow_calls: false,
+                muted: false,
+                source: None,
+                new_memories: &[],
+                requests: &mut req,
+            };
+            crate::panels::iq_request::post_audio_toggle();
+            p.take_record_iq(&cx);
+            assert!(p.audio.active(), "{}", p.error);
+            let name = p.audio.stats().path.file_name().expect("a name").to_string_lossy().into_owned();
+            let (mode, freq) = if audio && active { ("nfm", 88.9e6) } else { ("fm", 89.6e6) };
+            let want = audio_file_name(mode, freq, Utc::now());
+            let start = |n: &str| n.split("MHz").next().map(str::to_owned);
+            assert_eq!(start(&name), start(&want));
+            // a change is still a change of the tuned channel: the recording goes on in the next frame
+            assert!(!p.keep_or_stop(&cx) && p.audio.active());
+            p.stop_audio();
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

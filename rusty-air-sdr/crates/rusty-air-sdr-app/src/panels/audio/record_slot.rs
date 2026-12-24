@@ -222,7 +222,7 @@ impl RecorderPanel {
                 if on {
                     self.stop_audio();
                 } else {
-                    self.start_audio(cx.mode.0, cx.center + cx.offset, &cx.snapshot.cleanup.settings);
+                    self.start_audio(cx.mode.0, cx.center + cx.offset, cx.snapshot);
                 }
             }
             let mp3 = mp3_available();
@@ -345,7 +345,7 @@ mod tests {
         p.s.dir = dir.to_string_lossy().into_owned();
         for (mode, freq, word) in [("wfm", 90.0e6, "The frequency changed"), ("nfm", 89.604e6, "The mode changed")] {
             tick(&mut p, "wfm", 89.6e6, 7);
-            p.start_audio("wfm", 89.6e6, &CleanupSettings::default());
+            p.start_audio("wfm", 89.6e6, &rusty_air_sdr_engine::Snapshot::default());
             assert!(p.audio.active() && p.ended.is_empty(), "{}", p.error);
             tick(&mut p, "wfm", 89.604e6, 8);
             tick(&mut p, "wfm", 89.604e6, 8);

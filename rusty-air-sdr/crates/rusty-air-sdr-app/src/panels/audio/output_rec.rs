@@ -91,9 +91,10 @@ pub(super) struct RecorderPanel {
 }
 
 impl RecorderPanel {
-    /// `live`: the Audio cleanup settings of the mode ("Record the cleaned
-    /// sound" of the pop-up); the recorder's own clean-up goes first.
-    pub(super) fn start_audio(&mut self, mode: &str, freq: f64, live: &CleanupSettings) {
+    /// `mode` and `freq` are the tuned ones. The Audio cleanup settings of
+    /// the mode count ("Record the cleaned sound" of the pop-up); the
+    /// recorder's own clean-up goes first.
+    pub(super) fn start_audio(&mut self, mode: &str, freq: f64, snap: &rusty_air_sdr_engine::Snapshot) {
         self.error_iq = false;
         let moved = match ready_dir(&mut self.s.dir, "Recordings") {
             Ok(m) => m,
@@ -102,7 +103,10 @@ impl RecorderPanel {
                 return;
             }
         };
-        let p = Path::new(&self.s.dir).join(audio_file_name(mode, freq, Utc::now()));
+        let p = Path::new(&self.s.dir).join({
+            let (mode, freq) = rec_scope::recorded(snap, mode, freq);
+            audio_file_name(mode, freq, Utc::now())
+        });
         let mut o = AudioRecOptions {
             gated: self.s.gated,
             split: self.s.split,
@@ -113,9 +117,10 @@ impl RecorderPanel {
             ..Default::default()
         };
         if o.cleanup.is_none() {
-            o = o.with_cleanup(live);
+            o = o.with_cleanup(&snap.cleanup.settings);
         }
         self.error = self.audio.start(&p, o).inspect_err(|e| log::warn!("audio recording: {e}")).err().or(moved).unwrap_or_default();
+        // the tuned channel, also when a second mode is recorded: `keep_or_stop` looks for a change of it
         self.started = (mode.to_owned(), freq);
         if self.audio.active() && !self.ended.is_empty() {
             crate::filedlg::end_notice(std::mem::take(&mut self.ended));
@@ -267,7 +272,7 @@ impl Panel for RecorderPanel {
                     self.stop_audio();
                 }
             } else if crate::widgets::act_button(ui, "Record audio", cx.snapshot.running, record_slot::STOPPED).on_hover_text(rec_scope::TIP).clicked() {
-                self.start_audio(mode, freq, &cx.snapshot.cleanup.settings);
+                self.start_audio(mode, freq, cx.snapshot);
             }
             let a = self.audio.stats();
             if a.active || a.files > 0 {
