@@ -62,6 +62,8 @@ public class MainActivity extends NativeActivity {
     private KeyView keys;
     /** What had the focus before "keys": the view of the native code. */
     private View before;
+    /** The user left the app without a keyboard while a text field was active (takeClosed()). */
+    private volatile boolean closed;
 
     /** How often the question for the notification permission came in this run. */
     private int questions;
@@ -110,6 +112,7 @@ public class MainActivity extends NativeActivity {
             @Override public void run() {
                 InputMethodManager m = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
                 if (on) {
+                    closed = false;
                     if (keys == null) {
                         keys = new KeyView(MainActivity.this);
                         addContentView(keys, new ViewGroup.LayoutParams(1, 1));
@@ -136,13 +139,23 @@ public class MainActivity extends NativeActivity {
     }
 
     /**
-     * The user leaves the app. A keyboard that they closed with Back stays closed when they return, also when the text
-     * field is still active: a tap into the field calls keyboard(true) again.
+     * The user leaves the app. A keyboard that they closed with Back stays closed when they return: the native code
+     * leaves the text field (takeClosed()), and a tap into it calls keyboard(true) again.
      */
     @Override
     protected void onPause() {
-        if (keys != null && keys.isFocused() && !keyboardVisible()) leaveKeys();
+        if (keys != null && keys.isFocused() && !keyboardVisible()) {
+            leaveKeys();
+            closed = true;
+        }
         super.onPause();
+    }
+
+    /** True once after the user left the app without a keyboard while a text field was active. Called from the native thread. */
+    public boolean takeClosed() {
+        boolean c = closed;
+        closed = false;
+        return c;
     }
 
     private boolean keyboardVisible() {
