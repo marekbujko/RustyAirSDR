@@ -31,6 +31,8 @@ struct FakeHf {
     /// False: the request that switches the receiver on fails.
     starts: bool,
     filter_gain: Answer,
+    /// Empty: old firmware, which does not know the request.
+    att_steps: Vec<f32>,
     flash: Vec<u8>,
     rx: Option<mpsc::Receiver<Vec<u8>>>,
     alt: u8,
@@ -48,12 +50,23 @@ fn stall() -> Answer {
 impl Control for FakeHf {
     fn vendor_in(&mut self, request: u8, value: u16, index: u16, len: usize) -> Answer {
         lock(&self.log).push(Ev::In(request, index));
+        let steps = self.att_steps.len();
         match (request, value, index, len) {
             (req::GET_SAMPLERATES, 0, 0, 4) if self.lists_rates => Ok(4u32.to_le_bytes().to_vec()),
             (req::GET_SAMPLERATES, 0, 4, 16) if self.lists_rates => {
                 Ok(RATES.iter().flat_map(|r| r.to_le_bytes()).collect())
             }
             (req::GET_SAMPLERATE_ARCHITECTURES, 0, 4, 4) => Ok(LOW_IF.to_vec()),
+            (req::GET_ATT_STEPS, 0, 0, 4) if steps > 0 => Ok((steps as u32).to_le_bytes().to_vec()),
+            (req::GET_ATT_STEPS, 0, n, len)
+                if n > 0 && usize::from(n) == steps && len == 4 * steps =>
+            {
+                Ok(self
+                    .att_steps
+                    .iter()
+                    .flat_map(|a| a.to_le_bytes())
+                    .collect())
+            }
             (req::CONFIG_READ, 0, 0, 256) => Ok(self.flash.clone()),
             (req::GET_FILTER_GAIN, 0, 0, 1) => self.filter_gain.clone(),
             (req::GET_FREQ_DELTA, 0, 0, 4) => lock(&self.delta).clone(),
@@ -96,7 +109,10 @@ impl Control for FakeHf {
                 0,
                 0,
             ) => true,
-            (req::SET_ATT, 0..=8, 0, 0) => true,
+            (req::SET_ATT, step, 0, 0) => {
+                let known = [self.att_steps.len(), 9][usize::from(self.att_steps.is_empty())];
+                usize::from(step) < known
+            }
             (req::SET_VCTCXO_CALIBRATION, _, 0, 0) => true,
             (req::SET_FRONTEND_OPTIONS, _, _, 0) => true,
             _ => false,
@@ -143,6 +159,7 @@ fn fake() -> (FakeHf, mpsc::Sender<Vec<u8>>) {
         lists_rates: true,
         starts: true,
         filter_gain: Ok(vec![0]),
+        att_steps: DEFAULT_ATT_STEPS.to_vec(),
         flash: vec![0xff; 256],
         rx: Some(rx),
         alt: 0,
@@ -176,7 +193,7 @@ fn tuned(log: &Mutex<Vec<Ev>>) -> Vec<u32> {
 }
 
 fn offset(s: &AirspyHfSource) -> f64 {
-    f64::from_bits(s.offset.load(Ordering::Relaxed))
+    s.mix.offset()
 }
 
 /// `n` samples of a tone at `hz` as the radio sends them: Q, then I.
@@ -211,11 +228,17 @@ fn tone_hz(v: &[Complex32], rate: f64) -> f64 {
 
 #[test]
 fn gain_and_tuning_words() {
-    // full gain does not bring the preamp in: only the user's switch does
-    assert_eq!(att_for(48.0, false), (0, false));
-    assert_eq!(att_for(42.0, false), (1, false));
-    assert_eq!(att_for(0.0, true), (8, true));
-    assert_eq!(att_for(f32::NAN, false), (8, false));
+    let att = |db| att_for(&DEFAULT_ATT_STEPS, db);
+    assert_eq!(att(48.0), (0, 48.0));
+    assert_eq!(att(50.0), (0, 48.0));
+    assert_eq!(att(42.0), (1, 42.0));
+    // halfway: the step that attenuates more
+    assert_eq!(att(45.0), (1, 42.0));
+    assert_eq!(att(45.5), (0, 48.0));
+    assert_eq!(att(0.0), (8, 0.0));
+    assert_eq!(att(f32::NAN), (8, 0.0));
+    // each whole step as before: (48 - gain) / 6
+    assert!((0..=8).all(|i| att(48.0 - 6.0 * f32::from(i)).0 == i));
     // zero IF: 5 kHz above; low IF: on the centre
     assert_eq!(tuning(7_100_000.0, 0, false), (7105, -5000.0));
     assert_eq!(tuning(7_100_300.0, 0, false), (7105, -4700.0));
@@ -250,6 +273,8 @@ fn start_sequence() {
         Ev::In(req::GET_SAMPLERATES, 0),
         Ev::In(req::GET_SAMPLERATES, 4),
         Ev::In(req::GET_SAMPLERATE_ARCHITECTURES, 4),
+        Ev::In(req::GET_ATT_STEPS, 0),
+        Ev::In(req::GET_ATT_STEPS, 9),
         Ev::In(req::CONFIG_READ, 0),
         out(req::SET_VCTCXO_CALIBRATION, 0x8123),
         Ev::Out(req::SET_FRONTEND_OPTIONS, 5, 2, vec![]),
@@ -303,7 +328,11 @@ fn the_filter_gain_scales_the_samples() {
         let mut s = start(f, "freq=7M");
         tx.send(wire_tone(0.0, 768e3, 10)).unwrap();
         let v = read_n(&mut s, 10);
-        assert!((v[5].norm() - k * 16000.0 / 32768.0).abs() < 1e-3, "{k}");
+        // the balancer starts with an amplitude correction of 0.45 %
+        assert!(
+            (v[5].norm() - k * 16000.0 / 32768.0).abs() < 3e-3 * k,
+            "{k}"
+        );
     }
 }
 
@@ -320,6 +349,10 @@ fn retune_uses_the_reported_delta() {
     s.set_center_frequency(14_000_200.0).unwrap();
     assert_eq!(tuned(&log), [14_000]);
     assert_eq!(offset(&s), -1300.0);
+    // the balancer measures again only after the LO moved
+    assert!(s.mix.take_lo_moved());
+    s.set_center_frequency(14_000_300.0).unwrap();
+    assert!(!s.mix.take_lo_moved());
     // no answer or a short one: the last delta stays
     for (answer, khz) in [(stall(), 14_074), (Ok(vec![0; 3]), 14_080)] {
         *lock(&delta) = answer;
@@ -404,6 +437,48 @@ fn dc_is_removed_only_at_zero_if() {
             "{rate}: {}",
             v[n - 1]
         );
+    }
+}
+
+/// A tone with its I/Q gain 5 % off: only at zero IF is its image removed.
+#[test]
+fn the_image_is_removed_only_at_zero_if() {
+    for (rate, clean) in [(768e3, true), (192e3, false)] {
+        let (f, tx) = fake();
+        let mut s = start(f, &format!("freq=7M,rate={rate}"));
+        let n = 900_000;
+        let mut b = wire_tone(rate / 8.0, rate, n);
+        for p in b.chunks_exact_mut(4) {
+            let i = f32::from(i16::from_le_bytes([p[2], p[3]])) * 1.05;
+            p[2..].copy_from_slice(&(i as i16).to_le_bytes());
+        }
+        tx.send(b).unwrap();
+        let v = read_n(&mut s, n);
+        // without an image the level is the same in every sample
+        let (lo, hi) = v[n - 64..]
+            .iter()
+            .fold((9f32, 0f32), |(a, b), s| (a.min(s.norm()), b.max(s.norm())));
+        assert_eq!(hi / lo < 1.002, clean, "{rate}: {lo}..{hi}");
+    }
+}
+
+#[test]
+fn the_attenuator_steps_of_the_radio() {
+    for (steps, gain, index, shown) in [
+        (vec![0.0, 10.0, 20.0], "30", 2, "gain 28 dB"),
+        (vec![0.0, 0.5, 1.0, 40.0], "47.4", 1, "gain 47.5 dB"),
+        // none listed, or no numbers: 9 steps of 6 dB
+        (vec![], "30", 3, "gain 30 dB"),
+        (vec![0.0, f32::NAN, 1.0, 2.0], "30", 3, "gain 30 dB"),
+    ] {
+        let (mut f, _tx) = fake();
+        f.att_steps = steps;
+        let log = f.log.clone();
+        let mut s = start(f, &format!("freq=7M,gain={gain}"));
+        assert_eq!(sent(&log, req::SET_ATT), [index]);
+        assert!(s.describe().contains(shown), "{}", s.describe());
+        s.set_gain(Some(48.0)).unwrap();
+        assert_eq!(sent(&log, req::SET_ATT), [index, 0]);
     }
 }
 

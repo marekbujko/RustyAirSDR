@@ -83,7 +83,8 @@ pub fn open(args: &Args, rate: f64) -> Result<AirspyHfLibSource> {
         Some(high) => d.set_agc(Some(high)).map_err(dev)?,
         None => {
             d.set_agc(None).map_err(dev)?;
-            d.set_att(att_for(cfg.gain, cfg.preamp).0).map_err(dev)?;
+            d.set_att(att_for(&DEFAULT_ATT_STEPS, cfg.gain).0 as u8)
+                .map_err(dev)?;
         }
     }
     // off unless the user asked for it, whatever the radio was left in
@@ -152,7 +153,7 @@ impl Source for AirspyHfLibSource {
             Some(db) => {
                 self.dev.set_agc(None).map_err(dev)?;
                 self.dev
-                    .set_att(att_for(db, self.cfg.preamp).0)
+                    .set_att(att_for(&DEFAULT_ATT_STEPS, db).0 as u8)
                     .map_err(dev)?;
                 self.cfg.agc = None;
                 self.cfg.gain = db;
@@ -197,7 +198,7 @@ impl Source for AirspyHfLibSource {
     fn describe(&self) -> String {
         let g = match self.cfg.agc {
             Some(h) => format!("AGC {}", if h { "high" } else { "low" }),
-            None => format!("gain {} dB", self.cfg.gain),
+            None => format!("gain {} dB", att_for(&DEFAULT_ATT_STEPS, self.cfg.gain).1),
         };
         self.feed.describe(&format!("{} kHz, {g}", self.rate / 1e3))
     }

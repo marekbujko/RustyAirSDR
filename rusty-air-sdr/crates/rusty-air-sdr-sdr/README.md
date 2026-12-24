@@ -15,7 +15,7 @@ Platform package `sdr`: see [docs/PLATFORM_PLAN.md](../../docs/PLATFORM_PLAN.md)
 | `airspy` + `use=vendor` | Airspy R2 and Mini | Airspy's libairspy, loaded at run time when installed (the libhydrasdr wrapper of `rusty-air-sdr-hydrasdr`: the same API). |
 | `hydrasdr` | HydraSDR RFOne | The Airspy driver with the RFOne's requests (64-bit frequency, antenna power, three inputs `port=ant\|cable1\|cable2`, filter bandwidth). 12-bit real rates only. |
 | `hydrasdr` + `use=vendor` | HydraSDR RFOne | The vendor's libhydrasdr, loaded at run time when installed (crate `rusty-air-sdr-hydrasdr`): the Driver list of the Source section, so that the user can fall back on it. |
-| `airspyhf` | Airspy HF+ Dual, Discovery | Tunes in whole kHz; a software mixer does the rest (at zero-IF rates also the 5 kHz that keep the DC spike off the centre). Applies the calibration in the radio's flash, which is only read. The preamp is off unless `preamp=on`. |
+| `airspyhf` | Airspy HF+ Dual, Discovery | Tunes in whole kHz; a software mixer does the rest (at zero-IF rates also the 5 kHz that keep the DC spike off the centre). At zero-IF rates the IQ balancer of libairspyhf, ported to Rust (`airspyhf/iqbalancer.rs`), removes the DC and the mirror image. The attenuator uses the steps that the radio lists (9 of 6 dB when it lists none). Applies the calibration in the radio's flash, which is only read. The preamp is off unless `preamp=on`. |
 | `airspyhf` + `use=vendor` | Airspy HF+ Dual, Discovery | Airspy's libairspyhf, loaded at run time when installed (`rusty_air_sdr_vendor::native::airspyhf`): its own IQ correction and fine tuning. The preamp is set off at open unless `preamp=on`. |
 | `rx888` | RX888 MkII | FX3 firmware upload (the user gives `firmware=SDDC_FX3.img`), HF and VHF inputs, real 16-bit DDC. |
 | `bladerf` | bladeRF 1 (x40, x115), bladeRF 2.0 micro (xA4, xA9) | Through Nuand's libbladeRF, loaded at run time when installed (crate `rusty-air-sdr-bladerf`); FPGA image loaded when the radio has none (`fpga=` or `~/RustyAirSDR/Data/bladeRF`); `port=0\|1` (RX1/RX2), `gainmode=`, `xb200=on`, `bias=on`. Receive only. Not tested on a real bladeRF. |
@@ -71,7 +71,6 @@ All drivers are untested on real radios.
 
 - HPSDR protocol 2 (`source_hpsdr2.cpp`) and more than one receiver on the Hermes-Lite 2.
 - Airspy: the packed 12-bit transfer mode and the 10 Msps rate of the Mini.
-- Airspy HF+ (own driver): IQ balance correction, so strong signals have a weak mirror image at zero-IF rates. `use=vendor` has it.
 - HydraSDR (own driver): the newer firmware's non-12-bit and direct-IQ rates, and the host decimated rates below 2.5 Msps (both in `libhydrasdr`).
 - SDR++ server: changing the rate and gain through its menu (UI_ACTION).
 - KiwiSDR waterfall stream. OpenWebRX waterfall.
@@ -86,7 +85,7 @@ All drivers are untested on real radios.
 
 ## Third-party facts
 
-These were used as facts, not as code:
+These were used as facts, not as code (one part is code: the Airspy HF+ IQ balancer is a port of libairspyhf's `iqbalancer.c`, BSD-3-Clause, Youssef Touil and Leif Asbrink; its notice is in `src/airspyhf/iqbalancer.rs`):
 
 - The vendor requests and gain tables of the Airspy and Airspy HF+ come from libairspy and libairspyhf (BSD-3-Clause, Airspy).
 - The HydraSDR RFOne requests follow rfone_host (libhydrasdr, MIT, Benjamin Vernoux).

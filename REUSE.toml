@@ -581,6 +581,17 @@ precedence = "closest"
 SPDX-FileCopyrightText = "Copyright (c) 2018-2023 Tomasz Lemiech (libacars); asn1c runtime Copyright (c) 2003-2017 Lev Walkin; see the header of each file"
 SPDX-License-Identifier = "MIT AND BSD-2-Clause"
 
+# The Airspy HF+ IQ balancer: a Rust port of libairspyhf's iqbalancer.c (the file has the full notice).
+[[annotations]]
+path = "rusty-air-sdr/crates/rusty-air-sdr-sdr/src/airspyhf/iqbalancer.rs"
+precedence = "closest"
+SPDX-FileCopyrightText = [
+  "Copyright (c) 2016-2023, Youssef Touil <youssef@airspy.com>",
+  "Copyright (c) 2018, Leif Asbrink <leif@sm5bsz.com>",
+  "Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors",
+]
+SPDX-License-Identifier = "BSD-3-Clause AND GPL-3.0-or-later"
+
 # Two changed lines of dradec.c (maliwen2015/ffmpeg_cavs_dra) with their context: the reference fixes of the DRA check.
 [[annotations]]
 path = [

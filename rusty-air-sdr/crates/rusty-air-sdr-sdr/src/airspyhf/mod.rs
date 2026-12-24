@@ -6,27 +6,26 @@
 //!
 //! The vendor requests are those of the open-source host library
 //! (`airspyhf_commands.h`, `airspyhf.c`, BSD-3-Clause, Youssef Touil and
-//! Ian Gilmour); no code is copied. The samples are on alternate setting 1 of
-//! interface 0. The radio tunes in whole kHz; at a zero-IF rate the LO goes
-//! 5 kHz above the centre, to keep what is left of the DC spike off it, and the
-//! driver removes the DC before it mixes; at a low-IF rate the radio does the
-//! shift itself. The driver moves the rest (the kHz rounding,
+//! Ian Gilmour); only the IQ balancer is a port of its code (`iqbalancer.rs`,
+//! with its licence). The samples are on alternate setting 1 of interface 0.
+//! The radio tunes in whole kHz; at a zero-IF rate the LO goes 5 kHz above the
+//! centre, to keep what is left of the DC spike off it, and the IQ balancer
+//! removes the DC and the mirror image before the mixer; at a low-IF rate the
+//! radio does the shift itself. The driver moves the rest (the kHz rounding,
 //! the 5 kHz, the calibration, the error the radio reports for its LO) in
-//! software with a mixer on the reader thread. Samples are signed 16-bit, Q
-//! before I.
+//! software with a mixer on the reader thread (`convert.rs`). Samples are
+//! signed 16-bit, Q before I.
 //!
-//! Not ported: the IQ balancer that libairspyhf runs at zero-IF rates, so a
-//! strong signal there shows a weak mirror image. `use=vendor` has it.
-//!
-//! Arguments: `serial=`, `index=`, `gain=` (0..48 dB: the attenuator in 6 dB
-//! steps), `preamp=on` (the +6 dB preamp: only ever switched by the user), `agc=off|low|high`,
-//! `bias=on`, `ppm=`.
+//! Arguments: `serial=`, `index=`, `gain=` (0..48 dB: 48 less the attenuation,
+//! which goes to the nearest step that the radio has, usually 6 dB each),
+//! `preamp=on` (the +6 dB preamp: only ever switched by the user),
+//! `agc=off|low|high`, `bias=on`, `ppm=`.
 
 use crate::args::Args;
 use crate::feed::{self, ByteStream, Feed, Reader, lock};
 use crate::usb::{Control, UsbDev};
+use convert::Mix;
 use rusty_air_sdr_core::{Complex32, Error, Hz, Result, Source};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -49,6 +48,7 @@ pub mod req {
     pub const GET_FREQ_DELTA: u8 = 16;
     pub const SET_VCTCXO_CALIBRATION: u8 = 17;
     pub const SET_FRONTEND_OPTIONS: u8 = 18;
+    pub const GET_ATT_STEPS: u8 = 19;
     pub const GET_BIAS_TEE_COUNT: u8 = 20;
     pub const SET_BIAS_TEE: u8 = 22;
 }
@@ -63,24 +63,27 @@ const TRANSFERS: usize = 16;
 pub const DEFAULT_RATE: u32 = 768_000;
 /// At a zero-IF rate the LO goes this far above the centre.
 pub const IF_SHIFT_HZ: f64 = 5000.0;
-/// How fast the DC average follows, per sample (as libairspyhf).
-const DC_STEP: f32 = 1e-4;
 /// The lowest LO at a zero-IF and at a low-IF rate.
 pub const MIN_ZERO_IF_KHZ: u32 = 180;
 pub const MIN_LOW_IF_KHZ: u32 = 84;
 pub const GAIN_MAX_DB: f32 = 48.0;
-pub const ATT_STEP_DB: f32 = 6.0;
+/// The attenuation of each step (dB) of a radio that does not list them.
+pub const DEFAULT_ATT_STEPS: [f32; 9] = [0.0, 6.0, 12.0, 18.0, 24.0, 30.0, 36.0, 42.0, 48.0];
 
-/// The attenuator step for a gain of `db` (0..48). The preamp is never
-/// chosen from the gain: `preamp` is the user's own switch and passes through.
-pub fn att_for(db: f32, preamp: bool) -> (u8, bool) {
+/// The attenuator step (its index in `steps`) nearest to a gain of `db`
+/// (0..48), and the gain it gives. Halfway: the one that attenuates more.
+pub fn att_for(steps: &[f32], db: f32) -> (u16, f32) {
     let g = if db.is_finite() {
         db.clamp(0.0, GAIN_MAX_DB)
     } else {
         0.0
     };
-    let att = ((GAIN_MAX_DB - g) / ATT_STEP_DB).round() as u8;
-    (att, preamp)
+    let off = |a: f32| (GAIN_MAX_DB - g - a).abs();
+    let nearest = steps
+        .iter()
+        .enumerate()
+        .min_by(|(_, a), (_, b)| off(**a).total_cmp(&off(**b)).then(b.total_cmp(a)));
+    nearest.map_or((0, GAIN_MAX_DB), |(i, a)| (i as u16, GAIN_MAX_DB - a))
 }
 
 /// The LO in kHz for `center`, and where the centre is then in the stream
@@ -108,6 +111,8 @@ fn dev_err(what: &str, e: String) -> Error {
     Error::Device(format!("Airspy HF+: {what}: {e}"))
 }
 
+mod convert;
+pub mod iqbalancer;
 pub mod proto;
 
 /// Settings read from the arguments.
@@ -142,37 +147,6 @@ impl HfConfig {
             ppm: a.num_or("ppm", 0.0)?,
         })
     }
-}
-
-/// Signed 16-bit samples, Q before I, times `gain`; with `remove_dc` less their
-/// slow average; then a mixer by the offset in `offset` (f64 bits, Hz).
-fn mixing_converter(
-    rate: f64,
-    gain: f32,
-    remove_dc: bool,
-    offset: Arc<AtomicU64>,
-) -> feed::Converter {
-    let mut raw = feed::cs16_converter(32768.0 / gain);
-    let mut phase = 0f64;
-    let mut dc = Complex32::default();
-    let mut tmp = Vec::new();
-    Box::new(move |b: &[u8], out: &mut Vec<Complex32>| {
-        tmp.clear();
-        raw(b, &mut tmp);
-        let off = f64::from_bits(offset.load(Ordering::Relaxed));
-        // the signal at the wanted centre is at `off` Hz: move it to 0
-        let step = -2.0 * std::f64::consts::PI * off / rate;
-        out.extend(tmp.iter().map(|&s| {
-            let mut s = Complex32::new(s.im, s.re);
-            if remove_dc {
-                dc += (s - dc) * DC_STEP;
-                s -= dc;
-            }
-            let r = s * Complex32::new(phase.cos() as f32, phase.sin() as f32);
-            phase = (phase + step) % (2.0 * std::f64::consts::PI);
-            r
-        }));
-    })
 }
 
 /// The USB interface of the radio, as far as the driver needs it (a trait so
@@ -210,10 +184,12 @@ struct Tuner {
 }
 
 impl Tuner {
-    /// Tunes to `center`; returns the offset for the mixer.
-    fn tune(&mut self, c: &mut dyn Control, center: Hz) -> Result<f64> {
+    /// Tunes to `center`; returns the offset for the mixer, and whether the LO
+    /// moved.
+    fn tune(&mut self, c: &mut dyn Control, center: Hz) -> Result<(f64, bool)> {
         let (khz, off) = tuning(center, self.ppb, self.low_if);
-        if khz != self.khz {
+        let moved = khz != self.khz;
+        if moved {
             proto::set_freq_khz(c, khz)?;
             self.khz = khz;
             // no answer: the last one stays, as in libairspyhf
@@ -221,7 +197,7 @@ impl Tuner {
                 self.delta = d;
             }
         }
-        Ok(off + self.delta)
+        Ok((off + self.delta, moved))
     }
 }
 
@@ -230,7 +206,8 @@ struct Running {
     reader: Reader,
     rate: f64,
     tuner: Tuner,
-    offset: Arc<AtomicU64>,
+    mix: Arc<Mix>,
+    att_steps: Vec<f32>,
     has_bias: bool,
     bias_on: bool,
 }
@@ -243,7 +220,8 @@ pub struct AirspyHfSource {
     rate: f64,
     tuner: Tuner,
     center: Hz,
-    offset: Arc<AtomicU64>,
+    mix: Arc<Mix>,
+    att_steps: Vec<f32>,
     has_bias: bool,
     bias_on: bool,
 }
@@ -274,9 +252,10 @@ impl AirspyHfSource {
                 reader: r.reader,
                 center: cfg.center,
                 cfg,
+                att_steps: r.att_steps,
                 rate: r.rate,
                 tuner: r.tuner,
-                offset: r.offset,
+                mix: r.mix,
                 has_bias: r.has_bias,
                 bias_on: r.bias_on,
             }),
@@ -306,6 +285,7 @@ impl AirspyHfSource {
         let (idx, r) = crate::airspy::pick_rate(&rates, cfg.rate)
             .ok_or_else(|| Error::Device("Airspy HF+: the radio lists no sample rates".into()))?;
         let rate = f64::from(r);
+        let att_steps = proto::att_steps(c);
         let flash = proto::flash_config(c);
         if let Some(f) = flash {
             for r in [
@@ -330,12 +310,12 @@ impl AirspyHfSource {
         }
         proto::set_samplerate_index(c, idx as u16)?;
         let gain = proto::filter_gain(c);
-        let off = tuner.tune(c, cfg.center)?;
+        let (off, _) = tuner.tune(c, cfg.center)?;
         match cfg.agc {
             Some(high) => proto::set_agc(c, true, high)?,
             None => {
                 proto::set_agc(c, false, false)?;
-                proto::set_att(c, att_for(cfg.gain, cfg.preamp).0)?;
+                proto::set_att(c, att_for(&att_steps, cfg.gain).0)?;
             }
         }
         // off unless the user asked for it, whatever the radio was left in and
@@ -347,16 +327,17 @@ impl AirspyHfSource {
             // also off: the radio may still have it on from another program
             proto::set_bias_tee(c, bias_on)?;
         }
-        let offset = Arc::new(AtomicU64::new(off.to_bits()));
+        let mix = Mix::new(off);
         proto::set_receiver(c, false)?;
         let _ = c.clear_rx_halt();
-        let stream = c.rx_stream(TRANSFERS, transfer_bytes(r))?;
+        let transfer = transfer_bytes(r);
+        let stream = c.rx_stream(TRANSFERS, transfer)?;
         let feed = Feed::new(name, feed::DEFAULT_QUEUE);
         let reader = Reader::bytes(
             feed,
             "rusty-air-sdr-airspyhf",
             stream,
-            mixing_converter(rate, gain, !tuner.low_if, Arc::clone(&offset)),
+            convert::converter(rate, gain, !tuner.low_if, transfer / 4, Arc::clone(&mix)),
             Duration::from_secs(3),
         )?;
         proto::set_receiver(c, true)?;
@@ -364,7 +345,8 @@ impl AirspyHfSource {
             reader,
             rate,
             tuner,
-            offset,
+            mix,
+            att_steps,
             has_bias,
             bias_on,
         })
@@ -397,8 +379,8 @@ impl Source for AirspyHfSource {
     }
 
     fn set_center_frequency(&mut self, f: Hz) -> Result<Hz> {
-        let off = self.tuner.tune(lock(&self.ctl).as_mut(), f)?;
-        self.offset.store(off.to_bits(), Ordering::Relaxed);
+        let (off, moved) = self.tuner.tune(lock(&self.ctl).as_mut(), f)?;
+        self.mix.set(off, moved);
         self.center = f;
         Ok(f)
     }
@@ -413,7 +395,7 @@ impl Source for AirspyHfSource {
             }
             Some(db) => {
                 proto::set_agc(c.as_mut(), false, false)?;
-                proto::set_att(c.as_mut(), att_for(db, self.cfg.preamp).0)?;
+                proto::set_att(c.as_mut(), att_for(&self.att_steps, db).0)?;
                 self.cfg.agc = None;
                 self.cfg.gain = db;
             }
@@ -452,7 +434,7 @@ impl Source for AirspyHfSource {
     fn describe(&self) -> String {
         let g = match self.cfg.agc {
             Some(h) => format!("AGC {}", if h { "high" } else { "low" }),
-            None => format!("gain {} dB", self.cfg.gain),
+            None => format!("gain {} dB", att_for(&self.att_steps, self.cfg.gain).1),
         };
         self.reader.feed.describe(&format!(
             "{} kHz{}, {g}",
@@ -464,9 +446,10 @@ impl Source for AirspyHfSource {
 
 impl Drop for AirspyHfSource {
     fn drop(&mut self) {
-        self.reader.stop();
         let mut c = lock(&self.ctl);
+        // first the radio, then the stream, as libairspyhf
         let _ = proto::set_receiver(c.as_mut(), false);
+        self.reader.stop();
         if self.bias_on {
             let _ = proto::set_bias_tee(c.as_mut(), false);
         }

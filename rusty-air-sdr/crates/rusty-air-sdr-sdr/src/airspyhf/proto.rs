@@ -114,8 +114,30 @@ pub fn set_agc(c: &mut dyn Control, on: bool, high: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn set_att(c: &mut dyn Control, step: u8) -> Result<()> {
-    out(c, "attenuator", req::SET_ATT, u16::from(step.min(8)))
+/// The attenuation of each step of the attenuator (dB). [`DEFAULT_ATT_STEPS`]
+/// for a radio that does not list them, or lists something else.
+pub fn att_steps(c: &mut dyn Control) -> Vec<f32> {
+    listed_att_steps(c).unwrap_or_else(|| DEFAULT_ATT_STEPS.to_vec())
+}
+
+fn listed_att_steps(c: &mut dyn Control) -> Option<Vec<f32>> {
+    let n = c.vendor_in(req::GET_ATT_STEPS, 0, 0, 4).ok()?;
+    let count = u32::from_le_bytes(n.try_into().ok()?);
+    if !(1..=256).contains(&count) {
+        return None;
+    }
+    let len = count as usize * 4;
+    let v = c.vendor_in(req::GET_ATT_STEPS, 0, count as u16, len).ok()?;
+    let steps: Vec<f32> = v
+        .chunks_exact(4)
+        .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        .collect();
+    (v.len() == len && steps.iter().all(|a| a.is_finite())).then_some(steps)
+}
+
+/// `step`: an index in the list of [`att_steps`].
+pub fn set_att(c: &mut dyn Control, step: u16) -> Result<()> {
+    out(c, "attenuator", req::SET_ATT, step)
 }
 
 pub fn set_lna(c: &mut dyn Control, on: bool) -> Result<()> {
