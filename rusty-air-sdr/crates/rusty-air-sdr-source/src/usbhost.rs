@@ -190,7 +190,7 @@ fn hint_for(kind: Option<nusb::ErrorKind>, radio: &str, android: bool, windows: 
     // descriptors. A device that is gone is Disconnected.
     if kind == Some(K::NotFound) {
         return format!(
-            "the driver and this {radio} do not match (an error in the driver, or firmware it does not know); please report this message"
+            "this program does not know the USB layout of this {radio} (an error in the program, or a newer firmware); please report this message"
         );
     }
     if android {
@@ -244,7 +244,7 @@ mod tests {
         for (android, windows) in [(false, false), (false, true), (true, false)] {
             let hint = |k| hint_for(k, "radio", android, windows);
             let t = hint(Some(K::NotFound));
-            assert!(t.contains("do not match") && t.contains("report"), "{t}");
+            assert!(t.contains("does not know") && t.contains("report"), "{t}");
             assert!(!t.contains("Zadig") && !t.contains("another"), "{t}");
             let t = hint(Some(K::Disconnected));
             assert!(t.contains("went away") && !t.contains("Zadig"), "{t}");

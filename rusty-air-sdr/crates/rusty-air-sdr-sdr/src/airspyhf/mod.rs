@@ -8,8 +8,9 @@
 //! (`airspyhf_commands.h`, `airspyhf.c`, BSD-3-Clause, Youssef Touil and
 //! Ian Gilmour); no code is copied. The samples are on alternate setting 1 of
 //! interface 0. The radio tunes in whole kHz; at a zero-IF rate the LO goes
-//! 5 kHz above the centre, to keep the DC spike off it, at a low-IF rate the
-//! radio does the shift itself. The driver moves the rest (the kHz rounding,
+//! 5 kHz above the centre, to keep what is left of the DC spike off it, and the
+//! driver removes the DC before it mixes; at a low-IF rate the radio does the
+//! shift itself. The driver moves the rest (the kHz rounding,
 //! the 5 kHz, the calibration, the error the radio reports for its LO) in
 //! software with a mixer on the reader thread. Samples are signed 16-bit, Q
 //! before I.
@@ -62,6 +63,8 @@ const TRANSFERS: usize = 16;
 pub const DEFAULT_RATE: u32 = 768_000;
 /// At a zero-IF rate the LO goes this far above the centre.
 pub const IF_SHIFT_HZ: f64 = 5000.0;
+/// How fast the DC average follows, per sample (as libairspyhf).
+const DC_STEP: f32 = 1e-4;
 /// The lowest LO at a zero-IF and at a low-IF rate.
 pub const MIN_ZERO_IF_KHZ: u32 = 180;
 pub const MIN_LOW_IF_KHZ: u32 = 84;
@@ -272,11 +275,17 @@ impl HfConfig {
     }
 }
 
-/// Signed 16-bit samples, Q before I, times `gain`; then a mixer by the offset
-/// in `offset` (f64 bits, Hz).
-fn mixing_converter(rate: f64, gain: f32, offset: Arc<AtomicU64>) -> feed::Converter {
+/// Signed 16-bit samples, Q before I, times `gain`; with `remove_dc` less their
+/// slow average; then a mixer by the offset in `offset` (f64 bits, Hz).
+fn mixing_converter(
+    rate: f64,
+    gain: f32,
+    remove_dc: bool,
+    offset: Arc<AtomicU64>,
+) -> feed::Converter {
     let mut raw = feed::cs16_converter(32768.0 / gain);
     let mut phase = 0f64;
+    let mut dc = Complex32::default();
     let mut tmp = Vec::new();
     Box::new(move |b: &[u8], out: &mut Vec<Complex32>| {
         tmp.clear();
@@ -285,7 +294,11 @@ fn mixing_converter(rate: f64, gain: f32, offset: Arc<AtomicU64>) -> feed::Conve
         // the signal at the wanted centre is at `off` Hz: move it to 0
         let step = -2.0 * std::f64::consts::PI * off / rate;
         out.extend(tmp.iter().map(|&s| {
-            let s = Complex32::new(s.im, s.re);
+            let mut s = Complex32::new(s.im, s.re);
+            if remove_dc {
+                dc += (s - dc) * DC_STEP;
+                s -= dc;
+            }
             let r = s * Complex32::new(phase.cos() as f32, phase.sin() as f32);
             phase = (phase + step) % (2.0 * std::f64::consts::PI);
             r
@@ -343,6 +356,16 @@ impl Tuner {
     }
 }
 
+/// What a start gives.
+struct Running {
+    reader: Reader,
+    rate: f64,
+    tuner: Tuner,
+    offset: Arc<AtomicU64>,
+    has_bias: bool,
+    bias_on: bool,
+}
+
 /// An Airspy HF+ receiving.
 pub struct AirspyHfSource {
     ctl: Arc<Mutex<Box<dyn Port>>>,
@@ -374,9 +397,33 @@ impl AirspyHfSource {
         Self::start(Box::new(dev), name, cfg)
     }
 
-    /// Sets the radio up in the order of libairspyhf and starts the stream.
+    /// Sets the radio up and starts the stream.
     pub fn start(mut port: Box<dyn Port>, name: String, cfg: HfConfig) -> Result<AirspyHfSource> {
-        let c = port.as_mut();
+        match Self::set_up(port.as_mut(), name, &cfg) {
+            Ok(r) => Ok(AirspyHfSource {
+                ctl: Arc::new(Mutex::new(port)),
+                reader: r.reader,
+                center: cfg.center,
+                cfg,
+                rate: r.rate,
+                tuner: r.tuner,
+                offset: r.offset,
+                has_bias: r.has_bias,
+                bias_on: r.bias_on,
+            }),
+            Err(e) => {
+                // a failed start leaves neither the receiver nor the antenna power on
+                let _ = proto::set_receiver(port.as_mut(), false);
+                if cfg.bias {
+                    let _ = proto::set_bias_tee(port.as_mut(), false);
+                }
+                Err(e)
+            }
+        }
+    }
+
+    /// The start in the order of libairspyhf.
+    fn set_up(c: &mut dyn Port, name: String, cfg: &HfConfig) -> Result<Running> {
         c.select_alt(ALT_RX)?;
         // the radio may still stream for a program that ended without stopping it
         let _ = proto::set_receiver(c, false);
@@ -439,15 +486,12 @@ impl AirspyHfSource {
             feed,
             "rusty-air-sdr-airspyhf",
             stream,
-            mixing_converter(rate, gain, Arc::clone(&offset)),
+            mixing_converter(rate, gain, !tuner.low_if, Arc::clone(&offset)),
             Duration::from_secs(3),
         )?;
         proto::set_receiver(c, true)?;
-        Ok(AirspyHfSource {
-            ctl: Arc::new(Mutex::new(port)),
+        Ok(Running {
             reader,
-            center: cfg.center,
-            cfg,
             rate,
             tuner,
             offset,

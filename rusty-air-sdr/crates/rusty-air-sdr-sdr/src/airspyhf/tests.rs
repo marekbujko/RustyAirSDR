@@ -286,7 +286,7 @@ fn a_tone_above_the_centre_stays_above_it() {
             let v = read_n(&mut s, 4000);
             let hz = tone_hz(&v, rate);
             assert!((hz - tone).abs() < 5.0, "{rate} {tone}: {hz}");
-            assert!((v[100].norm() - 16000.0 / 32768.0).abs() < 1e-3);
+            assert!((v[100].norm() - 16000.0 / 32768.0).abs() < 5e-3);
         }
     }
 }
@@ -299,7 +299,7 @@ fn the_filter_gain_scales_the_samples() {
         let mut s = start(f, "freq=7M");
         tx.send(wire_tone(0.0, 768e3, 10)).unwrap();
         let v = read_n(&mut s, 10);
-        assert!((v[5].norm() - k * 16000.0 / 32768.0).abs() < 1e-4, "{k}");
+        assert!((v[5].norm() - k * 16000.0 / 32768.0).abs() < 1e-3, "{k}");
     }
 }
 
@@ -385,4 +385,31 @@ fn only_the_user_switches_the_preamp() {
     assert_eq!(sent(&log, req::RECEIVER_MODE), [0, 0, 1, 0]);
     // the flash is never written
     assert!(!lock(&log).iter().any(|e| matches!(e, Ev::Out(6, ..))));
+}
+
+#[test]
+fn dc_is_removed_only_at_zero_if() {
+    for (rate, left) in [(768e3, 0.0), (192e3, 16000.0 / 32768.0)] {
+        let (f, tx) = fake();
+        let mut s = start(f, &format!("freq=7M,rate={rate}"));
+        let n = 100_000;
+        tx.send(wire_tone(0.0, rate, n)).unwrap();
+        let v = read_n(&mut s, n);
+        assert!(
+            (v[n - 1].norm() - left).abs() < 1e-3,
+            "{rate}: {}",
+            v[n - 1]
+        );
+    }
+}
+
+#[test]
+fn a_failed_start_leaves_receiver_and_antenna_power_off() {
+    let (mut f, _tx) = fake();
+    f.rx = None;
+    let log = f.log.clone();
+    let cfg = HfConfig::from_args(&Args::parse("freq=7M,bias=on"), 768e3).unwrap();
+    assert!(AirspyHfSource::start(Box::new(f), "x".into(), cfg).is_err());
+    assert_eq!(sent(&log, req::SET_BIAS_TEE), [1, 0]);
+    assert_eq!(sent(&log, req::RECEIVER_MODE).last(), Some(&0));
 }

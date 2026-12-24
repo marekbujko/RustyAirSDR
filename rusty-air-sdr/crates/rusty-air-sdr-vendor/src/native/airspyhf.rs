@@ -17,7 +17,7 @@ const ENV: &str = "RUSTY_AIR_SDR_LIBAIRSPYHF";
 
 /// How to get the library.
 pub const INSTALL_HINT: &str = "install libairspyhf (Linux: your distribution's libairspyhf1 or \
-     airspyhf package; macOS: brew install airspyhf; Windows: put airspyhf.dll next to the app)";
+     airspyhf package; macOS: brew install airspyhf; Windows: put airspyhf.dll and the DLLs that came with it next to the app)";
 
 /// `airspyhf_device_t` (opaque).
 #[repr(C)]
