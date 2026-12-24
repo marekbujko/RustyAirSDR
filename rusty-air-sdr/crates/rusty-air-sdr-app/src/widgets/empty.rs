@@ -81,10 +81,14 @@ impl Empty {
     /// Above values that nothing changes any more: that they are old, and the button.
     pub fn show_old(&self, ui: &mut Ui) {
         if self.rx.ended() {
+            let low = super::sheet::area(ui.ctx()).is_some() && ui.ctx().content_rect().height() < 480.0;
             // in one line where there is room: a phone on its side has little height
             ui.horizontal_wrapped(|ui| {
                 ui.weak(format!("{} {OLD_VALUES}", self.why()));
-                self.start_button(ui);
+                // there the rows need the height, and Start is always at the top
+                if !low {
+                    self.start_button(ui);
+                }
             });
             ui.separator();
         }

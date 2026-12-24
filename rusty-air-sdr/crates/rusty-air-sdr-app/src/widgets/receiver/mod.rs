@@ -172,6 +172,9 @@ impl ReceiverPanel {
         let now = Instant::now();
         if cx.running {
             self.carriers.update(cx.spectrum, cx.seq, cx.center, cx.rate, now);
+        } else if cx.spectrum.is_empty() {
+            // the curve went with its frequencies (another mode, centre or source, a new start), and these with it
+            self.carriers = Carriers::default();
         }
         let mut tune = None;
         let list = self.carriers.list();
@@ -238,6 +241,44 @@ mod tests {
         assert!(!own(14.2243e6, 50.0) && !own(14.2359e6, 50.0));
         // the next channel of a 12.5 kHz raster, measured as wide as the channel
         assert!(!in_channel(145.5125e6, 12_500.0, 145.5e6, 6_250.0));
+    }
+
+    /// The carriers stay after Stop as the curve does, and go with it: they are not on the frequencies of another mode.
+    #[test]
+    fn the_carriers_go_with_the_curve() {
+        use egui_kittest::kittest::Queryable;
+        let mut spectrum = vec![-100.0; 1024];
+        spectrum[500..520].fill(-30.0);
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(900.0, 700.0)).with_accessibility_check(false).build_ui_state(
+            |ui, (p, spectrum, running): &mut (ReceiverPanel, Vec<f32>, bool)| {
+                let cx = ReceiverCtx {
+                    spectrum,
+                    seq: ui.ctx().cumulative_pass_nr(),
+                    center: 98e6,
+                    rate: 2.4e6,
+                    channel: 98e6,
+                    channel_width: 2e5,
+                    running: *running,
+                    state: if *running { RxState::Receiving } else { RxState::Stopped },
+                    status: &RxStatus::default(),
+                    decodes: None,
+                    quality: None,
+                };
+                p.ui(ui, &cx);
+            },
+            (ReceiverPanel::default(), spectrum, true),
+        );
+        h.state_mut().0.on_air_only = false;
+        // a carrier counts when it was seen some times
+        h.run_steps(12);
+        assert_eq!(h.state().0.carriers.list().len(), 1);
+        h.state_mut().2 = false;
+        h.run_steps(3);
+        assert_eq!(h.state().0.carriers.list().len(), 1);
+        assert!(h.query_by_label_contains("From before").is_some());
+        h.state_mut().1.clear();
+        h.run_steps(3);
+        assert!(h.state().0.carriers.list().is_empty() && h.query_by_label_contains("From before").is_none());
     }
 
     /// A click on the "codec missing" badge is given to the app one time.
