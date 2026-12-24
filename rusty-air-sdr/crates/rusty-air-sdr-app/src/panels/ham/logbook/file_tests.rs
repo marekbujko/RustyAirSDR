@@ -333,3 +333,17 @@ fn a_file_that_another_program_spoils_gets_all_contacts_again() {
     }
     assert!(calls(&p).contains(&"G0AAA"));
 }
+
+#[test]
+fn a_contact_of_another_program_with_text_behind_it_is_kept() {
+    let d = Dir::new("behind");
+    let mut p = LogPanel::new(Hub::default());
+    log(&mut p, "K1ABC");
+    p.new_file(d.file("a.adi"));
+    settle(&mut p);
+    let text = std::fs::read_to_string(d.file("a.adi")).expect("log");
+    std::fs::write(d.file("a.adi"), text + "<call:4>OT1H <band:3>40m <mode:3>SSB <qso_date:8>20260202 <time_on:6>101010 <eor>\n// end of log\n").expect("file");
+    log(&mut p, "W2XYZ");
+    settle(&mut p);
+    assert!(["K1ABC", "W2XYZ", "OT1H"].iter().all(|c| has(&d.file("a.adi"), c)), "{:?}", calls(&p));
+}

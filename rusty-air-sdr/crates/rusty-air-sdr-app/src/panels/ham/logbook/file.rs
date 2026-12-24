@@ -64,7 +64,11 @@ pub(super) fn write_log(path: PathBuf, text: String, seen: Option<Seen>) -> Save
         let (mine, before) = (book(&text), keys(&book(&seen.1)));
         let (in_file, in_mine) = (keys(&other), keys(&mine));
         // a file that was cut: its last record can have a wrong time
-        let whole = std::fs::read(&path).is_ok_and(|b| b.trim_ascii_end().to_ascii_uppercase().ends_with(b"<EOR>"));
+        let whole = std::fs::read(&path).is_ok_and(|b| {
+            let end = b.windows(5).rposition(|w| w.eq_ignore_ascii_case(b"<EOR>"));
+            // other text may follow the last record
+            end.is_some_and(|i| !b[i + 5..].contains(&b'<'))
+        });
         let theirs = &other.qsos()[..if whole { other.len() } else { other.len().saturating_sub(1) }];
         added = theirs.iter().filter(|q| !in_mine.contains(&key(q)) && !before.contains(&key(q))).cloned().collect();
         removed = before.iter().filter(|k| in_mine.contains(*k) && !in_file.contains(*k)).cloned().collect();
