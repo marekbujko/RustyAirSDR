@@ -200,7 +200,8 @@ fn hidden_steady_carriers_are_named_and_can_be_shown() {
             }
             p.snap.channels = v.into();
             let mut h = Harness::builder().with_size(egui::vec2(width, 600.0)).with_accessibility_check(false).build_ui_state(
-                |ui, p: &mut FastPanel| {
+                move |ui, p: &mut FastPanel| {
+                    crate::widgets::sheet::set_area(ui.ctx(), (width < 600.0).then(|| ui.max_rect()));
                     let (snap, st) = (rusty_air_sdr_engine::Snapshot::default(), rusty_air_sdr_core::Station::default());
                     let mut req = Requests::default();
                     let mut cx = PanelCtx {
@@ -229,10 +230,14 @@ fn hidden_steady_carriers_are_named_and_can_be_shown() {
             assert!(r.right() <= width + 0.5, "{r:?}");
             assert!(h.query_by_label("No confirmed channels yet.").is_none(), "something was found");
             assert_eq!(h.query_by_label("1 hit is hidden: not confirmed yet, or an image of a strong signal.").is_some(), more);
+            let high = |h: &Harness<'_, FastPanel>, l| h.get_by_label(l).rect().height();
+            let show = high(&h, "Show all");
+            assert_eq!(show >= 44.0, width < 600.0, "{show}");
             h.get_by_label("Show all").click();
             h.run();
             assert!(!h.state().saved.reliable_only && h.query_by_label(three).is_none());
             assert!(h.query_all_by_label_contains("carrier (spur)").count() == 3);
+            assert_eq!(high(&h, "Confirmed only"), show, "the way back has the same size");
         }
     }
 }

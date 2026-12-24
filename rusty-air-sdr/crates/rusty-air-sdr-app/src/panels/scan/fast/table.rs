@@ -52,6 +52,11 @@ pub(super) fn phone(ui: &Ui) -> bool {
     crate::widgets::sheet::area(ui.ctx()).is_some()
 }
 
+/// The two buttons that change what the list shows: small beside its title, on the phone of the height a finger needs.
+fn switch(ui: &Ui, text: &'static str) -> egui::Button<'static> {
+    if phone(ui) { egui::Button::new(text).min_size(egui::vec2(0.0, crate::widgets::phone_bar::TOUCH_H)) } else { egui::Button::new(text).small() }
+}
+
 /// What a button of a row asks for.
 #[derive(Clone, Copy)]
 enum Act {
@@ -135,17 +140,12 @@ impl FastPanel {
                 for t in hidden_texts(carriers, hidden - carriers) {
                     ui.label(RichText::new(t).color(AMBER));
                 }
-                let show = if phone(ui) {
-                    egui::Button::new("Show all").min_size(egui::vec2(0.0, crate::widgets::phone_bar::TOUCH_H))
-                } else {
-                    egui::Button::new("Show all").small()
-                };
-                if ui.add(show).on_hover_text("Untick \"confirmed channels only\": every raw hit, flagged").clicked() {
+                if ui.add(switch(ui, "Show all")).on_hover_text("Untick \"confirmed channels only\": every raw hit, flagged").clicked() {
                     self.saved.reliable_only = false;
                 }
             } else if !self.saved.reliable_only
                 && channels.iter().any(|c| !c.reliable())
-                && ui.small_button("Confirmed only").on_hover_text("Hide the hits seen in one sweep only, spurs and images").clicked()
+                && ui.add(switch(ui, "Confirmed only")).on_hover_text("Hide the hits seen in one sweep only, spurs and images").clicked()
             {
                 self.saved.reliable_only = true;
             }
