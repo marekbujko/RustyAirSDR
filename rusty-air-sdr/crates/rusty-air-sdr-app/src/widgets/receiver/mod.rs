@@ -182,7 +182,7 @@ impl ReceiverPanel {
         if cx.running {
             ui.weak(format!("noise {:.1} dB, {} carriers, at most {}", self.carriers.noise_db(), list.len(), carriers::MAX_CARRIERS));
         } else if !list.is_empty() {
-            ui.weak("Found before the receiver stopped.");
+            ui.weak("From before: nothing is received now.");
         }
         let half = 0.5 * cx.channel_width.abs().max(1.0);
         // finger-sized in the phone layout
@@ -193,7 +193,7 @@ impl ReceiverPanel {
                     ui.label(RichText::new(h).strong());
                 }
                 ui.end_row();
-                for c in list.iter().filter(|c| c.on_air || !self.on_air_only) {
+                for c in list.iter().filter(|c| (c.on_air && cx.running) || !self.on_air_only) {
                     let mine = in_channel(c.freq, c.width_hz, cx.channel, half);
                     if ui.add_enabled(!mine, egui::Button::new("Tune").small().min_size(egui::vec2(tune_h, tune_h))).on_hover_text(format!("Put the channel on {}", format_freq(c.freq))).clicked() {
                         tune = Some(c.freq);

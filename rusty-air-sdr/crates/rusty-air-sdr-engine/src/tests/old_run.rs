@@ -62,3 +62,12 @@ fn a_new_try_after_a_failure_is_a_start() {
     assert!(!s.failed && s.error.is_none(), "{s:?}");
     wait_for(&e, 5.0, |s| s.running && !s.starting);
 }
+
+#[test]
+fn another_input_shows_nothing_of_the_one_before() {
+    let e = slow_open(false);
+    wait_for(&e, 5.0, |s| s.running && !s.spectrum.is_empty() && s.receiver_status.locked);
+    assert!(e.send(Command::SetSource(SourceKind::TestSignal(ModeId("adsb")))));
+    let s = wait_for(&e, 5.0, |s| s.starting);
+    assert!(s.spectrum.is_empty() && s.tables.is_empty() && !s.receiver_status.locked, "{s:?}");
+}

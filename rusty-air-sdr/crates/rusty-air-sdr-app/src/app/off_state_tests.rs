@@ -115,5 +115,30 @@ fn what_stays_after_stop_says_that_it_is_old() {
         Arc::make_mut(&mut h.state_mut().0.snap).running = true;
         h.run_steps(2);
         assert!(!painted(&h, "The last picture before Stop"));
+        // the radio is unplugged, and the engine tries it again
+        Arc::make_mut(&mut h.state_mut().0.snap).failed = true;
+        h.run_steps(2);
+        assert!(painted(&h, "The last picture before the error") && painted(&h, "Error. The radio is tried again…"));
     }
+}
+
+/// The spectrum is empty for a moment at a start: that must not undo the zoom of the user.
+#[test]
+fn a_new_start_keeps_the_zoom() {
+    let mut h = harness(egui::vec2(1600.0, 1000.0));
+    let picture = |h: &mut Harness<'static, State>, bins: usize| {
+        let s = Arc::make_mut(&mut h.state_mut().0.snap);
+        (s.spectrum, s.spectrum_seq) = (vec![-90.0; bins], 7);
+        h.run_steps(2);
+    };
+    picture(&mut h, 8192);
+    let app = &mut h.state_mut().0;
+    (app.s.zoom, app.view_pan) = (4.0, 0.1);
+    h.run_steps(2);
+    let view = |h: &Harness<'static, State>| (h.state().0.s.zoom, h.state().0.view_pan);
+    let before = view(&h);
+    assert_eq!(before.0, 4.0);
+    picture(&mut h, 0);
+    picture(&mut h, 8192);
+    assert_eq!(view(&h), before);
 }

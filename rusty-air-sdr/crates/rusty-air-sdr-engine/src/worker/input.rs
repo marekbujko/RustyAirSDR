@@ -58,15 +58,18 @@ impl Worker {
         self.faint = Default::default();
         self.dirty = true;
     }
-    /// `Command::Start`: what the last run received is not of this one. Its images stay until new ones replace them,
-    /// because they are results to keep.
-    pub(super) fn forget_run(&mut self) {
+    /// What the last run or the input of before showed as true now. (The images go when the next input opens.)
+    pub(super) fn forget_values(&mut self) {
         self.forget_picture();
         self.meter.reset();
         self.status = RxStatus::default();
         self.status_stale = false;
         self.tables.clear();
         self.tables_out = Arc::default();
+    }
+    /// `Command::Start`.
+    pub(super) fn forget_run(&mut self) {
+        self.forget_values();
         // Start is a new try: "Starting", not the failure of before
         self.source_failed = false;
         if self.error.as_deref().is_some_and(|e| e.starts_with("source")) {

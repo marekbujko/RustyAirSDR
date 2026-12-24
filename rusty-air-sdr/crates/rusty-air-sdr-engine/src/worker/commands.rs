@@ -23,7 +23,7 @@ impl Worker {
                 self.reset_counts();
                 self.source_name = describe_kind(&k);
                 if k != self.kind {
-                    self.forget_picture();
+                    self.forget_values();
                 }
                 self.kind = k;
                 self.close_source();

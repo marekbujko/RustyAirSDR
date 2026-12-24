@@ -258,7 +258,7 @@ After Stop, the end of a file or a failure, nothing on the screen may look live.
 - **What people still look at stays, and says that it is old:** the spectrum curve ("The last picture before Stop"), the
   waterfall and the tables ("The values below are from before."). Decodes, calls, text and images are lists of what came.
 - **What is only true now goes:** signal level, SNR, lock and the state text of the receiver.
-- **The next start clears the curve, the tables and the state.** The images stay until new ones replace them. The curve
+- **The next start clears the curve, the tables and the state.** The curve
   also goes when its frequencies are no longer right: another centre, source or rate.
 
 ### Empty states
