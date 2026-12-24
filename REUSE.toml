@@ -581,6 +581,16 @@ precedence = "closest"
 SPDX-FileCopyrightText = "Copyright (c) 2018-2023 Tomasz Lemiech (libacars); asn1c runtime Copyright (c) 2003-2017 Lev Walkin; see the header of each file"
 SPDX-License-Identifier = "MIT AND BSD-2-Clause"
 
+# The half-band filter taps of libairspy's filters.h (the file has the full notice).
+[[annotations]]
+path = "rusty-air-sdr/crates/rusty-air-sdr-sdr/src/hb_kernel.rs"
+precedence = "closest"
+SPDX-FileCopyrightText = [
+  "Copyright (C) 2014, Youssef Touil <youssef@airspy.com>",
+  "Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors",
+]
+SPDX-License-Identifier = "MIT AND GPL-3.0-or-later"
+
 # The Airspy HF+ IQ balancer: a Rust port of libairspyhf's iqbalancer.c (the file has the full notice).
 [[annotations]]
 path = "rusty-air-sdr/crates/rusty-air-sdr-sdr/src/airspyhf/iqbalancer.rs"

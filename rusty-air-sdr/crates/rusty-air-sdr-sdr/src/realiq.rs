@@ -2,29 +2,35 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 //! Real samples with the signal around a quarter of the rate (an IF at fs/4)
-//! to complex samples at half the rate: shift by +fs/4, half-band low-pass,
-//! keep every second sample. The same method as libairspy's IQ converter:
-//! after the shift the even samples carry only I and the odd ones only Q,
-//! so the I path is a symmetric FIR with the even taps and the Q path is a
-//! delay with the centre tap.
+//! to complex samples at half the rate: shift by fs/4, half-band low-pass,
+//! keep every second sample. After the shift the even samples carry only I and
+//! the odd ones only Q, so the I path is a symmetric FIR with the even taps
+//! and the Q path is a delay with the centre tap.
+//!
+//! The taps are those of libairspy and libhydrasdr (`hb_kernel.rs`), and the
+//! signs and the DC removal are chosen so that the result is that of libairspy,
+//! bit for bit; the code is not its.
 
+use crate::hb_kernel::{CENTRE, SIDE};
 use rusty_air_sdr_core::Complex32;
-use std::collections::VecDeque;
 
-/// Half-band taps of a windowed sinc (cut-off fs/4) on each side of the centre.
-const HALF: usize = 12;
+/// Taps of the I path.
+const TAPS: usize = 2 * SIDE.len();
+/// How fast the DC average follows, per real sample. The DC of the converter
+/// ends at the edge of the IQ spectrum, so a fast one takes nothing useful.
+const DC_STEP: f32 = 0.01;
 
 /// The converter (keeps its history between calls).
 #[derive(Debug, Clone)]
 pub struct RealToIq {
-    /// Taps of the I path (the even taps of the half-band filter).
-    taps: Vec<f32>,
-    i_hist: VecDeque<f32>,
-    q_hist: VecDeque<f32>,
+    /// The inputs of the I path, oldest first: `TAPS - 1` old ones (and one
+    /// more while its Q is still to come), then the new ones.
+    i: Vec<f32>,
+    /// The Q path: as many old ones as it delays, then the new ones.
+    q: Vec<f32>,
     /// Position in the 4-sample pattern of the shift.
     phase: usize,
     dc: f32,
-    pending: Option<f32>,
 }
 
 impl Default for RealToIq {
@@ -35,27 +41,11 @@ impl Default for RealToIq {
 
 impl RealToIq {
     pub fn new() -> RealToIq {
-        // h[k] = 0.5 sinc((k - c) / 2) w[k], k = 0..4L-2, c = 2L-1; the nonzero
-        // even taps are at k - c odd.
-        let n = 4 * HALF - 1;
-        let c = (n - 1) as f64 / 2.0;
-        let mut taps = Vec::with_capacity(2 * HALF);
-        for k in (0..n).step_by(2) {
-            let x = (k as f64 - c) / 2.0;
-            let s = (std::f64::consts::PI * x).sin() / (std::f64::consts::PI * x);
-            let w = 0.42 - 0.5 * (2.0 * std::f64::consts::PI * k as f64 / (n - 1) as f64).cos()
-                + 0.08 * (4.0 * std::f64::consts::PI * k as f64 / (n - 1) as f64).cos();
-            taps.push(0.5 * s * w);
-        }
-        let sum: f64 = taps.iter().sum();
-        let taps = taps.iter().map(|t| (t * 0.5 / sum) as f32).collect();
         RealToIq {
-            taps,
-            i_hist: VecDeque::from(vec![0.0; 2 * HALF]),
-            q_hist: VecDeque::from(vec![0.0; HALF + 1]),
+            i: vec![0.0; TAPS - 1],
+            q: vec![0.0; TAPS / 2],
             phase: 0,
             dc: 0.0,
-            pending: None,
         }
     }
 
@@ -63,31 +53,27 @@ impl RealToIq {
     pub fn process(&mut self, x: &[f32], out: &mut Vec<Complex32>) {
         for &v in x {
             let v = if v.is_finite() { v } else { 0.0 };
-            // slow DC removal (the ADC offset)
-            self.dc += 1e-4 * (v - self.dc);
             let v = v - self.dc;
-            // multiply by j^n: n = 0 -> I+, 1 -> Q+, 2 -> I-, 3 -> Q-
-            let s = if self.phase < 2 { v } else { -v };
-            let even = self.phase.is_multiple_of(2);
-            self.phase = (self.phase + 1) % 4;
-            if even {
-                self.pending = Some(s);
-                continue;
+            self.dc += DC_STEP * v;
+            match self.phase {
+                0 => self.i.push(-v),
+                1 => self.q.push(-v * CENTRE),
+                2 => self.i.push(v),
+                _ => self.q.push(v * CENTRE),
             }
-            let i_in = self.pending.take().unwrap_or(0.0);
-            self.i_hist.pop_front();
-            self.i_hist.push_back(i_in);
-            self.q_hist.pop_front();
-            self.q_hist.push_back(s);
-            let i: f32 = self
-                .i_hist
-                .iter()
-                .zip(self.taps.iter())
-                .map(|(a, b)| a * b)
-                .sum();
-            let q = 0.5 * self.q_hist[0];
-            out.push(Complex32::new(i, q));
+            self.phase = (self.phase + 1) % 4;
         }
+        let n = self.q.len() - TAPS / 2;
+        let fir = |w: &[f32]| {
+            let (old, new) = w.split_at(TAPS / 2);
+            let pairs = old.iter().zip(new.iter().rev());
+            let sum = |acc, (t, (a, b)): (&f32, (&f32, &f32))| acc + t * (a + b);
+            SIDE.iter().zip(pairs).fold(0.0, sum)
+        };
+        let i = self.i.windows(TAPS).map(fir);
+        out.extend(i.zip(&self.q[..n]).map(|(i, &q)| Complex32::new(i, q)));
+        self.i.drain(..n);
+        self.q.drain(..n);
     }
 }
 
@@ -315,6 +301,51 @@ mod tests {
         let mut out = Vec::new();
         RealToIq::new().process(&[f32::NAN, f32::INFINITY], &mut out);
         assert!(out[0].re.is_finite());
+    }
+
+    /// What libairspy's converter, compiled from its C source, makes of the
+    /// same samples.
+    #[test]
+    fn the_result_is_that_of_libairspy() {
+        let x: Vec<f32> = (0..4000u32)
+            .map(|k| ((k * k * 7 + k * 1231) % 4096) as f32 / 2048.0 - 1.0)
+            .collect();
+        let mut out = Vec::new();
+        RealToIq::new().process(&x, &mut out);
+        assert_eq!(out.len(), 2000);
+        for (k, i, q) in [
+            (0, -0.000_998_606_3, 0.0),
+            (1, 0.001_466_282, 0.0),
+            (11, 0.297_582_86, 0.0),
+            (12, 0.376_456_26, 0.192_753_91),
+            (500, 0.089_405_55, -0.425_862_1),
+            (1999, 0.051_368_6, 0.144_786_52),
+        ] {
+            assert_eq!(out[k], Complex32::new(i, q), "sample {k}");
+        }
+    }
+
+    /// Flat to 0.42 of the IQ rate on both sides, and no image there.
+    #[test]
+    fn the_band_is_flat_and_has_no_image() {
+        for d in [0.05, 0.21, -0.21] {
+            let mut out = Vec::new();
+            RealToIq::new().process(&tone(0.25 - d, 40_000), &mut out);
+            let z = &out[4000..14_000];
+            let level = |f: f64| {
+                let turn = |k: usize| -2.0 * std::f64::consts::PI * f * k as f64;
+                let part = |(k, z): (usize, &Complex32)| {
+                    z * Complex32::from_polar(1.0, (turn(k) % (2.0 * std::f64::consts::PI)) as f32)
+                };
+                z.iter().enumerate().map(part).sum::<Complex32>().norm() / z.len() as f32
+            };
+            assert!(
+                (level(2.0 * d) - 0.25).abs() < 0.002,
+                "{d}: {}",
+                level(2.0 * d)
+            );
+            assert!(level(-2.0 * d) < 0.0005, "{d}: {}", level(-2.0 * d));
+        }
     }
 
     #[test]

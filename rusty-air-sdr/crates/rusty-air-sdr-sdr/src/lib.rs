@@ -32,6 +32,7 @@ pub mod fobos;
 pub mod gain;
 pub mod hackrf;
 pub mod hpsdr;
+pub mod hb_kernel;
 pub mod hydrasdr;
 pub mod iqstream;
 pub mod kiwisdr;
