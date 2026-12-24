@@ -79,13 +79,19 @@ impl DeviceLists {
         self.refresh();
     }
 
-    /// The text beside the Refresh button.
+    /// The line under the Refresh button once it was used. The search at the start has none: it went away when the
+    /// search ended, and a tap in that moment missed what moved up.
     pub fn note(&self) -> Option<String> {
+        if !self.asked {
+            return None;
+        }
         if self.busy() {
             return Some("looking…".to_owned());
         }
-        let n = self.rtl.as_ref().map_or(0, Vec::len) + self.sdr.as_ref().map_or(0, Vec::len);
-        (self.asked && n > 0).then(|| format!("{n} found"))
+        match self.rtl.as_ref().map_or(0, Vec::len) + self.sdr.as_ref().map_or(0, Vec::len) {
+            0 => Some("No radio found".to_owned()),
+            n => Some(format!("{n} found")),
+        }
     }
 
     pub fn busy(&self) -> bool {

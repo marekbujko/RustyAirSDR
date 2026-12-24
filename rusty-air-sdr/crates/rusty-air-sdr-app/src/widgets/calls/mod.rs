@@ -64,6 +64,8 @@ const TO_KEYS: [&str; 10] = ["destination", "talkgroup", "tg", "dst", "dest", "t
 const GROUP_KEYS: [&str; 4] = ["talkgroup", "tg", "gid", "group"];
 /// The slot of the call: a grant says the slot of the channel it gives (`channel_slot`) beside the slot it came on.
 const SLOT_KEYS: [&str; 3] = ["channel_slot", "slot", "timeslot"];
+/// The channel a grant gives: P25 phase 1 says `channel_id`, TETRA `carrier`, EDACS and LTR `lcn`.
+const CHANNEL_KEYS: [&str; 4] = ["channel", "channel_id", "carrier", "lcn"];
 /// The kinds of decode that name two ends and are no call.
 const NOT_CALL_KINDS: [&str; 2] = ["control", "data"];
 
@@ -409,7 +411,7 @@ impl CallsPanel {
         c.voice |= voice_on;
         // a grant on the carrier the receiver hears (TETRA `this_carrier`) is a call heard here
         c.heard |= !grant || yes("this_carrier");
-        if grant && let Some(ch) = get(d, "channel").filter(|v| known(v)) {
+        if grant && let Some(ch) = CHANNEL_KEYS.iter().find_map(|k| get(d, k)).filter(|v| known(v)) {
             c.channel = ch.to_owned();
             c.channel_hz = get(d, "freq_hz").and_then(|v| v.parse::<f64>().ok()).filter(|f| f.is_finite() && *f > 0.0);
         }

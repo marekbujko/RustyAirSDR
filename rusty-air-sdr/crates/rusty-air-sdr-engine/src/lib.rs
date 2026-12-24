@@ -43,7 +43,7 @@ pub use detail::{DETAIL_MAX_SIZE, DETAIL_SECONDS, DETAIL_VIEW_BINS, SpectrumDeta
 pub use tap::{DecodeInjector, DecodeTap, SpanStatus, Tap, TapCtx, TapEvent, TapId, TapMask, Tuning, valid_span};
 pub use worker::band::OUT_OF_BAND;
 pub use worker::listen::{ListenSpec, ListenState, MAX_LISTEN};
-pub use worker::second::{SecondSpec, SecondState};
+pub use worker::second::{FIELD_SECOND, SecondSpec, SecondState};
 pub use audio::{OutputDevice, output_devices};
 use worker::{Factories, Shared, TapMsg};
 

@@ -94,12 +94,14 @@ impl TrunkingPanel {
     /// DMR Tier III control channel heard lately. The main receiver belongs on it: when another follower (or a
     /// click) moved it, it goes back, when the control channel is in the capture and no call is on.
     fn keep_on_control_channel(&mut self, cx: &mut PanelCtx<'_>, top: bool, now: f64) {
-        let tuned = cx.requests.offset.map_or(cx.center + cx.offset, |o| cx.center + o);
+        // where the capture goes, when this frame asked for a move (back from a call)
+        let center = cx.requests.center.unwrap_or(cx.center);
+        let tuned = center + cx.requests.offset.unwrap_or(cx.offset);
         let mut control = tuned;
         if top && let Some(cc) = self.f.control_carrier(now, tuned) {
-            let inside = (cc - cx.center).abs() < cx.snapshot.sample_rate * 0.45;
+            let inside = (cc - center).abs() < cx.snapshot.sample_rate * 0.45;
             if inside && self.f.away().is_none() && !cx.snapshot.second.active && (cc - tuned).abs() > 2000.0 {
-                cx.tune(None, Some(cc - cx.center));
+                cx.tune(None, Some(cc - center));
             }
             control = cc;
         }
@@ -250,6 +252,9 @@ impl Panel for TrunkingPanel {
             st.missed_denied,
             st.encrypted
         ));
+        if self.f.own_carrier > 0 {
+            ui.weak("A call on the control channel's own carrier is left to the main receiver, which plays it unless it is encrypted. It is in the Calls tab, not in the call log here.");
+        }
         ui.horizontal(|ui| {
             let mut c = self.s.cfg.clone();
             let forced = by_top(cx);
