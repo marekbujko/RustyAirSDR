@@ -87,9 +87,15 @@ pub fn parse_stat_cpu(text: &str) -> Option<f64> {
 }
 
 impl RustyAirSdrApp {
+    /// The tuned frequency.
+    pub(crate) fn rx_hz(&self) -> f64 {
+        let center = if self.snap.center > 0.0 { self.snap.center } else { self.s.center };
+        center + self.s.offset
+    }
+
     /// For the receiver row: the state, and "FM broadcast 98.000 MHz".
     pub(crate) fn rx_summary(&self) -> (crate::widgets::rx_state::RxState, String) {
-        let freq = if self.snap.center > 0.0 { self.snap.center } else { self.s.center } + self.s.offset;
+        let freq = self.rx_hz();
         // a transmitter goes on while its receiver is not the one on the screen
         let tx = match self.transmitting() {
             Some(t) if t.starts_with("ARMED") => "  TX armed",

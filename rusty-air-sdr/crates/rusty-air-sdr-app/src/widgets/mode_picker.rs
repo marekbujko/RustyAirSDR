@@ -110,7 +110,7 @@ pub fn mode_tree(ui: &mut Ui, mode: &mut ModeId, search: &mut String) -> bool {
     let selected_group = registry::info(*mode).map(|i| i.group);
     // the mode changed at another place (a scan, a memory, the menu): open
     // its group and bring its row into view
-    let seen = egui::Id::unique("mode-tree-seen");
+    let seen = seen_id();
     let moved = ui.data_mut(|d| {
         let old = d.get_temp::<ModeId>(seen);
         d.insert_temp(seen, *mode);
@@ -139,6 +139,15 @@ pub fn mode_tree(ui: &mut Ui, mode: &mut ModeId, search: &mut String) -> bool {
         });
     }
     *mode != before
+}
+
+fn seen_id() -> egui::Id {
+    egui::Id::unique("mode-tree-seen")
+}
+
+/// Another receiver is shown now: its mode is no change of the mode, and the tree does not scroll to it.
+pub fn forget_seen(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.remove::<ModeId>(seen_id()));
 }
 
 /// The first `max` characters of `text`, with "..." when it was cut.

@@ -10,11 +10,12 @@
 use crate::app::{RustyAirSdrApp, Options};
 use crate::save_note::SaveNote;
 use crate::settings_file::SettingsFile;
-use crate::widgets::icons::{Icon, icon_button};
-use crate::widgets::rx_state::RxState;
-use egui::{Color32, Panel, Sense, Ui, vec2};
+use egui::{Panel, Ui};
 use rusty_air_sdr_store::saves;
 use std::time::{Duration, Instant};
+
+mod row;
+use row::Act;
 
 pub const MAX_RECEIVERS: u8 = 4;
 /// The settings are saved this long after the click, key or touch.
@@ -40,14 +41,6 @@ const OPEN_KEY: &str = "rusty-air-sdr-rx-open";
 /// The storage key of receiver `id`: the first receiver uses the plain key.
 pub fn rx_key(key: &str, id: u8) -> String {
     if id <= 1 { key.to_owned() } else { format!("{key}.rx{id}") }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Act {
-    Select(u8),
-    Hear(u8),
-    Close(u8),
-    Add,
 }
 
 pub struct Receivers {
@@ -194,53 +187,6 @@ impl Receivers {
             ctx.request_repaint_after(at - now);
         }
     }
-
-    fn row(&self, ui: &mut Ui) -> Option<Act> {
-        let mut act = None;
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            for a in &self.apps {
-                let id = a.rx_id;
-                let (state, what) = a.rx_summary();
-                let (dot_rect, _) = ui.allocate_exact_size(vec2(14.0, 22.0), Sense::hover());
-                let dot = match state {
-                    RxState::Receiving => Color32::from_rgb(110, 200, 120),
-                    RxState::Starting | RxState::Searching | RxState::Elsewhere => Color32::from_rgb(200, 200, 200),
-                    RxState::Error => Color32::from_rgb(255, 90, 80),
-                    RxState::Stopped | RxState::EndOfFile => Color32::from_gray(110),
-                };
-                ui.painter().circle_filled(dot_rect.center(), 3.5, dot);
-                let chip = egui::Button::selectable(self.shown == id, format!("RX {id}  {what}"));
-                let tip = format!("{}. Select to show this receiver.", state.word());
-                if ui.add(chip).on_hover_text(tip).clicked() {
-                    act = Some(Act::Select(id));
-                }
-                let heard = self.heard == id;
-                let icon = if heard { Icon::Speaker } else { Icon::SpeakerOff };
-                if icon_button(ui, icon, &format!("Hear RX {id}"), false, heard, vec2(26.0, 22.0), None)
-                    .on_hover_text("Only one receiver plays its sound at a time: select to hear this one")
-                    .clicked()
-                {
-                    act = Some(Act::Hear(id));
-                }
-                if id > 1
-                    && icon_button(ui, Icon::Close, &format!("Close RX {id}"), false, false, vec2(22.0, 22.0), None)
-                        .on_hover_text("Close this receiver: it stops and lets its radio go")
-                        .clicked()
-                {
-                    act = Some(Act::Close(id));
-                }
-                ui.separator();
-            }
-            let room = self.apps.len() < usize::from(MAX_RECEIVERS) && !self.shot;
-            let add = ui.add_enabled_ui(room, |ui| icon_button(ui, Icon::Plus, "Add a receiver", false, false, vec2(26.0, 22.0), None)).inner;
-            let tip = if room { "Add a receiver: another radio with its own mode. Each receiver uses more CPU." } else { "The most receivers are open" };
-            if add.on_hover_text(tip).on_disabled_hover_text(tip).clicked() {
-                act = Some(Act::Add);
-            }
-        });
-        act
-    }
 }
 
 impl eframe::App for Receivers {
@@ -251,6 +197,7 @@ impl eframe::App for Receivers {
 
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        let before = self.shown;
         let mut busy = false;
         for a in &mut self.apps {
             a.silenced = a.rx_id != self.heard;
@@ -265,10 +212,12 @@ impl eframe::App for Receivers {
         let phone = self.apps.len() == 1 && self.apps[0].phone(&ctx);
         let touch = self.apps.iter().any(|a| a.rx_id == self.shown && a.phone(&ctx));
         self.save_note.ui(ui, touch);
+        // on a phone the first more receiver comes from the More tab, and then there is the row
+        self.apps[0].offer_receiver(phone && !self.shot);
         let act = if phone {
-            None
+            self.apps[0].take_add_receiver().then_some(Act::Add)
         } else {
-            let row = Panel::bottom("receiver-row").show(ui, |ui| self.row(ui));
+            let row = Panel::bottom("receiver-row").show(ui, |ui| self.row(ui, touch));
             crate::tour::mark(&ctx, crate::tour::Anchor::Receivers, row.response.rect);
             row.inner
         };
@@ -284,6 +233,9 @@ impl eframe::App for Receivers {
             Some(Act::Close(id)) => self.close(id),
             Some(Act::Add) => self.add(),
             None => {}
+        }
+        if self.shown != before {
+            crate::widgets::mode_picker::forget_seen(&ctx);
         }
         self.note_input(&ctx);
         if busy {
@@ -347,7 +299,7 @@ impl crate::away::Workers for Receivers {
 /// around it, which runs them while the window draws nothing.
 #[cfg(target_os = "android")]
 #[derive(Default, Clone)]
-pub struct Shared(std::rc::Rc<std::cell::RefCell<Option<(Receivers, crate::away::Away)>>>);
+pub struct Shared(std::rc::Rc<std::cell::RefCell<Option<(Receivers, crate::away::Away)>>>, std::rc::Rc<std::cell::Cell<bool>>);
 
 /// The window's side of [`Shared`]: the receivers go when the window goes.
 #[cfg(target_os = "android")]
@@ -358,6 +310,11 @@ impl Shared {
     pub fn open(&self, cc: &eframe::CreationContext<'_>, opts: Options) -> SharedApp {
         *self.0.borrow_mut() = Some((Receivers::new(cc, opts), crate::away::Away::default()));
         SharedApp(self.clone())
+    }
+
+    /// The app was closed (File > Quit), and its files with it.
+    pub fn ended(&self) -> bool {
+        self.1.get()
     }
 
     /// Runs the receivers when the window did not. True: look again soon.
@@ -394,6 +351,7 @@ impl eframe::App for SharedApp {
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
         if let Some((mut r, _)) = self.0.0.borrow_mut().take() {
             r.on_exit(gl);
+            self.0.1.set(true);
             // the end of the process waits for this
             crate::away::Service::finished(&mut crate::android::AndroidService);
         }
@@ -403,6 +361,7 @@ impl eframe::App for SharedApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use egui::vec2;
     use eframe::App as _;
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
