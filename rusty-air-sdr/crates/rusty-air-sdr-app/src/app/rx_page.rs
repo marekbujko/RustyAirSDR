@@ -8,14 +8,18 @@ use crate::tour::{self, Anchor};
 use crate::widgets::toolbar::{ToolbarOut, ToolbarState, toolbar};
 use egui::{Panel, Ui};
 
+/// The width the spectrum keeps between the panels, points, and the narrowest panel.
+const SPECTRUM_MIN: f32 = 420.0;
+const PANEL_MIN: f32 = 260.0;
+
 impl RustyAirSdrApp {
     /// The RX tab: the top bar, the left panel, the mode's right panel, the
     /// spectrum and the waterfall.
     pub(super) fn rx_page(&mut self, ui: &mut Ui) {
         let st = ToolbarState {
-            running: self.snap.running,
+            running: self.runs(),
             engine_ok: self.engine.is_ok(),
-            status: &self.snap.status,
+            state: self.rx_state(),
             recording: self.recording(),
             adc_peak_db: self.snap.adc_peak_db,
             listen: self.readout_hz(),
@@ -34,11 +38,14 @@ impl RustyAirSdrApp {
             egui::CentralPanel::default().frame(frame).show(ui, |ui| self.dock_space(ui));
             return;
         }
+        // a narrow window: the panels give way before the spectrum does
+        let open = if self.s.show_left && self.s.show_decodes { 2.0 } else { 1.0 };
+        let side_max = ((ui.available_width() - SPECTRUM_MIN) / open).max(PANEL_MIN);
         if self.s.show_left {
-            Panel::left("left-panel").resizable(true).default_size(330.0).min_size(240.0).show(ui, |ui| self.left_panel(ui));
+            Panel::left("left-panel").resizable(true).default_size(330.0).size_range(240.0..=side_max).show(ui, |ui| self.left_panel(ui));
         }
         if self.s.show_decodes {
-            let r = Panel::right("decode-panel").resizable(true).default_size(400.0).min_size(260.0).show(ui, |ui| self.right_panel(ui));
+            let r = Panel::right("decode-panel").resizable(true).default_size(400.0).size_range(PANEL_MIN..=side_max).show(ui, |ui| self.right_panel(ui));
             tour::mark(ui.ctx(), Anchor::Panel, r.response.rect);
         }
         egui::CentralPanel::default().show(ui, |ui| {
@@ -48,6 +55,27 @@ impl RustyAirSdrApp {
             }
             self.central(ui)
         });
+    }
+
+    /// The receiver runs, or its source is being opened: the button is Stop. After a Stop during the opening it is
+    /// Start again, although the engine can only stop once the radio is open.
+    pub(super) fn runs(&self) -> bool {
+        if self.snap.starting { !self.stop_asked } else { self.snap.running }
+    }
+
+    /// The state of reception, for every place that shows it.
+    pub(super) fn rx_state(&self) -> crate::widgets::rx_state::RxState {
+        if self.snap.starting && self.stop_asked {
+            return crate::widgets::rx_state::RxState::Stopped;
+        }
+        crate::widgets::rx_state::RxState::of(&self.snap, self.engine.error().is_some() || (self.source_error.is_some() && !self.snap.running))
+    }
+
+    /// Why nothing is received, or what else went wrong: of the engine, or of a source that cannot be opened as it is
+    /// filled in.
+    pub(super) fn reception_error(&self) -> Option<String> {
+        let form = self.source_error.as_ref().filter(|_| !self.snap.running);
+        self.engine.error().or(form.map(String::as_str)).map(str::to_owned).or_else(|| self.snap.error.clone())
     }
 
     /// Does what the top bar asked for.

@@ -9,7 +9,7 @@
 //!   frequency, the mode and the volume;
 //! * in the middle, the page of the selected tab;
 //! * at the bottom, the tabs: Spectrum (the spectrum and the waterfall),
-//!   Radio (the left panel), Modes (the mode list), Decodes (the right
+//!   Radio (the left panel), Modes (the mode list), Results (the right
 //!   panel) and More (Transmit, Ham, Scan, the menus, the settings).
 //!
 //! The menu bar, the status bar and the docking are not on the screen; the
@@ -121,9 +121,9 @@ impl RustyAirSdrApp {
     pub(super) fn phone_ui(&mut self, ui: &mut Ui) {
         let snap = Arc::clone(&self.snap);
         let st = ToolbarState {
-            running: snap.running,
+            running: self.runs(),
             engine_ok: self.engine.is_ok(),
-            status: &snap.status,
+            state: self.rx_state(),
             recording: self.recording(),
             adc_peak_db: snap.adc_peak_db,
             listen: self.readout_hz(),
@@ -149,6 +149,7 @@ impl RustyAirSdrApp {
             self.show_phone_tab(t);
             self.close_sheets();
         }
+        self.tx_guard(ui);
         // the windows are sheets over the page (`widgets::sheet`)
         crate::widgets::sheet::set_area(ui.ctx(), Some(ui.available_rect_before_wrap()));
         egui::CentralPanel::default().show(ui, |ui| {
@@ -160,7 +161,7 @@ impl RustyAirSdrApp {
                 PhoneTab::Spectrum => self.central(ui),
                 PhoneTab::Radio => self.left_panel(ui),
                 PhoneTab::Modes => self.phone_modes(ui),
-                PhoneTab::Decodes => self.right_panel(ui),
+                PhoneTab::Results => self.right_panel(ui),
                 PhoneTab::More => self.phone_more(ui),
             }
         });
@@ -171,7 +172,7 @@ impl RustyAirSdrApp {
     /// does not: an error (of the source, the radio, the audio or the
     /// engine), and the end of the file. A file can end with an error too.
     pub(super) fn phone_status_line(&self) -> Vec<PhoneStatus> {
-        let err = self.engine.error().map(str::to_owned).or_else(|| self.snap.error.clone());
+        let err = self.reception_error();
         let mut v: Vec<PhoneStatus> = err.into_iter().map(PhoneStatus::Error).collect();
         if self.snap.finished {
             v.push(PhoneStatus::EndOfFile);
@@ -209,9 +210,7 @@ impl RustyAirSdrApp {
             ui.add_space(2.0);
         });
         if again {
-            // a source that waits to be opened again opens now
-            self.stop();
-            self.start();
+            self.start_again();
         }
         if radio {
             self.show_phone_tab(PhoneTab::Radio);

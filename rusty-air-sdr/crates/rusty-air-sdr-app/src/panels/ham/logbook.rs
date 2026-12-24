@@ -174,7 +174,7 @@ impl LogPanel {
             });
         }
         ui.separator();
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label("Search");
             ui.add(
                 egui::TextEdit::singleline(&mut self.query)
@@ -247,7 +247,7 @@ impl LogPanel {
     }
 
     pub(super) fn awards_ui(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             for a in Award::ALL {
                 ui.selectable_value(&mut self.award, a, a.name());
             }
@@ -419,7 +419,7 @@ impl Panel for LogPanel {
         if !self.status.is_empty() {
             ui.label(&self.status);
         }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.selectable_value(
                 &mut self.tab,
                 LogTab::Log,

@@ -2,12 +2,12 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 //! The status bar, as in the C++ app: the state, the frequency, the mode,
-//! the receiver, the CPU use, the receiver's stage timings and the UTC clock.
+//! the receiver, the CPU use and the clock.
 
 use super::RustyAirSdrApp;
 use crate::format::{format_freq, format_rate, time_of_day_utc};
 use crate::widgets::tone::Tone;
-use egui::{Color32, RichText, Ui};
+use egui::{RichText, Ui};
 use rusty_air_sdr_modes::registry;
 use std::time::{Duration, Instant};
 
@@ -87,10 +87,16 @@ pub fn parse_stat_cpu(text: &str) -> Option<f64> {
 }
 
 impl RustyAirSdrApp {
-    /// For the receiver row: receiving or not, and "FM broadcast 98.000 MHz".
-    pub(crate) fn rx_summary(&self) -> (bool, String) {
+    /// For the receiver row: the state, and "FM broadcast 98.000 MHz".
+    pub(crate) fn rx_summary(&self) -> (crate::widgets::rx_state::RxState, String) {
         let freq = if self.snap.center > 0.0 { self.snap.center } else { self.s.center } + self.s.offset;
-        (self.snap.running, format!("{}  {:.3} MHz", registry::name(self.s.mode), freq / 1e6))
+        // a transmitter goes on while its receiver is not the one on the screen
+        let tx = match self.transmitting() {
+            Some(t) if t.starts_with("ARMED") => "  TX armed",
+            Some(_) => "  TX",
+            None => "",
+        };
+        (self.rx_state(), format!("{}  {:.3} MHz{tx}", registry::name(self.s.mode), freq / 1e6))
     }
 
     /// A frame of a receiver that is not on the screen: the engine's data
@@ -104,7 +110,8 @@ impl RustyAirSdrApp {
     }
 
     pub(crate) fn running(&self) -> bool {
-        self.snap.running
+        // the end of a slow opening must show without a touch
+        self.snap.running || self.snap.starting
     }
 
     pub(super) fn status_bar(&self, ui: &mut Ui) {
@@ -130,15 +137,8 @@ impl RustyAirSdrApp {
         let snap = &self.snap;
         // a reading moves to the next line whole, not cut in two
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-        let ok = Color32::from_rgb(110, 200, 120);
         let stopped = super::plugin_stop::now(snap).is_some();
-        if stopped {
-            Tone::Error.label(ui, "Error");
-        } else if snap.running {
-            ui.colored_label(ok, "Receiving");
-        } else {
-            ui.weak("Stopped");
-        }
+        self.rx_state().label(ui);
         ui.separator();
         let freq = if snap.center > 0.0 { snap.center + self.s.offset } else { self.s.center + self.s.offset };
         ui.monospace(format_freq(freq));
@@ -164,8 +164,9 @@ impl RustyAirSdrApp {
         let (text, hover) = cpu_text(self.cpu.percent(), cores);
         ui.monospace(text).on_hover_text(hover);
         ui.separator();
-        let st = &snap.status;
-        if snap.running {
+        // the readings of the tuned channel, as the margin beside them; `status` can be of another channel of the span
+        let st = &snap.receiver_status;
+        if snap.running && !snap.starting && !snap.failed {
             let off = snap.radio.dbm_offset();
             if off != 0.0 {
                 ui.monospace(format!("level {:.1} dBm", st.level_db + off))
@@ -177,26 +178,21 @@ impl RustyAirSdrApp {
                 Some(s) => format!("SNR {s:.1} dB"),
                 None => "SNR --".to_owned(),
             });
-            crate::widgets::margin::label(ui, snap.margin.as_ref(), self.s.mode);
+            crate::widgets::margin::label(ui, crate::widgets::margin::shown(snap), self.s.mode);
             ui.separator();
         }
-        // a receiver that does not count its frames: the decodes it gave since the mode was chosen
-        ui.label(format!("decodes {}", st.decodes.max(self.decode_count)));
+        // a receiver that does not count its frames: the decodes it gave since the mode was chosen. A picture or a
+        // sound mode has none, and its count of lines or blocks is no count of decodes
+        if self.decode_count > 0 || rusty_air_sdr_modes::outputs::of(self.s.mode).decodes {
+            ui.label(format!("decodes {}", snap.status.decodes.max(self.decode_count)));
+        }
         // rows that leave the Decodes table are not lost (History keeps them): not counted here
         if snap.dropped > 0 {
             ui.separator();
             ui.colored_label(ui.visuals().warn_fg_color, format!("dropped {}", snap.dropped))
                 .on_hover_text("Blocks or decodes dropped because a consumer was slow");
         }
-        if snap.finished {
-            ui.separator();
-            ui.weak("end of file");
-        }
-        ui.separator();
-        ui.weak("receiver stages: --").on_hover_text(
-            "The engine does not report the time of each receiver stage yet (the C++ app shows resampler, search, symbols...).",
-        );
-        let err = self.engine.error().map(str::to_owned).or_else(|| snap.error.clone());
+        let err = self.reception_error();
         if let Some(e) = err {
             ui.separator();
             if !stopped {

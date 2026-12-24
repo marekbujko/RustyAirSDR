@@ -233,7 +233,7 @@ impl RustyAirSdrApp {
             // file (SigMF, WAV header or name) and the engine gets the file now
             self.use_file(std::path::Path::new(&p));
         }
-        if req.start && !self.snap.running {
+        if req.start && !self.runs() {
             self.start();
         }
         if let Some(m) = req.mode

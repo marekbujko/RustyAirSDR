@@ -17,7 +17,7 @@ pub(crate) fn reason(st: &RxStatus) -> Option<&str> {
 }
 
 /// The reason while the receiver runs: after Stop it is no error any more.
-pub(super) fn now(snap: &Snapshot) -> Option<&str> {
+pub(crate) fn now(snap: &Snapshot) -> Option<&str> {
     if snap.running { reason(&snap.receiver_status) } else { None }
 }
 
@@ -44,21 +44,17 @@ impl RustyAirSdrApp {
         self.snap = marked(std::mem::take(&mut self.snap), self.mobile.on);
     }
 
-    /// Above the state line of the right panel: the error with Retry. The phone has the two in the line under its top
-    /// bar. False: the plugin did not stop.
-    pub(super) fn stopped_plugin_line(&mut self, ui: &mut Ui) -> bool {
-        let Some(e) = self.snap.error.clone().filter(|_| now(&self.snap).is_some()) else {
-            return false;
+    /// At the top of the right panel, on every tab: the error with Retry. The phone has the two in the line under its
+    /// top bar.
+    pub(super) fn stopped_plugin_line(&mut self, ui: &mut Ui) {
+        let Some(e) = self.snap.error.clone().filter(|_| !self.mobile.on && now(&self.snap).is_some()) else {
+            return;
         };
-        if self.mobile.on {
-            return true;
-        }
         crate::widgets::tone::Tone::Error.label(ui, format!("Error: {e}"));
         if ui.button("Retry").clicked() {
             self.stop();
             self.start();
         }
-        true
     }
 }
 

@@ -125,7 +125,7 @@ impl Cmd {
 impl RustyAirSdrApp {
     pub(super) fn run_cmd(&mut self, ctx: &egui::Context, cmd: Cmd) {
         match cmd {
-            Cmd::StartStop if self.snap.running => self.stop(),
+            Cmd::StartStop if self.runs() => self.stop(),
             Cmd::StartStop => self.start(),
             Cmd::OpenFile => self.open_file(),
             Cmd::Settings => self.settings_window.open = true,
@@ -164,7 +164,7 @@ impl RustyAirSdrApp {
     /// "Clear all" of the C++ top bar: the decodes, the text, the peak hold
     /// and the waterfall. Files and memories are not touched.
     pub(super) fn clear_all(&mut self) {
-        self.decodes.clear();
+        self.decodes.clear_all();
         self.text.clear();
         self.decode_count = 0;
         self.spectrum.reset_peak();
@@ -213,7 +213,7 @@ impl RustyAirSdrApp {
 
     /// File > Start receiver / Stop receiver.
     pub(super) fn file_start_item(&mut self, ui: &mut Ui) {
-        let label = if self.snap.running { "Stop receiver" } else { "Start receiver" };
+        let label = if self.runs() { "Stop receiver" } else { "Start receiver" };
         if ui.add(egui::Button::new(label).shortcut_text(ui.ctx().format_shortcut(&KEY_START_STOP))).clicked() {
             ui.close();
             self.run_cmd(ui.ctx(), Cmd::StartStop);

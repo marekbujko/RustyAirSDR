@@ -37,6 +37,7 @@ mod side;
 pub(crate) mod simtx;
 mod sent;
 mod status;
+mod tx_guard;
 mod tour_ui;
 mod view_menu;
 mod whole_span;
@@ -116,6 +117,8 @@ pub struct RustyAirSdrApp {
     sent: Sent,
     poll_until: Option<Instant>,
     source_error: Option<String>,
+    /// Stop was the last thing asked for (`runs`).
+    stop_asked: bool,
     spectrum: SpectrumView,
     waterfall: Waterfall,
     decodes: DecodePanel,
@@ -124,8 +127,6 @@ pub struct RustyAirSdrApp {
     calls: crate::widgets::calls::CallsPanel,
     /// The Aircraft tab (every aviation decode feeds it, whatever the tab).
     aircraft: crate::widgets::aircraft::AircraftPanel,
-    /// The mode the right panel last showed (a new aviation mode opens the Aircraft tab).
-    tab_mode: Option<rusty_air_sdr_core::ModeId>,
     receiver: crate::widgets::receiver::ReceiverPanel,
     text: TextPanel,
     images: ImagesPanel,
@@ -186,7 +187,7 @@ pub struct RustyAirSdrApp {
     zoom_option: Option<f32>,
     #[cfg(test)]
     geom: central::Geom,
-    /// Last result of "Save results".
+    /// Last result of the export of the tables.
     save_message: Option<(String, bool)>,
     /// The panels that the page of the workspace tab drew this frame (they get no window).
     page_panels: Vec<&'static str>,
@@ -254,6 +255,7 @@ impl RustyAirSdrApp {
             sent: Sent::default(),
             poll_until: None,
             source_error: None,
+            stop_asked: false,
             spectrum: SpectrumView::default(),
             waterfall: Waterfall::default(),
             decodes: DecodePanel::default(),
@@ -261,7 +263,6 @@ impl RustyAirSdrApp {
             params: ParamsPanel::default(),
             calls: crate::widgets::calls::CallsPanel::with_desk(crate::widgets::calls::desk::CallDesk::default()),
             aircraft: Default::default(),
-            tab_mode: None,
             receiver: Default::default(),
             text: TextPanel::default(),
             images: ImagesPanel::default(),
@@ -335,7 +336,8 @@ impl RustyAirSdrApp {
             (app.s.center, app.s.offset) = (app.s.prefs.startup_hz, 0.0);
         }
         // the first start with saved settings: the lessons open by themselves
-        app.extras.lessons.open = storage.is_some() && app.shot.is_none() && !app.s.prefs.first_run_done;
+        app.extras.lessons.open = rx_id == 1 && storage.is_some() && app.shot.is_none() && !app.s.prefs.first_run_done;
+        app.tab = right::right_tabs::main_tab(app.s.mode);
         app.apply_options(&opts);
         if !opts.no_engine {
             let start = opts.autostart || (app.shot.is_none() && app.s.start_on_launch);
@@ -377,6 +379,8 @@ impl RustyAirSdrApp {
         self.decode_count = 0;
         self.spectrum.reset_peak();
         self.text.clear();
+        // the new mode opens on its main tab (a followed call is heard by a second receiver: it is no change of mode)
+        self.tab = right::right_tabs::main_tab(self.s.mode);
         if self.s.source.kind == SourceType::TestSignal && self.s.source.test_follows_mode {
             self.s.center = default_frequency(self.s.mode);
             self.s.offset = 0.0;
@@ -406,6 +410,7 @@ impl eframe::App for RustyAirSdrApp {
             crate::widgets::sheet::set_area(&ctx, None);
             Panel::top("menu-bar").show(ui, |ui| self.menu(ui));
             Panel::top("workspace-tabs").show(ui, |ui| self.top_tabs(ui));
+            self.tx_guard(ui);
             self.extras.panel_top = ui.available_rect_before_wrap().top();
             if self.s.workspace == Workspace::Rx {
                 self.rx_page(ui);
@@ -444,7 +449,7 @@ impl eframe::App for RustyAirSdrApp {
         self.sync();
 
         let polling = self.poll_until.is_some_and(|t| Instant::now() < t);
-        if self.snap.running || polling {
+        if self.running() || polling {
             let tap = self.repaint_tap && self.snap.running && !polling;
             let hidden = ctx.input(|i| i.viewport().minimized == Some(true) || i.viewport().focused == Some(false));
             ctx.request_repaint_after(self.s.prefs.frame_period(if tap { FRAME_WITH_TAP } else { FRAME }, hidden));
@@ -496,5 +501,7 @@ mod off_state_tests;
 mod page_tests;
 #[cfg(test)]
 mod right_tests;
+#[cfg(test)]
+mod tab_survey;
 #[cfg(test)]
 mod tests;
