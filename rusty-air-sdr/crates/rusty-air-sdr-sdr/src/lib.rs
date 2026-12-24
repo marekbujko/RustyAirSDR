@@ -30,6 +30,7 @@ pub mod feed;
 pub mod funcube;
 pub mod fobos;
 pub mod gain;
+pub mod guard;
 pub mod hackrf;
 pub mod hpsdr;
 pub mod hb_kernel;

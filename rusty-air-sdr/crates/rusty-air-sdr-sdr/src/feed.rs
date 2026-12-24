@@ -27,6 +27,7 @@ pub struct Feed {
     pub queue: SampleQueue,
     down: Mutex<Option<String>>,
     stop: AtomicBool,
+    ending: AtomicBool,
     /// Blocks or packets that the radio lost (sequence gaps), when it tells.
     pub lost: AtomicU64,
 }
@@ -38,6 +39,7 @@ impl Feed {
             queue: SampleQueue::new(capacity),
             down: Mutex::new(None),
             stop: AtomicBool::new(false),
+            ending: AtomicBool::new(false),
             lost: AtomicU64::new(0),
         })
     }
@@ -67,6 +69,12 @@ impl Feed {
     /// True after [`Feed::request_stop`].
     pub fn stopping(&self) -> bool {
         self.stop.load(Ordering::Relaxed)
+    }
+
+    /// The driver switches the radio off now, before the stream: an error of
+    /// the stream is then no fault.
+    pub fn expect_end(&self) {
+        self.ending.store(true, Ordering::Release);
     }
 
     pub fn request_stop(&self) {
@@ -153,7 +161,9 @@ impl Reader {
                     feed.push(&out);
                 });
                 if let Err(why) = r {
-                    feed.fail(why);
+                    if !feed.ending.load(Ordering::Acquire) {
+                        feed.fail(why);
+                    }
                     return;
                 }
                 if got {

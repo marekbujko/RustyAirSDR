@@ -256,22 +256,32 @@ impl Device {
         check(self.api, what, rc)
     }
 
-    /// The three stages by hand (the AGC off).
-    pub fn set_stages(&mut self, lna: u8, mixer: u8, vga: u8) -> Result<(), String> {
-        let a = self.api;
-        self.u8_call("mixer AGC", a.set_mixer_agc, 0)?;
-        self.u8_call("LNA AGC", a.set_lna_agc, 0)?;
-        self.u8_call("VGA gain", a.set_vga_gain, vga.min(15))?;
-        self.u8_call("mixer gain", a.set_mixer_gain, mixer.min(15))?;
-        self.u8_call("LNA gain", a.set_lna_gain, lna.min(14))
+    /// 0..14.
+    pub fn set_lna_gain(&mut self, v: u8) -> Result<(), String> {
+        self.u8_call("LNA gain", self.api.set_lna_gain, v.min(14))
     }
 
-    /// The radio's AGC on the LNA and mixer, the VGA at `vga`.
-    pub fn set_agc(&mut self, vga: u8) -> Result<(), String> {
-        let a = self.api;
-        self.u8_call("VGA gain", a.set_vga_gain, vga.min(15))?;
-        self.u8_call("LNA AGC", a.set_lna_agc, 1)?;
-        self.u8_call("mixer AGC", a.set_mixer_agc, 1)
+    /// 0..15.
+    pub fn set_mixer_gain(&mut self, v: u8) -> Result<(), String> {
+        self.u8_call("mixer gain", self.api.set_mixer_gain, v.min(15))
+    }
+
+    /// 0..15.
+    pub fn set_vga_gain(&mut self, v: u8) -> Result<(), String> {
+        self.u8_call("VGA gain", self.api.set_vga_gain, v.min(15))
+    }
+
+    pub fn set_lna_agc(&mut self, on: bool) -> Result<(), String> {
+        self.u8_call("LNA AGC", self.api.set_lna_agc, u8::from(on))
+    }
+
+    pub fn set_mixer_agc(&mut self, on: bool) -> Result<(), String> {
+        self.u8_call("mixer AGC", self.api.set_mixer_agc, u8::from(on))
+    }
+
+    /// True when the library can switch antenna power.
+    pub fn has_bias(&self) -> bool {
+        self.api.set_rf_bias.is_some()
     }
 
     /// Antenna power on the ANT input.
@@ -279,6 +289,8 @@ impl Device {
         let Some(f) = self.api.set_rf_bias else {
             return Err(format!("{}: this {} has no antenna power", self.api.lib.radio(), self.api.lib.name()));
         };
+        // before the call: also after a failed one it goes off at the end
+        self.bias |= on;
         self.u8_call("antenna power", f, u8::from(on))?;
         self.bias = on;
         Ok(())
@@ -374,5 +386,29 @@ impl Drop for Device {
         if spawned.is_ok() && rx.recv_timeout(Duration::from_secs(4)).is_err() {
             log::warn!("{}: {} did not close the radio within 4 s; left to it", self.api.lib.radio(), self.api.lib.name());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// The library functions by name, so that a new one is looked at.
+    /// None of them writes the radio's flash, clock chip or tuner registers
+    /// (`spiflash_*`, `si5351c_write`, `r820t_write`, `gpio*_write` ...).
+    #[test]
+    fn only_harmless_library_functions_are_loaded() {
+        let src = include_str!("ffi.rs");
+        let mut names: Vec<&str> = ["req!(\"", "opt!(\""]
+            .iter()
+            .flat_map(|m| src.split(m).skip(1).filter_map(|t| t.split('"').next()))
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        let want = [
+            "close", "error_name", "get_samplerates", "is_streaming", "list_devices", "open", "open_sn",
+            "set_freq", "set_lna_agc", "set_lna_gain", "set_mixer_agc", "set_mixer_gain", "set_rf_bias",
+            "set_rf_port", "set_sample_type", "set_samplerate", "set_vga_gain", "start_rx", "stop_rx",
+            "version_string_read",
+        ];
+        assert_eq!(names, want);
     }
 }

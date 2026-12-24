@@ -6,7 +6,8 @@
 //!
 //! The vendor requests are those of the open-source host library
 //! (`airspyhf_commands.h`, `airspyhf.c`, BSD-3-Clause, Youssef Touil and
-//! Ian Gilmour); only the IQ balancer is a port of its code (`iqbalancer.rs`,
+//! Ian Gilmour), and go through [`crate::guard`], which lets nothing else to
+//! the radio; only the IQ balancer is a port of its code (`iqbalancer.rs`,
 //! with its licence). The samples are on alternate setting 1 of interface 0.
 //! The radio tunes in whole kHz; at a zero-IF rate the LO goes 5 kHz above the
 //! centre, to keep what is left of the DC spike off it, and the IQ balancer
@@ -22,8 +23,9 @@
 //! `agc=off|low|high`, `bias=on`, `ppm=`.
 
 use crate::args::Args;
-use crate::feed::{self, ByteStream, Feed, Reader, lock};
-use crate::usb::{Control, UsbDev};
+use crate::feed::{self, Feed, Reader, lock};
+use crate::guard::{self, Guarded, Port};
+use crate::usb::UsbDev;
 use convert::Mix;
 use rusty_air_sdr_core::{Complex32, Error, Hz, Result, Source};
 use std::sync::{Arc, Mutex};
@@ -37,8 +39,6 @@ pub mod req {
     pub const GET_SAMPLERATES: u8 = 3;
     pub const SET_SAMPLERATE: u8 = 4;
     pub const CONFIG_READ: u8 = 5;
-    pub const GET_SERIALNO_BOARDID: u8 = 7;
-    pub const GET_VERSION_STRING: u8 = 9;
     pub const SET_AGC: u8 = 10;
     pub const SET_AGC_THRESHOLD: u8 = 11;
     pub const SET_ATT: u8 = 12;
@@ -57,7 +57,6 @@ pub mod req {
 pub const CALIBRATION_MAGIC: u32 = 0xa5ca_71b0;
 /// The alternate setting of interface 0 that has the sample endpoint.
 pub const ALT_RX: u8 = 1;
-pub const RX_ENDPOINT: u8 = 0x81;
 const TRANSFERS: usize = 16;
 /// The rate (zero IF) of a radio that does not list its rates.
 pub const DEFAULT_RATE: u32 = 768_000;
@@ -149,29 +148,6 @@ impl HfConfig {
     }
 }
 
-/// The USB interface of the radio, as far as the driver needs it (a trait so
-/// that the tests see the whole start sequence).
-pub trait Port: Control {
-    fn select_alt(&mut self, alt: u8) -> Result<()>;
-    /// Clears a halt that the last program left on the sample endpoint.
-    fn clear_rx_halt(&mut self) -> Result<()>;
-    fn rx_stream(&mut self, transfers: usize, size: usize) -> Result<Box<dyn ByteStream>>;
-}
-
-impl Port for UsbDev {
-    fn select_alt(&mut self, alt: u8) -> Result<()> {
-        self.set_alt(alt)
-    }
-
-    fn clear_rx_halt(&mut self) -> Result<()> {
-        self.clear_halt_in(RX_ENDPOINT)
-    }
-
-    fn rx_stream(&mut self, transfers: usize, size: usize) -> Result<Box<dyn ByteStream>> {
-        self.bulk_in(RX_ENDPOINT, transfers, size)
-    }
-}
-
 /// What the radio is tuned to.
 #[derive(Debug, Clone, Copy)]
 struct Tuner {
@@ -186,7 +162,7 @@ struct Tuner {
 impl Tuner {
     /// Tunes to `center`; returns the offset for the mixer, and whether the LO
     /// moved.
-    fn tune(&mut self, c: &mut dyn Control, center: Hz) -> Result<(f64, bool)> {
+    fn tune(&mut self, c: &mut Guarded, center: Hz) -> Result<(f64, bool)> {
         let (khz, off) = tuning(center, self.ppb, self.low_if);
         let moved = khz != self.khz;
         if moved {
@@ -214,7 +190,7 @@ struct Running {
 
 /// An Airspy HF+ receiving.
 pub struct AirspyHfSource {
-    ctl: Arc<Mutex<Box<dyn Port>>>,
+    ctl: Arc<Mutex<Guarded>>,
     reader: Reader,
     cfg: HfConfig,
     rate: f64,
@@ -245,10 +221,11 @@ impl AirspyHfSource {
     }
 
     /// Sets the radio up and starts the stream.
-    pub fn start(mut port: Box<dyn Port>, name: String, cfg: HfConfig) -> Result<AirspyHfSource> {
-        match Self::set_up(port.as_mut(), name, &cfg) {
+    pub fn start(port: Box<dyn Port>, name: String, cfg: HfConfig) -> Result<AirspyHfSource> {
+        let mut c = Guarded::new(port, &guard::AIRSPYHF);
+        match Self::set_up(&mut c, name, &cfg) {
             Ok(r) => Ok(AirspyHfSource {
-                ctl: Arc::new(Mutex::new(port)),
+                ctl: Arc::new(Mutex::new(c)),
                 reader: r.reader,
                 center: cfg.center,
                 cfg,
@@ -261,9 +238,9 @@ impl AirspyHfSource {
             }),
             Err(e) => {
                 // a failed start leaves neither the receiver nor the antenna power on
-                let _ = proto::set_receiver(port.as_mut(), false);
+                let _ = proto::set_receiver(&mut c, false);
                 if cfg.bias {
-                    let _ = proto::set_bias_tee(port.as_mut(), false);
+                    let _ = proto::set_bias_tee(&mut c, false);
                 }
                 Err(e)
             }
@@ -271,7 +248,7 @@ impl AirspyHfSource {
     }
 
     /// The start in the order of libairspyhf.
-    fn set_up(c: &mut dyn Port, name: String, cfg: &HfConfig) -> Result<Running> {
+    fn set_up(c: &mut Guarded, name: String, cfg: &HfConfig) -> Result<Running> {
         c.select_alt(ALT_RX)?;
         // the radio may still stream for a program that ended without stopping it
         let _ = proto::set_receiver(c, false);
@@ -363,7 +340,9 @@ impl AirspyHfSource {
                 "this Airspy HF+ has no antenna power".into(),
             ));
         }
-        proto::set_bias_tee(lock(&self.ctl).as_mut(), on)?;
+        // before the request: also after a failed one it goes off at the end
+        self.bias_on |= on;
+        proto::set_bias_tee(&mut lock(&self.ctl), on)?;
         self.bias_on = on;
         Ok(())
     }
@@ -379,7 +358,7 @@ impl Source for AirspyHfSource {
     }
 
     fn set_center_frequency(&mut self, f: Hz) -> Result<Hz> {
-        let (off, moved) = self.tuner.tune(lock(&self.ctl).as_mut(), f)?;
+        let (off, moved) = self.tuner.tune(&mut lock(&self.ctl), f)?;
         self.mix.set(off, moved);
         self.center = f;
         Ok(f)
@@ -390,12 +369,12 @@ impl Source for AirspyHfSource {
         let mut c = lock(&self.ctl);
         match db {
             None => {
-                proto::set_agc(c.as_mut(), true, false)?;
+                proto::set_agc(&mut c, true, false)?;
                 self.cfg.agc = Some(false);
             }
             Some(db) => {
-                proto::set_agc(c.as_mut(), false, false)?;
-                proto::set_att(c.as_mut(), att_for(&self.att_steps, db).0)?;
+                proto::set_agc(&mut c, false, false)?;
+                proto::set_att(&mut c, att_for(&self.att_steps, db).0)?;
                 self.cfg.agc = None;
                 self.cfg.gain = db;
             }
@@ -422,7 +401,7 @@ impl Source for AirspyHfSource {
 
     /// The preamp (+6 dB). Only the user's own switch calls this.
     fn set_amp(&mut self, on: bool) -> Result<()> {
-        proto::set_lna(lock(&self.ctl).as_mut(), on)?;
+        proto::set_lna(&mut lock(&self.ctl), on)?;
         self.cfg.preamp = on;
         Ok(())
     }
@@ -448,13 +427,17 @@ impl Drop for AirspyHfSource {
     fn drop(&mut self) {
         let mut c = lock(&self.ctl);
         // first the radio, then the stream, as libairspyhf
-        let _ = proto::set_receiver(c.as_mut(), false);
+        self.reader.feed.expect_end();
+        let _ = proto::set_receiver(&mut c, false);
         self.reader.stop();
         if self.bias_on {
-            let _ = proto::set_bias_tee(c.as_mut(), false);
+            let _ = proto::set_bias_tee(&mut c, false);
         }
     }
 }
+
+#[cfg(test)]
+mod fake;
 
 #[cfg(test)]
 mod tests;
