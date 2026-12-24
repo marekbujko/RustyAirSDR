@@ -114,6 +114,7 @@ public class MainActivity extends NativeActivity {
                         addContentView(keys, new ViewGroup.LayoutParams(1, 1));
                     }
                     if (!keys.isFocused()) {
+                        keys.setFocusableInTouchMode(true);
                         before = getCurrentFocus();
                         keys.requestFocus();
                     }
@@ -121,6 +122,9 @@ public class MainActivity extends NativeActivity {
                 } else if (keys != null) {
                     m.hideSoftInputFromWindow(keys.getWindowToken(), 0);
                     if (before != null) before.requestFocus();
+                    before = null;
+                    // it must not keep the focus: Android would open the keyboard for it at the next return to the app
+                    keys.setFocusable(false);
                 }
             }
         });
@@ -130,8 +134,6 @@ public class MainActivity extends NativeActivity {
     private static final class KeyView extends View {
         KeyView(Context c) {
             super(c);
-            setFocusable(true);
-            setFocusableInTouchMode(true);
         }
 
         @Override public boolean onCheckIsTextEditor() {
