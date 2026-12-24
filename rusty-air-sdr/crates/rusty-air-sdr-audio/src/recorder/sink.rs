@@ -76,8 +76,19 @@ impl Sink {
 
     pub fn write_f32(&mut self, samples: &[f32]) -> Result<()> {
         match self {
-            Sink::Wav(w) => w.write_f32(samples).map_err(|e| e.to_string()),
+            Sink::Wav(w) => w.write_f32(samples).map_err(|e| {
+                w.failed();
+                e.to_string()
+            }),
             Sink::Mp3(w) => w.write_f32(samples).map_err(text),
+        }
+    }
+
+    /// Waits until the storage has the data (see [`crate::storage`]).
+    pub fn sync_file(&mut self) -> Result<()> {
+        match self {
+            Sink::Wav(w) => w.sync_file().map_err(|e| e.to_string()),
+            Sink::Mp3(w) => w.sync_file().map_err(text),
         }
     }
 

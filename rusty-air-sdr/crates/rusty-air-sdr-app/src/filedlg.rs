@@ -218,9 +218,32 @@ pub fn take_notice() -> Option<String> {
 }
 
 pub(crate) fn set_notice(text: String) {
+    if let Ok(mut o) = OVER.lock() {
+        o.retain(|t| *t != text);
+    }
     if let Ok(mut n) = NOTICE.lock() {
         *n = Some(text);
     }
+}
+
+/// The last notices that are not true any more: the phone shows a notice for a while.
+static OVER: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Take the notice `text` away, also when it is on the screen of the phone.
+pub(crate) fn end_notice(text: String) {
+    if let Ok(mut n) = NOTICE.lock() {
+        n.take_if(|n| *n == text);
+    }
+    if let Ok(mut o) = OVER.lock() {
+        o.push(text);
+        let old = o.len().saturating_sub(8);
+        o.drain(..old);
+    }
+}
+
+/// [`end_notice`] took this one away.
+pub(crate) fn notice_is_over(text: &str) -> bool {
+    OVER.lock().is_ok_and(|o| o.iter().any(|t| t == text))
 }
 
 /// The files of `dir` whose extension is in `extensions` (lower case, no
@@ -237,7 +260,7 @@ pub fn is_audio_recording(name: &str) -> bool {
 /// app and the data file of a SigMF pair: that one is listed by its `.sigmf-meta`.
 pub fn list_iq_files(dir: &Path, max: usize) -> Vec<PathBuf> {
     let mut v = list_files(dir, &IQ_EXTENSIONS, usize::MAX);
-    v.retain(|p| !(p.extension().is_some_and(|x| x.eq_ignore_ascii_case("sigmf-data")) && p.with_extension("sigmf-meta").exists()));
+    v.retain(|p| !(p.extension().is_some_and(|x| x.eq_ignore_ascii_case("sigmf-data")) && rusty_air_sdr_source::sigmf::has_meta(p)));
     v.retain(|p| !p.file_name().is_some_and(|n| is_audio_recording(&n.to_string_lossy())));
     // a Rewind clip: a .cs8 file with its .sigmf-meta
     v.retain(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("sigmf-meta") || x.eq_ignore_ascii_case("sigmf-data")) || std::fs::metadata(p.with_extension("sigmf-meta")).map_or(true, |m| m.len() == 0));
@@ -404,6 +427,12 @@ mod tests {
         std::fs::write(&old, b"x").unwrap();
         assert_eq!(Path::new(&find()), old);
         let _ = std::fs::remove_dir_all(&t);
+    }
+
+    #[test]
+    fn a_notice_that_is_over_is_known() {
+        super::end_notice("recording 1 ended".into());
+        assert!(super::notice_is_over("recording 1 ended") && !super::notice_is_over("recording 2 ended"));
     }
 
     #[test]

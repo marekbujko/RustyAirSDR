@@ -33,7 +33,10 @@ mod iq_request;
 mod output_rec;
 mod rec_library;
 mod rec_notes;
+mod rec_scope;
 mod record_slot;
+#[cfg(test)]
+pub(crate) use record_slot::pause_text;
 mod sound_copy;
 mod stt_hub;
 mod stt_panel;

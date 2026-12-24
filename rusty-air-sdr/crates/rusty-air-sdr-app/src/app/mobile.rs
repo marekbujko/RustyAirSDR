@@ -266,6 +266,7 @@ impl RustyAirSdrApp {
             ui.weak(text);
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
         }
+        self.mobile.notice.take_if(|n| crate::filedlg::notice_is_over(&n.0));
         if let Some(n) = crate::picker::copied() {
             ui.weak(copying_text(n));
         }

@@ -26,8 +26,9 @@ import java.util.List;
 
 /**
  * The activity of RustyAirSDR. All of the app is in the native library (NativeActivity loads it); this class adds
- * what native code cannot do: the file picker of the system, whose answer comes to onActivityResult, and the shared
- * folder of the recordings (sharedDir, openFolder).
+ * what native code cannot do: the file picker of the system, whose answer comes to onActivityResult, the shared
+ * folder of the recordings (sharedDir, openFolder), and the service that keeps the app running behind another app
+ * (keepRunning, ReceiverService).
  *
  * The native code calls pickFile() and then takePicked() once for each frame until the answer is there. The picked
  * file is copied into the files folder of the app ("picked"), because the native code reads files by their path.
@@ -36,8 +37,18 @@ import java.util.List;
 public class MainActivity extends NativeActivity {
     private static final int REQUEST_PICK = 0x5241;
     private static final int REQUEST_STORAGE = 0x5242;
+    private static final int REQUEST_NOTIFICATIONS = 0x5243;
+    /** The preference: the user answered the question for the notification permission. */
+    private static final String ANSWERED = "answered_notifications";
+    /** The question comes at most this many times in one run. */
+    private static final int MOST_QUESTIONS = 3;
     /** Most bytes of a picked file (a long IQ recording). */
     private static final long MAX_BYTES = 8L * 1024 * 1024 * 1024;
+
+    /** How often the question for the notification permission came in this run. */
+    private int questions;
+    /** The question is on the screen. */
+    private boolean asking;
 
     private final Object lock = new Object();
     /** A picker is open or its file is being copied. */
@@ -59,7 +70,71 @@ public class MainActivity extends NativeActivity {
     @Override
     protected void onDestroy() {
         // no super.onDestroy(): see above
+        endProcess();
+    }
+
+    /** Ends the process when the files of the recordings are closed (at once when nothing receives or records). */
+    static void endProcess() {
+        ReceiverService.finishFiles();
         Process.killProcess(Process.myPid());
+    }
+
+    /**
+     * The app receives or records: it must run on when another app is on the screen (ReceiverService). "radio": the
+     * samples come from USB or the network. Called from the native thread.
+     */
+    public void keepRunning(final String title, final String text, final boolean radio) {
+        runOnUiThread(new Runnable() {
+            @Override public void run() {
+                askNotifications();
+                ReceiverService.keep(MainActivity.this, title, text, radio);
+            }
+        });
+    }
+
+    /** The end of keepRunning(). Called from the native thread. */
+    public void stopRunning() {
+        runOnUiThread(new Runnable() {
+            @Override public void run() {
+                ReceiverService.release();
+            }
+        });
+    }
+
+    /** 1: the user pressed Stop in the notification; 2: the process ends, close the files; 0: nothing. Asked once. */
+    public int takeAsk() {
+        return ReceiverService.takeAsk();
+    }
+
+    /** The files are closed (after takeAsk() gave 2). */
+    public void filesClosed() {
+        ReceiverService.filesClosed();
+    }
+
+    /**
+     * Android 13 and later show the notification with its Stop button only with a permission. The app asks for it
+     * at the first start of the receiver, and again when the user left without an answer. Without it the app runs on
+     * too, but shows no notification.
+     */
+    private void askNotifications() {
+        if (Build.VERSION.SDK_INT < 33 || !hasWindowFocus()) return;
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return;
+        if (getPreferences(MODE_PRIVATE).getBoolean(ANSWERED, false) || asking || questions >= MOST_QUESTIONS) return;
+        asking = true;
+        questions++;
+        requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, REQUEST_NOTIFICATIONS);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(request, permissions, results);
+        if (request != REQUEST_NOTIFICATIONS) return;
+        asking = false;
+        // no results: the question went away without an answer (the user opened another app)
+        if (results.length == 0) return;
+        getPreferences(MODE_PRIVATE).edit().putBoolean(ANSWERED, true).apply();
+        // the notification was hidden until now
+        ReceiverService.showAgain();
     }
 
     /**

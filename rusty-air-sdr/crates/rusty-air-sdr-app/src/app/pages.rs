@@ -153,7 +153,10 @@ impl RustyAirSdrApp {
             self.show(ui, show);
             return;
         }
+        // as wide without the scroll bar as with it: a page that gets one line longer must not move its buttons
+        let width = ui.available_width() - ui.spacing().scroll.allocated_width();
         egui::ScrollArea::vertical().id_salt((salt, "page", cur)).auto_shrink([false, false]).show(ui, |ui| {
+            ui.set_max_width(width);
             if ham && self.mobile.on {
                 self.ham_header_ui(ui, tabs[cur].0);
             }
