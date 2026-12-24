@@ -304,6 +304,7 @@ One word has one meaning. Use these words in labels, hover text, help and docume
 | Decode | One message from a receiver | Packet, frame (in general labels) |
 | Call | One voice transmission with its talkgroup | - |
 | Memory | A frequency the user kept | Bookmark, favourite, star |
+| Favourite | A mode or a server that the user keeps at the top of its list. A mode has a star before it (`widgets/fav_modes.rs`) | Star (as a word), bookmark |
 | Recording | A file of sound or IQ | Capture (in general labels) |
 | Page | RX, TX, Ham, Scan | Workspace, tab |
 | Profile | All settings saved under a name | Workspace |
@@ -371,7 +372,7 @@ finished while it is missing there.
 |---|---|---|
 | Spectrum | The spectrum, the waterfall and their tools | Centre |
 | Radio | Source, record, gain, tuner | Left panel |
-| Modes | The mode list | Mode section of the left panel |
+| Modes | The mode list, the favourites first | Mode section of the left panel |
 | Results | The tabs of the right panel | Right panel |
 | More | TX, Ham, Scan, windows, settings | Page tabs and menus |
 

@@ -102,6 +102,9 @@ impl RustyAirSdrApp {
             self.more.scroll_once("tuner", &r.header_response);
             mark_section(ui, Anchor::Tuning, &r);
             let r = CollapsingHeader::new(RichText::new("Mode").strong()).default_open(true).show(ui, |ui| {
+                if self.mobile.on {
+                    crate::widgets::phone_bar::touch_sized(ui);
+                }
                 tune_toggle(ui, &mut self.s.mode_tunes);
                 if mode_tree(ui, &mut self.s.mode, &mut self.mode_search, false) {
                     self.mode_picked_now(ui.ctx());

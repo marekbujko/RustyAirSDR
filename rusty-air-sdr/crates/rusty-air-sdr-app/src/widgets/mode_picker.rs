@@ -7,6 +7,7 @@
 //! app's mode browser).
 
 use crate::widgets::decodes::group_color;
+use crate::widgets::fav_modes;
 use crate::widgets::inline_list::{inline_list, name_box};
 use crate::widgets::phone_bar::is_touch;
 use egui::{PopupCloseBehavior, RichText, Ui};
@@ -51,7 +52,8 @@ pub fn mode_picker(ui: &mut Ui, salt: &str, mode: &mut ModeId, search: &mut Stri
 }
 
 /// The search box and the modes that match, at most `height` high. `focus`: the search box takes the keyboard.
-/// `opened`: the list was opened now, so the selected mode comes into view. True when the user picked a mode (also the one that was selected).
+/// `opened`: the list was opened now, so the selected mode comes into view (with favourites the list opens at them,
+/// unless the selected mode is one of them and further down). True when the user picked a mode (also the one that was selected).
 #[allow(clippy::too_many_arguments)]
 fn mode_list(ui: &mut Ui, salt: &str, mode: &mut ModeId, search: &mut String, need_generator: bool, height: f32, focus: bool, opened: bool) -> bool {
     let dark = ui.visuals().dark_mode;
@@ -64,16 +66,18 @@ fn mode_list(ui: &mut Ui, salt: &str, mode: &mut ModeId, search: &mut String, ne
     }
     ui.separator();
     let groups = matching(search, need_generator);
+    let mut favs = if search.trim().is_empty() { fav_modes::favourites(ui.ctx()) } else { Vec::new() };
+    favs.retain(|d| !need_generator || d.generator.is_some());
+    let show = if favs.iter().any(|d| d.info.id == *mode) { Some(true) } else { favs.is_empty().then_some(false) };
     egui::ScrollArea::vertical().id_salt((salt, "list")).max_height(height).auto_shrink([false, true]).show(ui, |ui| {
         if groups.is_empty() {
             ui.weak("No mode matches");
         }
-        for (group, defs) in groups {
-            ui.label(RichText::new(group.to_uppercase()).small().strong().color(group_color(group, dark)));
+        let mut rows = |ui: &mut Ui, defs: Vec<&'static ModeDef>, fav: bool| {
             for d in defs {
-                let r =
-                    ui.selectable_label(*mode == d.info.id, d.info.name).on_hover_text(format!("{}\nid: {}", d.info.blurb, d.info.id));
-                if opened && *mode == d.info.id {
+                let r = starred_row(ui, d, fav, |ui| ui.selectable_label(*mode == d.info.id, d.info.name)).0;
+                let r = r.on_hover_text(format!("{}\nid: {}", d.info.blurb, d.info.id));
+                if opened && *mode == d.info.id && show == Some(fav) {
                     r.scroll_to_me(Some(egui::Align::Center));
                 }
                 if r.clicked() {
@@ -81,12 +85,35 @@ fn mode_list(ui: &mut Ui, salt: &str, mode: &mut ModeId, search: &mut String, ne
                     picked = true;
                 }
             }
+        };
+        if !favs.is_empty() {
+            ui.label(RichText::new("FAVOURITES").small().strong());
+            rows(ui, favs, true);
+        }
+        for (group, defs) in groups {
+            ui.label(RichText::new(group.to_uppercase()).small().strong().color(group_color(group, dark)));
+            rows(ui, defs, false);
         }
     });
     if picked {
         search.clear();
     }
     picked
+}
+
+/// The star of `d` and then its row. A favourite is in the list twice: `fav` is its row among the favourites.
+/// Returns the response of the row, and if the star was pressed.
+fn starred_row(ui: &mut Ui, d: &ModeDef, fav: bool, row: impl FnOnce(&mut Ui) -> egui::Response) -> (egui::Response, bool) {
+    ui.push_id((d.info.id.0, fav), |ui| {
+        ui.horizontal(|ui| {
+            // a long name wraps, as it does without the star
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+            let starred = fav_modes::star(ui, d);
+            (row(ui), starred)
+        })
+        .inner
+    })
+    .inner
 }
 
 /// [`mode_picker`] for use inside a pop-up ([`super::inline_list`]). `open` is kept by the caller between frames.
@@ -119,8 +146,9 @@ pub fn tune_toggle(ui: &mut Ui, on: &mut bool) {
 
 /// The searchable tree of modes: one collapsible row per group with its
 /// count, and the modes with their blurbs. A search opens every group that
-/// has a match; the group of the selected mode is open at first. Returns
-/// true when the user picked another mode.
+/// has a match; the group of the selected mode is open at first. The
+/// favourites are above the groups, and not there while a search lists them
+/// with the others. Returns true when the user picked another mode.
 /// `main`: the tree is what the user opened, not a part of a longer panel.
 pub fn mode_tree(ui: &mut Ui, mode: &mut ModeId, search: &mut String, main: bool) -> bool {
     let before = *mode;
@@ -147,6 +175,39 @@ pub fn mode_tree(ui: &mut Ui, mode: &mut ModeId, search: &mut String, main: bool
         old.is_some_and(|old| old != *mode)
     });
     let reveal = moved && (main || !ui.data_mut(|d| d.remove_temp::<bool>(other_receiver_id())).is_some_and(|b| b));
+    // a pick in the list changes nothing outside: `seen` knows it already
+    let row = |ui: &mut Ui, mode: &mut ModeId, d: &'static ModeDef, fav: bool| -> bool {
+        let (r, starred) = starred_row(ui, d, fav, |ui| {
+            let b = egui::Button::selectable(*mode == d.info.id, d.info.name)
+                .right_text(RichText::new(short(d.info.blurb, 34)).weak().small())
+                .min_size(egui::vec2(ui.available_width(), 0.0));
+            ui.add(b).on_hover_text(format!("{}\n{}\nid: {}", d.info.name, d.info.blurb, d.info.id))
+        });
+        if reveal && !fav && *mode == d.info.id {
+            r.scroll_to_me(Some(egui::Align::Center));
+        }
+        if r.clicked() {
+            *mode = d.info.id;
+            ui.data_mut(|data| data.insert_temp(seen, *mode));
+        }
+        starred
+    };
+    if !searching {
+        let top = ui.cursor().top();
+        let favs = fav_modes::favourites(ui.ctx());
+        if favs.is_empty() {
+            ui.weak("Press the star of a mode to keep it here, at the top.");
+        } else {
+            let title = RichText::new(format!("Favourites  {}", favs.len())).strong();
+            egui::CollapsingHeader::new(title).id_salt("mode-tree-favourites").default_open(true).show(ui, |ui| {
+                for d in favs {
+                    row(ui, mode, d, true);
+                }
+            });
+        }
+        keep_rows_in_place(ui, main, ui.cursor().top() - top);
+    }
+    let mut starred = false;
     for (group, defs) in groups {
         let title = RichText::new(format!("{group}  {}", defs.len())).color(group_color(group, dark));
         let mut header = egui::CollapsingHeader::new(title).id_salt(("mode-tree-group", group)).default_open(selected_group == Some(group));
@@ -155,21 +216,31 @@ pub fn mode_tree(ui: &mut Ui, mode: &mut ModeId, search: &mut String, main: bool
         }
         header.show(ui, |ui| {
             for d in defs {
-                let b = egui::Button::selectable(*mode == d.info.id, d.info.name)
-                    .right_text(RichText::new(short(d.info.blurb, 34)).weak().small())
-                    .min_size(egui::vec2(ui.available_width(), 0.0));
-                let r = ui.add(b).on_hover_text(format!("{}\n{}\nid: {}", d.info.name, d.info.blurb, d.info.id));
-                if reveal && *mode == d.info.id {
-                    r.scroll_to_me(Some(egui::Align::Center));
-                }
-                if r.clicked() {
-                    *mode = d.info.id;
-                    ui.data_mut(|data| data.insert_temp(seen, *mode));
-                }
+                starred |= row(ui, mode, d, false);
             }
         });
     }
+    if starred && !searching {
+        ui.data_mut(|d| d.get_temp_mut_or_default::<(f32, bool)>(favourites_height_id(main)).1 = true);
+    }
     *mode != before
+}
+
+/// The height of the favourites above the groups, and if a star in a group was pressed since.
+fn favourites_height_id(main: bool) -> egui::Id {
+    egui::Id::unique(("mode-tree-favourites-height", main))
+}
+
+/// A star pressed in a group makes the favourites above it longer or shorter. The list scrolls by as much, so the
+/// next click or tap is on the row that is under the pointer.
+fn keep_rows_in_place(ui: &mut Ui, main: bool, height: f32) {
+    let id = favourites_height_id(main);
+    let (old, starred) = ui.data(|d| d.get_temp::<(f32, bool)>(id)).unwrap_or_default();
+    if starred && old != height {
+        ui.scroll_with_delta_animation(egui::vec2(0.0, old - height), egui::style::ScrollAnimation::none());
+        ui.ctx().request_discard("the favourite modes changed");
+    }
+    ui.data_mut(|d| d.insert_temp(id, (height, false)));
 }
 
 fn other_receiver_id() -> egui::Id {
