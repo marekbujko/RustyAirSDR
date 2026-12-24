@@ -10,7 +10,6 @@ mod file;
 #[cfg(test)]
 mod file_tests;
 mod log_tools;
-use file::new_name;
 use log_tools::label_or;
 
 #[derive(Serialize, Deserialize, Default)]
@@ -378,7 +377,7 @@ impl Panel for LogPanel {
             if ui.button("New...").clicked()
                 && let Some(p) = save_file("New log", "rusty-air-sdr-log.adi")
             {
-                self.new_file(new_name(p).to_string_lossy().into_owned());
+                self.new_file(p.to_string_lossy().into_owned());
             }
             if ui.button("Import ADIF...").clicked()
                 && let Some(p) = pick_file("Import ADIF", &["adi", "adif"])

@@ -105,16 +105,3 @@ impl LogPanel {
         }
     }
 }
-
-/// The name of a new log. Android has no dialog that asks before it replaces a file, and gives the same name each time.
-#[cfg(any(target_os = "android", test))]
-pub(super) fn new_name(p: PathBuf) -> PathBuf {
-    let p = if p.exists() { crate::move_files::free_name(&p) } else { p };
-    crate::filedlg::set_notice(format!("The new log is {}", p.display()));
-    p
-}
-
-#[cfg(not(any(target_os = "android", test)))]
-pub(super) fn new_name(p: PathBuf) -> PathBuf {
-    p
-}

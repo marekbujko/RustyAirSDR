@@ -116,7 +116,6 @@ fn a_file_that_cannot_be_read_keeps_the_contacts_for_the_next_one() {
     assert!(calls(&p) == ["K1ABC"] && has(&d.file("a.adi"), "K1ABC"));
 }
 
-/// Android proposes the same name for each new log.
 #[test]
 fn a_new_log_does_not_replace_a_log() {
     let d = Dir::new("again");
@@ -127,9 +126,7 @@ fn a_new_log_does_not_replace_a_log() {
     p.new_file(d.file("a.adi"));
     settle(&mut p);
     assert!(calls(&p) == ["K1ABC"] && has(&d.file("a.adi"), "K1ABC") && p.status.contains("open log"), "{}", p.status);
-    let other = file::new_name(d.file("a.adi").into());
-    assert_eq!(other, PathBuf::from(d.file("a_2.adi")));
-    p.new_file(other.to_string_lossy().into_owned());
+    p.new_file(d.file("a_2.adi"));
     settle(&mut p);
     assert!(calls(&p).is_empty() && has(&d.file("a.adi"), "K1ABC"));
 }

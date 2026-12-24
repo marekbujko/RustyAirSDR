@@ -16,6 +16,8 @@
 //! More tab has the menus. Only the page on the screen is drawn, so a
 //! phone draws less than a desktop window.
 
+mod back;
+
 use super::RustyAirSdrApp;
 use crate::format::format_freq;
 use crate::settings::Workspace;
