@@ -63,6 +63,11 @@ impl Category {
         Category::Advanced,
     ];
 
+    /// Its page holds settings with a default (`reset_page` does nothing for the others).
+    pub fn can_reset(self) -> bool {
+        !matches!(self, Category::Keyboard | Category::Profiles | Category::Recording)
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Category::General => "General",
@@ -138,6 +143,10 @@ impl RustyAirSdrApp {
                 body(ui, w, s, &rows, &defaults);
             }
         });
+        if ctx.data_mut(|d| d.remove_temp::<bool>(crate::workspaces::loaded_id())).is_some() {
+            // the source of the profile, as with Apply (it opens only when the receiver runs)
+            self.apply_source();
+        }
         open &= !close;
         if !open {
             self.settings_window.open = false;
@@ -171,12 +180,12 @@ fn body(ui: &mut Ui, w: &mut SettingsWindow, s: &mut Settings, rows: &[Row], def
         ui.vertical(|ui| {
             let shown: Vec<&Row> =
                 if searching { search(rows, &w.search) } else { rows.iter().filter(|r| r.cat == w.cat).collect() };
-            if !searching && ui.button("Reset this page").clicked() {
+            if !searching && w.cat.can_reset() && ui.button("Reset this page").clicked() {
                 reset_page(s, w.cat);
                 crate::notice::show(ui.ctx(), "The settings of this page are back to their defaults");
             }
             egui::ScrollArea::vertical().id_salt("settings-rows").show(ui, |ui| {
-                egui::Grid::new("settings-grid").num_columns(2).striped(true).spacing([24.0, 6.0]).show(ui, |ui| {
+                egui::Grid::new(("settings-grid", if searching { &w.search } else { w.cat.name() })).num_columns(2).striped(true).spacing([24.0, 6.0]).show(ui, |ui| {
                     if shown.is_empty() {
                         ui.weak("No setting matches");
                         ui.end_row();

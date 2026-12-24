@@ -169,7 +169,22 @@ fn find_ci(hay_upper: &[u8], needle: &[u8], from: usize) -> Option<usize> {
 
 /// The records of an ADIF text. The header (before `<EOH>`) is skipped.
 pub fn read_records(text: &str) -> Vec<AdifFields> {
-    let s = text.as_bytes();
+    read_records_bytes(text.as_bytes())
+}
+
+/// The same for the bytes of a file: UTF-8, or Latin-1 as older programs write it.
+pub fn read_records_bytes(s: &[u8]) -> Vec<AdifFields> {
+    scan(s).0
+}
+
+/// The records, and true when a part of the text cannot be read: a wrong length, or an end in the middle of a record.
+pub fn scan(s: &[u8]) -> (Vec<AdifFields>, bool) {
+    let mut damaged = false;
+    let utf8 = std::str::from_utf8(s).is_ok();
+    let value = |b: &[u8]| match std::str::from_utf8(b) {
+        Err(_) if !utf8 => b.iter().map(|&c| char::from(c)).collect(),
+        _ => String::from_utf8_lossy(b).into_owned(),
+    };
     let mut out = Vec::new();
     let mut cur = AdifFields::new();
     let mut i = 0;
@@ -187,6 +202,7 @@ pub fn read_records(text: &str) -> Vec<AdifFields> {
             break;
         };
         let Some(gt) = s[lt..].iter().position(|&b| b == b'>').map(|p| p + lt) else {
+            damaged = true;
             break;
         };
         let tag = &s[lt + 1..gt];
@@ -207,16 +223,23 @@ pub fn read_records(text: &str) -> Vec<AdifFields> {
         let rest = String::from_utf8_lossy(&tag[c1 + 1..]);
         let len = num(&rest);
         if len < 0 || i + len as usize > s.len() {
+            damaged = true;
             break;
         }
         let len = len as usize;
-        cur.insert(name, String::from_utf8_lossy(&s[i..i + len]).into_owned());
+        // a length that is too large takes the next record with it
+        damaged |= find_ci(&s[i..i + len], b"<EOR>", 0).is_some();
+        cur.insert(name, value(&s[i..i + len]));
         i += len;
     }
     if cur.contains_key("CALL") {
         out.push(cur);
+        // its end is missing, and maybe more of it
+        damaged = true;
+    } else {
+        damaged |= !cur.is_empty();
     }
-    out
+    (out, damaged)
 }
 
 const KNOWN: &[&str] = &[

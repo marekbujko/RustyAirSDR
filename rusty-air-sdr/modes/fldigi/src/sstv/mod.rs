@@ -295,18 +295,25 @@ impl Generator for SstvGen {
     }
 }
 
-fn image_out(im: &SstvImage, n: u64) -> ImageOut {
+/// `receiving`: more lines may come. A picture that was cut off is finished, so the gallery keeps it.
+fn image_out(im: &SstvImage, n: u64, receiving: bool) -> ImageOut {
+    // before the number of lines: a narrow list cuts the end of the title
+    let cut = if im.complete || receiving {
+        ""
+    } else {
+        ", cut off"
+    };
     let mut rgba = Vec::with_capacity(im.width * im.height * 4);
     for p in im.rgb.chunks_exact(3) {
         rgba.extend_from_slice(&[p[0], p[1], p[2], 255]);
     }
     ImageOut {
         key: format!("sstv-{n}"),
-        title: format!("SSTV {} ({} lines)", im.mode, im.lines),
+        title: format!("SSTV {}{cut} ({} lines)", im.mode, im.lines),
         width: im.width as u32,
         height: im.height as u32,
         rgba,
-        partial: !im.complete,
+        partial: receiving,
     }
 }
 
@@ -319,6 +326,10 @@ pub struct SstvReceiver {
     samples: u64,
     level: f32,
     last: Option<(&'static str, usize, f64, f64)>,
+    /// The frequency the receiver is on, Hz.
+    tuned: Option<f64>,
+    /// `reset` was called; `set_tuning` after it says whether the picture can go on.
+    was_reset: bool,
 }
 
 impl Default for SstvReceiver {
@@ -338,6 +349,36 @@ impl SstvReceiver {
             samples: 0,
             level: -200.0,
             last: None,
+            tuned: None,
+            was_reset: false,
+        }
+    }
+
+    fn take_finished(&mut self, out: &mut RxOutput) {
+        for im in std::mem::take(&mut self.dec.finished) {
+            self.pictures += 1;
+            out.images.push(image_out(&im, self.pictures, false));
+            self.last = Some((im.mode, im.lines, im.slant_ppm, im.offset_hz));
+            let mut d = Decode::new(
+                ID,
+                format!(
+                    "{} picture, {} of {} lines{}",
+                    im.mode,
+                    im.lines,
+                    im.height,
+                    if im.complete { "" } else { " (cut off)" }
+                ),
+            )
+            .field("mode", im.mode)
+            .field("width", im.width)
+            .field("height", im.height)
+            .field("lines", im.lines)
+            .field("slant_ppm", format!("{:.0}", im.slant_ppm))
+            .field("offset_hz", format!("{:.0}", im.offset_hz));
+            if let Some(v) = im.vis {
+                d = d.field("vis", v);
+            }
+            out.decodes.push(d);
         }
     }
 }
@@ -347,48 +388,34 @@ impl Receiver for SstvReceiver {
         ID
     }
     fn process(&mut self, iq: &[Complex32], out: &mut RxOutput) {
+        if std::mem::take(&mut self.was_reset) {
+            self.dec.reset();
+        }
+        self.take_finished(out);
         self.audio.clear();
         self.front.process(iq, &mut self.audio);
         self.level = self.front.level_peek();
-        for chunk in self.audio.chunks(1024) {
+        let audio = std::mem::take(&mut self.audio);
+        for chunk in audio.chunks(1024) {
             let was = self.dec.active;
             self.dec.feed(chunk);
             self.samples += chunk.len() as u64;
             if !was && self.dec.active {
                 self.emit_at = self.samples;
             }
-            for im in std::mem::take(&mut self.dec.finished) {
-                self.pictures += 1;
-                out.images.push(image_out(&im, self.pictures));
-                self.last = Some((im.mode, im.lines, im.slant_ppm, im.offset_hz));
-                let mut d = Decode::new(
-                    ID,
-                    format!(
-                        "{} picture, {} of {} lines{}",
-                        im.mode,
-                        im.lines,
-                        im.height,
-                        if im.complete { "" } else { " (cut off)" }
-                    ),
-                )
-                .field("mode", im.mode)
-                .field("width", im.width)
-                .field("height", im.height)
-                .field("lines", im.lines)
-                .field("slant_ppm", format!("{:.0}", im.slant_ppm))
-                .field("offset_hz", format!("{:.0}", im.offset_hz));
-                if let Some(v) = im.vis {
-                    d = d.field("vis", v);
-                }
-                out.decodes.push(d);
-            }
+            self.take_finished(out);
             // the picture being received, about once a second
-            if self.dec.active && self.samples >= self.emit_at && self.dec.take_dirty() {
+            // (a picture that ends with fewer lines is dropped)
+            if self.dec.rows() > 4 && self.samples >= self.emit_at && self.dec.take_dirty() {
                 self.emit_at = self.samples + AUDIO_RATE as u64;
-                out.images
-                    .push(image_out(&self.dec.snapshot(false), self.pictures + 1));
+                out.images.push(image_out(
+                    &self.dec.snapshot(false),
+                    self.pictures + 1,
+                    true,
+                ));
             }
         }
+        self.audio = audio;
     }
     fn status(&self) -> RxStatus {
         let text = match (self.dec.current_mode(), self.last) {
@@ -408,7 +435,22 @@ impl Receiver for SstvReceiver {
     }
     fn reset(&mut self) {
         self.front.reset();
-        self.dec.reset();
+        self.was_reset = true;
+    }
+    /// A small correction of the tuning keeps the picture; after a larger move it is finished as it is.
+    fn set_tuning(&mut self, center: f64, offset: f64) {
+        let f = center + offset;
+        if let Some(old) = self.tuned.replace(f)
+            && self.dec.moved(f - old)
+        {
+            self.was_reset = false;
+        }
+    }
+    fn flush(&mut self) -> RxOutput {
+        let mut out = RxOutput::default();
+        self.dec.end();
+        self.take_finished(&mut out);
+        out
     }
     fn params(&self) -> Vec<Param> {
         vec![Param::bool(

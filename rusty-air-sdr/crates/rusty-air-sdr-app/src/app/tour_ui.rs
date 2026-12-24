@@ -99,7 +99,7 @@ impl RustyAirSdrApp {
         self.tour.open.then_some((self.tour.which, self.tour.step))
     }
 
-    fn tour_close(&mut self, finished: bool) {
+    pub(super) fn tour_close(&mut self, finished: bool) {
         self.tour.open = false;
         tour::set_wanted(&self.egui_ctx, None);
         match self.tour.which {

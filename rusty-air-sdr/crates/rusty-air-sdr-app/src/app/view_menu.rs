@@ -7,7 +7,6 @@
 
 use super::RustyAirSdrApp;
 use super::palette::PaletteUi;
-use crate::widgets::long_menu::long_menu;
 use egui::{Key, KeyboardShortcut, Modifiers, RichText, Ui, ViewportCommand};
 
 /// The sizes of View > Text.
@@ -187,17 +186,27 @@ impl RustyAirSdrApp {
         self.confirm_quit(ctx);
     }
 
-    /// Settings > General > "Ask before RustyAirSDR closes".
+    /// Settings > General > "Ask before RustyAirSDR closes"; always when something would be lost.
     fn confirm_quit(&mut self, ctx: &egui::Context) {
         let e = &mut self.extras;
-        if self.s.prefs.confirm_quit && !e.quit_ok && ctx.input(|i| i.viewport().close_requested()) {
-            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+        let close = ctx.input(|i| i.viewport().close_requested());
+        let asked = !e.quit_ok && (e.ask_quit || close);
+        let lost: Vec<String> = if asked { self.panels.iter().filter_map(|p| p.unsaved()).collect() } else { Vec::new() };
+        if asked && (e.ask_quit || self.s.prefs.confirm_quit || !lost.is_empty()) {
+            // also at each further press of the X: only the buttons answer
+            if close {
+                ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            }
             e.ask_quit = true;
         }
         if !e.ask_quit {
             return;
         }
         egui::Window::new("Close RustyAirSDR?").id(egui::Id::unique("confirm-quit")).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+            ui.set_max_width((ctx.content_rect().width() - 40.0).min(420.0));
+            for l in &lost {
+                ui.label(l);
+            }
             ui.label(if self.snap.running { "The receiver is running. Recordings stop when RustyAirSDR closes." } else { "Close the program?" });
             ui.horizontal(|ui| {
                 if ui.button("Close RustyAirSDR").clicked() {
@@ -211,6 +220,13 @@ impl RustyAirSdrApp {
         });
     }
 
+    /// Settings > Profiles.
+    pub(super) fn open_profiles(&mut self) {
+        self.settings_window.open = true;
+        self.settings_window.search.clear();
+        self.settings_window.cat = super::settings_window::Category::Profiles;
+    }
+
     /// File > Start receiver / Stop receiver.
     pub(super) fn file_start_item(&mut self, ui: &mut Ui) {
         let label = if self.runs() { "Stop receiver" } else { "Start receiver" };
@@ -219,10 +235,11 @@ impl RustyAirSdrApp {
             self.run_cmd(ui.ctx(), Cmd::StartStop);
         }
         ui.separator();
-        long_menu(ui, "Workspaces", |ui| {
-            ui.label(RichText::new("All the settings under a name: save, load, delete").weak().small());
-            crate::workspaces::ui(ui, &mut self.s);
-        });
+        // a page and not a submenu: a menu closes at the click into the name field
+        if ui.button("Profiles…").on_hover_text("All the settings under a name: save, load, delete").clicked() {
+            ui.close();
+            self.open_profiles();
+        }
         ui.checkbox(&mut self.s.prefs.streamer, "Streamer mode").on_hover_text("Hide the call sign, the position and file paths on the screen");
         ui.separator();
     }

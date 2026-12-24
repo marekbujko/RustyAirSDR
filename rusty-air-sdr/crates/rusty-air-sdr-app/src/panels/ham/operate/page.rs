@@ -36,9 +36,7 @@ impl OperatePanel {
         }
         egui::CollapsingHeader::new("Transmit output").id_salt("ham_out").show(ui, |ui| self.out_ui(ui));
         if !self.hub.borrow().log_saved {
-            ui.label(
-                RichText::new("The log has no file: open or make one on the Log page, or the QSOs are lost when the app closes.").weak(),
-            );
+            ui.label(RichText::new(crate::panels::ham::NO_LOG_FILE).weak());
         }
         ui.horizontal(|ui| {
             if self.s.mode == SlotMode::Wspr {

@@ -43,6 +43,16 @@ pub fn phone(ui: &mut egui::Ui) -> bool {
     on
 }
 
+/// Keeps the text fields in `rect` in view on the phone while one types in them (`typing`): the page scrolls them to its
+/// top when the typing begins and when the keyboard takes a part of the page. `id`: one for each group of fields.
+pub fn keep_in_view(ui: &egui::Ui, id: egui::Id, rect: Rect, typing: bool) {
+    let page = ui.clip_rect().height();
+    let last = ui.data_mut(|d| if typing { d.get_temp_mut_or_default::<Option<f32>>(id).replace(page) } else { d.remove_temp::<Option<f32>>(id).flatten() });
+    if typing && last.is_none_or(|h| (h - page).abs() > 1.0) && area(ui.ctx()).is_some() {
+        ui.scroll_to_rect(rect, Some(egui::Align::TOP));
+    }
+}
+
 /// A row of a list on the phone: the main text (it wraps) over a line with the details. A tap picks the row.
 pub fn two_lines(ui: &mut egui::Ui, on: bool, main: &str, second: &str) -> egui::Response {
     row(ui, on, main, second, egui::TextWrapMode::Wrap)

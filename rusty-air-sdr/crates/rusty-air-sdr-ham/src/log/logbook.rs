@@ -72,6 +72,14 @@ impl Logbook {
         self.next_id
     }
 
+    /// Add a QSO that is in the file of the book already: no step of `undo`.
+    pub fn add_from_file(&mut self, mut q: LogQso) {
+        tidy(&mut q);
+        self.enrich(&mut q);
+        q.id = self.new_id();
+        self.q.push(q);
+    }
+
     /// Replace the QSO with the same id. False when the id is not in the book.
     pub fn update(&mut self, q: &LogQso) -> bool {
         let Some(i) = self.index_of(q.id) else {
@@ -210,9 +218,14 @@ impl Logbook {
     /// Import an ADIF text as one undo step. Dupes (same call, band, mode
     /// and start within 60 s) are skipped when `skip_dupes`.
     pub fn import_adif(&mut self, text: &str, skip_dupes: bool) -> ImportResult {
+        self.import_adif_bytes(text.as_bytes(), skip_dupes)
+    }
+
+    /// The same for the bytes of a file (`adif::read_records_bytes`).
+    pub fn import_adif_bytes(&mut self, bytes: &[u8], skip_dupes: bool) -> ImportResult {
         let mut r = ImportResult::default();
         let mut after = Vec::new();
-        for f in adif::read_records(text) {
+        for f in adif::read_records_bytes(bytes) {
             let mut q = adif::to_qso(&f);
             if q.call.len() < 3 {
                 r.bad += 1;
@@ -265,22 +278,34 @@ impl Logbook {
         self.redo.clear();
     }
 
-    /// Replace the book with the file; a missing file is an empty book.
-    pub fn load(&mut self, path: &Path) -> std::io::Result<()> {
+    /// Replace the book with the file; a missing file is an empty book. Gives the number of records of the file that are
+    /// not in the book (without a call sign, or damaged). A text that is not ADIF is an error.
+    pub fn load(&mut self, path: &Path) -> std::io::Result<usize> {
         self.clear();
         let bytes = match std::fs::read(path) {
             Ok(b) => b,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
             Err(e) => return Err(e),
         };
-        self.load_text(&String::from_utf8_lossy(&bytes));
-        Ok(())
+        let left_out = self.load_bytes(&bytes);
+        let header = || bytes.windows(5).any(|w| w.eq_ignore_ascii_case(b"<EOH>") || w.eq_ignore_ascii_case(b"<EOR>"));
+        if self.is_empty() && !header() && !bytes.trim_ascii().is_empty() {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "this is not an ADIF log"));
+        }
+        Ok(left_out)
     }
 
     /// Replace the book with an ADIF text (no undo step).
     pub fn load_text(&mut self, text: &str) {
+        self.load_bytes(text.as_bytes());
+    }
+
+    /// Gives the number of records that are left out; a damaged part counts as one.
+    fn load_bytes(&mut self, bytes: &[u8]) -> usize {
         self.clear();
-        for f in adif::read_records(text) {
+        let (records, damaged) = adif::scan(bytes);
+        let all = records.len();
+        for f in records {
             let mut q = adif::to_qso(&f);
             if q.call.is_empty() {
                 continue;
@@ -290,6 +315,7 @@ impl Logbook {
             q.id = self.new_id();
             self.q.push(q);
         }
+        all - self.q.len() + usize::from(damaged)
     }
 
     /// Write the whole book to `path.tmp`, then rename it to `path`.

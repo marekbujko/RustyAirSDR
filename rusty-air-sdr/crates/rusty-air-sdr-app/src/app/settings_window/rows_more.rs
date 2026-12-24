@@ -288,7 +288,7 @@ pub fn rows() -> Vec<Row> {
         },
         Row {
             cat: Category::Profiles,
-            label: "Profiles (workspaces)",
+            label: "Profiles",
             keys: "save load switch import export workspace",
             differs: never,
             ui: |ui, s| crate::workspaces::ui(ui, s),

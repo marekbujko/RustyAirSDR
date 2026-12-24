@@ -270,5 +270,143 @@ fn a_picture_that_stops_half_way_ends() {
         .collect();
     assert_eq!(sums.len(), 1, "{sums:?}");
     assert!(sums[0].contains("(cut off)"), "{sums:?}");
+    // the last image is not shown as "receiving" any more
+    let last = r
+        .out
+        .iter()
+        .flat_map(|o| o.images.iter())
+        .next_back()
+        .unwrap();
+    assert!(
+        !last.partial && last.title.contains("cut off"),
+        "{}",
+        last.title
+    );
     assert!(!rx.status().locked);
+}
+
+/// The summaries of the pictures in `iq`.
+fn pictures(iq: &[Complex32]) -> Vec<String> {
+    let mut rx = SstvReceiver::new();
+    let mut v = Vec::new();
+    for c in iq.chunks(4096) {
+        let mut o = RxOutput::default();
+        rx.process(c, &mut o);
+        v.extend(o.decodes.into_iter().map(|d| d.summary));
+    }
+    v
+}
+
+#[test]
+fn the_next_picture_is_received_without_its_header() {
+    // tuned too far off for the VIS header, two pictures with the usual pause between them; Robot 36, Scottie DX (the
+    // longest lines) and PD50 (two picture lines in one)
+    for mode in [0, 6, 7] {
+        let sp = &table()[mode];
+        let secs = 2.0 * (sp.total_lines as f64 * sp.line_ms + 2810.0) / 1e3 + 1.0;
+        let mut g = SstvGen::new(mode, true, -200.0, 0.0);
+        let mut iq = vec![Complex32::default(); (secs * 12000.0) as usize];
+        g.generate(&mut iq);
+        let v = pictures(&iq);
+        let whole = format!("{} of {} lines", sp.height, sp.height);
+        assert!(
+            v.len() == 2 && v.iter().all(|s| s.ends_with(&whole)),
+            "{}: {v:?}",
+            sp.name
+        );
+    }
+}
+
+#[test]
+fn lines_that_go_on_after_a_picture_are_not_a_new_one() {
+    // the lines of the second picture follow the first without any pause, and three of them are lost
+    let sp = &table()[15];
+    let image = (sp.total_lines as f64 * sp.line_ms * 12.0) as usize;
+    let lead = (LEAD_MS * 12.0) as usize;
+    let mut g = SstvGen::new(15, false, 0.0, 0.0);
+    let mut iq = vec![Complex32::default(); lead + image + 12000];
+    g.generate(&mut iq);
+    let lines = iq[lead..lead + image].to_vec();
+    iq.splice(lead + image..lead + image, lines);
+    let lost = lead + image + 40 * 1200;
+    iq[lost..lost + 3 * 1200].fill(Complex32::default());
+    let v = pictures(&iq);
+    assert_eq!(v.len(), 1, "{v:?}");
+}
+
+/// Robot 36 with its header, 12 s of it, then `then` and 8 s more; all images and decodes.
+fn interrupted(then: impl Fn(&mut SstvReceiver), shift: f64) -> RxOutput {
+    let mut rx = SstvReceiver::new();
+    rx.set_tuning(14.230e6, 0.0);
+    let mut iq = vec![Complex32::default(); 20 * 12000];
+    SstvGen::default().generate(&mut iq);
+    let mut all = RxOutput::default();
+    let mut seed = 1u32;
+    for (n, c) in iq.chunks_mut(1200).enumerate() {
+        if n == 120 {
+            then(&mut rx);
+        }
+        if n >= 120 {
+            for (k, s) in c.iter_mut().enumerate() {
+                let a = -2.0 * PI * shift * (n * 1200 + k) as f64 / 12000.0;
+                *s *= Complex32::from_polar(1.0, a as f32);
+            }
+        }
+        // some noise, so that what leaks through the filter is not received
+        for s in c.iter_mut() {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            *s += Complex32::from_polar(0.01, (seed >> 16) as f32);
+        }
+        let mut o = RxOutput::default();
+        rx.process(c, &mut o);
+        all.images.append(&mut o.images);
+        all.decodes.append(&mut o.decodes);
+    }
+    let mut o = rx.flush();
+    all.images.append(&mut o.images);
+    all.decodes.append(&mut o.decodes);
+    all
+}
+
+fn retune(rx: &mut SstvReceiver, hz: f64) {
+    rx.reset(); // the engine's order
+    rx.set_tuning(14.230e6, hz);
+}
+
+#[test]
+fn a_small_correction_keeps_the_picture() {
+    for hz in [100.0, -200.0] {
+        let all = interrupted(|rx| retune(rx, hz), hz);
+        let v: Vec<_> = all.decodes.iter().map(|d| &d.summary).collect();
+        assert_eq!(v.len(), 1, "{hz}: {v:?}"); // of the flush: 12 + 8 s
+        let last = all.images.last().unwrap();
+        assert!(
+            !last.partial && last.title.contains(", cut off ("),
+            "{}",
+            last.title
+        );
+        // the colour bars after the move are the ones of before
+        let want = test_picture(320, 240);
+        let row = 100 * 320;
+        let err: i32 = (0..320)
+            .map(|x| {
+                (i32::from(last.rgba[(row + x) * 4 + 1]) - i32::from(want[(row + x) * 3 + 1])).abs()
+            })
+            .sum();
+        assert!(err / 320 < 30, "{hz}: error {}", err / 320);
+    }
+}
+
+#[test]
+fn tuning_away_and_the_end_finish_the_picture() {
+    let away = interrupted(|rx| retune(rx, 3000.0), 3000.0);
+    let reset = interrupted(Receiver::reset, 0.0);
+    for all in [&away, &reset] {
+        let first = all.decodes.first().expect("the part so far");
+        assert!(first.summary.contains("(cut off)"), "{}", first.summary);
+        let im = all.images.iter().rfind(|i| i.key == "sstv-1").unwrap();
+        assert!(!im.partial, "{}", im.title);
+    }
+    let v: Vec<_> = away.decodes.iter().map(|d| &d.summary).collect();
+    assert_eq!(v.len(), 1, "{v:?}");
 }

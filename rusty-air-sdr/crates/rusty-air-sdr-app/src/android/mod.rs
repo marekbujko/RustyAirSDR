@@ -16,11 +16,13 @@
 //!   layout and the touch interface (`app::mobile`).
 
 mod insets;
+mod keyboard;
 mod picker;
 mod service;
 mod storage;
 mod usb;
 
+pub(crate) use keyboard::Keyboard;
 pub(crate) use picker::{pick_copied, pick_file, take_picked};
 pub(crate) use service::AndroidService;
 pub(crate) use storage::{open_folder, shared_dir};
@@ -108,6 +110,13 @@ pub(crate) fn inset_panels(ui: &mut egui::Ui) {
     let ppp = ui.ctx().pixels_per_point();
     let window_px = ui.ctx().viewport_rect().height() * ppp;
     let (top, bottom) = insets::insets(activity, insets_of(window_px, (r.top, r.bottom), ppp), ppp, MAX_INSET);
+    // upright, the screen keyboard is an inset too: the page ends above it
+    let bottom = if keyboard::upright_typing(ui.ctx()) {
+        ui.ctx().request_repaint_after(insets::REFRESH);
+        insets::bottom(activity, ppp, 0.6 * window_px / ppp).max(bottom)
+    } else {
+        bottom
+    };
     if top > 0.0 {
         egui::Panel::top("android-inset-top").exact_size(top).show_separator_line(false).show(ui, |_| {});
     }
@@ -121,7 +130,8 @@ pub(crate) fn inset_panels(ui: &mut egui::Ui) {
     let turned = ui.ctx().data_mut(|d| std::mem::replace(d.get_temp_mut_or(egui::Id::new("android-inset-size"), egui::Vec2::ZERO), size)) != size;
     // the bar of the three buttons is at the side when the phone is on its side
     let (left, right) = insets::sides(activity, ppp, MAX_INSET);
-    if turned || left > 0.0 || right > 0.0 {
+    // and while a keyboard that is no longer wanted is still there, for its room must become free again
+    if turned || left > 0.0 || right > 0.0 || bottom >= MAX_INSET {
         ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
     }
     if left > 0.0 {

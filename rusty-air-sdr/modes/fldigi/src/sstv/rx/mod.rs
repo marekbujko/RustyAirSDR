@@ -20,6 +20,8 @@ const LOWPASS_HZ: f64 = 950.0;
 const RING: usize = 1 << 17;
 const BOX: u64 = 32;
 const LAP_BINS: usize = 1024;
+/// The largest tuning error a picture is received with: the outermost guess finds signals this far off.
+const MOST_OFF_HZ: f64 = 400.0;
 
 use pulses::{GUESSES, PulseLog};
 
@@ -100,7 +102,9 @@ pub struct SstvDecoder {
     pulses: Vec<PulseLog>,
     rx: Rx,
     pub active: bool,
-    pulse_hold_until: u64,
+    /// The end of the last complete picture (samples). Pulses that go on soon after it are the rest of its transmission,
+    /// not a new picture; this moves on with them.
+    tail: f64,
     /// When the last sync pulse of the picture being received was seen (samples), wherever it was.
     last_pulse: f64,
     pub noise_filter: bool,
