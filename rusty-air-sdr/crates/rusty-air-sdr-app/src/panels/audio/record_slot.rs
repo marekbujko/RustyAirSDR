@@ -94,7 +94,10 @@ impl RecorderPanel {
     pub(super) fn keep_or_stop(&mut self, cx: &PanelCtx<'_>) -> bool {
         self.take_record_iq(cx);
         self.end_iq_with_receiver(cx.snapshot.running);
-        use_shared(&mut self.s.dir);
+        // a recording that runs stays in its folder, also when the user allows the shared one now
+        if !self.audio.active() && !self.iq.active() {
+            use_shared(&mut self.s.dir);
+        }
         let folder = self.folder();
         if let Ok(mut d) = self.dir_out.lock()
             && *d != folder
@@ -283,7 +286,13 @@ impl RecorderPanel {
         // a touch screen shows no hover text, so the phone app tells the folder here
         if crate::filedlg::files_dir().is_some() {
             let calls = if self.s.calls { ", each call in its folder Calls" } else { "" };
-            ui.weak(format!("Saved in {}{calls}", self.folder()));
+            ui.weak(format!("Saved in {}{calls}", crate::filedlg::folder_text(&self.folder())));
+            // it began before the user allowed the storage access
+            for (what, on, path) in [("IQ", q.active, &q.path), ("audio", a.active, &a.path)] {
+                if let Some(d) = path.parent().filter(|d| on && !d.as_os_str().is_empty() && *d != Path::new(&self.folder())) {
+                    ui.weak(format!("The {what} recording that runs is saved in {}", crate::filedlg::folder_text(&d.to_string_lossy())));
+                }
+            }
         }
         ui.horizontal_wrapped(|ui| {
             use crate::widgets::phone_bar::small_button;

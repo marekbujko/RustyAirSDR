@@ -196,10 +196,12 @@ impl Panel for RecorderPanel {
     fn tick(&mut self, cx: &mut PanelCtx<'_>) {
         self.tell_pause();
         self.tell_error();
+        crate::filedlg::end_access_text(&mut self.error);
         if self.keep_or_stop(cx) {
             crate::filedlg::set_notice(self.ended.clone()); // the Record section can be out of sight
         }
         crate::panels::busy::set_iq_recording(self.iq.active());
+        crate::panels::busy::set_recording(self.iq.active() || self.audio.active());
         if let Some(on) = self.calls.desk().lock().want_auto.take() {
             self.s.calls = on;
         }
