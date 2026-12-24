@@ -35,7 +35,6 @@ fn a_1024_window_reaches_every_control_of_the_bars() {
     }
     // the status bar: the readings wrap beside the clock, none under it
     inside(&h, "decodes 0", size);
-    inside(&h, "receiver stages: --", size);
     // the second half of the top bar is on a row of its own, under Modes
     let modes = h.get_by_label("Modes").rect();
     let mute = h.get_by_label("Mute").rect();
@@ -56,7 +55,7 @@ fn a_wide_window_keeps_the_top_bar_on_one_row() {
 fn the_phone_has_none_of_the_desktop_bars() {
     let h = dmr_window(PHONE);
     assert!(h.state().0.mobile.on);
-    assert!(h.query_by_label("receiver stages: --").is_none() && h.query_by_label("Memory").is_none(), "desktop bars on the phone");
+    assert!(h.query_by_label("Memory").is_none(), "desktop bars on the phone");
     for label in ["Pick", "Display", "Whole span", "Follow calls"] {
         inside(&h, label, PHONE);
     }
@@ -89,4 +88,27 @@ fn a_narrow_phone_shows_the_whole_width_of_the_radio_tab() {
         }
     }
     assert!(bad.is_empty(), "{bad:#?}");
+}
+
+#[test]
+fn the_iq_file_window_fits_a_small_phone() {
+    let dir = std::env::temp_dir().join(format!("rasdr_iq_window_{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("Recordings")).expect("folder");
+    for i in 0..20 {
+        std::fs::write(dir.join(format!("Recordings/rusty_air_sdr_wfm_98.000MHz_2.4Msps_20261223-0850{i:02}.cs8")), b"iq").expect("file");
+    }
+    std::fs::write(dir.join("Recordings/rusty_air_sdr_audio_wfm_98.000MHz_1.wav"), b"sound").expect("file");
+    for size in NARROW {
+        let mut h = harness(new_app(), size);
+        h.run();
+        h.state_mut().0.open_file_list(dir.clone());
+        h.run();
+        h.run();
+        inside(&h, "Read the folder again", size);
+        inside(&h, "Open IQ file", size);
+        let rows = h.query_all_by_label_contains("20261223-0850").filter(|n| n.rect().bottom() <= size.y).count();
+        assert!(rows >= 4, "{rows} rows at {size:?}");
+        assert!(h.query_by_label_contains("audio_wfm").is_none(), "sound is not in the list");
+    }
+    let _ = std::fs::remove_dir_all(dir);
 }

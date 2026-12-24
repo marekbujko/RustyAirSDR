@@ -179,7 +179,7 @@ impl Panel for TimeMachinePanel {
                 st.stored_rate
             ));
         }
-        folder_row(ui, "Folder:", &mut self.s.dir);
+        folder_row(ui, "Folder:", &mut self.s.dir, &default_dir("Recordings"));
         ui.horizontal(|ui| {
             ui.add(
                 egui::DragValue::new(&mut self.s.pre)

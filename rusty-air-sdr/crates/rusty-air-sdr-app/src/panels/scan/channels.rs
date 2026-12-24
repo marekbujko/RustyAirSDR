@@ -204,7 +204,7 @@ impl Panel for ChannelsPanel {
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
         let now = self.now();
         let tuned = cx.center + cx.offset;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui.button("+ Channel").on_hover_text("Add a channel on the frequency of the RX tab").clicked() {
                 let mode = cx.mode.0.to_owned();
                 if self.saved.set.add(tuned, &mode, DEFAULT_WIDTH_HZ, MAX_LISTEN).is_none() {

@@ -83,10 +83,11 @@ impl RecorderPanel {
         self.take_record_iq(cx);
         self.end_iq_with_receiver(cx.snapshot.running);
         use_shared(&mut self.s.dir);
+        let folder = self.folder();
         if let Ok(mut d) = self.dir_out.lock()
-            && *d != self.s.dir
+            && *d != folder
         {
-            d.clone_from(&self.s.dir);
+            *d = folder;
         }
         if !self.audio.active() || self.s.keep {
             return;
@@ -130,7 +131,7 @@ impl RecorderPanel {
 
     /// The folder the next recording goes to; an empty field means the default one.
     pub(super) fn folder(&self) -> String {
-        if self.s.dir.trim().is_empty() { default_dir("Recordings") } else { self.s.dir.clone() }
+        folder_or(&self.s.dir, "Recordings")
     }
 
     pub(super) fn record_slot(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
@@ -221,7 +222,8 @@ impl RecorderPanel {
         }
         // a touch screen shows no hover text, so the phone app tells the folder here
         if crate::filedlg::files_dir().is_some() {
-            ui.weak(format!("Saved in {}", self.folder()));
+            let calls = if self.s.calls { ", each call in its folder Calls" } else { "" };
+            ui.weak(format!("Saved in {}{calls}", self.folder()));
         }
         ui.horizontal_wrapped(|ui| {
             use crate::widgets::phone_bar::small_button;

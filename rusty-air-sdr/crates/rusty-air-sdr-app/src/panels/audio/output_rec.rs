@@ -214,7 +214,7 @@ impl Panel for RecorderPanel {
         self.calls.finish();
     }
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
-        folder_row(ui, "Folder:", &mut self.s.dir);
+        folder_row(ui, "Folder:", &mut self.s.dir, &default_dir("Recordings"));
         self.stopped_line(ui, cx.snapshot.running);
         let freq = cx.center + cx.offset;
         let mode = cx.mode.0;

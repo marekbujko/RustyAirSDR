@@ -27,7 +27,7 @@ An F-Droid build (no drivers that need closed vendor libraries, no update check)
 | HackRF, Airspy, Airspy HF+, RX888 on USB | The same steps; the source is the radio's driver. |
 | `rtl_tcp` | On the **Radio** tab, set the source to rtl_tcp and type the host and the port. The server can be a computer on the network (`rtl_tcp -a 0.0.0.0`) or a driver app on the phone. |
 | SpyServer, KiwiSDR, OpenWebRX, HPSDR, TCI | The source is the network radio's driver. |
-| IQ recordings | **More > Open IQ file** lists the recordings of the app. For a file from another app or a computer, use **Pick a file on the phone…** there. |
+| IQ recordings | **More > Open IQ file** lists the recordings of the app. For a file from another app or a computer, or from before a reinstall, use **Pick a file on the phone…** there. A SigMF recording is two files: a large one and a very small one with the same time. Hold one, tap the other, then tap Select. |
 
 A dongle takes its power from the phone. If the phone does not find it, use a USB hub with its own power supply.
 
@@ -56,14 +56,14 @@ Low power** draws the screen 10 times per second.
 
 The file dialogs of the desktop program do not exist on Android. The app has the file picker of the system for two
 tasks: **Open IQ file > Pick a file on the phone…** and **Help > Voice codecs > Import .so or .zip…**. The picked file
-is copied into the folder `picked` of the app (an older copy is deleted first), because the program reads files by
+(or the two files of a SigMF recording) is copied into the folder `picked` of the app (the older copies are deleted when a new recording is open), because the program reads files by
 their path.
 
 For all other tasks the app uses the folder `Download/RustyAirSDR` of the phone, which each file manager and a computer
 on USB can open:
 
 - `Recordings`: the IQ and audio recordings, `Recordings/Calls/<date>` (Record each call), `Recordings/Scan` and
-  `Recordings/SSB conversations`; `Clips`: the audio clips; `Voice`: the calls of the voice monitor.
+  `Recordings/SSB conversations`; `Clips`: the audio clips; `Images`: the pictures of **Data > Images**; `Voice`: the calls of the voice monitor.
 - "Save" (exports, pictures, lists) writes into `Download/RustyAirSDR` and shows the path.
 - **Radio > Open folder** opens the recordings in the file manager. If the phone has none for a folder, the app opens the
   downloads, or copies the path.
@@ -122,9 +122,21 @@ Settings sheet has one column and a **Close settings** button.
 The app ships no speech codec ([`CODECS.md`](CODECS.md)). On Android there are two ways to add one. The two need a
 computer to build the file.
 
-- A plugin (a WebAssembly module, [`PLUGINS.md`](PLUGINS.md)): copy the plugin folder into
-  `Android/data/io.github.ruslanjan.rustyairsdr/files/plugins` and start the app again. This is the recommended way:
-  one plugin file runs on each system.
+- A plugin (a WebAssembly module, [`PLUGINS.md`](PLUGINS.md)). This is the recommended way: one plugin file runs on
+  each system. The plugin folder (`plugin.toml` and the `.wasm` file) must be in
+  `Android/data/io.github.ruslanjan.rustyairsdr/files/plugins`. Android 11 and later hide `Android/data` from the file
+  managers of the phone, so you need a computer: connect the phone with USB, select "File transfer" on the phone and copy
+  the folder. If the computer does not show `Android/data`, use `adb` (USB debugging must be on):
+
+  ```
+  adb shell mkdir -p /sdcard/Android/data/io.github.ruslanjan.rustyairsdr/files/plugins
+  adb push example_tone /sdcard/Android/data/io.github.ruslanjan.rustyairsdr/files/plugins/
+  ```
+
+  Start the app one time before the copy, and again after it. **More > Tools > Plugins** shows the folder, the state of
+  each plugin and the reason when one is not used. To delete a plugin that you copied, delete its folder in the same
+  way. The app does not look for plugins in
+  `Download/RustyAirSDR`.
 - Native files, as the upstream Android app accepts them: `libmbe-neo.so` or `libmbe.so` (they give DMR, NXDN, dPMR,
   P25, D-STAR and Yaesu voice), and the plug-ins `rusty-air-sdr-codec-<id>.so`, built for 64-bit ARM Android with the NDK, or
   a `.zip` of them. Push **More > Help > Voice codecs > Import .so or .zip…** and pick the file. A second way: copy

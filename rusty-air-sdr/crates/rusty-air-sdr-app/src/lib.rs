@@ -16,6 +16,7 @@ mod applog;
 #[cfg(any(target_os = "android", test))]
 mod away;
 mod colormap;
+mod colors;
 mod dock;
 #[cfg(windows)]
 mod cpu_windows;
@@ -35,7 +36,9 @@ mod format;
 mod panels;
 mod prefs;
 mod receivers;
+mod save_note;
 mod settings;
+mod settings_file;
 mod settings_load;
 mod settings_servers;
 mod shot;
@@ -59,7 +62,8 @@ const USAGE: &str = "usage: rustyairsdr [options]
   --zoom N                 spectrum zoom (1 to 16384)
   -h, --help               this text
 for tests and screenshots:
-  --screenshot FILE.png    save a picture of the window and quit
+  --screenshot FILE.png    save a picture of the window and quit (plugins are loaded only
+                           when RUSTYAIRSDR_PLUGIN_DIR is set)
   --screenshot-frames N    frames to draw before the picture (30)
   --size WIDTHxHEIGHT      window size (390x800: the phone layout)";
 
@@ -159,11 +163,19 @@ pub fn run() -> ExitCode {
     };
     let shot = opts.screenshot.is_some();
     // The plugins (docs/PLUGINS.md): before the first use of the mode list, so that it has their modes.
-    // Not for a screenshot, which must look the same on each machine.
-    if !shot {
+    // Not for a screenshot, which must look the same on each machine, unless the user names a plugins folder for it.
+    if !shot || std::env::var_os("RUSTYAIRSDR_PLUGIN_DIR").is_some_and(|d| !d.is_empty()) {
         rusty_air_sdr_plugin::install_system();
     }
-    run_window(native_options(!shot, opts.size), opts)
+    let mut native = native_options(!shot, opts.size);
+    let mut opts = opts;
+    if shot {
+        // nothing is read or written: eframe gets a file that does not exist
+        native.persistence_path = Some(std::env::temp_dir().join(format!("rustyairsdr-screenshot-{}.ron", std::process::id())));
+    } else {
+        opts.store = settings_file::SettingsFile::of_window(&mut native);
+    }
+    run_window(native, opts)
 }
 
 #[cfg(target_os = "android")]
