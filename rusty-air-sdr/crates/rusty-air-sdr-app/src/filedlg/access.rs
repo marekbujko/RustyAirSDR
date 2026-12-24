@@ -18,23 +18,34 @@ pub fn ask_access() -> Option<&'static str> {
     shared_problem()
 }
 
-/// Looks if the user has allowed the access by now, about once per second. True when the folder was found.
-pub fn look_for_access(ctx: &egui::Context) -> bool {
+/// Looks if the user has allowed the access by now, about once per second.
+pub fn look_for_access(ctx: &egui::Context) {
     const EACH: std::time::Duration = std::time::Duration::from_millis(700);
     static LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
     if shared_problem().is_none() {
-        return false;
+        return;
     }
-    let Ok(mut last) = LAST.lock() else { return false };
+    let Ok(mut last) = LAST.lock() else { return };
     if last.is_some_and(|t| t.elapsed() < EACH) {
         // the window can come back from Android's dialog with one frame
         ctx.request_repaint_after(EACH);
-        return false;
+        return;
     }
     *last = Some(std::time::Instant::now());
     #[cfg(target_os = "android")]
     find_shared_dir(Ask::No);
-    shared_dir().is_some()
+    if shared_dir().is_some() && files_dir().is_some_and(|f| OWN.iter().any(|d| has_files(&f.join(d)))) {
+        super::set_notice(LATER.to_owned());
+    }
+}
+
+/// The folders of the app's own files folder that the start moves to the shared one.
+const OWN: [&str; 3] = ["Recordings", "Clips", "Voice"];
+
+const LATER: &str = "The recordings from before the storage access are still in the app's own folder. They move to Download/RustyAirSDR at the next start of the app.";
+
+fn has_files(dir: &Path) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|mut d| d.next().is_some())
 }
 
 /// Takes the text of a recording away that asks for the access, once the user has allowed it.
@@ -51,13 +62,15 @@ pub const EARLIER: &str = "On Android 11 and later, recordings from before a rei
 pub(crate) const ALLOW: &str = "allow the storage access";
 
 /// The folder that "Open folder" shows for `p`: a recordings folder of the app that no file manager opens stands for the one
-/// in the shared folder. Err: the app may not use that one yet, and the user is asked for the access.
+/// in the shared folder. Err: the app may not use
+/// that one yet, and the user is asked for the access, or the files are not there yet.
 pub fn folder_to_show(p: &Path) -> Result<PathBuf, &'static str> {
-    let Some(files) = files_dir().filter(|f| ["Recordings", "Clips", "Voice"].iter().any(|d| p.starts_with(f.join(d)))) else {
+    let Some(files) = files_dir().filter(|f| OWN.iter().any(|d| p.starts_with(f.join(d)))) else {
         return Ok(p.to_owned());
     };
     match (ask_access(), shared_dir()) {
         (Some(why), _) => Err(why),
+        (None, Some(_)) if has_files(p) => Err(LATER),
         (None, shared) => Ok(shared.and_then(|s| in_shared(p, &files, &s)).unwrap_or_else(|| p.to_owned())),
     }
 }

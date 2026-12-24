@@ -120,17 +120,28 @@ pub(super) struct LibraryPanel {
     selected: Option<PathBuf>,
     notes: std::collections::BTreeMap<String, String>,
     error: String,
+    /// `filedlg::moves_done` and "no storage access" when the folder was read.
+    seen: (u32, bool),
+    /// The folder is the shared one, and the app may not read it yet (an older Android).
+    closed: bool,
+}
+
+fn now_seen() -> (u32, bool) {
+    (crate::filedlg::moves_done(), crate::filedlg::shared_problem().is_some())
 }
 
 impl LibraryPanel {
     pub(super) fn new(dir: Arc<Mutex<String>>) -> LibraryPanel {
-        LibraryPanel { dir, shown_dir: String::new(), rows: Vec::new(), search: String::new(), loaded: false, tags: Vec::new(), selected: None, notes: Default::default(), error: String::new() }
+        LibraryPanel { dir, shown_dir: String::new(), rows: Vec::new(), search: String::new(), loaded: false, tags: Vec::new(), selected: None, notes: Default::default(), error: String::new(), seen: (0, false), closed: false }
     }
 
     fn reload(&mut self) {
         self.shown_dir = self.dir.lock().map(|d| d.clone()).unwrap_or_default();
         self.rows = list_recordings(Path::new(&self.shown_dir));
-        self.notes = rec_notes::load(Path::new(&self.shown_dir));
+        self.seen = now_seen();
+        self.closed = self.seen.1 && std::fs::read_dir(&self.shown_dir).is_err();
+        // a file that cannot be read now would be closed to the notes until the next start
+        self.notes = if self.closed { Default::default() } else { rec_notes::load(Path::new(&self.shown_dir)) };
         self.loaded = true;
         self.read_tags();
     }
@@ -254,7 +265,7 @@ impl Panel for LibraryPanel {
     }
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
         let dir_now = self.dir.lock().map(|d| d.clone()).unwrap_or_default();
-        if !self.loaded || dir_now != self.shown_dir {
+        if !self.loaded || dir_now != self.shown_dir || self.seen != now_seen() {
             self.reload();
         }
         let phone = crate::widgets::sheet::phone(ui);
@@ -275,6 +286,13 @@ impl Panel for LibraryPanel {
         search.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Search the file names and the notes"));
         if cfg!(target_os = "android") && earlier_line(ui) {
             cx.requests.pick_file = true;
+        }
+        if self.closed {
+            ui.label("The app needs the storage access to read this folder.");
+            if ui.button("Allow the storage access…").clicked() {
+                crate::filedlg::ask_access();
+            }
+            return;
         }
         if self.rows.is_empty() {
             ui.weak("No recordings in this folder yet. Use Record IQ or Record audio, or put a SigMF or WAV file here.");
@@ -306,6 +324,10 @@ impl Panel for LibraryPanel {
         }
         let act = if phone { self.phone_rows(ui, &shown) } else { self.table(ui, &shown) };
         if act.save {
+            // the start of the app is just adding the notes of the old folder to this file
+            if crate::filedlg::moving().is_some() {
+                rec_notes::add(&mut self.notes, rec_notes::load(Path::new(&self.shown_dir)));
+            }
             self.error = rec_notes::save(Path::new(&self.shown_dir), &mut self.notes).err().unwrap_or_default();
             self.read_tags();
         }

@@ -98,7 +98,8 @@ impl RustyAirSdrApp {
             crate::notice::show(&self.egui_ctx, format!("{n} recordings in the folder"));
         }
         if let Some(p) = picked {
-            self.mobile.files = None;
+            // also the Library, whose button can open this list
+            self.close_sheets();
             self.use_file(&p);
             self.show_phone_tab(PhoneTab::Spectrum);
         } else if !open {

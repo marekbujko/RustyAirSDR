@@ -25,6 +25,16 @@ pub(super) fn load(dir: &Path) -> BTreeMap<String, String> {
     })
 }
 
+/// Adds the notes of `more` for the files that have none.
+pub(super) fn add(notes: &mut BTreeMap<String, String>, more: BTreeMap<String, String>) {
+    for (file, note) in more {
+        let n = notes.entry(file).or_default();
+        if n.trim().is_empty() {
+            *n = note;
+        }
+    }
+}
+
 /// Writes the notes; empty notes are not kept.
 pub(super) fn save(dir: &Path, notes: &mut BTreeMap<String, String>) -> Result<(), String> {
     notes.retain(|_, n| !n.trim().is_empty());
@@ -59,6 +69,9 @@ mod tests {
         n.insert("a.wav".to_owned(), "tower #air #vhf".to_owned());
         n.insert("b.wav".to_owned(), "  ".to_owned());
         save(&dir, &mut n).unwrap();
+        let mut late = BTreeMap::from([("a.wav".to_owned(), "mine".to_owned()), ("b.wav".to_owned(), String::new())]);
+        add(&mut late, BTreeMap::from([("a.wav".to_owned(), "old".to_owned()), ("b.wav".to_owned(), "old".to_owned())]));
+        assert_eq!((late["a.wav"].as_str(), late["b.wav"].as_str()), ("mine", "old"));
         let back = load(&dir);
         assert_eq!(back.len(), 1);
         assert_eq!(tags(&back["a.wav"]).collect::<Vec<_>>(), ["#air", "#vhf"]);

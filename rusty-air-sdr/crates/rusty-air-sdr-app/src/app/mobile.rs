@@ -111,7 +111,10 @@ impl RustyAirSdrApp {
             self.mobile.discard_at = None;
             crate::picker::discard_others(std::path::Path::new(&self.s.source.file_path));
         }
-        if crate::filedlg::look_for_access(ctx)
+        crate::filedlg::look_for_access(ctx);
+        // allowed here or by a recording
+        if self.mobile.no_access
+            && crate::filedlg::shared_dir().is_some()
             && let Some((dir, _)) = self.mobile.files.take()
         {
             self.open_file_list(dir);
@@ -125,7 +128,7 @@ impl RustyAirSdrApp {
             (_, Err(why)) => crate::filedlg::set_notice(format!("The file could not be read: {why}.")),
             (PickFor::IqFile, Ok(files)) => match crate::picker::recording(&files).and_then(|p| crate::picker::check(&p).map(|hint| (p, hint))) {
                 Ok((path, hint)) => {
-                    self.mobile.files = None;
+                    self.close_sheets();
                     self.use_file(&path);
                     self.mobile.discard_at = Some(ctx.input(|i| i.time) + DISCARD_AFTER);
                     self.show_phone_tab(PhoneTab::Spectrum);

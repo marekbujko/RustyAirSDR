@@ -22,6 +22,7 @@ import android.provider.Settings;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.ArrayList;
@@ -43,8 +44,6 @@ public class MainActivity extends NativeActivity {
     private static final int REQUEST_NOTIFICATIONS = 0x5243;
     /** The preference: the user answered the question for the notification permission. */
     private static final String ANSWERED = "answered_notifications";
-    /** The preference: the user refused the storage permission the last time. */
-    private static final String REFUSED = "refused_storage";
     /** The question comes at most this many times in one run. */
     private static final int MOST_QUESTIONS = 3;
     /** Most bytes of a picked file (a long IQ recording). */
@@ -136,7 +135,11 @@ public class MainActivity extends NativeActivity {
     public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(request, permissions, results);
         if (request == REQUEST_STORAGE && results.length > 0) {
-            getPreferences(MODE_PRIVATE).edit().putBoolean(REFUSED, results[0] != PackageManager.PERMISSION_GRANTED).apply();
+            try {
+                if (results[0] == PackageManager.PERMISSION_GRANTED) refused().delete(); else refused().createNewFile();
+            } catch (IOException e) {
+                // the next question comes without it too
+            }
         }
         if (request != REQUEST_NOTIFICATIONS) return;
         asking = false;
@@ -171,13 +174,18 @@ public class MainActivity extends NativeActivity {
         return dir.isDirectory() || dir.mkdirs() ? dir.getAbsolutePath() : "";
     }
 
+    /** This file is there: the user refused the storage permission the last time. Not in the backup, for a new install asks again. */
+    private File refused() {
+        return new File(getNoBackupFilesDir(), "refused_storage");
+    }
+
     /**
      * Says why the app needs the storage permission, then Android asks for it. When the user refused it for good,
      * Android does not ask any more: a button then leads to the settings of the app, and else nothing is shown.
      */
     private void askStorage(boolean button) {
         final String permission = Manifest.permission.WRITE_EXTERNAL_STORAGE;
-        final boolean never = getPreferences(MODE_PRIVATE).getBoolean(REFUSED, false) && !shouldShowRequestPermissionRationale(permission);
+        final boolean never = refused().exists() && !shouldShowRequestPermissionRationale(permission);
         if (explaining || isFinishing() || (never && !button)) return;
         explaining = true;
         String text = "RustyAirSDR saves recordings and pictures in Download/RustyAirSDR, where a file manager can open them. "
@@ -189,7 +197,11 @@ public class MainActivity extends NativeActivity {
                 .setPositiveButton(never ? "Settings" : "Continue", new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface dialog, int which) {
                         if (never) {
-                            startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", getPackageName(), null)));
+                            try {
+                                startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", getPackageName(), null)));
+                            } catch (Exception e) {
+                                // a phone without this screen: the text in the app says where the setting is
+                            }
                         } else {
                             requestPermissions(new String[] { permission }, REQUEST_STORAGE);
                         }

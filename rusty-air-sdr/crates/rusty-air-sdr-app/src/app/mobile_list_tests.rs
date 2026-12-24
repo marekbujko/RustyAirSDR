@@ -143,3 +143,21 @@ fn the_lessons_of_a_first_start_fit_a_phone() {
         assert!(bad.is_empty(), "{size:?}: {bad:#?}");
     }
 }
+
+#[test]
+fn a_file_of_the_list_that_the_library_opened_is_not_under_the_library() {
+    let dir = recordings("over");
+    let mut h = phone_with("rec_library", &dir, PHONE);
+    assert!(h.state().0.mobile.sheets.contains("rec_library"));
+    h.state_mut().0.open_file_list(dir.clone());
+    h.run();
+    h.run();
+    // the file is a row of the Library too, below the list
+    let rows: Vec<_> = h.query_all_by_label(IQ).collect();
+    rows.last().expect("the file").click();
+    h.run();
+    h.run();
+    assert!(h.state().0.mobile.sheets.is_empty() && h.state().0.mobile.files.is_none());
+    assert_eq!(h.state().0.mobile.tab, crate::widgets::phone_bar::PhoneTab::Spectrum);
+    let _ = std::fs::remove_dir_all(dir);
+}
