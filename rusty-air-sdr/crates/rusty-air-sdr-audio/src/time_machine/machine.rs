@@ -3,6 +3,7 @@
 
 use super::save::save;
 use super::*;
+use crate::wav::nth_path;
 
 impl Ring {
     fn cap(&self) -> u64 {
@@ -23,8 +24,8 @@ impl Ring {
         self.filling.load(Ordering::Relaxed).saturating_sub(self.cap())
     }
     /// What comes from now on does not belong to a clip that is being saved.
-    pub(super) fn end_clip(&self) {
-        self.cut.fetch_min(self.head.load(Ordering::Acquire), Ordering::AcqRel);
+    pub(super) fn end_clip(&self, why: Reason) {
+        self.cut.fetch_min(why.at(self.head.load(Ordering::Acquire)), Ordering::AcqRel);
     }
     /// The time at which the sample at `pos` came.
     pub(super) fn time_of(&self, pos: u64) -> SystemTime {
@@ -93,14 +94,14 @@ impl TimeMachineTap {
         r.head.store(h, Ordering::Release);
     }
 
-    /// Another frequency or rate: the history goes, and a clip that is being saved ends here.
-    pub(super) fn discard(&mut self) {
+    /// What comes next does not follow the history: it goes, and a clip that is being saved ends here.
+    pub(super) fn discard(&mut self, why: Reason) {
         self.acc = Complex32::default();
         self.acc_n = 0;
         if let Some(r) = &self.ring {
             r.base
                 .store(r.head.load(Ordering::Acquire), Ordering::Release);
-            r.end_clip();
+            r.end_clip(why);
         }
     }
 }
@@ -109,7 +110,7 @@ impl Drop for TimeMachineTap {
     /// The engine ended: a clip does not wait for more samples.
     fn drop(&mut self) {
         if let Some(r) = &self.ring {
-            r.enough.store(true, Ordering::Relaxed);
+            r.end_clip(Reason::Stopped);
         }
     }
 }
@@ -126,7 +127,7 @@ impl Tap for TimeMachineTap {
             TapEvent::Iq { samples, tuning } => {
                 if tuning.center != self.center || tuning.source_rate != self.rate {
                     self.refresh();
-                    self.discard();
+                    self.discard(Reason::Retuned);
                     self.center = tuning.center;
                     self.rate = tuning.source_rate;
                 }
@@ -134,9 +135,21 @@ impl Tap for TimeMachineTap {
             }
             TapEvent::Tuned(t) if t.center != self.center || t.source_rate != self.rate => {
                 self.refresh();
-                self.discard();
+                self.discard(Reason::Retuned);
                 self.center = t.center;
                 self.rate = t.source_rate;
+            }
+            // another run of the source: time is missing before it
+            TapEvent::Started => {
+                self.refresh();
+                self.discard(Reason::Stopped);
+            }
+            // the history stays: a clip of it can still be saved
+            TapEvent::Stopped => {
+                self.refresh();
+                if let Some(r) = &self.ring {
+                    r.end_clip(Reason::Stopped);
+                }
             }
             _ => {}
         }
@@ -186,7 +199,7 @@ impl TimeMachine {
         {
             let mut g = self.shared.ring.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(r) = g.take() {
-                r.end_clip();
+                r.end_clip(Reason::Setting);
             }
             self.shared.generation.fetch_add(1, Ordering::AcqRel);
         }
@@ -253,8 +266,9 @@ impl TimeMachine {
     }
 
     /// Saves the last `pre` seconds and the next `post` seconds around now
-    /// to `path` (a `.cs8` file; a `.sigmf-meta` beside it when `sigmf`).
-    /// Returns at once.
+    /// to `path` (a `.cs8` file; a `.sigmf-meta` beside it when `sigmf`), or
+    /// to `path` with a number when a clip has that name already (see
+    /// [`TimeMachineStats::last_path`]). Returns at once.
     pub fn trigger(
         &mut self,
         path: &Path,
@@ -269,8 +283,9 @@ impl TimeMachine {
         }
         let pre = if pre.is_finite() { pre.max(0.0) } else { 0.0 };
         let post = if post.is_finite() { post.max(0.0) } else { 0.0 };
-        // first: a retune from now on ends this clip
-        r.cut.store(u64::MAX, Ordering::Release);
+        // first: a retune from now on ends this clip. A swap, not a store: the tap moves `base` and then `cut`, so
+        // either this sees the new `base`, or the cut comes after the swap and stays
+        r.cut.swap(u64::MAX, Ordering::AcqRel);
         let head = r.head.load(Ordering::Acquire);
         let base = r.base.load(Ordering::Acquire);
         let oldest = base.max(head.saturating_sub(r.cap()));
@@ -299,7 +314,9 @@ impl TimeMachine {
             .error
             .clear();
         self.saving = Arc::downgrade(&r);
-        let path = path.to_path_buf();
+        // two clips in one second have the same name: both stay
+        let taken = |p: &PathBuf| p.exists() || p.with_extension("sigmf-meta").exists();
+        let path = (1..).map(|n| nth_path(path, n)).find(|p| !taken(p)).unwrap_or_else(|| path.to_path_buf());
         let th = std::thread::Builder::new()
             .name("rusty-air-sdr-tmsave".into())
             .spawn(move || save(sh, r, path, start, end, center, sigmf))

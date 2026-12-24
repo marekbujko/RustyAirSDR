@@ -17,8 +17,8 @@ pub(super) fn save(
 ) {
     let mut when = r.time_of(start);
     let mut err = String::new();
-    // the clip ends before its time: a retune, a new ring, the end of the app
-    let mut early = false;
+    // the clip ends before its time
+    let mut early = None;
     let (mut written, mut missing, mut gap) = (0u64, 0u64, 0u64);
     let meta = |when: SystemTime, samples: u64| {
         let info = SigmfInfo {
@@ -33,11 +33,18 @@ pub(super) fn save(
         write_sigmf_beside(&path, info)
     };
     // before the data file: the library lists the clip by the meta file, from the first moment
-    if sigmf && let Err(e) = meta(when, 0) {
-        // not an error yet: the end of the clip tries again and tells
-        log::warn!("the SigMF file of a running clip: {e}");
+    let mut own_meta = false;
+    if sigmf {
+        match meta(when, 0) {
+            Ok(_) => own_meta = true,
+            // not an error yet: the end of the clip tries again and tells
+            Err(e) => log::warn!("the SigMF file of a running clip: {e}"),
+        }
     }
-    match std::fs::File::create(&path) {
+    // a file that came to this name since `trigger` stays as it is
+    let file = std::fs::File::create_new(&path);
+    let own_data = file.is_ok();
+    match file {
         Err(e) => err = crate::storage::cannot_create(&path, &e),
         Ok(f) => {
             let mut f = std::io::BufWriter::with_capacity(1 << 20, f);
@@ -47,15 +54,15 @@ pub(super) fn save(
             let mut blk = Vec::with_capacity(1 << 21);
             while pos < end {
                 if r.cancel.load(Ordering::Relaxed) {
-                    early = true;
+                    early = Some(Reason::Stopped);
                     break;
                 }
                 // `cut` after `head`: a head with samples after a cut is never taken without it
                 let head = r.head.load(Ordering::Acquire);
-                let cut = r.cut.load(Ordering::Acquire);
+                let (cut, why) = Reason::of(r.cut.load(Ordering::Acquire));
                 if cut < end {
                     end = cut.max(pos);
-                    early = true;
+                    early = Some(why);
                 }
                 if head != last_head {
                     last_head = head;
@@ -66,8 +73,12 @@ pub(super) fn save(
                     end = upto.max(pos);
                 }
                 if upto <= pos {
-                    if r.enough.load(Ordering::Relaxed) || last_move.elapsed() > Duration::from_secs(3) {
-                        break; // the app closes or the radio stopped: keep what there is
+                    if r.enough.load(Ordering::Relaxed) || pos >= end {
+                        break; // the app closes, or a cut: keep what there is
+                    }
+                    if last_move.elapsed() > Duration::from_secs(3) {
+                        early = Some(Reason::Stopped);
+                        break;
                     }
                     std::thread::sleep(Duration::from_millis(10));
                     continue;
@@ -114,8 +125,11 @@ pub(super) fn save(
     }
     let ok = err.is_empty();
     if !ok {
-        let _ = std::fs::remove_file(&path);
-        if sigmf {
+        // only what this clip made
+        if own_data {
+            let _ = std::fs::remove_file(&path);
+        }
+        if own_meta {
             let _ = std::fs::remove_file(path.with_extension("sigmf-meta"));
         }
     } else if sigmf && let Err(e) = meta(when, written) {
@@ -126,8 +140,8 @@ pub(super) fn save(
         let s = gap as f64 / r.rate;
         err = format!("the clip is saved, but {s:.3} s inside it are empty: the storage was too slow");
     }
-    if ok && early && err.is_empty() {
-        err = "the clip is saved, but it ends early: the frequency, the sample rate or a Rewind setting changed".into();
+    if let Some(why) = early.filter(|_| ok && err.is_empty()) {
+        err = format!("the clip is saved, but it ends early: {}", why.text());
     }
     let mut res = sh.results.lock().unwrap_or_else(|e| e.into_inner());
     if ok {

@@ -309,8 +309,7 @@ fn a_running_clip_has_its_meta_file_and_a_failed_one_leaves_nothing() {
     // the data file cannot be made
     let r = d.join("c.cs8");
     std::fs::create_dir_all(&r).unwrap();
-    tm.trigger(&r, 1.0, 0.0, 101e6, true).unwrap();
-    tm.wait();
+    super::save::save(tm.shared.clone(), tm.ring().unwrap(), r.clone(), 0, 100, 101e6, true);
     assert!(tm.stats().error.contains("cannot create"), "{}", tm.stats().error);
     std::fs::remove_dir(&r).unwrap();
     let mut left: Vec<_> = std::fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
@@ -334,5 +333,75 @@ fn a_clip_does_not_wait_when_its_tap_is_gone() {
     tm.wait();
     assert!(t0.elapsed() < Duration::from_secs(2));
     has(&p, 0, 10_000);
+    std::fs::remove_dir_all(d).ok();
+}
+
+/// Two clips in one second: the second one leaves the first alone, also when it fails.
+#[test]
+fn a_clip_leaves_an_earlier_one_of_the_same_name_alone() {
+    let d = dir("names");
+    let mut tm = TimeMachine::new();
+    let mut tap = tm.tap();
+    tm.configure(4.0, 10_000.0, 1, 16);
+    feed(&mut tap, &tun(100e6), 0, 10_000);
+    let p = d.join("a.cs8");
+    tm.trigger(&p, 1.0, 0.0, 100e6, true).unwrap();
+    tm.wait();
+    let meta = std::fs::read(p.with_extension("sigmf-meta")).unwrap();
+    // fails: no samples before the frequency changes
+    tm.trigger(&p, 0.0, 1.0, 100e6, true).unwrap();
+    feed(&mut tap, &tun(101e6), 0, 5000);
+    tm.wait();
+    assert!(!tm.stats().error.is_empty());
+    assert_eq!(std::fs::read_dir(&d).unwrap().count(), 2);
+    tm.trigger(&p, 1.0, 0.0, 101e6, true).unwrap();
+    tm.wait();
+    assert_eq!((tm.stats().error.as_str(), tm.stats().last_path), ("", d.join("a_2.cs8")));
+    has(&d.join("a_2.cs8"), 0, 5000);
+    has(&p, 0, 10_000);
+    assert_eq!(std::fs::read(p.with_extension("sigmf-meta")).unwrap(), meta);
+    assert!(d.join("a_2.sigmf-meta").exists());
+    std::fs::remove_dir_all(d).ok();
+}
+
+/// The radio is lost and comes back at the same frequency: the two parts have not one time.
+#[test]
+fn a_clip_and_the_history_end_where_the_radio_stops() {
+    let d = dir("lost");
+    let mut ctx = TapCtx::default();
+    // with a stop between, or a source that opens again at once
+    for stop in [true, false] {
+        let mut tm = TimeMachine::new();
+        let mut tap = tm.tap();
+        tm.configure(4.0, 10_000.0, 1, 16);
+        feed(&mut tap, &tun(100e6), 0, 10_000);
+        let p = d.join(format!("{stop}.cs8"));
+        tm.trigger(&p, 1.0, 60.0, 100e6, true).unwrap();
+        if stop {
+            tap.event(&TapEvent::Stopped, &mut ctx);
+            tm.wait();
+            assert_eq!(tm.stats().filled_seconds, 1.0, "what is in memory can still be saved");
+        }
+        tap.event(&TapEvent::Started, &mut ctx);
+        assert_eq!(tm.stats().filled_seconds, 0.0);
+        feed(&mut tap, &tun(100e6), 500, 10_000);
+        tm.wait();
+        let s = tm.stats();
+        assert_eq!((s.saves, s.last_seconds), (1, 1.0));
+        assert!(s.error.ends_with("ends early: the radio stopped"), "{}", s.error);
+        has(&p, 0, 10_000);
+    }
+    // an engine that starts again: its tap goes, and another one comes
+    let mut tm = TimeMachine::new();
+    let mut tap = tm.tap();
+    tm.configure(4.0, 10_000.0, 1, 16);
+    feed(&mut tap, &tun(100e6), 0, 10_000);
+    tm.trigger(&d.join("engine.cs8"), 1.0, 60.0, 100e6, true).unwrap();
+    drop(tap);
+    let mut tap = tm.tap();
+    feed(&mut tap, &tun(100e6), 500, 10_000);
+    tm.wait();
+    assert!(tm.stats().error.ends_with("ends early: the radio stopped"), "{}", tm.stats().error);
+    has(&d.join("engine.cs8"), 0, 10_000);
     std::fs::remove_dir_all(d).ok();
 }

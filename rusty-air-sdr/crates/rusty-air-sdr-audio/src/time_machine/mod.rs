@@ -9,8 +9,10 @@
 //! wait after it; a save thread copies that window out of the ring and
 //! writes one `.cs8` file with SigMF metadata. A memory budget limits the
 //! ring; a decimation (boxcar mean of 2, 4, 8 or 16) stretches it. A retune
-//! throws the history away (it was at another centre frequency) and ends a
-//! clip that waits for its last seconds.
+//! throws the history away (it was at another centre frequency), and so does
+//! a source that starts again (its samples do not follow the ones of
+//! before). A retune and a radio that stops end a clip that waits for its
+//! last seconds.
 
 use crate::iqrec::{SigmfInfo, write_sigmf_beside};
 use crate::timefmt::iso_ms;
@@ -49,12 +51,46 @@ struct Ring {
     head_ms: AtomicU64,
     /// History older than this is not valid (a retune).
     base: AtomicU64,
-    /// A clip ends at this position: another frequency or rate comes after it (`u64::MAX`: none).
+    /// A clip ends at this position, for this reason ([`Reason::at`]; `u64::MAX`: none).
     cut: AtomicU64,
     /// The save that runs ends at once, with what it wrote.
     cancel: AtomicBool,
     /// The save that runs ends with what it has.
     enough: AtomicBool,
+}
+
+/// Why what comes next does not belong to a clip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reason {
+    /// The source was closed, or gives nothing.
+    Stopped,
+    Retuned,
+    /// The memory was made again, or Rewind went off.
+    Setting,
+}
+
+impl Reason {
+    /// The value of [`Ring::cut`] for a clip that ends at `pos`. The least one counts: the first position, and there
+    /// the first reason of the list (a radio that stops can also change its frequency).
+    fn at(self, pos: u64) -> u64 {
+        pos << 2 | self as u64
+    }
+    /// The position and the reason of a value of [`Ring::cut`].
+    fn of(cut: u64) -> (u64, Reason) {
+        let r = match cut & 3 {
+            0 => Reason::Stopped,
+            1 => Reason::Retuned,
+            _ => Reason::Setting,
+        };
+        (cut >> 2, r)
+    }
+    fn text(self) -> &'static str {
+        match self {
+            Reason::Stopped => "the radio stopped",
+            Reason::Retuned => "the frequency or the sample rate changed",
+            Reason::Setting => "a Rewind setting changed",
+        }
+    }
 }
 
 /// What the time machine holds and did.
