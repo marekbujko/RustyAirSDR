@@ -185,6 +185,7 @@ impl LibraryPanel {
     /// The phone: two lines for each recording; a tap opens its buttons and its note below it.
     fn phone_rows(&mut self, ui: &mut Ui, shown: &[RecRow]) -> Act {
         let mut act = Act::default();
+        let mut pick = None;
         for r in shown {
             let on = self.selected.as_ref() == Some(&r.path);
             let date = if r.modified > 0 { format!("{} UTC", Utc::from_unix(r.modified).text()) } else { String::new() };
@@ -192,7 +193,7 @@ impl LibraryPanel {
             let second = [date, length_text(r.seconds), rate_text(r), center_text(r), r.mode.clone(), kind.to_owned()].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(", ");
             let row = crate::widgets::sheet::two_lines(ui, on, &r.name, &second);
             if row.clicked() {
-                self.selected = (!on).then(|| r.path.clone());
+                pick = Some((!on).then(|| r.path.clone()));
             }
             if !on {
                 continue;
@@ -211,6 +212,10 @@ impl LibraryPanel {
             act.save |= self.note_field(ui, r, ui.available_width());
             ui.separator();
         }
+        // after the rows: the note of the open one must still be drawn to say that it was edited
+        if let Some(p) = pick {
+            self.selected = p;
+        }
         act
     }
 }
@@ -226,7 +231,7 @@ impl Panel for LibraryPanel {
         PanelGroup::Radio
     }
     fn window_size(&self) -> [f32; 2] {
-        [980.0, 460.0]
+        [1120.0, 460.0]
     }
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
         let dir_now = self.dir.lock().map(|d| d.clone()).unwrap_or_default();

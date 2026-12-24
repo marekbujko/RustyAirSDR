@@ -62,7 +62,8 @@ impl PanoPanel {
         let h = if phone { TOUCH_H } else { 0.0 };
         ui.horizontal_wrapped(|ui| {
             let label = if run { "Stop" } else { "Start panorama" };
-            if ui.add(egui::Button::new(label).min_size(vec2(0.0, h))).clicked() {
+            // one width for both words: the button beside it stays where it is
+            if ui.add(egui::Button::new(label).min_size(vec2(112.0, h))).clicked() {
                 if run {
                     self.stop();
                 } else {

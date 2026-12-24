@@ -12,6 +12,29 @@ use egui::{Panel, Ui};
 const SPECTRUM_MIN: f32 = 420.0;
 const PANEL_MIN: f32 = 260.0;
 
+/// What is known of the width of a side panel: the one that the user gave it, and the one it was drawn with.
+type SideWidth = (f32, f32);
+
+/// The widths that the side panel `name` may have in this frame. egui keeps only the last width, so a panel that gave
+/// way in a narrow window would stay narrow: with room again it gets the width back that the user gave it.
+fn side_range(ui: &Ui, name: &'static str, default: f32, min: f32, max: f32) -> std::ops::RangeInclusive<f32> {
+    let (wanted, last) = ui.data(|d| d.get_temp::<SideWidth>(egui::Id::unique((name, "width")))).unwrap_or((default, default));
+    let back = wanted.min(max);
+    if last < back - 0.5 { back..=back } else { min.min(max)..=max }
+}
+
+/// Keeps the width that the panel was drawn with. At its widest it gave way (or was dragged there): that is not a width
+/// that the user asked for, unless it is more than that.
+fn side_drawn(ui: &Ui, name: &'static str, default: f32, width: f32, max: f32) {
+    ui.data_mut(|d| {
+        let v = d.get_temp_mut_or_insert_with::<SideWidth>(egui::Id::unique((name, "width")), || (default, width));
+        if width < max - 0.5 || width > v.0 {
+            v.0 = width;
+        }
+        v.1 = width;
+    });
+}
+
 impl RustyAirSdrApp {
     /// The RX tab: the top bar, the left panel, the mode's right panel, the
     /// spectrum and the waterfall.
@@ -41,14 +64,15 @@ impl RustyAirSdrApp {
         // a narrow window: the panels give way before the spectrum does
         let open = if self.s.show_left && self.s.show_decodes { 2.0 } else { 1.0 };
         let side_max = ((ui.available_width() - SPECTRUM_MIN) / open).max(PANEL_MIN);
-        // a window too narrow for a panel's own width has widths of its own: egui keeps the last one, so the panels
-        // would stay narrow when the window is wide again
-        let id = |wide: &'static str, narrow: &'static str, width: f32| if side_max < width { narrow } else { wide };
         if self.s.show_left {
-            Panel::left(id("left-panel", "left-panel-narrow", 330.0)).resizable(true).default_size(330.0).size_range(240.0..=side_max).show(ui, |ui| self.left_panel(ui));
+            let range = side_range(ui, "left-panel", 330.0, 240.0, side_max);
+            let r = Panel::left("left-panel").resizable(true).default_size(330.0).size_range(range).show(ui, |ui| self.left_panel(ui));
+            side_drawn(ui, "left-panel", 330.0, r.response.rect.width(), side_max);
         }
         if self.s.show_decodes {
-            let r = Panel::right(id("decode-panel", "decode-panel-narrow", 400.0)).resizable(true).default_size(400.0).size_range(PANEL_MIN..=side_max).show(ui, |ui| self.right_panel(ui));
+            let range = side_range(ui, "decode-panel", 400.0, PANEL_MIN, side_max);
+            let r = Panel::right("decode-panel").resizable(true).default_size(400.0).size_range(range).show(ui, |ui| self.right_panel(ui));
+            side_drawn(ui, "decode-panel", 400.0, r.response.rect.width(), side_max);
             tour::mark(ui.ctx(), Anchor::Panel, r.response.rect);
         }
         egui::CentralPanel::default().show(ui, |ui| {

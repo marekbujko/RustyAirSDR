@@ -125,7 +125,7 @@ impl RadiosPanel {
             let p = b.pool.find(id).cloned();
             (p.as_ref().map(|r| r.role), p.and_then(|r| r.task))
         };
-        ui.set_width(CARD_W);
+        ui.set_width(CARD_W.min(ui.available_width()));
         ui.label(RichText::new(&row.name).strong());
         ui.label(RichText::new(format!("{} {}", row.driver, row.args)).weak().monospace());
         let me = mine == Some(row.key.as_str());

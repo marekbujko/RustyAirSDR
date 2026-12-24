@@ -14,13 +14,16 @@ pub(super) const STOPPED: &str = "Press Start first: a stopped receiver gives no
 pub(super) const TIP_SIGMF: &str = "Write a SigMF metadata file beside the IQ file";
 const TIP_KEEP: &str = "Audio recording continues when you change the mode or the frequency, or stop the receiver. Off: it stops by itself then. The Stop button always works.";
 
-/// What became of a recording that ended.
-fn saved_text(what: &str, files: u32, seconds: f64, name: &str) -> String {
-    match files {
+/// What became of a recording that ended; `failed`: the error is shown beside it. None: nothing to add to the error.
+fn saved_text(what: &str, files: u32, seconds: f64, name: &str, failed: bool, gated: bool) -> Option<String> {
+    let saved = if failed { "Saved until the error" } else { "Saved" };
+    Some(match files {
+        0 if failed => return None,
+        0 if gated => format!("No {what} was saved: with Skip silence on, only a signal is, and none came."),
         0 => format!("No {what} was saved: nothing came while it recorded."),
-        1 => format!("Saved {what}, {seconds:.1} s: {name}"),
-        n => format!("Saved {what}, {seconds:.1} s in {n} files, the last is {name}"),
-    }
+        1 => format!("{saved}: {what}, {seconds:.1} s, {name}"),
+        n => format!("{saved}: {what}, {seconds:.1} s in {n} files, the last is {name}"),
+    })
 }
 
 impl RecorderPanel {
@@ -69,13 +72,19 @@ impl RecorderPanel {
 
     /// Where the last recording went, until the next one starts.
     pub(super) fn saved_lines(&self, ui: &mut Ui) {
+        // a recording that did not start: the line of the one before would read as its result
+        if !self.error.is_empty() {
+            return;
+        }
         let (q, a) = (self.iq.stats(), self.audio.stats());
         let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        for (what, active, path, files, length) in [("IQ", q.active, &q.path, u32::from(q.bytes > 0), q.seconds), ("audio", a.active, &a.path, a.files, a.seconds)] {
+        let iq = ("IQ", q.active, &q.path, u32::from(q.bytes > 0), q.seconds, !q.error.is_empty(), false);
+        let audio = ("audio", a.active, &a.path, a.files, a.seconds, !a.error.is_empty(), self.s.gated);
+        for (what, active, path, files, length, failed, gated) in [iq, audio] {
             if active || path.as_os_str().is_empty() {
                 continue;
             }
-            let line = saved_text(what, files, length, &name(path));
+            let Some(line) = saved_text(what, files, length, &name(path), failed, gated) else { continue };
             ui.add(egui::Label::new(egui::RichText::new(line).weak()).wrap()).on_hover_text(path.to_string_lossy());
         }
     }
@@ -204,8 +213,11 @@ mod tests {
 
     #[test]
     fn an_ended_recording_says_what_was_saved() {
-        assert_eq!(saved_text("audio", 1, 2.25, "a.wav"), "Saved audio, 2.2 s: a.wav");
-        assert_eq!(saved_text("audio", 3, 9.0, "a_3.wav"), "Saved audio, 9.0 s in 3 files, the last is a_3.wav");
-        assert!(saved_text("IQ", 0, 0.0, "x.cs8").starts_with("No IQ was saved"), "no name of a file that is empty");
+        let ok = |files, gated| saved_text("audio", files, 2.25, "a.wav", false, gated).unwrap();
+        assert_eq!(ok(1, false), "Saved: audio, 2.2 s, a.wav");
+        assert_eq!(ok(3, true), "Saved: audio, 2.2 s in 3 files, the last is a.wav");
+        assert!(ok(0, false).contains("nothing came") && ok(0, true).contains("Skip silence"), "no name of a file that is not there");
+        assert_eq!(saved_text("IQ", 0, 0.0, "x.cs8", true, false), None, "the error says it");
+        assert!(saved_text("IQ", 1, 3.0, "x.cs8", true, false).unwrap().starts_with("Saved until the error"));
     }
 }

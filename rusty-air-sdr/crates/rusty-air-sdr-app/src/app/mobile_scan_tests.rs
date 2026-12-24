@@ -233,7 +233,7 @@ fn no_row_of_a_page_runs_off_the_phone() {
 }
 
 /// Everything under Advanced of the Sweep range page is inside the screen, each field has its own name, and the switch
-/// of the HackRF's firmware is there only with a HackRF.
+/// of the HackRF's firmware is off without a HackRF.
 #[test]
 fn the_advanced_sweep_options_fit_a_phone() {
     for size in [vec2(320.0, 1600.0), vec2(390.0, 1600.0)] {
@@ -256,6 +256,7 @@ fn the_advanced_sweep_options_fit_a_phone() {
             let r = h.get_by_label(label).rect();
             assert!(r.right() <= size.x + 0.5, "{label} at {}: {r:?}", size.x);
         }
-        assert!(h.query_by_label("HackRF firmware sweep").is_none());
+        let fw = h.get_by_label("HackRF firmware sweep");
+        assert!(fw.accesskit_node().is_disabled() && fw.rect().right() <= size.x + 0.5, "only a HackRF has it");
     }
 }

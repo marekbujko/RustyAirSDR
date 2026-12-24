@@ -60,9 +60,9 @@ impl TimeMachinePanel {
     fn clip_lines(&self, ui: &mut Ui, st: &rusty_air_sdr_audio::TimeMachineStats) {
         if st.saving {
             ui.add(egui::ProgressBar::new((st.save_pct / 100.0) as f32).desired_width(200.0_f32.min(ui.available_width())));
-        } else if st.saves > 0 {
+        } else if st.saves > 0 && self.error.is_empty() && st.error.is_empty() {
             let name = st.last_path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let line = format!("Saved clip, {:.1} s: {name}", st.last_seconds);
+            let line = format!("Saved: clip, {:.1} s, {name}", st.last_seconds);
             ui.add(egui::Label::new(egui::RichText::new(line).weak()).wrap()).on_hover_text(st.last_path.to_string_lossy());
         }
         for e in [&st.error, &self.error] {

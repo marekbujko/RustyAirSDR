@@ -112,3 +112,19 @@ fn the_iq_file_window_fits_a_small_phone() {
     }
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn a_side_panel_that_gave_way_gets_its_width_back() {
+    let (wide, narrow) = (vec2(1500.0, 860.0), vec2(1000.0, 860.0));
+    let mut h = dmr_window(wide);
+    let left = |h: &Harness<'static, State>| h.get_by_label("<<").rect().right();
+    let before = left(&h);
+    h.set_size(narrow);
+    h.run();
+    h.run();
+    assert!(left(&h) < before - 20.0, "the panel gives way: {before} {}", left(&h));
+    h.set_size(wide);
+    h.run();
+    h.run();
+    assert!((left(&h) - before).abs() < 2.0, "{before} {}", left(&h));
+}

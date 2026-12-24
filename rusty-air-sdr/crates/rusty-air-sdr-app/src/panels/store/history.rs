@@ -4,6 +4,7 @@
 //! `store_history`: the decode history (the sessions are in `sessions`).
 
 use super::*;
+use crate::widgets::phone_bar::small_button;
 
 /// The engine tap of the store: it forwards the decodes and the state
 /// changes to the store's feed (a copy into a bounded queue; never blocks).
@@ -28,6 +29,11 @@ impl rusty_air_sdr_engine::Tap for StoreTap {
     }
 }
 
+/// The search when the window opens: everything, the newest 1000 shown.
+fn first_query() -> Query {
+    Query { limit: 1000, ..Default::default() }
+}
+
 pub(super) struct HistoryPanel {
     pub(super) sh: Sh,
     q: Query,
@@ -49,10 +55,7 @@ impl HistoryPanel {
     pub(super) fn new(sh: Sh) -> Self {
         HistoryPanel {
             sh,
-            q: Query {
-                limit: 1000,
-                ..Default::default()
-            },
+            q: first_query(),
             hours: 0,
             page: None,
             pending: None,
@@ -147,9 +150,11 @@ impl Panel for HistoryPanel {
         if let Some(f) = self.pending.as_mut()
             && let Some(p) = f()
         {
+            // the picked decode stays picked when new ones push it down
+            let old = self.selected.and_then(|i| self.page.as_ref()?.records.get(i).cloned());
+            self.selected = old.and_then(|o| p.records.iter().position(|r| (r.t, &r.mode, &r.s) == (o.t, &o.mode, &o.s)));
             self.page = Some(p);
             self.pending = None;
-            self.selected = None;
         }
         let phone = crate::widgets::sheet::phone(ui);
         let mut changed = false;
@@ -186,7 +191,7 @@ impl Panel for HistoryPanel {
             changed |= ui.checkbox(&mut self.q.pos_only, "with position").changed();
             if self.q.session != 0 {
                 ui.label(format!("session {}", self.q.session));
-                if ui.small_button("x").clicked() {
+                if small_button(ui, "x").clicked() {
                     self.q.session = 0;
                     changed = true;
                 }
@@ -199,17 +204,18 @@ impl Panel for HistoryPanel {
         if self.pending.is_none() && (changed || (store.generation() != self.last_gen && due)) {
             self.run_query(&store);
         }
+        let keeps = self.sh.borrow().settings.keep_history;
         let damaged = self.page.as_ref().map_or(0, |p| p.damaged);
         if self.page.as_ref().is_some_and(|p| p.total == 0) {
             ui.add(egui::Label::new("Every message that a receiver decodes is kept here, with its time, mode and frequency.").wrap());
             if self.hours > 0 || self.q.pos_only || self.q.session != 0 || !self.q.text.is_empty() || !self.q.mode.is_empty() {
                 ui.weak("Nothing in the history matches the search.");
                 if ui.button("Clear search").clicked() {
-                    (self.q, self.hours) = (Query::default(), 0);
+                    (self.q, self.hours) = (first_query(), 0);
                     self.run_query(&store);
                 }
             } else {
-                ui.weak("Nothing was decoded yet.");
+                ui.weak(if keeps { "The history is empty." } else { "The history is off: switch it on under Storage." });
             }
             if damaged > 0 {
                 ui.weak(format!("{damaged} damaged lines skipped"));
@@ -318,8 +324,7 @@ impl Panel for HistoryPanel {
                     st.bytes as f64 / 1e6,
                     store.history_dir().display()
                 ));
-                if ui
-                    .small_button("Open folder")
+                if small_button(ui, "Open folder")
                     .on_hover_text("One JSON lines file per UTC day, every decode with its fields")
                     .clicked()
                     && let Err(e) = crate::widgets::codecs::open_folder(&store.history_dir())
