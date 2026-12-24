@@ -8,6 +8,7 @@ use super::*;
 
 impl Worker {
     pub(super) fn close_source(&mut self) {
+        self.reopened |= self.source.is_some();
         self.source = None;
         self.retry_at = None;
         self.pace = None;

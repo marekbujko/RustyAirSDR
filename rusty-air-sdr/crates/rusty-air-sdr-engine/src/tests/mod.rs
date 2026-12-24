@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 mod amp;
 mod audio;
 mod band;
+mod breaks;
 mod commands;
 mod counts;
 mod dc;

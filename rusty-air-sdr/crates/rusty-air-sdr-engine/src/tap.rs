@@ -138,7 +138,11 @@ pub enum TapEvent<'a> {
     Status(&'a RxStatus),
     /// The mode, the frequency or the rate changed (also after a source opens).
     Tuned(&'a Tuning),
-    /// The engine started reading a source.
+    /// The engine started reading a source; it comes before the first block.
+    /// It comes again, with no `Stopped` before it, when the source was
+    /// closed and opened again at once (another input, another rate of the
+    /// radio, Stop and Start): the samples do not follow those of before.
+    /// A tap that is added while the engine reads gets it too, alone.
     Started,
     /// The engine stopped (by command or source error).
     Stopped,

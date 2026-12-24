@@ -43,6 +43,7 @@ mod radio;
 pub(crate) mod listen;
 pub(crate) mod second;
 mod step;
+mod tell;
 
 use pipeline::dispatch;
 #[cfg(test)]
@@ -132,6 +133,8 @@ struct TapEntry {
     name: String,
     mask: TapMask,
     tap: Box<dyn Tap>,
+    /// Not told yet how things are (tell.rs).
+    fresh: bool,
 }
 
 /// Most injected decodes handled per loop.
@@ -258,7 +261,10 @@ pub(crate) struct Worker {
     tune_seq: u64,
     follow_seq: u64,
     last_tuning: Option<Tuning>,
+    /// The taps were told `Started` last.
     was_reading: bool,
+    /// A source was closed since the taps were told the state: the samples of the next one do not follow its own.
+    reopened: bool,
     /// The FFT size is automatic (`Command::SetFftSize(0)`), else the size
     /// asked for.
     fft_auto: bool,
