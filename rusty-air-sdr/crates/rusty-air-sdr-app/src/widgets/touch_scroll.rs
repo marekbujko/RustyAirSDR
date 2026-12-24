@@ -5,13 +5,17 @@
 //!
 //! egui gives a drag to the value button or slider under the finger, whatever its direction: a scroll through the
 //! recorder changed "1.5 s hang" to 27.7 s, unseen. Here the page under the control gets the finger first. Only when
-//! the finger moves sideways does the control get it; a tap works as before. A mouse does not come here.
+//! the finger moves sideways does the control get it; a tap works as before. Without a page to scroll (it fits on the
+//! screen) a finger that moves up or down does nothing. A mouse does not come here.
 
 use egui::{Context, Event, Id, Plugin, Pos2, RawInput, TouchPhase, Ui};
 use std::collections::BTreeSet;
 
 /// The heights of a control in a row of a page: lower is a line that is moved, higher is a picture or a map.
 const CONTROL_H: std::ops::RangeInclusive<f32> = 12.0..=72.0;
+
+/// A narrower one is the corner of a window that is resized.
+const CONTROL_W: f32 = 30.0;
 
 /// A finger that moves less than this is a tap (points; egui has the same for a click).
 const TAP: f32 = 6.0;
@@ -40,7 +44,7 @@ pub struct TouchScroll {
 }
 
 impl TouchScroll {
-    /// The control under `pos` and the scrolled page that it is in.
+    /// The control under `pos` and what gets the finger before it: the scrolled page that it is in, or nothing.
     fn find(ctx: &Context, pos: Pos2) -> Option<(Held, Id)> {
         let layer = ctx.layer_id_at(pos)?;
         let window = layer.id.with("move");
@@ -65,10 +69,10 @@ impl TouchScroll {
             }
             let (_, control, page) = near?;
             let size = control.rect.size();
-            if !control.sense.senses_drag() || size.y < *CONTROL_H.start() || size.y > 1.5 * size.x || keep.0.contains(&control.id.value()) {
+            if control.id == window || !control.sense.senses_drag() || size.y < *CONTROL_H.start() || size.y > 1.5 * size.x || size.x < CONTROL_W || keep.0.contains(&control.id.value()) {
                 return None;
             }
-            Some((Held { control: control.id, no_click: !control.sense.senses_click(), start: pos }, page?))
+            Some((Held { control: control.id, no_click: !control.sense.senses_click(), start: pos }, page.unwrap_or(Id::unique("touch-scroll-nothing"))))
         })
     }
 }
@@ -134,8 +138,16 @@ mod tests {
     }
 
     fn page() -> Harness<'static, Page> {
-        let mut h = Harness::builder().with_size(vec2(300.0, 400.0)).with_accessibility_check(false).build_ui_state(
-            |ui, p: &mut Page| {
+        let mut h = page_of(900.0);
+        // egui scrolls with a finger from the second touch on: the first one tells it that there is a touch screen
+        drag(&mut h, egui::pos2(150.0, 100.0), Vec2::ZERO);
+        h
+    }
+
+    /// The page with `below` points under its controls.
+    fn page_of(below: f32) -> Harness<'static, Page> {
+        let mut h = Harness::builder().with_size(vec2(300.0, 400.0)).with_max_steps(40).with_accessibility_check(false).build_ui_state(
+            move |ui, p: &mut Page| {
                 let out = egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                     ui.spacing_mut().interact_size.y = 46.0;
                     ui.add_space(200.0);
@@ -144,7 +156,7 @@ mod tests {
                     let r = ui.add(egui::Button::new("talk").sense(egui::Sense::click_and_drag()));
                     keep_finger(ui, r.id);
                     p.talk = r.is_pointer_button_down_on();
-                    ui.add_space(900.0);
+                    ui.add_space(below);
                 });
                 p.offset = out.state.clamped_offset().y;
             },
@@ -152,8 +164,6 @@ mod tests {
         );
         h.ctx.add_plugin(TouchScroll::default());
         h.run();
-        // egui scrolls with a finger from the second touch on: the first one tells it that there is a touch screen
-        drag(&mut h, egui::pos2(150.0, 100.0), Vec2::ZERO);
         h
     }
 
@@ -214,9 +224,28 @@ mod tests {
         assert_eq!(h.state().value, 1.5);
     }
 
+    /// The page fits on the screen, or it is the first touch after the start: there is nothing to scroll.
+    #[test]
+    fn a_swipe_on_a_page_that_does_not_scroll_leaves_the_value() {
+        for below in [0.0, 900.0] {
+            let mut h = page_of(below);
+            for by in [vec2(4.0, -90.0), vec2(-4.0, 90.0)] {
+                let at = value(&h);
+                drag(&mut h, at, by);
+                let at = h.get_by_role(egui::accesskit::Role::Slider).rect().center() + vec2(20.0, 0.0);
+                drag(&mut h, at, by);
+                assert_eq!((h.state().value, h.state().slider), (1.5, 50.0), "{below} {by:?}");
+            }
+        }
+        sideways(page_of(0.0));
+    }
+
     #[test]
     fn a_finger_sideways_changes_the_value() {
-        let mut h = page();
+        sideways(page());
+    }
+
+    fn sideways(mut h: Harness<'static, Page>) {
         let at = value(&h);
         drag(&mut h, at, vec2(80.0, 3.0));
         assert!(h.state().value > 10.0, "{}", h.state().value);
