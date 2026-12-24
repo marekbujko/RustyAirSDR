@@ -6,6 +6,7 @@
 
 use super::RustyAirSdrApp;
 use super::central::{Axis, POINTS_PER_STEP};
+use super::no_signal::signal_part;
 use crate::format::format_freq;
 use crate::widgets::spectrum::{Band, SpectrumOut};
 use crate::widgets::view::{FreqView, wheel_steps};
@@ -202,9 +203,9 @@ impl RustyAirSdrApp {
     /// small part of the view around it.
     pub(super) fn identify_region(&self, band: Band, axis: Axis, freq: Hz) -> (Hz, Hz) {
         let snap = &self.snap;
-        let hz_per_px = axis.hz_per_px();
         let faint = if self.s.faint_marks { snap.faint.as_deref().map(|f| f.signals.as_slice()) } else { None };
         let detail = snap.detail.as_deref().map(|d| crate::widgets::region::Fine { db: &d.spectrum, span: d.span, fft: d.fft_size });
-        crate::widgets::region::click_region(&snap.spectrum, detail, faint.unwrap_or(&[]), band, hz_per_px, axis.view.rate, freq)
+        let shown = crate::widgets::region::Shown { hz_per_px: axis.hz_per_px(), rate: axis.view.rate, valid: signal_part(band.rate, snap.dc_shift) };
+        crate::widgets::region::click_region(&snap.spectrum, detail, faint.unwrap_or(&[]), band, shown, freq)
     }
 }

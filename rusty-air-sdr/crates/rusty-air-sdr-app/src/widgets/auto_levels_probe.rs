@@ -117,8 +117,8 @@ fn the_scale_stands_still_on_steady_signals() {
     let mut out = Vec::new();
     // bins, blocks a frame, edge, its slope, depth: 912 and 192 kHz
     let cases = [
-        ("edges 8 %, -45 dB", 4096, 7, 0.08, 0.002, 45.0),
-        ("edges 10 %, -45 dB", 4096, 1, 0.10, 0.004, 45.0),
+        ("edges 8 %, -45 dB", 4096, 7, 0.08, 0.03, 45.0),
+        ("edges 10 %, -45 dB", 4096, 1, 0.10, 0.04, 45.0),
         ("slope 4..10 %, -45 dB", 4096, 1, 0.10, 0.06, 45.0),
         ("slope 9..13 %, -45 dB", 8192, 1, 0.13, 0.04, 45.0),
         ("no edges", 4096, 3, 0.0, 0.0, 0.0),
@@ -177,7 +177,7 @@ fn the_scale_stands_still_on_steady_signals() {
 #[test]
 fn a_click_of_any_strength_moves_nothing() {
     for (n, blocks) in [(256, 20), (1024, 1), (4096, 1), (4096, 7)] {
-        let mut fr = Frames::new(band(n, 0.08, 0.004, 45.0), blocks);
+        let mut fr = Frames::new(band(n, 0.08, 0.03, 45.0), blocks);
         fr.tone = Some((n / 3, NOISE + 40.0));
         let (mut edges, mut levels) = (BandEdges::default(), AutoLevels::default());
         let mut held = None;

@@ -36,7 +36,7 @@ fn the_floor_slider_beside_the_spectrum_lifts_and_hides_the_noise() {
 fn the_filter_edges_of_a_radio_do_not_move_the_scale() {
     use crate::widgets::auto_levels_probe::{Frames, NOISE, band};
     let mut r = Rig::new();
-    let mut frames = Frames::new(band(4096, 0.10, 0.02, 45.0), 1);
+    let mut frames = Frames::new(band(4096, 0.10, 0.04, 45.0), 1);
     let (mut first, mut n) = (None, 0);
     for i in 0..90 {
         std::sync::Arc::make_mut(&mut r.app.snap).spectrum = frames.next(0.0);
@@ -49,5 +49,8 @@ fn the_filter_edges_of_a_radio_do_not_move_the_scale() {
         }
     }
     let (bottom, _) = first.unwrap();
+    // the rows of the waterfall take their levels between the edges as well
+    let (lo, hi) = r.app.waterfall.newest_inner();
+    assert!((0.08..0.12).contains(&lo) && (0.88..0.92).contains(&hi), "{lo} {hi}");
     assert!(n > 50 && (NOISE - 16.0..NOISE - 10.0).contains(&bottom), "10 dB under the noise: {bottom}");
 }

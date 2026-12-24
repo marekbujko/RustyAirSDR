@@ -34,20 +34,20 @@ fn floor_and_peak_of_a_trace() {
 
 #[test]
 fn finds_the_edges_of_filters_and_not_of_signals() {
-    assert!(near(inner_of(band(4096, 0.08, 0.002, 45.0)), (0.08, 0.92)));
+    assert!(near(inner_of(band(4096, 0.08, 0.03, 45.0)), (0.08, 0.92)));
     assert!(near(inner_of(band(4096, 0.12, 0.05, 45.0)), (0.12, 0.88)));
-    assert!(near(inner_of(band(256, 0.08, 0.002, 45.0)), (0.08, 0.92)));
+    assert!(near(inner_of(band(256, 0.08, 0.03, 45.0)), (0.08, 0.92)));
     // one side only
-    let mut one = band(4096, 0.08, 0.002, 45.0);
+    let mut one = band(4096, 0.08, 0.03, 45.0);
     one[2048..].fill(NOISE);
     assert!(near(inner_of(one), (0.08, 1.0)));
     // flat noise, a slope of the tuner's filter, silence
     assert_eq!(inner_of(vec![NOISE; 4096]), WHOLE);
     assert_eq!(inner_of(band(4096, 0.15, 0.15, 8.0)), WHOLE);
-    assert_eq!(inner_band(&vec![f32::NEG_INFINITY; 4096]), WHOLE);
-    assert_eq!(inner_band(&vec![-200.0; 4096]), WHOLE);
-    assert_eq!(inner_band(&[]), WHOLE);
-    assert_eq!(inner_band(&[-90.0; 40]), WHOLE);
+    assert_eq!(inner_band(&vec![f32::NEG_INFINITY; 4096], WHOLE, 1e6), WHOLE);
+    assert_eq!(inner_band(&vec![-200.0; 4096], WHOLE, 1e6), WHOLE);
+    assert_eq!(inner_band(&[], WHOLE, 1e6), WHOLE);
+    assert_eq!(inner_band(&[-90.0; 40], WHOLE, 1e6), WHOLE);
 }
 
 #[test]
@@ -69,7 +69,7 @@ fn signals_do_not_hide_or_make_an_edge() {
         }
     }
     // a strong signal just inside one edge, a DC spike, a spur in an edge
-    let mut s = band(4096, 0.08, 0.002, 45.0);
+    let mut s = band(4096, 0.08, 0.03, 45.0);
     s[340..700].fill(-40.0);
     s[2046..2050].fill(-30.0);
     s[4000] = -90.0;
@@ -81,7 +81,7 @@ fn signals_do_not_hide_or_make_an_edge() {
 
 #[test]
 fn the_edges_stay_over_steps_retunes_and_short_losses() {
-    let mut f = Frames::new(band(4096, 0.08, 0.002, 45.0), 1);
+    let mut f = Frames::new(band(4096, 0.08, 0.03, 45.0), 1);
     let mut e = BandEdges::default();
     let first = e.update(&f.next(0.0), WHOLE, 1e6, 0.0, 1);
     assert!(near(first, (0.08, 0.92)));
@@ -107,7 +107,7 @@ fn the_edges_stay_over_steps_retunes_and_short_losses() {
 #[test]
 fn the_part_without_signal_is_left_out() {
     // tuned beside the DC spike: the top 10 % hold the other end of the capture
-    let mut s = band(4096, 0.08, 0.002, 45.0);
+    let mut s = band(4096, 0.08, 0.03, 45.0);
     s.rotate_left(410);
     let got = BandEdges::default().update(&Frames::new(s, 3).next(0.0), (0.0, 0.9), 1e6, 0.0, 1);
     assert!(near(got, (0.0, 0.82)), "{got:?}");

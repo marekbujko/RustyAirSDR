@@ -203,6 +203,12 @@ impl Waterfall {
         }
     }
 
+    /// The part between the filter edges that the newest row has (tests).
+    #[cfg(test)]
+    pub fn newest_inner(&self) -> (f64, f64) {
+        self.ring.inner(self.ring.head())
+    }
+
     /// True when the finer history is on the screen (tests).
     #[cfg(test)]
     pub fn fine_shown(&self) -> bool {

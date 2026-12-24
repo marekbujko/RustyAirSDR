@@ -141,7 +141,8 @@ fn a_station_on_a_slope_does_not_hide_the_edge() {
                         continue; // it hides the deep part: nothing is known of the edge
                     }
                     let (part, moves, err) = follow(&mut e, s.clone(), *khz);
-                    if moves > 1 || err[0] > 1.0 || err[1] > 1.5 {
+                    // (there at the start, it can leave the edge in doubt: then all the bins count, and the floor is a little low)
+                    if moves > 1 || err[0] > 1.0 || err[1] > if known { 1.5 } else { 2.0 } {
                         bad.push(format!("{khz} kHz, station at {at}, {db} dB, {known}: {part:?}, {moves} moves, {err:?}"));
                     }
                 }

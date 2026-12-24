@@ -281,6 +281,24 @@ fn right_click_menu_identifies_the_signal() {
 }
 
 #[test]
+fn identify_leaves_out_the_end_without_signal() {
+    let mut r = Rig::new();
+    // tuned 300 kHz beside the DC spike: the top eighth holds no signal; the other end is a filter edge
+    let s = &mut Arc::make_mut(&mut r.app.snap);
+    s.dc_shift = 300e3;
+    for (v, e) in s.spectrum.iter_mut().zip(crate::widgets::auto_levels_probe::band(4096, 0.10, 0.05, 45.0)) {
+        *v = e;
+    }
+    s.spectrum[3584..].fill(-160.0);
+    r.run(vec![]);
+    let g = &r.app.geom;
+    let axis = super::central::test_axis(g.view.unwrap(), g.x);
+    // only noise there: a small region, not all of the band
+    let (lo, hi) = r.app.identify_region_for_test(axis, 100.2e6);
+    assert!(hi - lo < 120e3, "{lo} {hi}");
+}
+
+#[test]
 fn a_zoomed_view_asks_for_a_finer_spectrum_and_draws_it() {
     let mut r = Rig::new();
     assert_eq!(r.app.spectrum_view, Some((0.0, 1.0)));
