@@ -34,6 +34,8 @@ pub struct Moved {
     pub failed: usize,
     /// Why the last of them could not be moved.
     pub why: String,
+    /// The files that got another name: where they were, and where they are now.
+    pub renamed: BTreeMap<PathBuf, PathBuf>,
 }
 
 /// Moves all files under `from` to the same place under `to`, and adds what it
@@ -82,6 +84,7 @@ fn move_dir(from: &Path, to: &Path, deep: bool, done: &mut Moved, progress: &mut
             Ok(n) => {
                 done.moved += files.len();
                 if n > 1 {
+                    done.renamed.extend(files.iter().cloned().zip(with_number(files, to, n)));
                     renamed.extend(files.iter().map(|f| (name_of(f), name_of(&numbered(f, n)))));
                 }
             }

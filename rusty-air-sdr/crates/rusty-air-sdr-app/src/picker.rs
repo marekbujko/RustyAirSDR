@@ -94,8 +94,10 @@ pub fn start(what: PickFor) -> Result<(), String> {
     match &r {
         Ok(()) => {
             *slot = Some(what);
-            // these were read when they came, or moved (`filedlg::keep_file`)
-            discard(&std::mem::take(&mut *TAKEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner)));
+            // these were read when they came, or moved (`filedlg::keep_file`), or their page was closed
+            let mut old = std::mem::take(&mut *TAKEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+            old.extend(GIVEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner).drain(..).map(|g| g.1));
+            discard(&old);
         }
         Err(why) => crate::filedlg::set_notice(format!("The file picker did not open: {why}.")),
     }

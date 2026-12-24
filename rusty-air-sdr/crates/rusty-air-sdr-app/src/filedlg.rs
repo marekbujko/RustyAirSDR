@@ -31,9 +31,10 @@ pub use fallback::FileDialog;
 mod access;
 mod export;
 mod open;
+mod renames;
 pub use access::*;
 pub use export::written;
-pub use open::{keep_file, read_file};
+pub use open::{forget_kept, keep_file, read_file};
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -133,6 +134,7 @@ pub fn start_shared_dir() {
         }
         // pictures and lists that were saved while the app had no access
         crate::move_files::move_top(&files, &shared, &mut done, &mut say);
+        renames::note(&data, &done.renamed);
         MOVES.fetch_add(1, std::sync::atomic::Ordering::Release);
         if let Some(t) = moved_text(&done, &shared) {
             log::info!("{t}");
@@ -193,6 +195,12 @@ pub const SSB: &str = "SSB conversations";
 /// The file at `path`, or where it is now when the start moved it to the
 /// shared folder (the IQ file that was the source before the update).
 pub fn moved_file(path: &str) -> String {
+    if !cfg!(target_os = "android") {
+        return path.to_owned();
+    }
+    if let Some(new) = renames::find(&rusty_air_sdr_store::default_root(), Path::new(path)) {
+        return new.to_string_lossy().into_owned();
+    }
     match (shared_dir(), files_dir()) {
         (Some(shared), Some(files)) => moved_file_in(path, &files, &shared),
         _ => path.to_owned(),

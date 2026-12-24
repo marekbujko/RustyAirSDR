@@ -230,7 +230,7 @@ impl Panel for PresetsPanel {
             if let Some(path) = crate::filedlg::read_file("preset", clicked, || crate::filedlg::FileDialog::new().add_filter("RustyAirSDR preset", &["onairpreset", "json"])) {
                 let r = std::fs::read_to_string(&path)
                     .map_err(|e| e.to_string())
-                    .and_then(|t| preset::import_text(&t));
+                    .and_then(|t| preset::import_text(&t).map_err(|e| format!("{} is not a preset of RustyAirSDR ({e}).", path.file_name().unwrap_or_default().to_string_lossy())));
                 match r {
                     Ok((p, notes)) => {
                         // the list has the presets of the current mode only

@@ -64,6 +64,17 @@ fn keep(p: &std::path::Path, dir: &std::path::Path) -> std::io::Result<PathBuf> 
     Ok(to.join(p.file_name().unwrap_or_default()))
 }
 
+/// The settings do not name this file of [`keep_file`] any more: a large copy goes. For a caller that reads the new file
+/// before it gives up the old one.
+pub fn forget_kept(p: &std::path::Path) {
+    #[cfg(any(target_os = "android", test))]
+    if let Some(files) = super::files_dir() {
+        forget_large(p, &files.join("opened"), LARGE);
+    }
+    #[cfg(not(any(target_os = "android", test)))]
+    let _ = p;
+}
+
 /// Deletes the copy `p` in `dir` when it is larger than `large`.
 #[cfg(any(target_os = "android", test))]
 fn forget_large(p: &std::path::Path, dir: &std::path::Path, large: u64) {
