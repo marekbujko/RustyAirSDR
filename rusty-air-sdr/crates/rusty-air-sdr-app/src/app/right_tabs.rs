@@ -120,7 +120,7 @@ impl RustyAirSdrApp {
     /// What `tab` of `mode` says while it is empty.
     pub(in crate::app) fn empty_text(&self, tab: Tab, mode: ModeId) -> Empty {
         // the right panel has the reason and Retry of a stopped plugin above its tabs
-        let above = !self.mobile.on && super::plugin_stop::now(&self.snap).is_some();
+        let above = !self.mobile.on && crate::app::plugin_stop::now(&self.snap).is_some();
         let error = if above { "The reason is above.".to_owned() } else { self.reception_error().unwrap_or_default() };
         let slots = matches!(mode.0, "ft8" | "ft4" | "ft2" | "wspr" | "jt65" | "jt9" | "q65" | "fst4" | "msk144" | "jt4");
         let mode = registry::name(mode);

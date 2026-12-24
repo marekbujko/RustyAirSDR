@@ -34,6 +34,8 @@ mod width_tests;
 mod menus;
 #[path = "mobile_plugins_tests.rs"]
 mod plugins;
+#[path = "mobile_save_note_tests.rs"]
+mod save_note;
 
 #[path = "mobile_tabs_tests.rs"]
 mod right_tabs;

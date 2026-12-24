@@ -327,19 +327,35 @@ impl PluginsPanel {
         self.note = r.unwrap_or_else(|e| e);
     }
 
+    /// Before a change: a state file that could not be read may be free now, and then its list of disabled plugins is
+    /// the right one.
+    fn read_again(&mut self) {
+        if !self.state.damaged.is_empty()
+            && let Some(Ok(s)) = self.user.as_deref().map(State::read)
+        {
+            self.state = s;
+        }
+    }
+
     fn save_state(&mut self, done: String) {
         let Some(dir) = self.user.clone() else { return };
-        let r = self.state.save(&dir).map_err(|e| format!("Could not save the plugin state: {e}"));
-        let kept = !std::mem::take(&mut self.state.damaged).is_empty();
-        let kept = if kept { format!(" The file that could not be read is kept as {}.", State::kept_path(&dir).display()) } else { String::new() };
-        if r.is_err() {
-            // the row and the switch show what the file says, not what was wanted
-            self.state = State::load(&dir);
-        }
-        self.say(r.map(|()| format!("{done}{kept}")));
+        let r = match self.state.save(&dir) {
+            Ok(kept) => {
+                self.state.damaged.clear();
+                let kept = kept.map_or(String::new(), |k| format!(" The file that could not be read is kept as {}.", k.display()));
+                Ok(format!("{done}{kept}"))
+            }
+            Err(e) => {
+                // the row and the switch show what the file says, not what was wanted
+                self.state = State::load(&dir);
+                Err(format!("Could not save the plugin state: {e}"))
+            }
+        };
+        self.say(r);
     }
 
     pub(super) fn set_safe_mode(&mut self, on: bool) {
+        self.read_again();
         self.state.safe_mode = on;
         self.save_state(if on {
             "Safe mode is on: no plugin loads at the next start of the program.".into()
@@ -353,6 +369,7 @@ impl PluginsPanel {
     }
 
     pub(super) fn set_enabled(&mut self, id: &str, on: bool) {
+        self.read_again();
         self.state.set_enabled(id, on);
         self.save_state(match (on, self.state.safe_mode) {
             (true, false) => format!("Enabled {id}, from the next start of the program."),

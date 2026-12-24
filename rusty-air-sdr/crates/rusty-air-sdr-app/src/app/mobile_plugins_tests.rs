@@ -89,7 +89,7 @@ fn a_stopped_plugin_mode_is_an_error_with_retry() {
         // another channel of the span is locked
         snap.status.locked = true;
         app.snap = Arc::new(snap);
-        app.mobile.tab = PhoneTab::Decodes;
+        app.mobile.tab = PhoneTab::Results;
         let mut h = harness(app, size);
         h.run();
         assert!(h.query_all_by_label("Error").count() > 0, "{size:?}");

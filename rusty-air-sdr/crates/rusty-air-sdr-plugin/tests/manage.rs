@@ -46,12 +46,23 @@ fn the_state_file_keeps_safe_mode_and_the_disabled_plugins() {
     assert!(s.damaged.contains("state.toml cannot be read: line 1: ") && !s.damaged.contains('\n'), "{}", s.damaged);
     // The next change keeps the file for the user, then writes a correct one.
     s.safe_mode = false;
-    s.save(&t.0).unwrap();
-    assert_eq!(std::fs::read_to_string(State::kept_path(&t.0)).unwrap(), "safe_mode = [");
+    let kept = s.save(&t.0).unwrap();
+    assert_eq!(kept, Some(t.0.join("state.toml.corrupt")));
+    assert_eq!(std::fs::read_to_string(t.0.join("state.toml.corrupt")).unwrap(), "safe_mode = [");
     assert_eq!(State::load(&t.0), State::default());
     // Ids that are not correct are ignored.
     std::fs::write(State::path(&t.0), "disabled = [\"ok_1\", \"../x\", \"\"]").unwrap();
     assert_eq!(State::load(&t.0).disabled, ["ok_1"]);
+}
+
+#[test]
+fn a_state_file_that_cannot_be_read_is_not_replaced() {
+    let t = TempDir::new("state-unread");
+    // a folder cannot be read as a file
+    std::fs::create_dir_all(State::path(&t.0)).unwrap();
+    assert!(State::load(&t.0).safe_mode);
+    assert!(State::default().save(&t.0).is_err());
+    assert!(State::path(&t.0).is_dir());
 }
 
 #[test]

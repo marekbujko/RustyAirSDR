@@ -191,7 +191,7 @@ and tell you what they found.
 
 You can also change `state.toml` in a text editor. If the program cannot read the file, it loads no plugin
 (safe mode), and the Plugins window shows the file and the line with the error. Repair the file, or change something in
-the window: the program then writes a new file and keeps the damaged one as `state.toml.bad`. The list of the disabled
+the window: the program then writes a new file and keeps the damaged one as `state.toml.corrupt`. The list of the disabled
 plugins is not known in this case, so all plugins load after you turn safe mode off.
 `rustyairsdr-cli --list-plugins` shows the plugins that were not loaded.
 

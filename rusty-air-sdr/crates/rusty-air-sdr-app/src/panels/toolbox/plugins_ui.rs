@@ -127,8 +127,8 @@ impl PluginsPanel {
             Tone::Error.label(
                 ui,
                 format!(
-                    "Safe mode is on, because {}. The file says which plugins are disabled, so that is not known now. All \
-                     plugins load again when you turn Safe mode off; disable those that you do not want first.",
+                    "Safe mode is on, because {}. The file says which plugins are disabled, so that is not known now. \
+                     Refresh reads it again. All plugins load again when you turn Safe mode off; disable those that you do not want first.",
                     self.state.damaged
                 ),
             );
