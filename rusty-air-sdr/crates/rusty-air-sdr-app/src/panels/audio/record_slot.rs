@@ -13,7 +13,40 @@ const TIP_CALLS: &str = "Digital voice modes (DMR, P25, NXDN, dPMR, TETRA ...): 
 pub(super) const STOPPED: &str = "Press Start first: a stopped receiver gives nothing to record.";
 const TIP_KEEP: &str = "Audio recording continues when you change the mode or the frequency, or stop the receiver. Off: it stops by itself then. The Stop button always works.";
 
+/// What the user is told when nothing was recorded for `seconds`, because the app did not run.
+pub(crate) fn pause_text(seconds: f64) -> String {
+    let who = if cfg!(target_os = "android") { "Android paused the app" } else { "The app or the computer was paused" };
+    format!("{who} for {seconds:.0} s: nothing was recorded in that time.")
+}
+
 impl RecorderPanel {
+    /// The seconds that miss in the last IQ and audio recording because the app was paused.
+    fn paused(&self) -> [f64; 2] {
+        [self.iq.stats().paused, self.audio.stats().paused]
+    }
+
+    /// A pause is told once when it is over; the Record section keeps the line.
+    pub(super) fn tell_pause(&mut self) {
+        let p = self.paused();
+        let new = (0..p.len()).map(|i| p[i] - self.pause_told[i]).fold(0.0, f64::max);
+        if new > 0.0 {
+            log::warn!("a recording has a gap: the app was paused for {new:.1} s");
+            crate::filedlg::set_notice(pause_text(new));
+        }
+        self.pause_told = p;
+    }
+
+    /// A recording that ended by itself is told once: the Record section can be out of sight.
+    pub(super) fn tell_error(&mut self) {
+        let now = [self.iq.stats().error, self.audio.stats().error];
+        for (i, what) in ["The IQ recording", "The audio recording"].into_iter().enumerate() {
+            if !now[i].is_empty() && now[i] != self.error_told[i] {
+                crate::filedlg::set_notice(format!("{what}: {}", now[i]));
+            }
+        }
+        self.error_told = now;
+    }
+
     /// Without "Keep recording", the audio recording ends when the mode or
     /// the frequency changes or the receiver stops (as in the C++ app).
     pub(super) fn keep_or_stop(&mut self, cx: &PanelCtx<'_>) {
@@ -31,6 +64,16 @@ impl RecorderPanel {
         let freq = cx.center + cx.offset;
         if !cx.snapshot.running || cx.mode.0 != self.started.0 || (freq - self.started.1).abs() > 1.0 {
             self.stop_audio();
+        }
+    }
+
+    /// "… paused …" until the next recording starts.
+    pub(super) fn pause_line(&self, ui: &mut Ui) {
+        let ([iq, audio], [iq_on, audio_on]) = (self.paused(), [self.iq.active(), self.audio.active()]);
+        // the end of an older recording is not about the one that runs
+        let p = if iq_on == audio_on { iq.max(audio) } else if iq_on { iq } else { audio };
+        if p > 0.0 {
+            ui.add(egui::Label::new(egui::RichText::new(pause_text(p)).color(ui.visuals().warn_fg_color)).wrap());
         }
     }
 
@@ -142,6 +185,7 @@ impl RecorderPanel {
         if a.active {
             ui.weak(format!("audio {:.1} s, {} files", a.seconds, a.files));
         }
+        self.pause_line(ui);
         for e in [&q.error, &a.error, &self.error] {
             if !e.is_empty() {
                 ui.colored_label(egui::Color32::LIGHT_RED, e);

@@ -13,6 +13,8 @@ mod android;
 mod android_current;
 mod app;
 mod applog;
+#[cfg(any(target_os = "android", test))]
+mod away;
 mod colormap;
 mod dock;
 #[cfg(windows)]
@@ -122,7 +124,7 @@ fn native_options(persist_window: bool, size: Option<(f32, f32)>) -> eframe::Nat
     }
 }
 
-/// Runs the window until it closes.
+/// Runs the window until it closes (Android: `android::service::run_window`).
 fn run_window(native: eframe::NativeOptions, opts: Options) -> ExitCode {
     let result = eframe::run_native(
         "rustyairsdr",

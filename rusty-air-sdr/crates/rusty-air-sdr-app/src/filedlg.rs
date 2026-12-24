@@ -232,7 +232,7 @@ pub const IQ_EXTENSIONS: [&str; 11] = ["cu8", "cs8", "cs16", "ci16", "cf32", "iq
 /// SigMF pair: that one is listed by its `.sigmf-meta`.
 pub fn list_iq_files(dir: &Path, max: usize) -> Vec<PathBuf> {
     let mut v = list_files(dir, &IQ_EXTENSIONS, usize::MAX);
-    v.retain(|p| !(p.extension().is_some_and(|x| x.eq_ignore_ascii_case("sigmf-data")) && p.with_extension("sigmf-meta").exists()));
+    v.retain(|p| !(p.extension().is_some_and(|x| x.eq_ignore_ascii_case("sigmf-data")) && rusty_air_sdr_source::sigmf::has_meta(p)));
     v.truncate(max);
     v
 }

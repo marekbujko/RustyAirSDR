@@ -20,9 +20,6 @@ pub const DEFAULT_TEXT: &str = "System default";
 /// The text of the list while it is being read.
 pub const READING_TEXT: &str = "Reading the sound outputs\u{2026}";
 
-/// The text of the button that reads the list again.
-const FIND: &str = "Find devices";
-
 /// The list and whether a thread reads it now.
 #[derive(Default)]
 struct Read {
@@ -63,7 +60,7 @@ pub fn reading(ctx: &egui::Context) -> bool {
     shared(ctx).lock().unwrap_or_else(|e| e.into_inner()).reading
 }
 
-fn read(ctx: &egui::Context, say: bool, list: fn() -> Vec<OutputDevice>) {
+pub(crate) fn read(ctx: &egui::Context, say: bool, list: fn() -> Vec<OutputDevice>) {
     let sh = shared(ctx);
     {
         let mut g = sh.lock().unwrap_or_else(|e| e.into_inner());
@@ -97,15 +94,6 @@ fn read(ctx: &egui::Context, say: bool, list: fn() -> Vec<OutputDevice>) {
         g.list = Some(Arc::default());
         g.reading = false;
     }
-}
-
-/// As if a thread read the list now (the tests).
-#[cfg(test)]
-pub fn set_reading(ctx: &egui::Context) {
-    let sh = shared(ctx);
-    let mut g = sh.lock().unwrap_or_else(|e| e.into_inner());
-    g.list = None;
-    g.reading = true;
 }
 
 /// Puts a list in the cache (the tests: no sound card in the container).
@@ -181,18 +169,17 @@ pub fn picker(ui: &mut Ui, id: &mut String, width: Option<f32>, salt: &str) -> b
 /// The "Find devices" button: reads the list again and says how many.
 pub fn find_button(ui: &mut Ui, size: Option<egui::Vec2>) {
     let busy = reading(ui.ctx());
-    let text = if busy { "Finding\u{2026}" } else { FIND };
+    let text = if busy { "Finding\u{2026}" } else { "Find devices" };
     let r = match size {
         Some(s) => ui.add_enabled_ui(!busy, |ui| {
             ui.add_sized(s, egui::Button::new(egui::RichText::new(text).size(16.0)))
         }).inner,
         None => {
-            // as wide while it reads: this button sets the width of the left panel, and the
-            // spectrum beside it must not move when the list comes (under a drag, for example)
+            // as wide with either text: the left panel is as wide as this row, and the spectrum moved with it
             let font = egui::TextStyle::Button.resolve(ui.style());
-            let w = ui.fonts_mut(|f| f.layout_no_wrap(FIND.to_owned(), font, egui::Color32::WHITE).size().x);
-            let w = w + 2.0 * ui.spacing().button_padding.x;
-            ui.add_enabled(!busy, egui::Button::new(text).min_size(egui::vec2(w, 0.0)))
+            let w = ui.painter().layout_no_wrap("Find devices".to_owned(), font, egui::Color32::PLACEHOLDER).size().x;
+            let min = egui::vec2(w + 2.0 * ui.spacing().button_padding.x, 0.0);
+            ui.add_enabled(!busy, egui::Button::new(text).min_size(min))
         }
     };
     if r.on_hover_text("Read the list of sound outputs again (a cable or card added since)")

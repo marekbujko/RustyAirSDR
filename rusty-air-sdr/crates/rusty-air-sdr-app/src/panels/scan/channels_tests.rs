@@ -221,3 +221,33 @@ fn stop_ends_the_recording_and_the_card_says_so() {
     h.run();
     assert!(h.state().panel.recording());
 }
+
+/// A full storage ends the recording: "rec" must not stay lit, and the next Rec makes a new file.
+#[test]
+fn a_recorder_that_failed_switches_rec_off() {
+    let dir = std::env::temp_dir().join(format!("scan-rec-fail-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    // the folder is a file: nothing can be written in it
+    std::fs::write(&dir, b"x").unwrap();
+    let mut p = ChannelsPanel::new(Sh::default());
+    p.running = true;
+    p.saved.set.set_span(446.1e6, 2.4e6);
+    let id = p.saved.set.add(446.5e6, "nfm", 12_500.0, MAX_LISTEN).unwrap();
+    p.saved.set.find_mut(id).unwrap().recording = true;
+    let r = ChannelRecorder::start(&dir, 446.5e6, "nfm").unwrap();
+    r.sender().send(rusty_air_sdr_core::AudioBlock { rate: 8000, channels: 1, samples: vec![0.1; 800] }).unwrap();
+    p.recorders.insert(id, (446.5e6, r));
+    p.sync_recorders();
+    let end = Instant::now() + Duration::from_secs(20);
+    while p.recording() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(10));
+        p.sync_recorders();
+    }
+    assert!(!p.recording() && !p.saved.set.channels()[0].recording);
+    assert!(p.lines[0].bad && p.lines[0].text.contains("nothing was saved: cannot create "), "{}", p.lines[0].text);
+    // there is room again: Rec makes a new recorder
+    p.saved.set.find_mut(id).unwrap().recording = true;
+    p.sync_recorders();
+    assert!(p.recording() && p.specs()[0].audio_out.is_some());
+    let _ = std::fs::remove_file(dir);
+}

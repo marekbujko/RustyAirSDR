@@ -36,7 +36,8 @@ const SQUELCH_TIP: &str = "Squelch: the channel opens over this level";
 /// A channel with no signal for this long (seconds) says when it closes.
 const SIGNAL_GONE: f64 = 0.3;
 /// The files of the recordings get this long to be closed when the app ends.
-const EXIT_WAIT: Duration = Duration::from_secs(3);
+/// Less on Android, which gives the whole app 4 s and where `app::leave` waits for the recordings after this.
+const EXIT_WAIT: Duration = Duration::from_secs(if cfg!(target_os = "android") { 1 } else { 2 });
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -431,13 +432,21 @@ impl Panel for ChannelsPanel {
         }
         self.lines_ui(ui, touch);
     }
+    fn stop_all(&mut self) {
+        let ids: Vec<u32> = self.saved.set.channels().iter().map(|c| c.id).collect();
+        for id in ids {
+            if let Some(c) = self.saved.set.find_mut(id) {
+                c.recording = false;
+            }
+        }
+        self.sync_recorders();
+    }
     fn recording(&self) -> bool {
         // Rec on a stopped receiver waits for the start: nothing is recorded yet
-        (self.running && !self.recorders.is_empty()) || !self.closing.is_empty()
+        (self.running && !self.recorders.is_empty()) || self.closing.iter().any(|(_, r)| !r.done())
     }
     fn exit(&mut self) {
-        self.closing.extend(self.recorders.drain().map(|(_, r)| r));
-        self.closing.iter_mut().for_each(|(_, r)| r.stop());
+        self.stop_all();
         let end = Instant::now() + EXIT_WAIT;
         self.closing.iter_mut().for_each(|(_, r)| r.finish_by(end));
     }
