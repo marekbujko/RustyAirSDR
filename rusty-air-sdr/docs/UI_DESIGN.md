@@ -421,7 +421,7 @@ the running app (Windows, simulated radio, 1400 x 860, 1024 x 700 and 390 x 800)
 | G20 | "FFT size" is in Settings twice (Spectrum, Performance). "Click on the spectrum" is under Radio, and the wheel is under Spectrum | Principle 1 | Code |
 | G21 | Two calibrations: "Calibrate..." in Radio settings, and Tools > Frequency calibration | Principle 1 | Code |
 | G22 | Two recorders of calls: "Record each call", and "Record the calls (WAV)" in the Voice monitor | Principle 1 | Code |
-| G23 | The star says "Bookmark", the button beside it "Memory". "Report a bug" and "Report a problem" are the same link. "Workspaces" (File) and "Profiles" (Settings) are the same thing | Names | Code |
+| G23 | The star says "Bookmark", the button beside it "Memory". "Report a bug" and "Report a problem" are the same link. | Names | Code |
 | G24 | State colours are written by hand in the panels, in several greens, ambers and reds. The usual green and amber cannot be read on the light theme (contrast 1.9 to 1) | Colour | Code |
 | G25 | The buttons above the spectrum are 34 points high on the phone (`PHONE_HEADER_H`), and the More tab has the desktop menu bar in a row that scrolls sideways | P1, P3 | Code |
 | G26 | Reasons for greyed controls are hover text on the phone too | P6 | Code |

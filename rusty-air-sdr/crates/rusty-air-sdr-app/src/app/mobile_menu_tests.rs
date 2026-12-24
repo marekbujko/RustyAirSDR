@@ -101,3 +101,32 @@ fn a_long_note_leaves_the_page_on_the_screen() {
     // not by the button: another test can leave a notice of its own
     assert!(h.query_by_label_contains("recording 0 is not saved").is_none());
 }
+
+/// File > Profiles… is a page: a menu closed at the tap into the name field, so no profile could get a name.
+#[test]
+fn a_profile_can_get_a_name() {
+    for size in [PHONE, LANDSCAPE, vec2(1400.0, 860.0)] {
+        let mut h = harness(new_app(), size);
+        h.run();
+        if size.x < 1000.0 {
+            h.get_by_label("More").click();
+            h.run();
+            let below = h.get_by_label("File").rect().bottom() - (size.y - 120.0);
+            wheel(&mut h, pos2(size.x / 2.0, size.y / 2.0), -below.max(0.0));
+        }
+        h.get_by_label("File").click();
+        h.run();
+        h.get_by_label("Profiles…").click();
+        h.run();
+        h.get_by_label("Profile name").scroll_to_me();
+        h.run();
+        h.get_by_label("Profile name").click();
+        h.run();
+        h.get_by_label("Profile name").type_text("airband");
+        h.run();
+        let r = h.get_by_label("Save as").rect();
+        assert!(h.get_by_label("Profile name").value().is_some_and(|v| v == "airband"), "{size:?}");
+        assert!(r.left() >= 0.0 && r.right() <= size.x && r.bottom() <= size.y, "{size:?}: {r:?}");
+        assert!(size.x > 1000.0 || r.height() >= 44.0, "{size:?}: {r:?}");
+    }
+}

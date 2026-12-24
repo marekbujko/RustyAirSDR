@@ -7,7 +7,6 @@
 
 use super::RustyAirSdrApp;
 use super::palette::PaletteUi;
-use crate::widgets::long_menu::long_menu;
 use egui::{Key, KeyboardShortcut, Modifiers, RichText, Ui, ViewportCommand};
 
 /// The sizes of View > Text.
@@ -211,6 +210,13 @@ impl RustyAirSdrApp {
         });
     }
 
+    /// Settings > Profiles.
+    pub(super) fn open_profiles(&mut self) {
+        self.settings_window.open = true;
+        self.settings_window.search.clear();
+        self.settings_window.cat = super::settings_window::Category::Profiles;
+    }
+
     /// File > Start receiver / Stop receiver.
     pub(super) fn file_start_item(&mut self, ui: &mut Ui) {
         let label = if self.runs() { "Stop receiver" } else { "Start receiver" };
@@ -219,10 +225,11 @@ impl RustyAirSdrApp {
             self.run_cmd(ui.ctx(), Cmd::StartStop);
         }
         ui.separator();
-        long_menu(ui, "Workspaces", |ui| {
-            ui.label(RichText::new("All the settings under a name: save, load, delete").weak().small());
-            crate::workspaces::ui(ui, &mut self.s);
-        });
+        // a page and not a submenu: a menu closes at the click into the name field
+        if ui.button("Profiles…").on_hover_text("All the settings under a name: save, load, delete").clicked() {
+            ui.close();
+            self.open_profiles();
+        }
         ui.checkbox(&mut self.s.prefs.streamer, "Streamer mode").on_hover_text("Hide the call sign, the position and file paths on the screen");
         ui.separator();
     }

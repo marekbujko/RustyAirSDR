@@ -63,6 +63,11 @@ impl Category {
         Category::Advanced,
     ];
 
+    /// Its page holds settings with a default (`reset_page` does nothing for the others).
+    pub fn can_reset(self) -> bool {
+        !matches!(self, Category::Keyboard | Category::Profiles)
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Category::General => "General",
@@ -171,7 +176,7 @@ fn body(ui: &mut Ui, w: &mut SettingsWindow, s: &mut Settings, rows: &[Row], def
         ui.vertical(|ui| {
             let shown: Vec<&Row> =
                 if searching { search(rows, &w.search) } else { rows.iter().filter(|r| r.cat == w.cat).collect() };
-            if !searching && ui.button("Reset this page").clicked() {
+            if !searching && w.cat.can_reset() && ui.button("Reset this page").clicked() {
                 reset_page(s, w.cat);
                 crate::notice::show(ui.ctx(), "The settings of this page are back to their defaults");
             }

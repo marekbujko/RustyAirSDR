@@ -19,7 +19,7 @@ impl RustyAirSdrApp {
 
     /// `--show` for screenshots: "dock" (docking on), "dock:<layout>" (a
     /// layout of `dock::PRESETS`), "tour" (the first-run tour) and "tour:<n>"
-    /// (guided tour n), "settings", "about" and "codecs" (that window); several with "+", for example "dock:Scope+tour".
+    /// (guided tour n), "settings", "profiles", "about" and "codecs" (that window); several with "+", for example "dock:Scope+tour".
     pub(super) fn apply_show(&mut self, show: &str) {
         for part in show.split('+') {
             let (what, arg) = part.split_once(':').unwrap_or((part, ""));
@@ -33,6 +33,7 @@ impl RustyAirSdrApp {
                 "tour" => self.tour_start(arg.parse().ok()),
                 // "settings:<mode>" is the Settings tab of a mode (`show_tab`)
                 "settings" if arg.is_empty() => self.settings_window.open = true,
+                "profiles" => self.open_profiles(),
                 "about" => self.about_open = true,
                 "codecs" => self.codecs_window.open = true,
                 _ => {}
