@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
+use super::save::save;
 use super::*;
 
 impl Ring {
@@ -21,8 +22,12 @@ impl Ring {
         fence(Ordering::Acquire);
         self.filling.load(Ordering::Relaxed).saturating_sub(self.cap())
     }
+    /// What comes from now on does not belong to a clip that is being saved.
+    pub(super) fn end_clip(&self) {
+        self.cut.fetch_min(self.head.load(Ordering::Acquire), Ordering::AcqRel);
+    }
     /// The time at which the sample at `pos` came.
-    fn time_of(&self, pos: u64) -> SystemTime {
+    pub(super) fn time_of(&self, pos: u64) -> SystemTime {
         let head = self.head.load(Ordering::Acquire);
         let at = UNIX_EPOCH + Duration::from_millis(self.head_ms.load(Ordering::Relaxed));
         at - Duration::from_secs_f64(head.saturating_sub(pos) as f64 / self.rate)
@@ -88,10 +93,14 @@ impl TimeMachineTap {
         r.head.store(h, Ordering::Release);
     }
 
-    pub(super) fn discard(&self) {
+    /// Another frequency or rate: the history goes, and a clip that is being saved ends here.
+    pub(super) fn discard(&mut self) {
+        self.acc = Complex32::default();
+        self.acc_n = 0;
         if let Some(r) = &self.ring {
             r.base
                 .store(r.head.load(Ordering::Acquire), Ordering::Release);
+            r.end_clip();
         }
     }
 }
@@ -136,6 +145,7 @@ impl TimeMachine {
         TimeMachine {
             shared: Arc::default(),
             worker: None,
+            saving: Weak::new(),
         }
     }
 
@@ -155,7 +165,8 @@ impl TimeMachine {
     /// Makes the ring. `want_seconds` <= 0 (or no rate) switches it off and
     /// frees the ring. `decimate`: 1, 2, 4, 8 or 16. The window is cut to
     /// fit `budget_mb` (16..65536 MB). Returns the window in seconds (0 when
-    /// off). A save that is running is cancelled.
+    /// off). A clip that is being saved ends here and is kept: its thread
+    /// writes what the old ring holds, and nothing waits for it.
     pub fn configure(
         &mut self,
         want_seconds: f64,
@@ -166,18 +177,10 @@ impl TimeMachine {
         {
             let mut g = self.shared.ring.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(r) = g.take() {
-                r.cancel.store(true, Ordering::Relaxed);
+                r.end_clip();
             }
             self.shared.generation.fetch_add(1, Ordering::AcqRel);
         }
-        if let Some(w) = self.worker.take() {
-            let _ = w.join();
-        }
-        *self
-            .shared
-            .results
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = Results::default();
         if !(want_seconds > 0.0 && radio_rate > 0.0 && radio_rate.is_finite()) {
             return 0.0;
         }
@@ -204,6 +207,7 @@ impl TimeMachine {
             filling: AtomicU64::new(0),
             head_ms: AtomicU64::new(0),
             base: AtomicU64::new(0),
+            cut: AtomicU64::new(u64::MAX),
             cancel: AtomicBool::new(false),
             enough: AtomicBool::new(false),
         });
@@ -231,7 +235,7 @@ impl TimeMachine {
         self.ring().is_some()
     }
 
-    /// Forget the history (any thread).
+    /// Forget the history (any thread). A clip that is being saved goes on.
     pub fn discard(&self) {
         if let Some(r) = self.ring() {
             r.base
@@ -256,6 +260,8 @@ impl TimeMachine {
         }
         let pre = if pre.is_finite() { pre.max(0.0) } else { 0.0 };
         let post = if post.is_finite() { post.max(0.0) } else { 0.0 };
+        // first: a retune from now on ends this clip
+        r.cut.store(u64::MAX, Ordering::Release);
         let head = r.head.load(Ordering::Acquire);
         let base = r.base.load(Ordering::Acquire);
         let oldest = base.max(head.saturating_sub(r.cap()));
@@ -283,6 +289,7 @@ impl TimeMachine {
             .unwrap_or_else(|e| e.into_inner())
             .error
             .clear();
+        self.saving = Arc::downgrade(&r);
         let path = path.to_path_buf();
         let th = std::thread::Builder::new()
             .name("rusty-air-sdr-tmsave".into())
@@ -298,7 +305,7 @@ impl TimeMachine {
     /// A running save does not wait for the seconds after the trigger: it
     /// writes what is in memory and ends. Returns at once.
     pub fn finish(&self) {
-        if let Some(r) = self.ring() {
+        if let Some(r) = self.saving.upgrade() {
             r.enough.store(true, Ordering::Relaxed);
         }
     }
@@ -325,6 +332,13 @@ impl TimeMachine {
             ..Default::default()
         };
         drop(res);
+        // also after the ring of the clip is gone
+        s.saving = self.shared.busy.load(Ordering::Acquire);
+        let span = self.shared.save_span.load(Ordering::Relaxed);
+        if s.saving && span > 0 {
+            s.save_pct =
+                100.0 * self.shared.save_pos.load(Ordering::Relaxed).min(span) as f64 / span as f64;
+        }
         let Some(r) = self.ring() else { return s };
         let (head, base) = (
             r.head.load(Ordering::Acquire),
@@ -336,132 +350,22 @@ impl TimeMachine {
         s.window_seconds = r.cap() as f64 / r.rate;
         s.filled_seconds = head.saturating_sub(base).min(r.cap()) as f64 / r.rate;
         s.bytes = r.cap() * 2;
-        s.saving = self.shared.busy.load(Ordering::Acquire);
-        let span = self.shared.save_span.load(Ordering::Relaxed);
-        if s.saving && span > 0 {
-            s.save_pct =
-                100.0 * self.shared.save_pos.load(Ordering::Relaxed).min(span) as f64 / span as f64;
-        }
         s
     }
 }
 
 impl Drop for TimeMachine {
+    /// The clip that is being saved keeps what is in memory. A slow storage does not hold the app for long.
     fn drop(&mut self) {
+        self.finish();
         self.off();
-    }
-}
-
-fn save(
-    sh: Arc<Shared>,
-    r: Arc<Ring>,
-    path: PathBuf,
-    start: u64,
-    mut end: u64,
-    center: Hz,
-    sigmf: bool,
-) {
-    let mut when = r.time_of(start);
-    let mut err = String::new();
-    let (mut written, mut missing, mut gap) = (0u64, 0u64, 0u64);
-    match std::fs::File::create(&path) {
-        Err(e) => err = crate::storage::cannot_create(&path, &e),
-        Ok(f) => {
-            let mut f = std::io::BufWriter::with_capacity(1 << 20, f);
-            let mut pos = start;
-            let mut last_head = r.head.load(Ordering::Acquire);
-            let mut last_move = Instant::now();
-            let mut blk = Vec::with_capacity(1 << 21);
-            while pos < end && !r.cancel.load(Ordering::Relaxed) {
-                let head = r.head.load(Ordering::Acquire);
-                if head != last_head {
-                    last_head = head;
-                    last_move = Instant::now();
-                }
-                let upto = head.min(end);
-                if r.enough.load(Ordering::Relaxed) {
-                    end = upto.max(pos);
-                }
-                if upto <= pos {
-                    if r.enough.load(Ordering::Relaxed) || last_move.elapsed() > Duration::from_secs(3) {
-                        break; // the app closes or the radio stopped: keep what there is
-                    }
-                    std::thread::sleep(Duration::from_millis(10));
-                    continue;
-                }
-                let n = (upto - pos).min(1 << 20);
-                blk.clear();
-                for p in pos..pos + n {
-                    blk.extend_from_slice(&r.get(p));
-                }
-                // the first samples can be overwritten while we copied: with a full ring the oldest ones always go
-                let lost = r.oldest().saturating_sub(pos).min(n);
-                missing += lost;
-                if written == 0 {
-                    // the file starts later
-                    pos += lost;
-                    blk.drain(..2 * lost as usize);
-                    if blk.is_empty() {
-                        continue;
-                    }
-                    when = r.time_of(pos);
-                } else {
-                    // keep the timing of what follows
-                    gap += lost;
-                    blk[..2 * lost as usize].fill(0);
-                }
-                if let Err(e) = f.write_all(&blk) {
-                    err = format!("cannot write {} (disk full?): {e}", path.display());
-                    break;
-                }
-                let n = blk.len() as u64 / 2;
-                written += n;
-                pos += n;
-                sh.save_pos.store(pos - start, Ordering::Relaxed);
-            }
-            if let Err(e) = f.flush().and_then(|()| crate::storage::check(&path))
-                && err.is_empty()
-            {
-                err = format!("cannot write {}: {e}", path.display());
-            }
+        let end = Instant::now() + LAST_CLIP;
+        while self.shared.busy.load(Ordering::Acquire) && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(5));
         }
-    }
-    if err.is_empty() && r.cancel.load(Ordering::Relaxed) {
-        err = "cancelled".into();
-    }
-    if err.is_empty() && written == 0 {
-        err = "no samples were saved".into();
-    }
-    let ok = err.is_empty();
-    if !ok {
-        let _ = std::fs::remove_file(&path);
-    } else if sigmf {
-        let info = SigmfInfo {
-            format: Some(IqFormat::Cs8),
-            rate: r.rate,
-            center,
-            datetime: Utc::from_system(when).iso(),
-            samples: written,
-            description: "RustyAirSDR time machine: the samples around a trigger".into(),
-            ..Default::default()
-        };
-        if let Err(e) = write_sigmf_beside(&path, info) {
-            // the samples are good: the name has the rate and the frequency
-            err = format!("saved without its SigMF file: {e}");
+        if let Some(r) = self.saving.upgrade() {
+            r.cancel.store(true, Ordering::Relaxed);
         }
+        self.wait();
     }
-    if ok && gap > 0 && err.is_empty() {
-        let s = gap as f64 / r.rate;
-        err = format!("the clip is saved, but {s:.3} s inside it are empty: the storage was too slow");
-    }
-    let mut res = sh.results.lock().unwrap_or_else(|e| e.into_inner());
-    if ok {
-        res.saves += 1;
-        res.last_path = path;
-        res.last_seconds = written as f64 / r.rate;
-        res.last_missing = missing;
-    }
-    res.error = err;
-    drop(res);
-    sh.busy.store(false, Ordering::Release);
 }

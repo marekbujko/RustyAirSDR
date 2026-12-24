@@ -9,7 +9,8 @@
 //! wait after it; a save thread copies that window out of the ring and
 //! writes one `.cs8` file with SigMF metadata. A memory budget limits the
 //! ring; a decimation (boxcar mean of 2, 4, 8 or 16) stretches it. A retune
-//! throws the history away (it was at another centre frequency).
+//! throws the history away (it was at another centre frequency) and ends a
+//! clip that waits for its last seconds.
 
 use crate::iqrec::{SigmfInfo, write_sigmf_beside};
 use crate::timefmt::Utc;
@@ -19,14 +20,18 @@ use rusty_air_sdr_source::IqFormat;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering, fence};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 mod machine;
+mod save;
 
 #[cfg(test)]
 use machine::q8;
+
+/// At the end of the app, a clip has this long to write what is in memory.
+const LAST_CLIP: Duration = Duration::from_secs(2);
 
 /// A saved file never gets bigger than this.
 pub const MAX_FILE_BYTES: u64 = 4 << 30;
@@ -44,6 +49,9 @@ struct Ring {
     head_ms: AtomicU64,
     /// History older than this is not valid (a retune).
     base: AtomicU64,
+    /// A clip ends at this position: another frequency or rate comes after it (`u64::MAX`: none).
+    cut: AtomicU64,
+    /// The save that runs ends at once, with what it wrote.
     cancel: AtomicBool,
     /// The save that runs ends with what it has.
     enough: AtomicBool,
@@ -67,7 +75,7 @@ pub struct TimeMachineStats {
     pub saving: bool,
     /// Progress of the save, 0..100.
     pub save_pct: f64,
-    /// Files written since the ring was made.
+    /// Files written so far.
     pub saves: u32,
     pub last_path: PathBuf,
     pub last_seconds: f64,
@@ -114,6 +122,8 @@ pub struct TimeMachineTap {
 pub struct TimeMachine {
     shared: Arc<Shared>,
     worker: Option<JoinHandle<()>>,
+    /// The ring of the last clip, while its thread runs (it can be an older one).
+    saving: Weak<Ring>,
 }
 
 #[cfg(test)]

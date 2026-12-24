@@ -165,3 +165,112 @@ fn a_full_memory_loses_only_what_was_overwritten() {
     assert!((28..=31).any(|s| meta.contains(&time(s))), "{meta} {}", time(30));
     std::fs::remove_dir_all(d).ok();
 }
+
+fn dir(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("rusty-air-sdr-tm-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    d
+}
+
+/// The file has the samples `from..from + n` of the ramp.
+fn has(p: &Path, from: usize, n: usize) {
+    let raw = std::fs::read(p).unwrap();
+    assert_eq!(raw.len(), 2 * n);
+    assert!(block(from, n).iter().enumerate().all(|(i, w)| raw[2 * i] as i8 == q8(w.re)));
+}
+
+#[test]
+fn a_clip_ends_where_the_frequency_changes() {
+    let d = dir("retune");
+    let mut tm = TimeMachine::new();
+    let mut tap = tm.tap();
+    tm.configure(4.0, 10_000.0, 1, 16);
+    feed(&mut tap, &tun(100e6), 0, 10_000);
+    let p = d.join("a.cs8");
+    tm.trigger(&p, 1.0, 1.0, 100e6, true).unwrap();
+    feed(&mut tap, &tun(100e6), 10_000, 5000);
+    feed(&mut tap, &tun(101e6), 0, 10_000);
+    tm.wait();
+    let s = tm.stats();
+    assert_eq!((s.saves, s.last_seconds), (1, 1.5));
+    assert!(s.error.contains("saved") && s.error.contains("frequency"), "{}", s.error);
+    has(&p, 0, 15_000);
+    let meta = std::fs::read_to_string(d.join("a.sigmf-meta")).unwrap();
+    assert!(meta.contains("\"core:sample_count\": 15000"), "{meta}");
+    // the next clip is of the new frequency only, and whole
+    let q = d.join("b.cs8");
+    tm.trigger(&q, 5.0, 0.0, 101e6, true).unwrap();
+    tm.wait();
+    assert_eq!((tm.stats().error.as_str(), tm.stats().last_seconds), ("", 1.0));
+    has(&q, 0, 10_000);
+    std::fs::remove_dir_all(d).ok();
+}
+
+#[test]
+fn a_clip_stays_when_the_rate_changes_or_rewind_goes_off() {
+    let d = dir("rate");
+    for off in [false, true] {
+        let mut tm = TimeMachine::new();
+        let mut tap = tm.tap();
+        tm.configure(4.0, 10_000.0, 1, 16);
+        feed(&mut tap, &tun(100e6), 0, 10_000);
+        let p = d.join(format!("{off}.cs8"));
+        tm.trigger(&p, 1.0, 60.0, 100e6, true).unwrap();
+        if off {
+            tm.off();
+        } else {
+            let mut t = tun(100e6);
+            t.source_rate = 20_000.0;
+            feed(&mut tap, &t, 0, 10_000);
+            tm.configure(4.0, 20_000.0, 1, 16);
+            feed(&mut tap, &t, 0, 10_000);
+        }
+        tm.wait();
+        let s = tm.stats();
+        assert_eq!((s.saves, s.last_seconds, s.saving), (1, 1.0, false), "{}", s.error);
+        assert!(s.error.contains("ends early"), "{}", s.error);
+        has(&p, 0, 10_000);
+        assert!(p.with_extension("sigmf-meta").exists());
+    }
+    std::fs::remove_dir_all(d).ok();
+}
+
+#[test]
+fn discard_and_the_end_of_the_app_keep_a_clip_that_runs() {
+    let d = dir("discard");
+    let mut tm = TimeMachine::new();
+    let mut tap = tm.tap();
+    tm.configure(4.0, 10_000.0, 1, 16);
+    feed(&mut tap, &tun(100e6), 0, 10_000);
+    let p = d.join("a.cs8");
+    tm.trigger(&p, 1.0, 0.5, 100e6, true).unwrap();
+    tm.discard();
+    assert_eq!(tm.stats().filled_seconds, 0.0);
+    feed(&mut tap, &tun(100e6), 10_000, 5000);
+    tm.wait();
+    assert_eq!((tm.stats().error.as_str(), tm.stats().last_seconds), ("", 1.5));
+    has(&p, 0, 15_000);
+    let q = d.join("b.cs8");
+    tm.trigger(&q, 0.5, 60.0, 100e6, true).unwrap();
+    drop(tm);
+    has(&q, 10_000, 5000);
+    assert!(q.with_extension("sigmf-meta").exists());
+    std::fs::remove_dir_all(d).ok();
+}
+
+#[test]
+fn a_retune_leaves_no_half_sample() {
+    let mut tm = TimeMachine::new();
+    let mut tap = tm.tap();
+    tm.configure(1.0, 10_000.0, 4, 16);
+    let mut ctx = TapCtx::default();
+    let mut give = |center: f64, v: f32, n: usize| {
+        let x = vec![Complex32::new(v, 0.0); n];
+        tap.event(&TapEvent::Iq { samples: &x, tuning: &tun(center) }, &mut ctx);
+    };
+    give(100e6, 1.0, 3);
+    give(101e6, 0.25, 4);
+    let r = tm.ring().unwrap();
+    assert_eq!(r.head.load(Ordering::Relaxed), 1);
+    assert_eq!(r.get(0)[0], q8(0.25) as u8);
+}
