@@ -20,7 +20,7 @@ use crate::widgets::spectrum::{Band, CENTER_COLOR, SpectrumOut, SpectrumParams, 
 use crate::widgets::waterfall::DetailRow;
 use super::no_signal::{no_signal_blank, shade_no_signal};
 use crate::widgets::{view::{FreqView, bin_range, zoom_limit}, waterfall_rate::{frames_per_row, rows_per_sec}, waterfall_scale::paint_scales};
-use egui::{Align2, Color32, CursorIcon, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
+use egui::{Color32, CursorIcon, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
 use rusty_air_sdr_core::Hz;
 use rusty_air_sdr_engine::{Snapshot, Tap, TapCtx, TapEvent, TapMask};
 use std::sync::Arc;
@@ -337,6 +337,9 @@ impl RustyAirSdrApp {
                     let x = |hz: f64| axis.x(hz);
                     crate::widgets::faint_marks::paint(&ui.painter_at(out.response.rect), out.response.rect, (vis.lo(), vis.hi()), data.center, f, self.s.show_labels, &x);
                 }
+                if n > 0 && !snap.running && !snap.starting {
+                    super::no_signal::shade_old(ui, out.response.rect, self.rx_state());
+                }
                 self.scale_drag(ui, &out, axis);
                 self.plot_mouse(ui, &out.response, band, axis, max_zoom);
                 self.divider(ui, plot_w, full_h);
@@ -416,7 +419,7 @@ impl RustyAirSdrApp {
                 RxState::EndOfFile => "End of file. Press Start to play it again.",
                 _ => "Stopped. Press Start.",
             };
-            painter.text(rect.center(), Align2::CENTER_CENTER, msg, egui::FontId::proportional(16.0), Color32::from_gray(170));
+            super::no_signal::plate(ui, &painter, rect.center(), msg);
         }
     }
 }

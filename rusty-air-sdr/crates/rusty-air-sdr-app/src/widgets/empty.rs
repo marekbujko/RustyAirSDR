@@ -9,6 +9,9 @@ use egui::Ui;
 use rusty_air_sdr_core::Hz;
 use std::cell::Cell;
 
+/// Said above values that nothing changes any more.
+pub const OLD_VALUES: &str = "The values below are from before.";
+
 /// The text of an empty tab.
 pub struct Empty {
     /// "Each ship and message appears here."
@@ -60,6 +63,10 @@ impl Empty {
     /// Only why nothing comes and the button, above something that is not empty.
     pub fn show_why(&self, ui: &mut Ui) {
         ui.add(egui::Label::new(egui::RichText::new(self.why()).weak()).wrap());
+        self.start_button(ui);
+    }
+
+    fn start_button(&self, ui: &mut Ui) {
         let button = match self.rx {
             RxState::Stopped => "Start the receiver",
             RxState::EndOfFile => "Play again",
@@ -68,6 +75,18 @@ impl Empty {
         };
         if self.button && ui.button(button).clicked() {
             self.start.set(true);
+        }
+    }
+
+    /// Above values that nothing changes any more: that they are old, and the button.
+    pub fn show_old(&self, ui: &mut Ui) {
+        if matches!(self.rx, RxState::Stopped | RxState::EndOfFile | RxState::Error) {
+            // in one line where there is room: a phone on its side has little height
+            ui.horizontal_wrapped(|ui| {
+                ui.weak(format!("{} {OLD_VALUES}", self.why()));
+                self.start_button(ui);
+            });
+            ui.separator();
         }
     }
 }

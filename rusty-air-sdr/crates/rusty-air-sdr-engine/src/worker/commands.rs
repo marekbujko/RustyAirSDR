@@ -22,6 +22,9 @@ impl Worker {
                 self.new_input = true;
                 self.reset_counts();
                 self.source_name = describe_kind(&k);
+                if k != self.kind {
+                    self.forget_picture();
+                }
                 self.kind = k;
                 self.close_source();
                 self.finished = false;
@@ -58,6 +61,7 @@ impl Worker {
                     // the radio needs another rate: open() asks for it and
                     // rebuilds the pipeline
                     self.close_source();
+                    self.forget_picture();
                 } else if self.rate > 0.0 {
                     self.build_pipeline();
                 }
@@ -66,7 +70,10 @@ impl Worker {
                 if !f.is_finite() {
                     return Flow::Go;
                 }
-                self.center = Some(f);
+                let old = self.center.replace(f);
+                if self.source.is_none() && old.is_some_and(|c| (c - f).abs() > 0.5) {
+                    self.forget_picture();
+                }
                 self.search.hand_tune();
                 let conv = &self.radio.converter;
                 if let Some(s) = self.source.as_mut() {
@@ -115,6 +122,7 @@ impl Worker {
             Command::Start => {
                 if !self.running {
                     self.reset_counts();
+                    self.forget_run();
                     self.running = true;
                     self.opened = false;
                     self.finished = false;

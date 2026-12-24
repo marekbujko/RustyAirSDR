@@ -91,16 +91,20 @@ fn verdict_color(ui: &Ui, verdict: &str) -> Color32 {
 
 /// "Why: decoding well" and the receiver's numbers. Without a quality table
 /// (a mode that gives none) the lock, level and SNR of the status are shown.
-pub fn quality_ui(ui: &mut Ui, table: Option<&TableOut>, running: bool, state: RxState, status: &RxStatus) {
+pub fn quality_ui(ui: &mut Ui, table: Option<&TableOut>, running: bool, state: RxState, status: &RxStatus, decodes: Option<u64>) {
     let fallback;
     let (verdict, rows): (&str, &[Vec<String>]) = match table {
         Some(t) if running => (t.title.as_str(), &t.rows),
         _ => {
-            let mut rows = vec![vec!["state".to_owned(), if status.text.is_empty() { "-".to_owned() } else { status.text.clone() }]];
+            // what the receiver said before it stopped is not so any more
+            let mut rows = Vec::new();
             if running {
+                rows.push(vec!["state".to_owned(), if status.text.is_empty() { "-".to_owned() } else { status.text.clone() }]);
                 rows.push(vec!["level".into(), format!("{:.1} dBFS", status.level_db)]);
                 rows.push(vec!["SNR".into(), status.snr_db.map_or("not measured".into(), |s| format!("{s:.1} dB"))]);
-                rows.push(vec!["decodes".into(), status.decodes.to_string()]);
+                if let Some(n) = decodes {
+                    rows.push(vec!["decodes".into(), n.to_string()]);
+                }
             }
             fallback = rows;
             ("", &fallback)
@@ -134,6 +138,8 @@ pub struct ReceiverCtx<'a> {
     pub running: bool,
     pub state: RxState,
     pub status: &'a RxStatus,
+    /// The count of the status bar (None: the mode has no decodes).
+    pub decodes: Option<u64>,
     pub quality: Option<&'a TableOut>,
 }
 
@@ -175,6 +181,8 @@ impl ReceiverPanel {
         });
         if cx.running {
             ui.weak(format!("noise {:.1} dB, {} carriers, at most {}", self.carriers.noise_db(), list.len(), carriers::MAX_CARRIERS));
+        } else if !list.is_empty() {
+            ui.weak("Found before the receiver stopped.");
         }
         let half = 0.5 * cx.channel_width.abs().max(1.0);
         // finger-sized in the phone layout
@@ -199,7 +207,7 @@ impl ReceiverPanel {
                     } else {
                         ui.weak("not tuned");
                     }
-                    if c.on_air {
+                    if c.on_air && cx.running {
                         ui.label("on air");
                     } else {
                         ui.weak(format!("held {} s", now.duration_since(c.last).as_secs()));
@@ -213,7 +221,7 @@ impl ReceiverPanel {
         });
         ui.add_space(6.0);
         ui.separator();
-        quality_ui(ui, cx.quality, cx.running, cx.state, cx.status);
+        quality_ui(ui, cx.quality, cx.running, cx.state, cx.status, cx.decodes);
         tune
     }
 }

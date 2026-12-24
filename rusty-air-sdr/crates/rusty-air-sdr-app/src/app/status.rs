@@ -141,6 +141,13 @@ impl RustyAirSdrApp {
         });
     }
 
+    /// The count of decodes, one for every place. A receiver that does not count its frames: the decodes it gave since
+    /// the mode was chosen. A picture or a sound mode has none, and its count of lines or blocks is no count of decodes.
+    pub(super) fn decodes_shown(&self) -> Option<u64> {
+        let any = self.decode_count > 0 || rusty_air_sdr_modes::outputs::of(self.s.mode).decodes;
+        any.then(|| self.snap.status.decodes.max(self.decode_count))
+    }
+
     /// Everything of the status bar but the clock.
     fn status_items(&self, ui: &mut Ui) {
         let snap = &self.snap;
@@ -190,10 +197,8 @@ impl RustyAirSdrApp {
             crate::widgets::margin::label(ui, crate::widgets::margin::shown(snap), self.s.mode);
             ui.separator();
         }
-        // a receiver that does not count its frames: the decodes it gave since the mode was chosen. A picture or a
-        // sound mode has none, and its count of lines or blocks is no count of decodes
-        if self.decode_count > 0 || rusty_air_sdr_modes::outputs::of(self.s.mode).decodes {
-            ui.label(format!("decodes {}", snap.status.decodes.max(self.decode_count)));
+        if let Some(n) = self.decodes_shown() {
+            ui.label(format!("decodes {n}"));
         }
         // rows that leave the Decodes table are not lost (History keeps them): not counted here
         if snap.dropped > 0 {

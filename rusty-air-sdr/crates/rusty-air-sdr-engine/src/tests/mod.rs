@@ -24,6 +24,7 @@ mod eof;
 mod failures;
 mod gain_stages;
 mod new_input;
+mod old_run;
 mod radio;
 mod search;
 mod taps;

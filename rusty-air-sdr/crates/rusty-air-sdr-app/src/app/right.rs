@@ -141,7 +141,8 @@ impl RustyAirSdrApp {
     pub(super) fn right_panel(&mut self, ui: &mut Ui) {
         let snap = Arc::clone(&self.snap);
         self.stopped_plugin_line(ui);
-        let mode = snap.mode.unwrap_or(self.s.mode);
+        // the engine takes a mode that was picked while a radio opens only when it is open
+        let mode = snap.mode.filter(|_| !snap.starting).unwrap_or(self.s.mode);
         // a phone on its side has no height for it: the mode is in the top bar
         let low = self.mobile.on && ui.available_height() < 400.0;
         if let Some(info) = registry::info(mode).filter(|_| !low) {
@@ -224,6 +225,7 @@ impl RustyAirSdrApp {
                 }
             }
             Tab::Params => {
+                let params: &[_] = if snap.mode.is_none_or(|m| m == mode) { &snap.params } else { &[] };
                 if scan
                     && ui
                         .add(egui::Button::new("Band scan: find multiplexes…").min_size(egui::vec2(0.0, if self.mobile.on { 44.0 } else { 0.0 })))
@@ -234,7 +236,7 @@ impl RustyAirSdrApp {
                 }
                 ui.horizontal_wrapped(|ui| {
                     // Simple / Advanced: only where the choice changes what is shown
-                    if snap.params.len() > SIMPLE_PARAMS {
+                    if params.len() > SIMPLE_PARAMS {
                         if ui.selectable_label(self.s.simple, "Simple").on_hover_text("Show only the main settings").clicked() {
                             self.s.simple = true;
                         }
@@ -273,13 +275,13 @@ impl RustyAirSdrApp {
                 }
                 let limit = self.s.simple.then_some(SIMPLE_PARAMS);
                 let known = here && snap.running && !snap.starting && !snap.failed;
-                if snap.params.is_empty() && !known {
+                if params.is_empty() && !known {
                     // the engine reports the settings of a receiver it has built
                     empty.show(ui);
                 } else if empty.rx == RxState::Error {
                     empty.show_why(ui);
                 }
-                for (k, v) in self.params.ui(ui, mode, &snap.params, known, limit) {
+                for (k, v) in self.params.ui(ui, mode, params, known, limit) {
                     self.set_param(k, v);
                 }
             }
@@ -343,6 +345,7 @@ impl RustyAirSdrApp {
                     running: snap.running && !snap.starting && !snap.failed,
                     state: empty.rx,
                     status: &snap.receiver_status,
+                    decodes: self.decodes_shown(),
                     quality,
                 };
                 if let Some(f) = self.receiver.ui(ui, &cx) {

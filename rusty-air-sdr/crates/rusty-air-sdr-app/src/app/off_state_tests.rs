@@ -64,3 +64,56 @@ fn the_rig_takes_no_command_before_it_answers() {
     assert!(tune.accesskit_node().is_disabled());
     assert!(off(&h, "USB"));
 }
+
+/// All text on the screen, also what is painted.
+fn painted(h: &Harness<'static, State>, text: &str) -> bool {
+    fn has(s: &egui::Shape, text: &str) -> bool {
+        match s {
+            egui::Shape::Text(t) => t.galley.text() == text,
+            egui::Shape::Vec(v) => v.iter().any(|s| has(s, text)),
+            _ => false,
+        }
+    }
+    h.output().shapes.iter().any(|s| has(&s.shape, text))
+}
+
+/// The values of the last run are marked as old, on a desktop screen and on a phone.
+#[test]
+fn what_stays_after_stop_says_that_it_is_old() {
+    use crate::widgets::phone_bar::PhoneTab;
+    use crate::widgets::empty::OLD_VALUES;
+    for size in [egui::vec2(1600.0, 1000.0), egui::vec2(390.0, 800.0)] {
+        let mut h = harness(size);
+        let phone = size.x < 600.0;
+        {
+            let app = &mut h.state_mut().0;
+            let mode = app.s.mode;
+            let s = Arc::make_mut(&mut app.snap);
+            (s.mode, s.spectrum, s.running) = (Some(mode), vec![-90.0; 8192], true);
+            (s.receiver_status.locked, s.receiver_status.text) = (true, "stereo".into());
+            let table = rusty_air_sdr_core::TableOut { key: "rds".into(), title: "RDS".into(), columns: vec!["PS".into()], rows: vec![vec!["ONAIR".into()]] };
+            s.tables = Arc::new(vec![Arc::new(table)]);
+            app.tab = Tab::Tables;
+        }
+        let show = |h: &mut Harness<'static, State>, t: PhoneTab| {
+            if phone {
+                h.state_mut().0.show_phone_tab(t);
+            }
+            h.run_steps(4);
+        };
+        show(&mut h, PhoneTab::Results);
+        assert!(h.query_by_label("ONAIR").is_some() && h.query_by_label_contains(OLD_VALUES).is_none());
+        Arc::make_mut(&mut h.state_mut().0.snap).running = false;
+        h.run_steps(2);
+        assert!(h.query_by_label("ONAIR").is_some() && h.query_by_label_contains(OLD_VALUES).is_some());
+        // the state of the receiver was "stereo"
+        h.state_mut().0.tab = Tab::Reception;
+        h.run_steps(2);
+        assert!(h.query_by_label("stereo").is_none());
+        show(&mut h, PhoneTab::Spectrum);
+        assert!(painted(&h, "The last picture before Stop"));
+        Arc::make_mut(&mut h.state_mut().0.snap).running = true;
+        h.run_steps(2);
+        assert!(!painted(&h, "The last picture before Stop"));
+    }
+}
