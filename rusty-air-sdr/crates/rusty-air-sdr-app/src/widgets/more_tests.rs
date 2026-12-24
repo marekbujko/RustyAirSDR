@@ -171,7 +171,8 @@ fn a_new_second_mode_keeps_a_frequency_that_fits() {
         (100e6, 2.4e6, 100.3e6, 100.3e6), // it fits, the default does not
         (nfm, 2.4e6, nfm + 0.3e6, nfm + 0.3e6), // both fit: the user's own stays
         (nfm, 2.4e6, 100.3e6, nfm), // only the default fits
-        (100e6, 2.4e6, ais, nfm), // neither fits
+        (100e6, 2.4e6, ais, nfm), // neither fits: the default of the old mode goes
+        (100e6, 2.4e6, 95e6, 95e6), // neither fits: the user's own stays
         (ais, 2.4e6, ais, ais), // the default of the old mode, but the new one does not fit
         (300e6, 900e6, ais, nfm), // both defaults fit
     ] {

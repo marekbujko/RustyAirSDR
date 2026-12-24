@@ -202,7 +202,7 @@ fn a_clip_ends_where_the_frequency_changes() {
     tm.wait();
     let s = tm.stats();
     assert_eq!((s.saves, s.last_seconds), (1, 1.5));
-    assert!(s.error.contains("saved") && s.error.contains("frequency"), "{}", s.error);
+    assert_eq!((s.error.as_str(), s.early), ("", Some("the frequency or the sample rate changed")));
     has(&p, 0, 15_000);
     let meta = std::fs::read_to_string(d.join("a.sigmf-meta")).unwrap();
     assert!(meta.contains("\"core:sample_count\": 15000"), "{meta}");
@@ -237,7 +237,7 @@ fn a_clip_stays_when_the_rate_changes_or_rewind_goes_off() {
         tm.wait();
         let s = tm.stats();
         assert_eq!((s.saves, s.last_seconds, s.saving), (1, 1.0, false), "{}", s.error);
-        assert!(s.error.contains("ends early"), "{}", s.error);
+        assert!(s.error.is_empty() && s.early.is_some(), "{}", s.error);
         has(&p, 0, 10_000);
         assert!(p.with_extension("sigmf-meta").exists());
     }
@@ -388,7 +388,7 @@ fn a_clip_and_the_history_end_where_the_radio_stops() {
         tm.wait();
         let s = tm.stats();
         assert_eq!((s.saves, s.last_seconds), (1, 1.0));
-        assert!(s.error.ends_with("ends early: the radio stopped"), "{}", s.error);
+        assert_eq!((s.error.as_str(), s.early), ("", Some("the radio stopped or was opened again")));
         has(&p, 0, 10_000);
     }
     // an engine that starts again: its tap goes, and another one comes
@@ -401,7 +401,7 @@ fn a_clip_and_the_history_end_where_the_radio_stops() {
     let mut tap = tm.tap();
     feed(&mut tap, &tun(100e6), 500, 10_000);
     tm.wait();
-    assert!(tm.stats().error.ends_with("ends early: the radio stopped"), "{}", tm.stats().error);
+    assert_eq!((tm.stats().error.as_str(), tm.stats().early), ("", Some("the radio stopped or was opened again")));
     has(&d.join("engine.cs8"), 0, 10_000);
     std::fs::remove_dir_all(d).ok();
 }

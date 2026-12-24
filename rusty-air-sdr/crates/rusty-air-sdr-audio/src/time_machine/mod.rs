@@ -86,7 +86,7 @@ impl Reason {
     }
     fn text(self) -> &'static str {
         match self {
-            Reason::Stopped => "the radio stopped",
+            Reason::Stopped => "the radio stopped or was opened again",
             Reason::Retuned => "the frequency or the sample rate changed",
             Reason::Setting => "a Rewind setting changed",
         }
@@ -119,6 +119,8 @@ pub struct TimeMachineStats {
     pub last_missing: u64,
     /// Why the last save failed, or what is wrong with the file.
     pub error: String,
+    /// Why the last clip, which is saved, is shorter than asked.
+    pub early: Option<&'static str>,
 }
 
 #[derive(Default)]
@@ -128,6 +130,7 @@ struct Results {
     last_seconds: f64,
     last_missing: u64,
     error: String,
+    early: Option<&'static str>,
 }
 
 #[derive(Default)]

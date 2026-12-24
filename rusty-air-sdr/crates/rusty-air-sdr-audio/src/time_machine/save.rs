@@ -140,9 +140,6 @@ pub(super) fn save(
         let s = gap as f64 / r.rate;
         err = format!("the clip is saved, but {s:.3} s inside it are empty: the storage was too slow");
     }
-    if let Some(why) = early.filter(|_| ok && err.is_empty()) {
-        err = format!("the clip is saved, but it ends early: {}", why.text());
-    }
     let mut res = sh.results.lock().unwrap_or_else(|e| e.into_inner());
     if ok {
         res.saves += 1;
@@ -151,6 +148,7 @@ pub(super) fn save(
         res.last_missing = missing;
     }
     res.error = err;
+    res.early = early.filter(|_| ok).map(Reason::text);
     drop(res);
     sh.busy.store(false, Ordering::Release);
 }

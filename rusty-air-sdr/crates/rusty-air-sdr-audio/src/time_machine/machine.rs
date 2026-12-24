@@ -361,6 +361,7 @@ impl TimeMachine {
             last_seconds: res.last_seconds,
             last_missing: res.last_missing,
             error: res.error.clone(),
+            early: res.early,
             ..Default::default()
         };
         drop(res);

@@ -93,7 +93,7 @@ impl TimeMachinePanel {
             ui.add(egui::ProgressBar::new((st.save_pct / 100.0) as f32).desired_width(200.0_f32.min(ui.available_width())));
         } else if st.saves > 0 && self.error.is_empty() && st.error.is_empty() {
             let name = st.last_path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let line = format!("Saved: clip, {:.1} s, {name}", st.last_seconds);
+            let line = saved_line(st.last_seconds, &name, st.early);
             ui.add(egui::Label::new(egui::RichText::new(line).weak()).wrap()).on_hover_text(st.last_path.to_string_lossy());
         }
         for e in [&st.error, &self.error] {
@@ -127,6 +127,12 @@ impl TimeMachinePanel {
             .or(moved)
             .unwrap_or_default();
     }
+}
+
+/// The line of a saved clip; `early`: why it is shorter than asked.
+fn saved_line(seconds: f64, name: &str, early: Option<&str>) -> String {
+    let why = early.map(|w| format!(". It ends early: {w}.")).unwrap_or_default();
+    format!("Saved: clip, {seconds:.1} s, {name}{why}")
 }
 
 impl Panel for TimeMachinePanel {
@@ -305,6 +311,12 @@ pub(super) fn came_back(rate: f64) -> TimeMachinePanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_clip_that_ends_early_says_what_is_saved_and_why() {
+        assert_eq!(saved_line(12.0, "a.cs8", None), "Saved: clip, 12.0 s, a.cs8");
+        assert_eq!(saved_line(4.25, "a.cs8", Some("the radio stopped")), "Saved: clip, 4.2 s, a.cs8. It ends early: the radio stopped.");
+    }
 
     #[test]
     fn a_radio_that_came_back_is_told_for_a_while() {

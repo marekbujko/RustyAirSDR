@@ -191,10 +191,12 @@ const FIXED: [ModeId; 2] = [ModeId("ais"), ModeId("adsb")];
 /// The frequency of the second mode after its mode went to `new`, and if the user chose it (`chosen`: that of `freq`).
 /// One that `fits` in the captured band stays: the default of the new mode is mostly elsewhere, and a second mode that
 /// runs would stop. The default comes in place of a frequency that does not fit, and, when it fits itself, of one that
-/// the user did not choose or where the new mode decodes nothing ([`FIXED`]).
+/// the user did not choose or where the new mode decodes nothing ([`FIXED`]). When neither fits, the user's own stays.
 fn freq_for(new: ModeId, freq: Hz, chosen: bool, fits: impl Fn(Hz) -> bool) -> (Hz, bool) {
     let Some(d) = registry::info(new).map(|i| i.default_frequency) else { return (freq, chosen) };
-    if fits(freq) && (!fits(d) || (chosen && !FIXED.contains(&new))) { (freq, chosen) } else { (d, false) }
+    let own = chosen && !FIXED.contains(&new);
+    let stays = if fits(d) { fits(freq) && own } else { fits(freq) || own };
+    if stays { (freq, chosen) } else { (d, false) }
 }
 
 /// The Second mode button and its pop-up.
