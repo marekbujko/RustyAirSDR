@@ -31,3 +31,23 @@ fn the_floor_slider_beside_the_spectrum_lifts_and_hides_the_noise() {
     r.drag(s.center(), s.center() - vec2(0.0, s.height() / 3.0));
     assert_eq!(r.app.s.waterfall, before);
 }
+
+#[test]
+fn the_filter_edges_of_a_radio_do_not_move_the_scale() {
+    use crate::widgets::auto_levels_probe::{Frames, NOISE, band};
+    let mut r = Rig::new();
+    let mut frames = Frames::new(band(4096, 0.10, 0.02, 45.0), 1);
+    let (mut first, mut n) = (None, 0);
+    for i in 0..90 {
+        std::sync::Arc::make_mut(&mut r.app.snap).spectrum = frames.next(0.0);
+        r.run(vec![]);
+        // the first second: the levels of the band before are followed
+        if i > 30 {
+            let now = r.app.spectrum.shown_range().unwrap();
+            assert_eq!(*first.get_or_insert(now), now, "frame {i}");
+            n += 1;
+        }
+    }
+    let (bottom, _) = first.unwrap();
+    assert!(n > 50 && (NOISE - 16.0..NOISE - 10.0).contains(&bottom), "10 dB under the noise: {bottom}");
+}

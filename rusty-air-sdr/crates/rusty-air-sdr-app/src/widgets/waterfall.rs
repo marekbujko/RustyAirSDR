@@ -6,12 +6,14 @@
 //! the levels in dB for the whole band, so a new colour map, range, zoom or
 //! pan draws the old rows again. The texture holds only the part on the screen.
 
+use super::band_edges::{ROW_SHARE, WHOLE, floor_of, part_bins};
 pub use super::waterfall_detail::DetailRow;
 use super::waterfall_detail::Fine;
 use super::waterfall_look::RowSmoother;
 use super::waterfall_rate::{RowCombine, RowGroup};
 use crate::colormap::{ColorMap, level};
 use egui::{Color32, ColorImage, Rect, TextureHandle, TextureOptions, Ui, pos2};
+pub use ring::Ring;
 use std::ops::Range;
 
 /// Widest texture we make (the view is reduced to this many columns).
@@ -44,105 +46,6 @@ pub fn reduce_max(src: &[f32], dst: usize) -> Vec<f32> {
         .collect()
 }
 
-/// The ring of rows (levels in dB). `head` is the newest row; older rows
-/// follow it downwards and wrap at the end.
-#[derive(Debug, Clone)]
-pub struct Ring {
-    width: usize,
-    height: usize,
-    db: Vec<f32>,
-    head: usize,
-}
-
-impl Ring {
-    pub fn new(width: usize, height: usize) -> Self {
-        let (width, height) = (width.max(1), height.max(1));
-        Ring {
-            width,
-            height,
-            db: vec![f32::NEG_INFINITY; width * height],
-            head: 0,
-        }
-    }
-
-    pub fn width(&self) -> usize {
-        self.width
-    }
-
-    pub fn height(&self) -> usize {
-        self.height
-    }
-
-    pub fn head(&self) -> usize {
-        self.head
-    }
-
-    /// Add a row (it must be `width` long; extra values are cut, missing ones are -inf).
-    pub fn push(&mut self, row: &[f32]) {
-        self.head = (self.head + self.height - 1) % self.height;
-        let dst = &mut self.db[self.head * self.width..(self.head + 1) * self.width];
-        for (i, d) in dst.iter_mut().enumerate() {
-            *d = row.get(i).copied().unwrap_or(f32::NEG_INFINITY);
-        }
-    }
-
-    /// An empty ring of `width` columns with the height and the newest row
-    /// of this one (a row added to both is then at the same place in both).
-    pub fn like(&self, width: usize) -> Ring {
-        Ring { head: self.head, ..Ring::new(width, self.height) }
-    }
-
-    pub fn stored_row_mut(&mut self, r: usize) -> &mut [f32] {
-        &mut self.db[r * self.width..(r + 1) * self.width]
-    }
-
-    /// The row in storage order `r`.
-    pub fn stored_row(&self, r: usize) -> &[f32] {
-        &self.db[r * self.width..(r + 1) * self.width]
-    }
-
-    /// The row `age` steps old (0 = newest).
-    pub fn row_by_age(&self, age: usize) -> &[f32] {
-        self.stored_row((self.head + age) % self.height)
-    }
-
-    /// Moves every row `cols` columns to the right (to the left when
-    /// negative). The columns that become free are -inf.
-    pub fn shift(&mut self, cols: isize) {
-        let w = self.width;
-        if cols == 0 {
-            return;
-        }
-        if cols.unsigned_abs() >= w {
-            self.db.fill(f32::NEG_INFINITY);
-            return;
-        }
-        let k = cols.unsigned_abs();
-        for row in self.db.chunks_exact_mut(w) {
-            if cols > 0 {
-                row.copy_within(..w - k, k);
-                row[..k].fill(f32::NEG_INFINITY);
-            } else {
-                row.copy_within(k.., 0);
-                row[w - k..].fill(f32::NEG_INFINITY);
-            }
-        }
-    }
-
-    /// Change the count of rows, keeping the newest ones.
-    pub fn set_height(&mut self, height: usize) {
-        let height = height.max(1);
-        if height == self.height {
-            return;
-        }
-        let mut n = Ring::new(self.width, height);
-        for age in 0..height.min(self.height) {
-            n.db[age * self.width..(age + 1) * self.width].copy_from_slice(self.row_by_age(age));
-        }
-        *self = n;
-    }
-}
-
 /// How the waterfall maps dB to colours.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum WfLevels {
@@ -158,11 +61,12 @@ pub enum WfLevels {
 }
 
 impl WfLevels {
-    /// The dB range for `row`, the row as it is on the screen.
+    /// The dB range for `row`, the columns of a row on the screen that the
+    /// noise floor is taken from.
     pub fn for_row(&self, row: &[f32]) -> (f32, f32) {
         match *self {
             WfLevels::Fixed(lo, hi) => (lo, hi),
-            WfLevels::PerRow { below, span } => match row_floor(row) {
+            WfLevels::PerRow { below, span } => match floor_of(row, ROW_SHARE) {
                 Some(f) => (f - below, f - below + span),
                 // no data: all black
                 None => (0.0, 1.0),
@@ -179,21 +83,6 @@ impl WfLevels {
             _ => true,
         }
     }
-}
-
-/// The noise floor of a row as the screen shows it: its 10th percentile
-/// (as OnAir's waterfall). Low enough that a band mostly filled by signals
-/// still has its floor under them; the columns hold the most of their
-/// bins, so this is the floor of what is drawn, not of the bins. None when
-/// the row has no data.
-pub fn row_floor(row: &[f32]) -> Option<f32> {
-    let mut v: Vec<f32> = row.iter().copied().filter(|x| x.is_finite()).collect();
-    if v.is_empty() {
-        return None;
-    }
-    let k = v.len() / 10;
-    let (_, f, _) = v.select_nth_unstable_by(k, f32::total_cmp);
-    Some(*f)
 }
 
 /// Colour one row with a 256-entry table.
@@ -226,6 +115,8 @@ pub struct Waterfall {
     /// Frames a row (1: a row for every frame), how they are put together,
     /// and the running row.
     rate: (u64, RowCombine),
+    /// The part of the band between the radio's filter edges, for the next row.
+    inner: (f64, f64),
     group: RowGroup,
     /// Rows since the history was cleared, and rows since the speed last
     /// changed while older rows were on screen (their time scale differs).
@@ -247,6 +138,7 @@ impl Default for Waterfall {
             fine_on: false,
             smooth: Default::default(),
             rate: (1, RowCombine::Peak),
+            inner: WHOLE,
             group: RowGroup::default(),
             speed_rows: (0, None),
         }
@@ -323,7 +215,15 @@ impl Waterfall {
         let row = self.active().stored_row(stored);
         let part = row.get(cols).unwrap_or(row);
         let shown = reduce_max(part, tex_w);
-        let (lo, hi) = levels.for_row(&shown);
+        // the filter edges of the radio (as they were when the row came) are not its noise
+        let w = row.len() as f64;
+        let span = if part.len() == row.len() { WHOLE } else { (self.shown.0.start as f64 / w, self.shown.0.end as f64 / w) };
+        let of = match &self.fine {
+            Some(f) if self.fine_on => (f.span.0 + span.0 * (f.span.1 - f.span.0), f.span.0 + span.1 * (f.span.1 - f.span.0)),
+            _ => span,
+        };
+        let inner = &shown[part_bins(shown.len(), of, self.ring.inner(stored))];
+        let (lo, hi) = levels.for_row(if inner.iter().any(|v| v.is_finite()) { inner } else { &shown });
         color_row(&shown, &self.lut, lo, hi, &mut self.scratch);
         self.scratch.resize(tex_w, Color32::BLACK);
     }
@@ -335,6 +235,12 @@ impl Waterfall {
             self.speed_rows.1 = Some(0);
         }
         self.rate = (frames.max(1), how);
+    }
+
+    /// The part of the band (fractions) between the radio's filter edges:
+    /// the levels of the rows that come now are taken there.
+    pub fn set_inner(&mut self, inner: (f64, f64)) {
+        self.inner = inner;
     }
 
     /// As [`Waterfall::feed`], with the rows averaged over time first
@@ -394,6 +300,7 @@ impl Waterfall {
             _ => {}
         }
         self.ring.push(&row);
+        self.ring.set_inner(self.inner);
         self.speed_rows.0 += 1;
         self.speed_rows.1 = self.speed_rows.1.map(|n| n + 1).filter(|&n| n < self.ring.height() as u64);
         if let (Some(f), Some(d)) = (self.fine.as_mut(), &detail) {
@@ -507,5 +414,7 @@ impl Waterfall {
 
 #[path = "waterfall/history.rs"]
 mod history;
+#[path = "waterfall/ring.rs"]
+mod ring;
 #[cfg(test)]
 mod tests;

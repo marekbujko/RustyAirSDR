@@ -18,7 +18,7 @@ use crate::settings::SourceType;
 use crate::widgets::rx_state::RxState;
 use crate::widgets::spectrum::{Band, CENTER_COLOR, SpectrumOut, SpectrumParams, Trace, TunePlan, paint_center_arrow, tune_plan};
 use crate::widgets::waterfall::DetailRow;
-use super::no_signal::{no_signal_blank, shade_no_signal};
+use super::no_signal::{no_signal_blank, shade_no_signal, signal_part};
 use crate::widgets::{view::{FreqView, bin_range, zoom_limit}, waterfall_rate::{frames_per_row, rows_per_sec}, waterfall_scale::paint_scales};
 use egui::{Align2, Color32, CursorIcon, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
 use rusty_air_sdr_core::Hz;
@@ -302,6 +302,7 @@ impl RustyAirSdrApp {
                     &SpectrumParams {
                         spectrum: &snap.spectrum,
                         seq: snap.spectrum_seq,
+                        valid: signal_part(data.rate, snap.dc_shift),
                         detail: snap.detail.as_deref(),
                         band: data,
                         tuned: band.center,
@@ -386,6 +387,7 @@ impl RustyAirSdrApp {
         let detail = snap.detail.as_deref().zip(detail_db.as_deref()).map(|(d, db)| DetailRow { db, span: d.span, fft: d.fft_size, fresh: d.seq == snap.spectrum_seq });
         let (look, fps) = (self.s.waterfall, super::SPECTRUM_FPS);
         self.waterfall.set_row_rate(frames_per_row(look.row_rate, fps), look.combine);
+        self.waterfall.set_inner(out.inner);
         self.waterfall.feed_smoothed(&spectrum, snap.spectrum_seq, detail, look.smooth_s, fps);
         let part = |f: Hz| if data.rate > 0.0 { (f - data.lo()) / data.rate } else { 0.0 };
         let view = (part(axis.view.lo()), part(axis.view.hi()));

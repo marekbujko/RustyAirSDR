@@ -6,6 +6,8 @@
 //! frequency. The plot shows a view of the band (`view::FreqView`); the app
 //! does the tuning, the zoom and the pan with the plot's response.
 
+use super::auto_levels::{AutoLevels, auto_ranges};
+use super::band_edges::{BandEdges, floor_and_peak};
 use super::spectrum_avg::TraceAverager;
 use super::view::{bin_range, bins_band};
 use super::waterfall::{WfLevels, reduce_max};
@@ -35,32 +37,6 @@ impl Band {
     pub fn bin_freq(&self, i: usize, n: usize) -> Hz {
         self.lo() + (i as f64 + 0.5) * self.rate / n.max(1) as f64
     }
-}
-
-/// Noise floor and peak of a spectrum: the 20th percentile and the maximum.
-/// None for an empty or all-NaN spectrum.
-pub fn floor_and_peak(spec: &[f32]) -> Option<(f32, f32)> {
-    let mut v: Vec<f32> = spec.iter().copied().filter(|x| x.is_finite()).collect();
-    if v.is_empty() {
-        return None;
-    }
-    // the plot asks for each frame: a selection, not a sort of all the bins
-    let peak = v.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-    let k = v.len() / 5;
-    let (_, floor, _) = v.select_nth_unstable_by(k, f32::total_cmp);
-    Some((*floor, peak))
-}
-
-/// Display ranges that follow the floor: the spectrum from 10 dB under the
-/// floor to 10 dB over the peak (at least 40 dB), the waterfall as `look`
-/// says (by default from 3 dB under the floor to 37 dB over it: the noise
-/// is a dark grain, not black, so a signal a dB or two over it shows). The
-/// "Noise floor" control (`WfLook::floor_lift`) moves the bottom of both:
-/// lifted, the noise sits higher in the spectrum; lowered, under its bottom.
-pub fn auto_ranges(floor: f32, peak: f32, look: &WfLook) -> ((f32, f32), (f32, f32)) {
-    let lo = floor - 10.0 - look.floor_lift();
-    let hi = (peak + 10.0).max(lo + 40.0);
-    ((lo, hi), look.range(floor))
 }
 
 /// Peak hold: keep the larger value of each bin. Resets when the size changes.
@@ -129,23 +105,6 @@ pub fn carry_peak(peak: &mut Vec<f32>, old: (usize, (f64, f64)), new: &Trace<'_>
     *peak = next;
 }
 
-/// A move of the floor (dB) that the display range follows at once: a
-/// gain change, not the jitter of the noise (the floor of a Welch frame
-/// moves a few tenths of a dB from one frame to the next).
-pub const RANGE_JUMP_DB: f32 = 3.0;
-
-/// Exponential smoothing of the display range (so it does not flicker),
-/// with a jump of the bottom by [`RANGE_JUMP_DB`] or more taken at once.
-pub fn smooth(old: &mut Option<(f32, f32)>, new: (f32, f32), k: f32) -> (f32, f32) {
-    let v = match *old {
-        Some((a, _)) if (new.0 - a).abs() >= RANGE_JUMP_DB => new,
-        Some((a, b)) => (a + (new.0 - a) * k, b + (new.1 - b) * k),
-        None => new,
-    };
-    *old = Some(v);
-    v
-}
-
 /// Part of the band on each side of the centre where a click only moves the
 /// channel (as the C++ `tunedrag::clickPlan`). A click farther out retunes
 /// the radio.
@@ -175,8 +134,13 @@ pub struct SpectrumView {
     /// FFT size and part of the band that `peak` is of.
     peak_of: (usize, (f64, f64)),
     last_seq: Option<u64>,
-    spec_range: Option<(f32, f32)>,
-    wf_range: Option<(f32, f32)>,
+    /// Centre, rate and FFT size of the trace: when one changes the levels
+    /// are of another band.
+    levels_of: (f64, f64, usize),
+    levels: AutoLevels,
+    edges: BandEdges,
+    /// The part of the band between the filter edges.
+    inner: (f64, f64),
     shown: Option<(f32, f32)>,
     avg: TraceAverager,
 }
@@ -190,12 +154,18 @@ pub struct SpectrumOut {
     /// How the waterfall colours its rows: the range to use (auto or
     /// fixed), or per row.
     pub wf_levels: WfLevels,
+    /// The part of the band between the radio's filter edges (fractions):
+    /// the noise floor is taken there.
+    pub inner: (f64, f64),
 }
 
 pub struct SpectrumParams<'a> {
     /// The spectrum of the whole band.
     pub spectrum: &'a [f32],
     pub seq: u64,
+    /// The part of the band that holds signal (fractions; not all of it
+    /// when the radio is tuned beside its DC spike).
+    pub valid: (f64, f64),
     /// The finer spectrum of the part on the screen, if the engine sent one.
     pub detail: Option<&'a SpectrumDetail>,
     /// The whole band of the source.
@@ -279,6 +249,8 @@ impl SpectrumView {
             Some(last) if p.seq > last => (p.seq - last).min(1000) as u32,
             _ => 1,
         };
+        // the frames of a new source count from the start
+        let new_source = self.last_seq.is_none_or(|last| p.seq < last);
         self.last_seq = Some(p.seq);
         // the finer spectrum when it covers the view
         let trace = Trace::pick(p.spectrum, p.detail, p.band, p.view);
@@ -293,18 +265,23 @@ impl SpectrumView {
         if !p.peak_hold && !self.peak.is_empty() {
             self.peak.clear();
         }
-        let (spec_range, wf_range) = if p.auto_range {
-            match floor_and_peak(src) {
-                Some((f, pk)) if new => {
-                    let (s, w) = auto_ranges(f, pk, &p.wf_look);
-                    (smooth(&mut self.spec_range, s, 0.2), smooth(&mut self.wf_range, w, 0.2))
-                }
-                _ => (self.spec_range.unwrap_or(p.spec_range), self.wf_range.unwrap_or(p.wf_range)),
-            }
-        } else {
-            self.spec_range = None;
-            self.wf_range = None;
-            (p.spec_range, p.wf_range)
+        if new_source {
+            self.edges.reset();
+        }
+        if new {
+            self.inner = self.edges.update(p.spectrum, p.valid, p.band.rate, p.band.center, steps);
+        }
+        let levels_of = (p.band.center, p.band.rate, trace.fft);
+        if new_source || self.levels_of != levels_of {
+            self.levels_of = levels_of;
+            self.levels.new_band();
+        }
+        if new && let Some((f, pk)) = floor_and_peak(src, trace.span, self.inner) {
+            self.levels.update(f, pk, steps);
+        }
+        let (spec_range, wf_range) = match self.levels.shown() {
+            Some((f, pk)) if p.auto_range => auto_ranges(f, pk, &p.wf_look),
+            _ => (p.spec_range, p.wf_range),
         };
 
         self.shown = Some(spec_range);
@@ -354,9 +331,7 @@ impl SpectrumView {
                 pu.set_plot_bounds_y(f64::from(spec_range.0)..=f64::from(spec_range.1));
                 pu.span(Span::new("", ch_lo..=ch_hi).fill(marker).border(Stroke::new(1.0, marker.gamma_multiply(2.0))));
                 pu.vline(VLine::new("", ch).color(CHANNEL_COLOR).width(1.0));
-                if p.floor_line
-                    && let Some((f, _)) = floor_and_peak(src)
-                {
+                if p.floor_line && let Some(f) = self.levels.noise() {
                     pu.hline(HLine::new("noise floor", f64::from(f)).color(Color32::from_rgb(90, 170, 110)).width(1.0));
                 }
                 if p.labels {
@@ -381,7 +356,7 @@ impl SpectrumView {
         let rect = resp.response.rect;
         paint_center_arrow(&ui.painter_at(rect), rect, t.position_from_point_x(p.tuned / 1e6));
         let wf_levels = p.wf_look.levels(p.auto_range, wf_range);
-        SpectrumOut { response: resp.response, x_range: (x0, x1), wf_levels }
+        SpectrumOut { response: resp.response, x_range: (x0, x1), wf_levels, inner: self.inner }
     }
 }
 
@@ -413,28 +388,6 @@ mod tests {
         assert_eq!(center_arrow(50.0, 10.0, 90.0), (50.0, 0));
         assert_eq!(center_arrow(-500.0, 10.0, 90.0), (10.0, -1));
         assert_eq!(center_arrow(500.0, 10.0, 90.0), (90.0, 1));
-    }
-
-    #[test]
-    fn floor() {
-        let mut s = vec![-90.0f32; 100];
-        s[50] = -20.0;
-        s[3] = f32::NAN;
-        assert_eq!(floor_and_peak(&s), Some((-90.0, -20.0)));
-        assert_eq!(floor_and_peak(&[]), None);
-        assert_eq!(floor_and_peak(&[f32::NAN]), None);
-        let ((a, b), (c, d)) = auto_ranges(-90.0, -85.0, &WfLook::default());
-        assert_eq!((a, b), (-100.0, -60.0));
-        assert_eq!((c, d), (-93.0, -53.0));
-        let look = WfLook { span_db: 15.0, below_db: 1.0, ..WfLook::default() };
-        assert_eq!(auto_ranges(-90.0, -85.0, &look).1, (-91.0, -76.0));
-        // the noise floor lowered 10 dB: the floor is under both bottoms
-        let hidden = WfLook { below_db: -7.0, ..WfLook::default() };
-        let ((a, _), (c, _)) = auto_ranges(-90.0, -85.0, &hidden);
-        assert_eq!((a, c), (-90.0, -83.0));
-        // lifted 10 dB: 20 dB of room under it in the spectrum
-        let lifted = WfLook { below_db: 13.0, ..WfLook::default() };
-        assert_eq!(auto_ranges(-90.0, -85.0, &lifted).0, (-110.0, -70.0));
     }
 
     #[test]

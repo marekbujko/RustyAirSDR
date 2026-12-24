@@ -4,7 +4,8 @@
 //! The signal under the pointer: its edges in the spectrum, for
 //! "Identify signal" (the C++ app marks the region in the same way).
 
-use crate::widgets::spectrum::{Band, floor_and_peak};
+use crate::widgets::band_edges::{TRACE_SHARE, WHOLE, floor_of, inner_band, part_bins};
+use crate::widgets::spectrum::Band;
 use rusty_air_sdr_core::Hz;
 use std::ops::Range;
 
@@ -98,9 +99,11 @@ pub fn click_region(spec: &[f32], fine: Option<Fine<'_>>, faint: &[rusty_air_sdr
         let bin = ((f.hi_hz - f.lo_hz) / 8.0).max(1.0).min(coarse_bin.max(1.0));
         return padded(f.lo_hz, f.hi_hz, bin);
     }
+    // the filter edges of the radio are not the noise
+    let inner = inner_band(spec);
     // 2. the fine trace of a zoomed view
     if let Some(f) = fine.filter(|f| f.fft > 0 && !f.db.is_empty())
-        && let Some(r) = fine_region(f, band, freq, slack)
+        && let Some(r) = fine_region(f, inner, band, freq, slack)
     {
         return r;
     }
@@ -109,7 +112,7 @@ pub fn click_region(spec: &[f32], fine: Option<Fine<'_>>, faint: &[rusty_air_sdr
         let n = spec.len();
         let i = (((freq - band.lo()) / coarse_bin).floor().max(0.0) as usize).min(n - 1);
         let reach = (slack / coarse_bin).ceil() as usize;
-        if let Some(floor) = floor_and_peak(spec).map(|p| p.0)
+        if let Some(floor) = floor_of(&spec[part_bins(n, WHOLE, inner)], TRACE_SHARE)
             && let Some(r) = signal_bins(spec, i, floor, reach)
         {
             let lo = r.start as f64 * coarse_bin - half_band;
@@ -128,7 +131,7 @@ fn dist(at: f64, lo: f64, hi: f64) -> f64 {
 }
 
 /// The signal at `freq` in the fine trace, Hz from the centre.
-fn fine_region(f: Fine<'_>, band: Band, freq: Hz, slack: f64) -> Option<(Hz, Hz)> {
+fn fine_region(f: Fine<'_>, inner: (f64, f64), band: Band, freq: Hz, slack: f64) -> Option<(Hz, Hz)> {
     let bin = band.rate / f.fft as f64;
     let n = f.db.len();
     let lo_hz = band.lo() + f.span.0 * band.rate;
@@ -136,7 +139,7 @@ fn fine_region(f: Fine<'_>, band: Band, freq: Hz, slack: f64) -> Option<(Hz, Hz)
     if bin <= 0.0 || !(0.0..n as f64).contains(&i) {
         return None;
     }
-    let floor = floor_and_peak(f.db)?.0;
+    let floor = floor_of(&f.db[part_bins(n, f.span, inner)], TRACE_SHARE)?;
     let r = signal_bins(f.db, i as usize, floor, (slack / bin).ceil() as usize)?;
     // a signal that runs off the trace: the spectrum of the whole band knows its edges better
     if r.start == 0 || r.end == n {
@@ -200,6 +203,11 @@ mod tests {
         let fine = Fine { db: &db, span: (0.6, 0.65), fft };
         let (lo, hi) = click_region(&spec, Some(fine), &[], band, 10.0, 75_000.0, f + 700.0);
         assert!(lo > 300_000.0 && lo < 301_000.0 && hi > 302_500.0 && hi < 303_000.0, "{lo} {hi}");
+        // the filter edges of the radio are not the noise: a click on the noise between them finds no signal
+        let mut edged = vec![-140.0f32; 2048];
+        edged[205..1843].fill(-100.0);
+        let (lo, hi) = click_region(&edged, None, &[], band, 100.0, 2.4e6, f);
+        assert!(hi - lo < 100_000.0, "{lo} {hi}");
         // the mark wins over the fine trace when the marks are shown
         let (lo, _) = click_region(&spec, Some(fine), std::slice::from_ref(&mark), band, 10.0, 75_000.0, f);
         assert!(lo < 300_000.0, "{lo}");
