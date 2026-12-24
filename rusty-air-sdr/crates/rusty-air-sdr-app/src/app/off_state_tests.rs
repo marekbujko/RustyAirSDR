@@ -142,3 +142,15 @@ fn a_new_start_keeps_the_zoom() {
     picture(&mut h, 8192);
     assert_eq!(view(&h), before);
 }
+
+/// A profile changes the mode while the engine is stopped: the count of the mode before is not the count of the new one.
+#[test]
+fn the_decodes_of_another_mode_are_not_counted() {
+    let mut h = harness(egui::vec2(1600.0, 1000.0));
+    let app = &mut h.state_mut().0;
+    app.s.mode = rusty_air_sdr_core::ModeId("dmr");
+    app.decode_count = (app.s.mode, 2);
+    assert_eq!(app.decodes_shown(), Some(2));
+    app.s.mode = rusty_air_sdr_core::ModeId("ais");
+    assert_eq!(app.decodes_shown(), Some(0));
+}

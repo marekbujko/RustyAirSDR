@@ -210,7 +210,7 @@ pub struct RustyAirSdrApp {
     /// The command palette and the other commands of the menus.
     extras: view_menu::Extras,
     /// Decodes that came since the mode was chosen (the status bar).
-    decode_count: u64,
+    decode_count: (rusty_air_sdr_core::ModeId, u64),
     /// The number of this receiver (1..=4), see `crate::receivers`.
     pub(crate) rx_id: u8,
     /// Another receiver plays its sound: this one is silent.
@@ -315,7 +315,7 @@ impl RustyAirSdrApp {
             starred: false,
             identify_tool: false,
             extras: view_menu::Extras::default(),
-            decode_count: 0,
+            decode_count: (rusty_air_sdr_core::ModeId(""), 0),
             rx_id,
             silenced: false,
             background: false,
@@ -355,7 +355,7 @@ impl RustyAirSdrApp {
 
     fn band(&self) -> Band {
         let snap = &self.snap;
-        let center = if snap.center > 0.0 && snap.center.is_finite() { snap.center } else { self.s.center };
+        let center = if snap.center > 0.0 && snap.center.is_finite() && !snap.starting { snap.center } else { self.s.center };
         let rate = if snap.sample_rate > 0.0 && snap.sample_rate.is_finite() {
             snap.sample_rate
         } else {
@@ -383,7 +383,7 @@ impl RustyAirSdrApp {
     /// frequency of its mode.
     fn mode_changed(&mut self) {
         self.followed_offset = None;
-        self.decode_count = 0;
+        self.decode_count.1 = 0;
         self.spectrum.reset_peak();
         self.text.clear();
         // the new mode opens on its main tab (a followed call is heard by a second receiver: it is no change of mode)

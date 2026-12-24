@@ -189,7 +189,7 @@ pub fn toolbar(ui: &mut Ui, s: &mut Settings, st: &ToolbarState<'_>, text: &mut 
                 ui.set_min_width(360.0);
                 egui::ScrollArea::vertical().max_height(480.0).show(ui, |ui| {
                     tune_toggle(ui, &mut s.mode_tunes);
-                    if mode_tree(ui, &mut s.mode, &mut text.mode_search) {
+                    if mode_tree(ui, &mut s.mode, &mut text.mode_search, true) {
                         out.mode_picked = Some(ui.input(|i| i.modifiers.shift));
                         egui::Popup::close_all(ui.ctx());
                     }

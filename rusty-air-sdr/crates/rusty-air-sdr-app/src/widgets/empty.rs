@@ -10,7 +10,7 @@ use rusty_air_sdr_core::Hz;
 use std::cell::Cell;
 
 /// Said above values that nothing changes any more.
-pub const OLD_VALUES: &str = "The values below are from before.";
+pub const OLD_VALUES: &str = "What is below is from before.";
 
 /// The text of an empty tab.
 pub struct Empty {
@@ -80,7 +80,7 @@ impl Empty {
 
     /// Above values that nothing changes any more: that they are old, and the button.
     pub fn show_old(&self, ui: &mut Ui) {
-        if matches!(self.rx, RxState::Stopped | RxState::EndOfFile | RxState::Error) {
+        if self.rx.ended() {
             // in one line where there is room: a phone on its side has little height
             ui.horizontal_wrapped(|ui| {
                 ui.weak(format!("{} {OLD_VALUES}", self.why()));

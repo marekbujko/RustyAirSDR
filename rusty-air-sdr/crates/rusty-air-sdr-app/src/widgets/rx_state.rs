@@ -28,6 +28,11 @@ pub enum RxState {
 pub const ELSEWHERE: &str = "another channel is active";
 
 impl RxState {
+    /// Nothing more comes until a new start: what is on the screen is from before.
+    pub fn ended(self) -> bool {
+        matches!(self, RxState::Stopped | RxState::EndOfFile | RxState::Error)
+    }
+
     /// `failed`: the engine itself has an error.
     pub fn of(snap: &Snapshot, failed: bool) -> RxState {
         // FM broadcast is locked by the pilot of its stereo: a station in mono is received without it

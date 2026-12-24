@@ -328,7 +328,7 @@ impl RustyAirSdrApp {
     fn phone_modes(&mut self, ui: &mut Ui) {
         egui::ScrollArea::vertical().id_salt("phone-modes").auto_shrink([false, false]).show(ui, |ui| {
             tune_toggle(ui, &mut self.s.mode_tunes);
-            if mode_tree(ui, &mut self.s.mode, &mut self.mode_search) {
+            if mode_tree(ui, &mut self.s.mode, &mut self.mode_search, true) {
                 self.mode_picked_now(ui.ctx());
                 self.show_phone_tab(PhoneTab::Spectrum);
             }

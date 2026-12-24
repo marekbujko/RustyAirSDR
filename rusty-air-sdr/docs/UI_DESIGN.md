@@ -256,10 +256,11 @@ beside it. The detail (frame sync, "mono") is in the Reception tab.
 After Stop, the end of a file or a failure, nothing on the screen may look live.
 
 - **What people still look at stays, and says that it is old:** the spectrum curve ("The last picture before Stop"), the
-  waterfall and the tables ("The values below are from before."). Decodes, calls, text and images are lists of what came.
+  waterfall and the tables ("What is below is from before."). The same for a video frame and for the planes on the map, which do not fly
+  on. Decodes, calls, text and finished images are lists of what came.
 - **What is only true now goes:** signal level, SNR, lock and the state text of the receiver.
 - **The next start clears the curve, the tables and the state.** The curve
-  also goes when its frequencies are no longer right: another centre, source or rate.
+  also goes when its frequencies are no longer right: another centre or source, or another rate while it runs.
 
 ### Empty states
 
@@ -433,7 +434,7 @@ the running app (Windows, simulated radio, 1400 x 860, 1024 x 700 and 390 x 800)
 | G22 | Two recorders of calls: "Record each call", and "Record the calls (WAV)" in the Voice monitor | Principle 1 | Code |
 | G23 | The star says "Bookmark", the button beside it "Memory". "Report a bug" and "Report a problem" are the same link. | Names | Code |
 | G24 | State colours are written by hand in the panels, in several greens, ambers and reds. The usual green and amber cannot be read on the light theme (contrast 1.9 to 1) | Colour | Code |
-| G25 | The buttons above the spectrum are 34 points high on the phone (`PHONE_HEADER_H`), and the More tab has the desktop menu bar in a row that scrolls sideways | P1, P3 | Code |
+| G25 | The buttons above the spectrum, and those of the receivers on a phone on its side, are 34 points high (`PHONE_HEADER_H`, `LOW_H`), and the More tab has the desktop menu bar in a row that scrolls sideways | P1, P3 | Code |
 | G26 | Reasons for greyed controls are hover text on the phone too | P6 | Code |
 | G30 | The carriers in the Reception tab have headers and no text when empty | T7 | Seen |
 | G36 | Scan > Automate: the automation rules are edited as raw JSON | What the app is for (plain words) | Seen |

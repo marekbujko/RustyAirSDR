@@ -215,6 +215,8 @@ impl Col {
 
 /// The Aircraft tab.
 pub struct AircraftPanel {
+    /// Nothing is received now: no plane flies on.
+    still: bool,
     pub store: AircraftStore,
     pub(crate) view: MapView,
     view_ready: bool,
@@ -237,6 +239,7 @@ pub struct AircraftPanel {
 impl Default for AircraftPanel {
     fn default() -> Self {
         AircraftPanel {
+            still: false,
             store: AircraftStore::default(),
             view: MapView { zoom: 7.0, ..MapView::default() },
             view_ready: false,
@@ -341,6 +344,7 @@ impl AircraftPanel {
     /// The whole tab.
     pub fn ui(&mut self, ui: &mut Ui, s: &mut AircraftSettings, station: Option<(f64, f64)>, popped_out: bool, empty: &crate::widgets::empty::Empty) {
         let now = now_unix();
+        self.still = empty.rx.ended();
         if self.last_purge.is_none_or(|t| t.elapsed().as_secs() >= 5) {
             self.last_purge = Some(Instant::now());
             self.store.purge(now, s.max_age_min * 60.0);
@@ -378,6 +382,8 @@ impl AircraftPanel {
         }
         if self.store.is_empty() {
             empty.show(ui);
+        } else {
+            empty.show_old(ui);
         }
         self.detail(ui, s, station, now);
         let avail = ui.available_size();

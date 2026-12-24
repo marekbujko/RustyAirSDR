@@ -241,7 +241,7 @@ impl eframe::App for Receivers {
             None => {}
         }
         if self.shown != before {
-            crate::widgets::mode_picker::forget_seen(&ctx);
+            crate::widgets::mode_picker::other_receiver(&ctx);
         }
         self.note_input(&ctx);
         if busy {

@@ -28,6 +28,8 @@ impl AircraftPanel {
         self.count_row(ui, station);
         if self.store.is_empty() {
             empty.show(ui);
+        } else {
+            empty.show_old(ui);
         }
         if self.selected.is_some() {
             egui::ScrollArea::vertical().id_salt("ac_phone_card").max_height(150.0).show(ui, |ui| {
