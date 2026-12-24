@@ -87,6 +87,11 @@ pub(crate) fn loaded_id() -> egui::Id {
     egui::Id::unique("workspace-loaded")
 }
 
+/// Neither a load nor its undo switches the amplifier or the antenna power of a radio on: only the user does.
+fn powers_off(s: &mut Settings) {
+    (s.rf_amp, s.bias_tee, s.bias_tee_radio) = (false, false, None);
+}
+
 /// A question stands for so long before its answer works: the answer can be where the button was that asked, and a
 /// double click must not give it.
 const ANSWER_AFTER: f64 = 0.6;
@@ -196,6 +201,9 @@ pub(crate) fn ui_in(ui: &mut egui::Ui, s: &mut Settings, dir: &Path) {
             });
         }
         let mut loaded = before.is_some();
+        if loaded {
+            powers_off(s);
+        }
         if let Some(b) = before {
             ui.data_mut(|d| d.insert_temp(undo_id, Arc::new(b)));
         }
@@ -208,6 +216,7 @@ pub(crate) fn ui_in(ui: &mut egui::Ui, s: &mut Settings, dir: &Path) {
             && small_button(ui, "Undo the load").on_hover_text("Back to the settings before the profile").clicked()
         {
             *s = (*old).clone();
+            powers_off(s);
             loaded = true;
             ui.data_mut(|d| {
                 d.insert_temp(msg_id, Ok::<String, String>("The settings are as before.".to_owned()));
@@ -320,7 +329,7 @@ mod tests {
         std::fs::write(dir.join("other.json"), r#"{"name":"some other program"}"#).unwrap();
         assert!(load(&dir, "other").unwrap_err().contains("not a profile"));
         delete(&dir, "other").unwrap();
-        let mine = Settings { center: 433.92e6, ..Settings::default() };
+        let mine = Settings { center: 433.92e6, rf_amp: true, bias_tee: true, ..Settings::default() };
         let d = dir.clone();
         let mut h = Harness::builder().with_size(egui::vec2(390.0, 500.0)).build_ui_state(move |ui, s: &mut Settings| ui_in(ui, s, &d), mine);
         h.get_by_label("Load").click();
@@ -329,6 +338,7 @@ mod tests {
         assert!(h.ctx.data(|d| d.get_temp::<bool>(loaded_id())).is_some());
         h.get_by_label("Undo the load").click();
         h.run();
+        assert!(!h.state().rf_amp && !h.state().bias_tee);
         assert!(h.state().center == 433.92e6 && h.query_by_label("Undo the load").is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }

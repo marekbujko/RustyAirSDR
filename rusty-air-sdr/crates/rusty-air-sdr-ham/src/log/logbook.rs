@@ -72,6 +72,14 @@ impl Logbook {
         self.next_id
     }
 
+    /// Add a QSO that is in the file of the book already: no step of `undo`.
+    pub fn add_from_file(&mut self, mut q: LogQso) {
+        tidy(&mut q);
+        self.enrich(&mut q);
+        q.id = self.new_id();
+        self.q.push(q);
+    }
+
     /// Replace the QSO with the same id. False when the id is not in the book.
     pub fn update(&mut self, q: &LogQso) -> bool {
         let Some(i) = self.index_of(q.id) else {
@@ -279,13 +287,12 @@ impl Logbook {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
             Err(e) => return Err(e),
         };
-        self.load_bytes(&bytes);
-        let count = |tag: &[u8]| bytes.windows(tag.len()).filter(|w| w.eq_ignore_ascii_case(tag)).count();
-        let records = count(b"<EOR>");
-        if self.is_empty() && records == 0 && count(b"<EOH>") == 0 && !bytes.trim_ascii().is_empty() {
+        let left_out = self.load_bytes(&bytes);
+        let header = || bytes.windows(5).any(|w| w.eq_ignore_ascii_case(b"<EOH>") || w.eq_ignore_ascii_case(b"<EOR>"));
+        if self.is_empty() && !header() && !bytes.trim_ascii().is_empty() {
             return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "this is not an ADIF log"));
         }
-        Ok(records.saturating_sub(self.len()))
+        Ok(left_out)
     }
 
     /// Replace the book with an ADIF text (no undo step).
@@ -293,9 +300,12 @@ impl Logbook {
         self.load_bytes(text.as_bytes());
     }
 
-    fn load_bytes(&mut self, bytes: &[u8]) {
+    /// Gives the number of records that are left out; a damaged part counts as one.
+    fn load_bytes(&mut self, bytes: &[u8]) -> usize {
         self.clear();
-        for f in adif::read_records_bytes(bytes) {
+        let (records, damaged) = adif::scan(bytes);
+        let all = records.len();
+        for f in records {
             let mut q = adif::to_qso(&f);
             if q.call.is_empty() {
                 continue;
@@ -305,6 +315,7 @@ impl Logbook {
             q.id = self.new_id();
             self.q.push(q);
         }
+        all - self.q.len() + usize::from(damaged)
     }
 
     /// Write the whole book to `path.tmp`, then rename it to `path`.

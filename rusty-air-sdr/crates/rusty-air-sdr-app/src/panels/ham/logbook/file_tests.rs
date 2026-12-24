@@ -247,8 +247,64 @@ fn two_windows_on_one_log_keep_all_contacts() {
     log(&mut a, "DL1AA");
     settle(&mut a);
     assert!(["K1ABC", "W2XYZ", "DL1AA"].iter().all(|c| has(&d.file("a.adi"), c) && calls(&a).contains(c)));
-    assert!(a.status.contains("another window") && a.book.len() == 3, "{}", a.status);
+    assert!(a.status.contains("Another window") && a.book.len() == 3, "{}", a.status);
     log(&mut b, "F5AAA");
     b.exit();
     assert!(["K1ABC", "W2XYZ", "DL1AA", "F5AAA"].iter().all(|c| has(&d.file("a.adi"), c)));
+}
+
+#[test]
+fn a_contact_deleted_in_one_window_stays_deleted() {
+    let d = Dir::new("deleted");
+    let (mut a, mut b) = (LogPanel::new(Hub::default()), LogPanel::new(Hub::default()));
+    for c in ["K1ABC", "W2XYZ"] {
+        log(&mut a, c);
+    }
+    a.new_file(d.file("a.adi"));
+    settle(&mut a);
+    b.open(d.file("a.adi"));
+    settle(&mut b);
+    // the other window has logged since then
+    log(&mut b, "DL1AA");
+    settle(&mut b);
+    let id = a.book.qsos()[0].id;
+    a.book.remove(id);
+    a.changed();
+    settle(&mut a);
+    assert_eq!(calls(&a), ["W2XYZ", "DL1AA"]);
+    assert!(!has(&d.file("a.adi"), "K1ABC") && has(&d.file("a.adi"), "DL1AA"));
+    log(&mut b, "F5AAA");
+    settle(&mut b);
+    assert_eq!(calls(&b), ["W2XYZ", "DL1AA", "F5AAA"]);
+    assert!(!has(&d.file("a.adi"), "K1ABC"));
+}
+
+#[test]
+fn two_windows_make_the_missing_log_together() {
+    let d = Dir::new("missing");
+    let (mut a, mut b) = (LogPanel::new(Hub::default()), LogPanel::new(Hub::default()));
+    for p in [&mut a, &mut b] {
+        p.open(d.file("a.adi"));
+        settle(p);
+    }
+    log(&mut a, "K1ABC");
+    settle(&mut a);
+    log(&mut b, "W2XYZ");
+    settle(&mut b);
+    assert!(has(&d.file("a.adi"), "K1ABC") && has(&d.file("a.adi"), "W2XYZ"));
+}
+
+#[test]
+fn a_damaged_part_and_one_copy_of_it() {
+    let d = Dir::new("damaged");
+    // a record without a call, and a last one without its end
+    let text = "<EOH><BAND:3>40m<EOR><CALL:5>K1ABC<BAND:3>20m<MODE:2>CW";
+    std::fs::write(d.file("a.adi"), text).expect("file");
+    for _ in 0..2 {
+        let mut p = LogPanel::new(Hub::default());
+        p.open(d.file("a.adi"));
+        settle(&mut p);
+        assert!(p.status.contains("1 records"), "{}", p.status);
+    }
+    assert!(has(&d.file("a-original.adi"), "40m") && !std::path::Path::new(&d.file("a-original-2.adi")).exists());
 }

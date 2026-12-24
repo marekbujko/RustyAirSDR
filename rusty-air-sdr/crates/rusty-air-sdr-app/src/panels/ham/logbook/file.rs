@@ -4,41 +4,79 @@
 //! The file of the log: a new one, another one, the end of the app. No QSO is lost on the way.
 
 use super::*;
+use std::collections::HashSet;
 use std::path::Path;
+use std::time::{Duration, Instant, SystemTime};
+
+/// The time to the next try after a save that failed.
+const RETRY: Duration = Duration::from_secs(5);
 
 /// The log that was read, and what the user must know about the file.
-pub(super) type Loaded = Result<(Logbook, String, Stamp), String>;
-/// The time and the length of a file: it changes when another window or program writes the file.
-pub(super) type Stamp = Option<(std::time::SystemTime, u64)>;
-/// The log was written: the file now, and the QSOs that another window had put into it.
-pub(super) type Saved = Result<(Stamp, Vec<LogQso>), String>;
+pub(super) type Loaded = Result<(Logbook, String, Seen), String>;
+/// The time and the length of a file: it changes when another window or program writes the file. None: no file.
+type Stamp = Option<(SystemTime, u64)>;
+/// The log file as this window read or wrote it last.
+pub(super) type Seen = Arc<(Stamp, String)>;
+/// The log was written.
+pub(super) type Saved = Result<Written, String>;
+
+pub(super) struct Written {
+    seen: Seen,
+    /// What another window did to the file: the QSOs that it logged and those that it deleted.
+    added: Vec<LogQso>,
+    removed: HashSet<Key>,
+}
+
+/// One contact in two copies of a log: call, band, mode, start.
+type Key = (String, String, String, i64);
+
+fn key(q: &LogQso) -> Key {
+    (q.call.clone(), q.band.clone(), q.mode.clone(), q.start_utc.floor() as i64)
+}
 
 fn stamp(p: &Path) -> Stamp {
     std::fs::metadata(p).ok().and_then(|m| Some((m.modified().ok()?, m.len())))
 }
 
-/// Writes the log. When the file is not as this window left it (`seen`), another window logs into it too: its QSOs stay.
-pub(super) fn write_log(path: PathBuf, text: String, seen: Stamp) -> Saved {
+/// Writes the log. When the file is not as this window left it (`seen`), another window logs into it too: what that one
+/// logged and deleted since then counts, and what this one did as well. `seen` None: a new log, it replaces the file.
+pub(super) fn write_log(path: PathBuf, text: String, seen: Option<Seen>) -> Saved {
+    let _one = lock(&path);
     let now = stamp(&path);
-    let (mut text, mut added) = (text, Vec::new());
-    if seen.is_some() && now.is_some() && now != seen {
-        let mut other = new_logbook();
+    let (mut text, mut added, mut removed) = (text, Vec::new(), HashSet::new());
+    if let Some(seen) = seen.filter(|s| now.is_some() && now != s.0) {
+        let mut other = Logbook::new();
         let left_out = other.load(&path).map_err(|e| format!("another program changed the file, and it cannot be read now: {e}"))?;
         if left_out > 0 {
             keep_original(&path).map_err(|e| e.to_string())?;
         }
-        let mut mine = new_logbook();
-        mine.load_text(&text);
-        for q in other.qsos() {
-            if mine.find_dupe(&q.call, &q.band, &q.mode, true, true, q.start_utc, 60.0, 0).is_none() {
-                mine.add(q.clone());
-                added.push(q.clone());
-            }
-        }
-        text = mine.export_adif();
+        let book = |text: &str| {
+            let mut b = Logbook::new();
+            b.load_text(text);
+            b
+        };
+        let keys = |b: &Logbook| b.qsos().iter().map(key).collect::<HashSet<Key>>();
+        let (mine, before) = (book(&text), keys(&book(&seen.1)));
+        let (in_file, in_mine) = (keys(&other), keys(&mine));
+        added = other.qsos().iter().filter(|q| !in_mine.contains(&key(q)) && !before.contains(&key(q))).cloned().collect();
+        removed = before.iter().filter(|k| in_mine.contains(*k) && !in_file.contains(*k)).cloned().collect();
+        let mut all = Logbook::new();
+        mine.qsos().iter().filter(|q| !removed.contains(&key(q))).chain(&added).for_each(|q| all.add_from_file(q.clone()));
+        text = all.export_adif();
     }
-    write_atomic(path.clone(), text)?;
-    Ok((stamp(&path), added))
+    write_atomic(path.clone(), text.clone())?;
+    Ok(Written { seen: Arc::new((stamp(&path), text)), added, removed })
+}
+
+/// Only one window at a time reads and writes the log `path`, until the file that this gives is dropped. Where the system
+/// gives no lock, the windows go on without it.
+fn lock(path: &Path) -> Option<std::fs::File> {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::hash::DefaultHasher::new();
+    path.canonicalize().unwrap_or_else(|_| path.to_path_buf()).hash(&mut h);
+    let f = std::fs::File::create(std::env::temp_dir().join(format!("rustyairsdr-log-{:016x}.lock", h.finish()))).ok()?;
+    // another window has it for the time of one save
+    (0..200).any(|_| f.try_lock().is_ok() || { std::thread::sleep(Duration::from_millis(10)); false }).then_some(f)
 }
 
 impl LogPanel {
@@ -60,7 +98,7 @@ impl LogPanel {
         let failed = self.save_job.wait().is_some_and(|r| self.saved_log(r).is_err());
         if self.dirty || failed {
             self.dirty = true;
-            self.saved_log(write_log(PathBuf::from(&self.s.path), self.book.export_adif(), self.seen))?;
+            self.saved_log(write_log(PathBuf::from(&self.s.path), self.book.export_adif(), self.seen.clone()))?;
             self.dirty = false;
         }
         Ok(())
@@ -68,13 +106,18 @@ impl LogPanel {
 
     /// The end of a save.
     pub(super) fn saved_log(&mut self, r: Saved) -> Result<(), String> {
-        self.save_failed = r.is_err();
-        let (seen, added) = r?;
-        self.seen = seen;
-        if !added.is_empty() {
-            self.status = format!("{} QSOs came from another window or program that uses this file.", added.len());
-            for q in added {
-                self.book.add(q);
+        self.retry_at = r.is_err().then(|| Instant::now() + RETRY);
+        let w = r?;
+        self.seen = Some(w.seen);
+        if !w.added.is_empty() || !w.removed.is_empty() {
+            self.status = format!("Another window or program uses this file: {} QSOs came from it, {} were deleted there.", w.added.len(), w.removed.len());
+            // Undo brings them back
+            let gone: Vec<u64> = self.book.qsos().iter().filter(|q| w.removed.contains(&key(q))).map(|q| q.id).collect();
+            for id in gone {
+                self.book.remove(id);
+            }
+            for q in w.added {
+                self.book.add_from_file(q);
             }
             self.publish = true;
             self.hits_for = "\u{0}".into();
@@ -98,7 +141,7 @@ impl LogPanel {
         self.loaded = true;
         self.load_job = Job::none();
         self.s.path = path;
-        (self.unread, self.save_failed, self.seen) = (false, false, None);
+        (self.unread, self.retry_at, self.seen) = (false, None, None);
         self.changed();
     }
 
@@ -116,6 +159,7 @@ impl LogPanel {
             let path = Path::new(&path);
             let seen = stamp(path);
             let left_out = lb.load(path).map_err(|e| e.to_string())?;
+            let seen = Arc::new((seen, lb.export_adif()));
             if left_out == 0 {
                 return Ok((lb, String::new(), seen));
             }
@@ -136,7 +180,7 @@ impl LogPanel {
             }
         };
         self.unread = false;
-        self.seen = seen;
+        self.seen = Some(seen);
         lb.enrich = self.enricher();
         let extra = std::mem::replace(&mut self.book, lb);
         let mut added = 0;
@@ -158,7 +202,7 @@ impl LogPanel {
 
     /// The QSOs that are lost when the app closes now, in words.
     pub(super) fn in_no_file(&self) -> Option<String> {
-        let lost = !self.book.is_empty() && !self.load_job.running() && (self.s.path.is_empty() || self.unread || self.save_failed);
+        let lost = !self.book.is_empty() && !self.load_job.running() && (self.s.path.is_empty() || self.unread || self.retry_at.is_some());
         lost.then(|| format!("{} QSOs of Ham > Log are not all in a file. \"New...\" on that page saves them.", self.book.len()))
     }
 
@@ -186,12 +230,18 @@ fn same_file(a: &Path, b: &Path) -> bool {
     full(a) == full(b)
 }
 
-/// A copy of `p` beside it.
+/// A copy of `p` beside it; the same text gets only one copy.
 fn keep_original(p: &Path) -> std::io::Result<PathBuf> {
     let stem = p.file_stem().unwrap_or_default().to_string_lossy();
-    let copy = (1..1000)
-        .map(|n| p.with_file_name(if n == 1 { format!("{stem}-original.adi") } else { format!("{stem}-original-{n}.adi") }))
-        .find(|c| !c.exists())
-        .ok_or_else(|| std::io::Error::other("there are too many copies"))?;
-    std::fs::copy(p, &copy).map(|_| copy)
+    let text = std::fs::read(p)?;
+    for n in 1..1000 {
+        let copy = p.with_file_name(if n == 1 { format!("{stem}-original.adi") } else { format!("{stem}-original-{n}.adi") });
+        if !copy.exists() {
+            return std::fs::write(&copy, &text).map(|()| copy);
+        }
+        if std::fs::read(&copy).is_ok_and(|t| t == text) {
+            return Ok(copy);
+        }
+    }
+    Err(std::io::Error::other("there are too many copies"))
 }

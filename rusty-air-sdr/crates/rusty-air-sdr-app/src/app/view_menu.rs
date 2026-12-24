@@ -189,10 +189,14 @@ impl RustyAirSdrApp {
     /// Settings > General > "Ask before RustyAirSDR closes"; always when something would be lost.
     fn confirm_quit(&mut self, ctx: &egui::Context) {
         let e = &mut self.extras;
-        let asked = !e.quit_ok && (e.ask_quit || ctx.input(|i| i.viewport().close_requested()));
+        let close = ctx.input(|i| i.viewport().close_requested());
+        let asked = !e.quit_ok && (e.ask_quit || close);
         let lost: Vec<String> = if asked { self.panels.iter().filter_map(|p| p.unsaved()).collect() } else { Vec::new() };
-        if asked && !e.ask_quit && (self.s.prefs.confirm_quit || !lost.is_empty()) {
-            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+        if asked && (e.ask_quit || self.s.prefs.confirm_quit || !lost.is_empty()) {
+            // also at each further press of the X: only the buttons answer
+            if close {
+                ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            }
             e.ask_quit = true;
         }
         if !e.ask_quit {

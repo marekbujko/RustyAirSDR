@@ -36,15 +36,15 @@ pub(super) struct LogPanel {
     load_job: Job<file::Loaded>,
     save_job: Job<file::Saved>,
     /// The log file as this window read or wrote it last; None: a new file.
-    seen: file::Stamp,
+    seen: Option<file::Seen>,
     /// The log file is being read or could not be read: it is not written. Meanwhile, and without a file, `book` holds
     /// only QSOs that are in no file.
     unread: bool,
     /// An export (ADIF, Cabrillo): its own job, so neither it nor the autosave loses its note.
     export_job: Job<Result<String, String>>,
     dirty: bool,
-    /// The last save failed.
-    save_failed: bool,
+    /// The last save failed: the time of the next try.
+    retry_at: Option<std::time::Instant>,
     status: String,
     tab: LogTab,
     query: String,
@@ -78,7 +78,7 @@ impl LogPanel {
             unread: false,
             export_job: Job::none(),
             dirty: false,
-            save_failed: false,
+            retry_at: None,
             status: String::new(),
             tab: LogTab::Log,
             query: String::new(),
@@ -107,7 +107,7 @@ impl LogPanel {
             return;
         }
         let text = self.book.export_adif();
-        let (path, seen) = (PathBuf::from(&self.s.path), self.seen);
+        let (path, seen) = (PathBuf::from(&self.s.path), self.seen.clone());
         self.save_job = Job::start(move || file::write_log(path, text, seen));
         self.dirty = false;
     }
@@ -361,7 +361,7 @@ impl Panel for LogPanel {
             self.status = r.unwrap_or_else(|e| format!("Cannot export: {e}"));
         }
         self.take_inbox();
-        if self.dirty && !self.load_job.running() {
+        if self.dirty && !self.load_job.running() && self.retry_at.is_none_or(|t| std::time::Instant::now() > t) {
             self.save_now();
         }
         if self.publish {
