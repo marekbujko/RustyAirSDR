@@ -7,8 +7,9 @@
 //! itself and hands out float IQ. The preamp ("HF LNA") is set only to the
 //! value the driver passes, which is the user's own switch.
 
-use super::{IqSink, SendPtr, buf_text, candidates, close_within, not_found};
+use super::{IqSink, SendPtr, buf_text, candidates, close_within, open_lib};
 use crate::load::sym;
+use rusty_air_sdr_core::maker_lib::here;
 use rusty_air_sdr_core::Complex32;
 use std::ffi::{c_char, c_int, c_void};
 use std::sync::{Mutex, OnceLock};
@@ -16,8 +17,11 @@ use std::sync::{Mutex, OnceLock};
 const ENV: &str = "RUSTY_AIR_SDR_LIBAIRSPYHF";
 
 /// How to get the library.
-pub const INSTALL_HINT: &str = "install libairspyhf (Linux: your distribution's libairspyhf1 or \
-     airspyhf package; macOS: brew install airspyhf; Windows: put airspyhf.dll and the DLLs that came with it next to the app)";
+pub const INSTALL_HINT: &str = here(
+    "Install your distribution's libairspyhf1 or airspyhf package.",
+    "Run: brew install airspyhf.",
+    "Put airspyhf.dll and the DLLs that came with it next to the app.",
+);
 
 /// `airspyhf_device_t` (opaque).
 #[repr(C)]
@@ -67,8 +71,8 @@ struct Api {
 
 fn load() -> Result<Api, String> {
     let names = candidates("airspyhf", &[".0", ".1"], &["airspyhf.dll", "libairspyhf.dll"]);
-    let (lib, path) = crate::load::open(ENV, &names).ok_or_else(|| not_found(ENV, &names))?;
-    let need = |n: &str| format!("{path} has no {n} (not a libairspyhf, or too old)");
+    let (lib, path) = open_lib("libairspyhf", ENV, &names, INSTALL_HINT)?;
+    let need = |n: &str| format!("{path} has no {n} (not a libairspyhf, or too old). {INSTALL_HINT}");
     macro_rules! req {
         ($n:literal) => {
             // SAFETY: the type is the declaration in airspyhf.h
@@ -116,9 +120,7 @@ fn api() -> Result<&'static Api, &'static str> {
 
 /// Why the library cannot be used, or None when it loads.
 pub fn load_problem() -> Option<String> {
-    api()
-        .err()
-        .map(|e| format!("libairspyhf is not installed ({e}); {INSTALL_HINT}"))
+    api().err().map(str::to_owned)
 }
 
 /// The file the library was loaded from.
@@ -196,7 +198,7 @@ unsafe impl Send for Device {}
 impl Device {
     /// Opens the radio with this serial number (0: the first one).
     pub fn open(serial: u64) -> Result<Device, String> {
-        let api = api().map_err(|e| format!("libairspyhf is not installed ({e})"))?;
+        let api = api()?;
         let mut r = reg();
         let mut p: *mut Dev = std::ptr::null_mut();
         // SAFETY: p receives the handle

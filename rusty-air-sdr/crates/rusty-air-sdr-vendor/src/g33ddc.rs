@@ -77,11 +77,16 @@ struct Api {
     set_callbacks: unsafe extern "system" fn(i32, *const Callbacks, usize) -> Bool,
 }
 
+const ENV: &str = "RUSTY_AIR_SDR_G33DDC_LIB";
+
+fn lib_names() -> Vec<String> {
+    ["G33DDCAPI.dll", "libg33ddcapi.so"].map(String::from).to_vec()
+}
+
 fn api() -> Option<&'static Api> {
     static API: OnceLock<Option<Api>> = OnceLock::new();
     API.get_or_init(|| {
-        let names = vec!["G33DDCAPI.dll".to_owned(), "libg33ddcapi.so".to_owned()];
-        let (lib, name) = load::open("RUSTY_AIR_SDR_G33DDC_LIB", &names)?;
+        let (lib, name) = load::open(ENV, &lib_names()).ok()?;
         macro_rules! req {
             ($n:literal) => {
                 // SAFETY: the signature of the API specification
@@ -256,7 +261,7 @@ pub struct G33Source {
 impl G33Source {
     pub fn open(o: &Options, rate: f64) -> Result<G33Source> {
         let Some(a) = api() else {
-            return Err(Error::Unsupported(INSTALL_HINT.into()));
+            return Err(Error::Unsupported(load::problem("G33DDCAPI", ENV, &lib_names(), INSTALL_HINT)));
         };
         let t = DevThread::new()?;
         let serial = if o.serial.is_empty() { t.call(move || first_serial(a))?.unwrap_or_default() } else { o.serial.clone() };

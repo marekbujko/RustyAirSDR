@@ -54,7 +54,7 @@ pub struct SignalHoundSource {
 impl SignalHoundSource {
     pub fn open(fam: Family, o: &Options, rate: f64) -> Result<SignalHoundSource> {
         let Some(a) = api(fam) else {
-            return Err(Error::Unsupported(INSTALL_HINT.into()));
+            return Err(Error::Unsupported(crate::load::problem(fam.stem(), api::env(fam), &lib_names(fam.stem()), INSTALL_HINT)));
         };
         let devs = a.devices();
         let Some(&(serial, model)) = devs.iter().find(|d| o.serial.is_none_or(|s| s == d.0)) else {

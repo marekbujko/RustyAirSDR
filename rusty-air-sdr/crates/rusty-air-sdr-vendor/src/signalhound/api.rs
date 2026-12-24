@@ -142,13 +142,16 @@ pub(super) fn lib_names(stem: &str) -> Vec<String> {
     v
 }
 
-pub(super) fn load_api(fam: Family) -> Option<Api> {
-    let env = match fam {
+pub(super) fn env(fam: Family) -> &'static str {
+    match fam {
         Family::Bb => "RUSTY_AIR_SDR_BB_API_LIB",
         Family::Sp => "RUSTY_AIR_SDR_SP_API_LIB",
         Family::Sm => "RUSTY_AIR_SDR_SM_API_LIB",
-    };
-    let (lib, name) = load::open(env, &lib_names(fam.stem()))?;
+    }
+}
+
+pub(super) fn load_api(fam: Family) -> Option<Api> {
+    let (lib, name) = load::open(env(fam), &lib_names(fam.stem())).ok()?;
     macro_rules! opt {
         ($n:literal) => {
             // SAFETY: the symbol has this signature in Signal Hound's API

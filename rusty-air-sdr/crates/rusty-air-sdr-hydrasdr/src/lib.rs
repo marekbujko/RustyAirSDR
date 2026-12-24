@@ -23,6 +23,7 @@ pub mod ffi;
 pub use ffi::Lib;
 
 use rusty_air_sdr_core::Complex32;
+use rusty_air_sdr_core::maker_lib::here;
 use std::ffi::{c_char, c_int, c_void};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
@@ -30,12 +31,18 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 /// How to get libhydrasdr.
-pub const INSTALL_HINT: &str = "install libhydrasdr from https://github.com/hydrasdr/rfone_host \
-     (Linux: build it, or your distribution's hydrasdr package; Windows: put hydrasdr.dll next to the app)";
+pub const INSTALL_HINT: &str = here(
+    "Build it from https://github.com/hydrasdr/rfone_host, or install your distribution's hydrasdr package.",
+    "Build and install it from https://github.com/hydrasdr/rfone_host.",
+    "Put hydrasdr.dll from https://github.com/hydrasdr/rfone_host and the DLLs that came with it next to the app.",
+);
 
 /// How to get libairspy.
-pub const AIRSPY_INSTALL_HINT: &str = "install libairspy (Linux: your distribution's libairspy0 or airspy \
-     package; macOS: brew install airspy; Windows: put airspy.dll and libusb-1.0.dll next to the app)";
+pub const AIRSPY_INSTALL_HINT: &str = here(
+    "Install your distribution's libairspy0 or airspy package.",
+    "Run: brew install airspy.",
+    "Put airspy.dll and the DLLs that came with it next to the app.",
+);
 
 /// How to get this library.
 pub fn install_hint(l: Lib) -> &'static str {
@@ -47,9 +54,7 @@ pub fn install_hint(l: Lib) -> &'static str {
 
 /// Why the library cannot be used, or None when it is loaded.
 pub fn load_problem_of(l: Lib) -> Option<String> {
-    ffi::api(l)
-        .err()
-        .map(|e| format!("{} is not installed ({e}); {}", l.name(), install_hint(l)))
+    ffi::api(l).err().map(str::to_owned)
 }
 
 /// Why libhydrasdr cannot be used, or None when it is loaded.
@@ -197,7 +202,7 @@ impl Device {
 
     /// Opens the radio with this serial (0: the first one) through `l`.
     pub fn open_with(l: Lib, serial: u64) -> Result<Device, String> {
-        let api = ffi::api(l).map_err(|e| format!("{} is not installed ({e})", l.name()))?;
+        let api = ffi::api(l)?;
         let mut r = reg(l);
         let mut p: *mut ffi::Dev = std::ptr::null_mut();
         // SAFETY: p receives the handle

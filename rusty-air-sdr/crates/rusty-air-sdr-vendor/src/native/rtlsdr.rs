@@ -6,8 +6,9 @@
 //! not shipped. The Blog fork handles the V4's HF upconverter and its
 //! notch filters by itself, which is a reason to pick it.
 
-use super::{ByteSink, SendPtr, buf_text, candidates, close_within, not_found, text};
+use super::{ByteSink, SendPtr, buf_text, candidates, close_within, open_lib, text};
 use crate::load::sym;
+use rusty_air_sdr_core::maker_lib::here;
 use std::ffi::{c_char, c_int, c_uchar, c_void};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -16,9 +17,11 @@ use std::thread::JoinHandle;
 const ENV: &str = "RUSTY_AIR_SDR_LIBRTLSDR";
 
 /// How to get the library.
-pub const INSTALL_HINT: &str = "install librtlsdr (Linux: your distribution's librtlsdr0 or rtl-sdr \
-     package, or the RTL-SDR Blog build; macOS: brew install librtlsdr; Windows: put rtlsdr.dll \
-     and libusb-1.0.dll next to the app)";
+pub const INSTALL_HINT: &str = here(
+    "Install your distribution's librtlsdr0 or rtl-sdr package, or the RTL-SDR Blog build.",
+    "Run: brew install librtlsdr.",
+    "Put rtlsdr.dll and the DLLs that came with it next to the app.",
+);
 
 /// `rtlsdr_dev_t` (opaque).
 #[repr(C)]
@@ -60,8 +63,8 @@ struct Api {
 
 fn load() -> Result<Api, String> {
     let names = candidates("rtlsdr", &[".0", ".2"], &["rtlsdr.dll", "librtlsdr.dll"]);
-    let (lib, path) = crate::load::open(ENV, &names).ok_or_else(|| not_found(ENV, &names))?;
-    let need = |n: &str| format!("{path} has no {n} (not a librtlsdr?)");
+    let (lib, path) = open_lib("librtlsdr", ENV, &names, INSTALL_HINT)?;
+    let need = |n: &str| format!("{path} has no {n} (not a librtlsdr?). {INSTALL_HINT}");
     macro_rules! req {
         ($n:literal) => {
             // SAFETY: the type is the declaration in rtl-sdr.h
@@ -109,9 +112,7 @@ fn api() -> Result<&'static Api, &'static str> {
 
 /// Why the library cannot be used, or None when it loads.
 pub fn load_problem() -> Option<String> {
-    api()
-        .err()
-        .map(|e| format!("librtlsdr is not installed ({e}); {INSTALL_HINT}"))
+    api().err().map(str::to_owned)
 }
 
 /// The file the library was loaded from.
@@ -235,7 +236,7 @@ fn check(what: &str, rc: c_int) -> Result<(), String> {
 impl Device {
     /// Opens the dongle at `index` of the library's own list.
     pub fn open(index: u32) -> Result<Device, String> {
-        let api = api().map_err(|e| format!("librtlsdr is not installed ({e})"))?;
+        let api = api()?;
         let _g = OPEN_CLOSE.lock().unwrap_or_else(|e| e.into_inner());
         // SAFETY: no arguments
         let n = unsafe { (api.get_device_count)() };

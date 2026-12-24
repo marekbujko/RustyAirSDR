@@ -40,10 +40,14 @@ pub struct Radio {
 }
 
 /// How to get SoapySDR.
-pub const INSTALL_HINT: &str = "SoapySDR radios need SoapySDR 0.8 and the module of the radio: on Linux the packages \
-     libsoapysdr0.8 and soapysdr0.8-module-<radio> (or soapysdr-module-all), on macOS `brew install soapysdr` and \
-     the radio's module, on Windows PothosSDR (https://downloads.myriadrf.org/builds/PothosSDR/); then look for \
-     radios again";
+pub const INSTALL_HINT: &str = rusty_air_sdr_core::maker_lib::here(
+    "SoapySDR radios need SoapySDR 0.8 and the module of the radio: install the packages libsoapysdr0.8 and \
+     soapysdr0.8-module-<radio> (or soapysdr-module-all), then look for radios again",
+    "SoapySDR radios need SoapySDR 0.8 and the module of the radio: run `brew install soapysdr` and install the radio's module, then \
+     look for radios again",
+    "SoapySDR radios need SoapySDR 0.8 and the module of the radio: install PothosSDR \
+     (https://downloads.myriadrf.org/builds/PothosSDR/), then look for radios again",
+);
 
 /// True when SoapySDR 0.8 could be loaded.
 pub fn available() -> bool {
