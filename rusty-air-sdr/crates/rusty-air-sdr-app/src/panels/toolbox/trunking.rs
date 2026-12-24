@@ -287,20 +287,22 @@ impl Panel for TrunkingPanel {
             ui.label(&self.msg);
         }
         egui::CollapsingHeader::new("Radios").id_salt("trunk-radios").default_open(true).show(ui, |ui| {
-            Grid::new("trunk-devs").striped(true).show(ui, |ui| {
-                for h in ["Radio", "Role", "State", "TG", "MHz", "Calls"] {
-                    ui.strong(h);
-                }
-                ui.end_row();
-                for d in self.f.pool.devices() {
-                    ui.label(&d.name);
-                    ui.label(d.role.name());
-                    ui.label(format!("{:?}", d.rx));
-                    ui.label(if d.tg >= 0 { d.tg.to_string() } else { "-".into() });
-                    ui.label(if d.freq_hz > 0.0 { format!("{:.5}", d.freq_hz / 1e6) } else { "-".into() });
-                    ui.label(d.calls.to_string());
+            egui::ScrollArea::horizontal().id_salt("trunk-devs-scroll").show(ui, |ui| {
+                Grid::new("trunk-devs").striped(true).show(ui, |ui| {
+                    for h in ["Radio", "Role", "State", "TG", "MHz", "Calls"] {
+                        ui.strong(h);
+                    }
                     ui.end_row();
-                }
+                    for d in self.f.pool.devices() {
+                        ui.label(&d.name);
+                        ui.label(d.role.name());
+                        ui.label(format!("{:?}", d.rx));
+                        ui.label(if d.tg >= 0 { d.tg.to_string() } else { "-".into() });
+                        ui.label(if d.freq_hz > 0.0 { format!("{:.5}", d.freq_hz / 1e6) } else { "-".into() });
+                        ui.label(d.calls.to_string());
+                        ui.end_row();
+                    }
+                });
             });
         });
         let head = ["Start", "Protocol", "TG", "Source", "MHz", "s", "State", "Follow", "Note"];

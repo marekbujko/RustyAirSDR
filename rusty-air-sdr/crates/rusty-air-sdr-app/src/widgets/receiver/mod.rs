@@ -45,7 +45,9 @@ fn badge(ui: &mut Ui, text: &str, fill: Color32, hover: &str) {
 /// A badge that is a button (the pointer changes on it). True when it was clicked.
 fn badge_button(ui: &mut Ui, text: &str, fill: Color32, hover: &str) -> bool {
     let label = RichText::new(text).small().color(Color32::from_rgb(16, 18, 20));
-    let button = egui::Button::new(label).fill(fill).corner_radius(3).frame(true).small();
+    let button = egui::Button::new(label).fill(fill).corner_radius(3).frame(true);
+    // a small button ignores the height that a finger needs
+    let button = if crate::widgets::phone_bar::is_touch(ui) { button } else { button.small() };
     ui.add(button).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hover).clicked()
 }
 

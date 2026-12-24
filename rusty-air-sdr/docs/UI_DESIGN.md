@@ -425,8 +425,7 @@ the running app (Windows, simulated radio, 1400 x 860, 1024 x 700 and 390 x 800)
 | G24 | State colours are written by hand in the panels, in several greens, ambers and reds. The usual green and amber cannot be read on the light theme (contrast 1.9 to 1) | Colour | Code |
 | G25 | The buttons above the spectrum are 34 points high on the phone (`PHONE_HEADER_H`), and the More tab has the desktop menu bar in a row that scrolls sideways | P1, P3 | Code |
 | G26 | Reasons for greyed controls are hover text on the phone too | P6 | Code |
-| G30 | The carriers in the Reception tab have headers and no text when empty. Data > History has no text on what comes there | T7 | Seen |
-| G31 | Scan > Radios at 1400 x 860: the second radio card runs off the right edge, and its text and buttons are drawn over each other | Desktop sizes | Seen |
+| G30 | The carriers in the Reception tab have headers and no text when empty | T7 | Seen |
 | G36 | Scan > Automate: the automation rules are edited as raw JSON | What the app is for (plain words) | Seen |
 | G38 | A mode that makes one table still calls the tab "Tables", not by the name of the table | The right panel | Code |
 | G39 | With Whole span, a call in the Calls tab does not say on which frequency it was heard | T1 | Seen |

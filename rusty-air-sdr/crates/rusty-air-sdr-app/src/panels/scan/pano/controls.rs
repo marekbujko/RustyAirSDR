@@ -24,6 +24,10 @@ const RESOLUTIONS: [f64; 10] = [0.0, 0.5, 1.0, 2.5, 5.0, 10.0, 25.0, 50.0, 100.0
 /// Wider than this (points): the options in two columns with the gains
 /// beside them, as SigDigger's window.
 const WIDE: f32 = 1100.0;
+/// Height that the open options leave to the picture row, the plots and the status, points.
+const PLOTS_MIN: f32 = 280.0;
+/// From this width on two of them.
+const MIDDLE: f32 = 780.0;
 
 /// The width of the note under Relative BW (points): about its slider with
 /// the value, so that the note does not widen the column.
@@ -58,7 +62,8 @@ impl PanoPanel {
         let h = if phone { TOUCH_H } else { 0.0 };
         ui.horizontal_wrapped(|ui| {
             let label = if run { "Stop" } else { "Start panorama" };
-            if ui.add(egui::Button::new(label).min_size(vec2(0.0, h))).clicked() {
+            // one width for both words: the button beside it stays where it is
+            if ui.add(egui::Button::new(label).min_size(vec2(112.0, h))).clicked() {
                 if run {
                     self.stop();
                 } else {
@@ -109,7 +114,15 @@ impl PanoPanel {
         egui::CollapsingHeader::new("Options")
             .id_salt("pano-options")
             .default_open(!phone)
-            .show(ui, |ui| self.options_ui(ui, cx, run, phone));
+            .show(ui, |ui| {
+                if phone {
+                    self.options_ui(ui, cx, run, phone); // the page scrolls
+                    return;
+                }
+                // a low window: the options scroll, so that a part of the plots stays on the screen
+                let room = (ui.available_height() - PLOTS_MIN).max(120.0);
+                egui::ScrollArea::vertical().id_salt("pano-options-scroll").max_height(room).show(ui, |ui| self.options_ui(ui, cx, run, phone));
+            });
         self.picture_row(ui, cx, phone);
         if !self.msg.is_empty() {
             ui.colored_label(AMBER, &self.msg);
@@ -140,6 +153,20 @@ impl PanoPanel {
                     egui::Grid::new("pano-hop-b").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| self.hop_rows_b(ui, cx, run, phone))
                 });
                 frame.show(ui, |ui| ui.vertical(|ui| self.gains_ui(ui, cx, phone)));
+            });
+        } else if !phone && ui.available_width() >= MIDDLE {
+            ui.horizontal_top(|ui| {
+                let frame = egui::Frame::group(ui.style());
+                frame.show(ui, |ui| {
+                    egui::Grid::new("pano-hop-a").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| self.hop_rows_a(ui, cx, run))
+                });
+                frame.show(ui, |ui| {
+                    ui.vertical(|ui| {
+                        egui::Grid::new("pano-hop-b").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| self.hop_rows_b(ui, cx, run, phone));
+                        ui.separator();
+                        self.gains_ui(ui, cx, phone);
+                    })
+                });
             });
         } else {
             egui::Grid::new("pano-hop").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
