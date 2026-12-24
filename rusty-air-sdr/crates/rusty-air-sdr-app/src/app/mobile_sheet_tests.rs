@@ -175,6 +175,8 @@ fn the_radio_tab_plays_a_copy_on_a_second_output() {
 #[test]
 fn the_radio_tab_stays_still_when_the_radio_search_ends() {
     let mut h = harness(new_app(), PHONE);
+    // reading the real sound outputs can take seconds (macOS), and the button says "Finding…" until then
+    crate::widgets::sound_output::set_devices(&h.ctx, Vec::new());
     h.run();
     h.get_by_label("Radio").click();
     h.run();

@@ -72,6 +72,7 @@ impl Receivers {
     pub fn new(cc: &eframe::CreationContext<'_>, mut opts: Options) -> Receivers {
         let (shot, no_engine) = (opts.screenshot.is_some(), opts.no_engine);
         let ctx = cc.egui_ctx.clone();
+        ctx.add_plugin(crate::widgets::touch_scroll::TouchScroll::default());
         let mut store = opts.store.take();
         let st = store.as_ref().map(|s| s as &dyn eframe::Storage);
         let first = RustyAirSdrApp::with_id(&ctx, st, opts, 1);
@@ -318,7 +319,8 @@ impl eframe::App for Receivers {
 impl crate::away::Workers for Receivers {
     fn work(&self) -> crate::away::Work {
         let works: Vec<_> = self.apps.iter().map(RustyAirSdrApp::work).filter(|w| w.any()).collect();
-        let mut all = crate::away::Work::default();
+        let each = |f: fn(&crate::away::Work) -> bool| works.iter().filter(|w| w.receiving).all(f);
+        let mut all = crate::away::Work { starting: each(|w| w.starting), waiting: each(|w| w.waiting), ..Default::default() };
         // the text is of the receiver that does the most important work, as the title
         if let Some(w) = works.iter().rev().max_by_key(|w| (w.transmitting, w.recording)) {
             all.what = if works.len() > 1 { format!("{} and {} more", w.what, works.len() - 1) } else { w.what.clone() };

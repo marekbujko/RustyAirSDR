@@ -131,7 +131,10 @@ impl Default for QualifyParams {
             // narrow modulated carrier (4800 Bd 4FSK, 8 kHz) near its width.
             // The C++ run of bins (3 bins) took steady control channels for
             // spurs (finding N9).
-            steady_max_bins: 0.4,
+            // It is the rms over all looks: an FM voice has a steady level
+            // and is narrow in a pause, a line stays narrow (0.18 bins at
+            // most in simulated sweeps, voices of 1.5 kHz rms 0.29 or more).
+            steady_max_bins: 0.22,
             steady_max_bin_hz: 12500.0,
             image_reject_db: 18.0,
             image_tol_bins: 1.6,
@@ -193,6 +196,8 @@ struct St {
     dc: bool,
     /// Seen once away from the DC spot of a step: a real signal.
     off_dc: bool,
+    /// Sum of the squares of the widths, Hz².
+    width2: f64,
 }
 
 /// See the module text.
@@ -246,6 +251,7 @@ impl Qualifier {
                 let d = f64::from(x.peak_db) - s.mean;
                 s.mean += d / f64::from(s.seen);
                 s.m2 += d * (f64::from(x.peak_db) - s.mean);
+                s.width2 += x.bw_hz * x.bw_hz;
             }
             // a signal that sits on the DC spot of one step but was seen
             // away from it in another (overlapping steps) is real: only a hit
@@ -299,10 +305,11 @@ impl Qualifier {
                     c.confirmed = s.sweeps >= p.confirm_sweeps;
                     c.image = s.image;
                     c.dc = s.dc;
+                    let width = (s.width2 / f64::from(s.seen.max(1))).sqrt();
                     c.spur = s.looks >= p.steady_looks
                         && f64::from(c.presence) >= p.steady_min_presence
                         && f64::from(c.peak_std_db) < p.steady_std_db
-                        && h.bw_hz <= p.steady_max_bins * self.bin_hz + 1.0
+                        && width <= p.steady_max_bins * self.bin_hz + 1.0
                         && self.bin_hz <= p.steady_max_bin_hz;
                 }
                 let burst = if c.presence > 0.0 {

@@ -290,8 +290,10 @@ impl HitTracker {
         best
     }
 
-    /// The candidates of the span [lo, hi] at time `t`. Hits in the span
-    /// that are not among them are absent.
+    /// The candidates of the span [lo, hi) at time `t`. Hits in the span
+    /// that are not among them are absent. A candidate beside the span (a signal
+    /// past the border of the step) changes nothing: its own step measures it.
+    /// It only keeps its hit from being taken by noise on this side.
     pub fn observe(
         &mut self,
         t: f64,
@@ -302,10 +304,13 @@ impl HitTracker {
     ) {
         let p = self.p;
         let mut seen = vec![false; self.hits.len()];
-        // the centre and the looks of each hit before this look
-        let mut before: Vec<(f64, u32)> = self.hits.iter().zip(&self.st).map(|(h, s)| (h.freq_hz, s.looks)).collect();
-        for c in cands {
+        // the strongest first: each hit is taken by its own signal, and a
+        // piece of it or noise beside it does not pull it away
+        let mut order: Vec<&Candidate> = cands.iter().collect();
+        order.sort_by(|a, b| b.snr_db.total_cmp(&a.snr_db));
+        for c in order {
             let mut f = c.freq_hz;
+            let beside = f < lo || f >= hi;
             if p.grid_step_hz > 0.0 {
                 f = p.grid_origin_hz
                     + ((f - p.grid_origin_hz) / p.grid_step_hz).round() * p.grid_step_hz;
@@ -316,7 +321,7 @@ impl HitTracker {
             let k = match self.find(f, c.bw_hz) {
                 Some(k) => k,
                 None => {
-                    if c.snr_db < p.on_db {
+                    if beside || c.snr_db < p.on_db {
                         continue;
                     }
                     self.hits.push(Hit {
@@ -334,17 +339,16 @@ impl HitTracker {
                     self.next_id += 1;
                     self.st.push(St::default());
                     seen.push(false);
-                    before.push((f, 0));
                     self.hits.len() - 1
                 }
             };
             let fm = p.grid_step_hz <= 0.0 && fm_station(f);
-            if fm && seen[k] && c.snr_db <= self.hits[k].snr_db {
-                continue; // a second piece of the same station in this look
+            if seen[k] {
+                continue; // a weaker piece of the same signal in this look
             }
-            if fm && seen[k] {
-                // this piece is the stronger one: it takes the place of the first
-                (self.hits[k].freq_hz, self.st[k].looks) = before[k];
+            if beside {
+                seen[k] = true;
+                continue;
             }
             seen[k] = true;
             let prio = self.is_priority(f);

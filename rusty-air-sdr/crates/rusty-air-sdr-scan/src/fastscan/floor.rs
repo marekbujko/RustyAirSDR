@@ -47,6 +47,7 @@ pub struct DynamicFloor {
     last: Vec<f64>,
     seen: Vec<bool>,
     tmp: Vec<f32>,
+    under: Vec<usize>,
 }
 
 impl DynamicFloor {
@@ -92,6 +93,9 @@ impl DynamicFloor {
                 shift = *m;
             }
         }
+        // the bins under a signal (left alone below), and how the others moved
+        let (mut moved, mut free) = (0.0f64, 0u32);
+        self.under.clear();
         for (i, &v) in x.iter().enumerate().take(n) {
             let b = first + i;
             if !self.seen[b] {
@@ -102,7 +106,11 @@ impl DynamicFloor {
             }
             let dt = (now - self.last[b]).clamp(0.0, self.p.max_dt_s);
             self.last[b] = now;
-            let mut f = self.floor[b] + shift;
+            // a bin that is at its floor already (the noise beside a wide
+            // signal that ended) does not go away from it with the others
+            let d0 = f64::from(v - self.floor[b]);
+            let leaves = d0.abs() <= self.p.outlier_db && (d0 - f64::from(shift)).abs() > d0.abs();
+            let mut f = self.floor[b] + if leaves { 0.0 } else { shift };
             let d = f64::from(v - f);
             if d < -self.p.fast_fall_db {
                 f += (d * 0.5) as f32;
@@ -110,8 +118,21 @@ impl DynamicFloor {
                 f += d.max(-self.p.release_db_per_s * dt) as f32;
             } else if d <= self.p.outlier_db {
                 f += d.min(self.p.max_step_db).min(self.p.attack_db_per_s * dt) as f32;
+            } else {
+                self.under.push(b);
+                continue;
             }
+            moved += f64::from(f - self.floor[b]);
+            free += 1;
             self.floor[b] = f;
+        }
+        // Under a signal the floor goes with that of the other bins. A shift
+        // of the whole step taken from the noise of a short look is undone in
+        // the bins that see the noise; the others kept every one of them, up
+        // to the top of a steady signal, which was then no signal any more.
+        let by = if free > 0 { (moved / f64::from(free)) as f32 } else { shift };
+        for &b in &self.under {
+            self.floor[b] += by;
         }
     }
 }
@@ -157,5 +178,44 @@ impl HopCalibration {
         for i in 0..n {
             x[i] -= self.prof[i];
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A wide signal is on, then off: the shift down of the whole step took the bins beside it, which were at the noise
+    /// already, far under it, and they stayed a false signal.
+    #[test]
+    fn the_floor_beside_a_wide_signal_stays_when_it_ends() {
+        let mut f = DynamicFloor::default();
+        f.configure(64, FloorParams::default());
+        for k in 0..300 {
+            let wide = (100..200).contains(&k);
+            let look: Vec<f32> = (0..64).map(|i| if wide && i < 40 { -40.0 } else { -80.0 }).collect();
+            f.update(0, &look, f64::from(k) * 0.02, -80.0);
+        }
+        assert!(f.floors().iter().all(|v| (-84.0..-76.0).contains(v)), "{:?}", f.floors());
+    }
+
+    /// Short looks: the median of the noise jumps by more than `jump_db` now and then, and the whole step with it.
+    /// Under a steady signal those jumps added up until the floor stood at its top.
+    #[test]
+    fn the_floor_under_a_steady_signal_stays_with_the_noise() {
+        let mut f = DynamicFloor::default();
+        f.configure(64, FloorParams::default());
+        let mut seed = 1u64;
+        let mut look = [0.0f32; 64];
+        for k in 0..4000 {
+            let up = if k % 10 == 9 { 4.5 } else { 0.0 };
+            for (i, v) in look.iter_mut().enumerate() {
+                seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+                let r = (seed >> 40) as f32 / (1u64 << 24) as f32;
+                *v = if (20..26).contains(&i) { -20.0 } else { -80.0 + 4.0 * r + up };
+            }
+            f.update(0, &look, f64::from(k) * 0.004, -80.0);
+        }
+        assert!(f.floors().iter().all(|v| (-86.0..-72.0).contains(v)), "{:?}", f.floors());
     }
 }

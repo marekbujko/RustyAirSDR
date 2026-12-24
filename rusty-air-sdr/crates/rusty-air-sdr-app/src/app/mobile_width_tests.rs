@@ -106,6 +106,13 @@ fn the_iq_file_window_fits_a_small_phone() {
         h.run();
         inside(&h, "Read the folder again", size);
         inside(&h, "Open IQ file", size);
+        // an older Android without the storage permission
+        assert!(h.query_by_label_contains("Allow the storage access").is_none());
+        h.state_mut().0.mobile.no_access = true;
+        h.run();
+        inside(&h, "Allow the storage access…", size);
+        h.state_mut().0.mobile.no_access = false;
+        h.run();
         let rows = h.query_all_by_label_contains("20261223-0850").filter(|n| n.rect().bottom() <= size.y).count();
         assert!(rows >= 4, "{rows} rows at {size:?}");
         assert!(h.query_by_label_contains("audio_wfm").is_none(), "sound is not in the list");

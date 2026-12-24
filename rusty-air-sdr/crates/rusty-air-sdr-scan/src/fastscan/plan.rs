@@ -10,6 +10,11 @@ use super::profile::FastScanConfig;
 use super::radio::RadioProfile;
 use super::ranges::{FreqRange, span_of};
 
+/// Fewest FFT bins of a capture, whatever resolution was asked for: with 16 (240 kS/s at 12.5 kHz) a few carriers and
+/// their skirts are on every bin, and no bin is left that shows the noise.
+const MIN_BINS: f64 = 128.0;
+/// The averages of a step that has them for that reason (13 ms at 240 kS/s).
+const MIN_AVERAGES: usize = 48;
 /// Most bins of the joined trace.
 pub const MAX_BINS: usize = 8 << 20;
 /// Most steps of a plan.
@@ -80,7 +85,7 @@ impl FastPlan {
 pub fn plan_fast(c: &FastScanConfig, r: &RadioProfile) -> FastPlan {
     let rate = r.rate_hz.max(1.0);
     let l = (rate / c.bin_hz.max(1.0))
-        .max(16.0)
+        .max(MIN_BINS)
         .log2()
         .round()
         .clamp(4.0, 18.0) as u32;
@@ -106,6 +111,11 @@ pub fn plan_fast(c: &FastScanConfig, r: &RadioProfile) -> FastPlan {
     let step = fft / 2;
     p.averages =
         (((p.dwell_s * rate - fft as f64) / step as f64).floor() as i64 + 1).max(1) as usize;
+    // finer bins than asked for take longer: too few looks in one average show
+    // peaks of noise, and a wide signal as a dozen narrow ones
+    if rate / c.bin_hz.max(1.0) < MIN_BINS {
+        p.averages = p.averages.max(MIN_AVERAGES);
+    }
     p.samples_per_hop = fft + (p.averages - 1) * step;
     let bands: Vec<FreqRange> = c
         .bands
