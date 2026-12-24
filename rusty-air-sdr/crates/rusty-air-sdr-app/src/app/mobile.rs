@@ -51,6 +51,9 @@ pub(super) struct MobileUi {
     pub notice: Option<(String, f64)>,
     /// When a finger was last on the screen (seconds of egui's clock).
     pub last_touch: f64,
+    /// The row of the receivers is not on the screen: the More tab can add one. And it was asked to.
+    pub offer_receiver: bool,
+    pub add_receiver: bool,
 }
 
 /// The state line of the phone layout (`phone_status_line`).
@@ -325,7 +328,7 @@ impl RustyAirSdrApp {
     fn phone_modes(&mut self, ui: &mut Ui) {
         egui::ScrollArea::vertical().id_salt("phone-modes").auto_shrink([false, false]).show(ui, |ui| {
             tune_toggle(ui, &mut self.s.mode_tunes);
-            if mode_tree(ui, &mut self.s.mode, &mut self.mode_search) {
+            if mode_tree(ui, &mut self.s.mode, &mut self.mode_search, true) {
                 self.mode_picked_now(ui.ctx());
                 self.show_phone_tab(PhoneTab::Spectrum);
             }
@@ -369,6 +372,9 @@ impl RustyAirSdrApp {
             });
             if big(ui, "Open IQ file", "Play a recording") {
                 self.open_file();
+            }
+            if self.mobile.offer_receiver && big(ui, "Add a receiver", "Another radio with its own mode, in a row at the bottom. Each receiver uses more CPU and battery.") {
+                self.mobile.add_receiver = true;
             }
             if big(ui, "Settings", "All the settings, with a search") {
                 self.settings_window.open = true;

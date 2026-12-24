@@ -32,6 +32,11 @@ impl ImagesPanel {
             empty.show(ui);
             return;
         }
+        if finished(images) < images.len() {
+            // a frame of a video or a sky plot looks as if it were still coming
+            empty.show_old(ui);
+        }
+        let ended = empty.rx.ended();
         let max_side = ui.ctx().input(|i| i.max_texture_side).max(64);
         egui::ScrollArea::vertical().id_salt("images-scroll").auto_shrink([false, false]).show(ui, |ui| {
             // the newest first; a picture that the receiver updates stays in its place
@@ -63,7 +68,7 @@ impl ImagesPanel {
                 }
                 ui.horizontal_wrapped(|ui| {
                     ui.label(title);
-                    ui.weak(format!("{} x {}{}", img.width, img.height, if img.partial { ", receiving" } else { "" }));
+                    ui.weak(format!("{} x {}{}", img.width, img.height, match (img.partial, ended) { (false, _) => "", (true, false) => ", receiving", (true, true) => ", not finished" }));
                     if small_button(ui, "Save…").on_hover_text("Save this picture as a PNG file").clicked() {
                         save(ui.ctx(), img);
                     }
@@ -167,5 +172,19 @@ mod tests {
         h.get_by_label("Data > Images…").click();
         h.run();
         assert!(h.state().open_kept);
+    }
+
+    /// The last frame of a video looks live after Stop; a finished picture does not.
+    #[test]
+    fn a_video_frame_says_that_it_is_old() {
+        use super::super::empty::OLD_VALUES;
+        use egui_kittest::{Harness, kittest::Queryable as _};
+        for (key, old) in [("video", true), ("sstv-1", false)] {
+            let images = [Arc::new(ImageOut { key: key.into(), title: key.into(), width: 20, height: 10, rgba: vec![255; 800], partial: true })];
+            let mut h = Harness::builder().build_ui_state(move |ui, p: &mut ImagesPanel| p.ui(ui, &images, true, &Empty::test()), ImagesPanel::default());
+            h.run();
+            assert_eq!(h.query_by_label_contains(OLD_VALUES).is_some(), old, "{key}");
+            assert!(h.query_by_label_contains("receiving").is_none());
+        }
     }
 }

@@ -87,9 +87,14 @@ pub fn parse_stat_cpu(text: &str) -> Option<f64> {
 }
 
 impl RustyAirSdrApp {
+    /// The tuned frequency.
+    pub(crate) fn rx_hz(&self) -> f64 {
+        self.band().center + self.s.offset
+    }
+
     /// For the receiver row: the state, and "FM broadcast 98.000 MHz".
     pub(crate) fn rx_summary(&self) -> (crate::widgets::rx_state::RxState, String) {
-        let freq = if self.snap.center > 0.0 { self.snap.center } else { self.s.center } + self.s.offset;
+        let freq = self.rx_hz();
         // a transmitter goes on while its receiver is not the one on the screen
         let tx = match self.transmitting() {
             Some(t) if t.starts_with("ARMED") => "  TX armed",
@@ -141,6 +146,14 @@ impl RustyAirSdrApp {
         });
     }
 
+    /// The count of decodes, one for every place. A receiver that does not count its frames: the decodes it gave since
+    /// the mode was chosen. A picture or a sound mode has none, and its count of lines or blocks is no count of decodes.
+    pub(super) fn decodes_shown(&self) -> Option<u64> {
+        let count = if self.decode_count.0 == self.s.mode { self.decode_count.1 } else { 0 };
+        let any = count > 0 || rusty_air_sdr_modes::outputs::of(self.s.mode).decodes;
+        any.then(|| self.snap.status.decodes.max(count))
+    }
+
     /// Everything of the status bar but the clock.
     fn status_items(&self, ui: &mut Ui) {
         let snap = &self.snap;
@@ -149,7 +162,7 @@ impl RustyAirSdrApp {
         let stopped = super::plugin_stop::now(snap).is_some();
         self.rx_state().label(ui);
         ui.separator();
-        let freq = if snap.center > 0.0 { snap.center + self.s.offset } else { self.s.center + self.s.offset };
+        let freq = self.rx_hz();
         ui.monospace(format_freq(freq));
         if let Some(sw) = self.extras.sweep {
             // the frequency above moves with each step of the sweep
@@ -190,10 +203,8 @@ impl RustyAirSdrApp {
             crate::widgets::margin::label(ui, crate::widgets::margin::shown(snap), self.s.mode);
             ui.separator();
         }
-        // a receiver that does not count its frames: the decodes it gave since the mode was chosen. A picture or a
-        // sound mode has none, and its count of lines or blocks is no count of decodes
-        if self.decode_count > 0 || rusty_air_sdr_modes::outputs::of(self.s.mode).decodes {
-            ui.label(format!("decodes {}", snap.status.decodes.max(self.decode_count)));
+        if let Some(n) = self.decodes_shown() {
+            ui.label(format!("decodes {n}"));
         }
         // rows that leave the Decodes table are not lost (History keeps them): not counted here
         if snap.dropped > 0 {

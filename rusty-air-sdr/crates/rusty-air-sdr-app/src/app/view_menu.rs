@@ -167,7 +167,7 @@ impl RustyAirSdrApp {
     pub(super) fn clear_all(&mut self) {
         self.decodes.clear_all();
         self.text.clear();
-        self.decode_count = 0;
+        self.decode_count.1 = 0;
         self.spectrum.reset_peak();
         self.waterfall.clear();
     }

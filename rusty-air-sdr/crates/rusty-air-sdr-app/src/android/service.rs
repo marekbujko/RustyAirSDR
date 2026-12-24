@@ -68,6 +68,11 @@ struct Loop<'a> {
 impl ApplicationHandler<UserEvent> for Loop<'_> {
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         self.window.about_to_wait(el);
+        if self.receivers.ended() {
+            // eframe ends at the next event of its window, and here none comes until a touch
+            el.exit();
+            return;
+        }
         if !self.receivers.run_hidden() {
             return;
         }

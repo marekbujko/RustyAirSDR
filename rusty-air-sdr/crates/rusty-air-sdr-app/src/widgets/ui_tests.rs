@@ -18,7 +18,7 @@ fn tetra_is_found_and_picked_in_the_mode_tree() {
     let mut harness = Harness::new_ui_state(
         |ui, (mode, search): &mut (ModeId, String)| {
             egui::ScrollArea::vertical().show(ui, |ui| {
-                mode_tree(ui, mode, search);
+                mode_tree(ui, mode, search, true);
             });
         },
         state.clone(),

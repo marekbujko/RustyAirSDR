@@ -44,6 +44,21 @@ impl MoreUi {
 }
 
 impl RustyAirSdrApp {
+    pub(crate) fn offer_receiver(&mut self, on: bool) {
+        self.mobile.offer_receiver = on;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_mode_for_test(&mut self, id: &'static str) {
+        self.s.mode = rusty_air_sdr_core::ModeId(id);
+        self.show_phone_tab(crate::widgets::phone_bar::PhoneTab::Radio);
+    }
+
+    /// True once after "Add a receiver" of the More tab.
+    pub(crate) fn take_add_receiver(&mut self) -> bool {
+        std::mem::take(&mut self.mobile.add_receiver)
+    }
+
     /// Radio settings of the left panel.
     pub(super) fn radio_settings_part(&mut self, ui: &mut Ui) {
         let snap = Arc::clone(&self.snap);

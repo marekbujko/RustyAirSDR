@@ -91,16 +91,20 @@ fn verdict_color(ui: &Ui, verdict: &str) -> Color32 {
 
 /// "Why: decoding well" and the receiver's numbers. Without a quality table
 /// (a mode that gives none) the lock, level and SNR of the status are shown.
-pub fn quality_ui(ui: &mut Ui, table: Option<&TableOut>, running: bool, state: RxState, status: &RxStatus) {
+pub fn quality_ui(ui: &mut Ui, table: Option<&TableOut>, running: bool, state: RxState, status: &RxStatus, decodes: Option<u64>) {
     let fallback;
     let (verdict, rows): (&str, &[Vec<String>]) = match table {
         Some(t) if running => (t.title.as_str(), &t.rows),
         _ => {
-            let mut rows = vec![vec!["state".to_owned(), if status.text.is_empty() { "-".to_owned() } else { status.text.clone() }]];
+            // what the receiver said before it stopped is not so any more
+            let mut rows = Vec::new();
             if running {
+                rows.push(vec!["state".to_owned(), if status.text.is_empty() { "-".to_owned() } else { status.text.clone() }]);
                 rows.push(vec!["level".into(), format!("{:.1} dBFS", status.level_db)]);
                 rows.push(vec!["SNR".into(), status.snr_db.map_or("not measured".into(), |s| format!("{s:.1} dB"))]);
-                rows.push(vec!["decodes".into(), status.decodes.to_string()]);
+                if let Some(n) = decodes {
+                    rows.push(vec!["decodes".into(), n.to_string()]);
+                }
             }
             fallback = rows;
             ("", &fallback)
@@ -134,6 +138,8 @@ pub struct ReceiverCtx<'a> {
     pub running: bool,
     pub state: RxState,
     pub status: &'a RxStatus,
+    /// The count of the status bar (None: the mode has no decodes).
+    pub decodes: Option<u64>,
     pub quality: Option<&'a TableOut>,
 }
 
@@ -166,6 +172,9 @@ impl ReceiverPanel {
         let now = Instant::now();
         if cx.running {
             self.carriers.update(cx.spectrum, cx.seq, cx.center, cx.rate, now);
+        } else if cx.spectrum.is_empty() {
+            // the curve went with its frequencies (another mode, centre or source, a new start), and these with it
+            self.carriers = Carriers::default();
         }
         let mut tune = None;
         let list = self.carriers.list();
@@ -175,6 +184,8 @@ impl ReceiverPanel {
         });
         if cx.running {
             ui.weak(format!("noise {:.1} dB, {} carriers, at most {}", self.carriers.noise_db(), list.len(), carriers::MAX_CARRIERS));
+        } else if !list.is_empty() {
+            ui.weak("From before: nothing is received now.");
         }
         let half = 0.5 * cx.channel_width.abs().max(1.0);
         // finger-sized in the phone layout
@@ -185,7 +196,7 @@ impl ReceiverPanel {
                     ui.label(RichText::new(h).strong());
                 }
                 ui.end_row();
-                for c in list.iter().filter(|c| c.on_air || !self.on_air_only) {
+                for c in list.iter().filter(|c| (c.on_air && cx.running) || !self.on_air_only) {
                     let mine = in_channel(c.freq, c.width_hz, cx.channel, half);
                     if ui.add_enabled(!mine, egui::Button::new("Tune").small().min_size(egui::vec2(tune_h, tune_h))).on_hover_text(format!("Put the channel on {}", format_freq(c.freq))).clicked() {
                         tune = Some(c.freq);
@@ -199,7 +210,7 @@ impl ReceiverPanel {
                     } else {
                         ui.weak("not tuned");
                     }
-                    if c.on_air {
+                    if c.on_air && cx.running {
                         ui.label("on air");
                     } else {
                         ui.weak(format!("held {} s", now.duration_since(c.last).as_secs()));
@@ -213,7 +224,7 @@ impl ReceiverPanel {
         });
         ui.add_space(6.0);
         ui.separator();
-        quality_ui(ui, cx.quality, cx.running, cx.state, cx.status);
+        quality_ui(ui, cx.quality, cx.running, cx.state, cx.status, cx.decodes);
         tune
     }
 }
@@ -230,6 +241,44 @@ mod tests {
         assert!(!own(14.2243e6, 50.0) && !own(14.2359e6, 50.0));
         // the next channel of a 12.5 kHz raster, measured as wide as the channel
         assert!(!in_channel(145.5125e6, 12_500.0, 145.5e6, 6_250.0));
+    }
+
+    /// The carriers stay after Stop as the curve does, and go with it: they are not on the frequencies of another mode.
+    #[test]
+    fn the_carriers_go_with_the_curve() {
+        use egui_kittest::kittest::Queryable;
+        let mut spectrum = vec![-100.0; 1024];
+        spectrum[500..520].fill(-30.0);
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(900.0, 700.0)).with_accessibility_check(false).build_ui_state(
+            |ui, (p, spectrum, running): &mut (ReceiverPanel, Vec<f32>, bool)| {
+                let cx = ReceiverCtx {
+                    spectrum,
+                    seq: ui.ctx().cumulative_pass_nr(),
+                    center: 98e6,
+                    rate: 2.4e6,
+                    channel: 98e6,
+                    channel_width: 2e5,
+                    running: *running,
+                    state: if *running { RxState::Receiving } else { RxState::Stopped },
+                    status: &RxStatus::default(),
+                    decodes: None,
+                    quality: None,
+                };
+                p.ui(ui, &cx);
+            },
+            (ReceiverPanel::default(), spectrum, true),
+        );
+        h.state_mut().0.on_air_only = false;
+        // a carrier counts when it was seen some times
+        h.run_steps(12);
+        assert_eq!(h.state().0.carriers.list().len(), 1);
+        h.state_mut().2 = false;
+        h.run_steps(3);
+        assert_eq!(h.state().0.carriers.list().len(), 1);
+        assert!(h.query_by_label_contains("From before").is_some());
+        h.state_mut().1.clear();
+        h.run_steps(3);
+        assert!(h.state().0.carriers.list().is_empty() && h.query_by_label_contains("From before").is_none());
     }
 
     /// A click on the "codec missing" badge is given to the app one time.

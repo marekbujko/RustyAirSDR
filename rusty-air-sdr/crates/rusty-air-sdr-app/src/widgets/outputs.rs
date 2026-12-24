@@ -321,6 +321,7 @@ impl TablesPanel {
             Some(s) if tables.iter().any(|t| &t.key == s) => s.clone(),
             _ => tables[0].key.clone(),
         };
+        empty.show_old(ui);
         ui.horizontal_wrapped(|ui| {
             for t in tables {
                 let label = format!("{} ({})", t.title, t.rows.len());
