@@ -342,7 +342,15 @@ impl FastScanner {
             1,
             Some(&self.plan.mask[ga..ga + wide.len()]),
         );
-        cands.retain(|c| c.freq_hz >= lo && c.freq_hz < hi);
+        // a file's centre is seldom on the grid of the range: up to half a bin
+        let beside = centre_hz + off as f64 * bin - h.center_hz;
+        for c in &mut cands {
+            c.freq_hz += beside;
+        }
+        // between two bands no step measures: a signal there is nobody's
+        let half = 0.5 * bin;
+        let hops = &self.plan.hops;
+        cands.retain(|c| hops.iter().any(|h| c.freq_hz >= h.lo_hz - half && c.freq_hz < h.hi_hz + half));
         self.tracker.observe(t, lo, hi, &cands, &mut ev);
         self.qual.look(&h, bin, self.pass, t, self.tracker.hits());
         let dt = if self.last_t[hop] > 0.0 {
