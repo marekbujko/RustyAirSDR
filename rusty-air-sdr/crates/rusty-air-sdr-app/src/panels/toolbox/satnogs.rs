@@ -175,8 +175,8 @@ impl SatnogsPanel {
         cx.tune(Some(t.down_hz), Some(0.0));
     }
 
-    fn pick(&mut self, name: &str, ext: &[&str]) {
-        if let Some(p) = crate::filedlg::FileDialog::new().add_filter("List", ext).pick_file() {
+    fn pick(&mut self, clicked: bool, name: &str, ext: &[&str]) {
+        if let Some(p) = crate::filedlg::read_file(name, clicked, || crate::filedlg::FileDialog::new().add_filter("List", ext)) {
             self.import(&p, name);
         }
     }
@@ -211,15 +211,12 @@ impl Panel for SatnogsPanel {
                 ui.weak(format!("list age {} h", ((now - self.fetched_at).max(0.0) / 3600.0) as u64));
             }
             ui.separator();
-            if ui.button("Import transmitters...").clicked() {
-                self.pick("transmitters.json", &["json"]);
-            }
-            if ui.button("Import satellite names...").clicked() {
-                self.pick("satellites.json", &["json"]);
-            }
-            if ui.button("Import orbital elements...").on_hover_text("TLE text, for the next pass of each satellite").clicked() {
-                self.pick("elements.txt", &["txt", "tle", "3le"]);
-            }
+            let clicked = ui.button("Import transmitters...").clicked();
+            self.pick(clicked, "transmitters.json", &["json"]);
+            let clicked = ui.button("Import satellite names...").clicked();
+            self.pick(clicked, "satellites.json", &["json"]);
+            let clicked = ui.button("Import orbital elements...").on_hover_text("TLE text, for the next pass of each satellite").clicked();
+            self.pick(clicked, "elements.txt", &["txt", "tle", "3le"]);
         });
         if self.all.is_empty() && !busy && self.note.is_empty() {
             ui.weak("Press Refresh to download the lists, or import the files of the SatNOGS DB API.");

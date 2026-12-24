@@ -29,6 +29,8 @@ pub(super) struct Extras {
     pub panel_top: f32,
     /// "Ask before RustyAirSDR closes": the question is open / the answer was yes.
     pub ask_quit: bool,
+    /// "Reset this mode" asks: it would delete pictures of this mode.
+    pub ask_reset: Option<rusty_air_sdr_core::ModeId>,
     /// The mode of the last run that is not in the mode list (`lost_mode`).
     pub lost_mode: Option<rusty_air_sdr_core::ModeId>,
     pub quit_ok: bool,

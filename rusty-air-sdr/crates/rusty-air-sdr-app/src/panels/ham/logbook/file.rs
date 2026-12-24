@@ -184,7 +184,8 @@ impl LogPanel {
             let left_out = lb.load(path).map_err(|e| e.to_string())?;
             let seen = Arc::new((seen, lb.export_adif()));
             if left_out == 0 {
-                return Ok((lb, String::new(), seen));
+                let note = if seen.0.is_none() { format!(". There is no file {}: if it was moved, open it with \"Open...\"", path.display()) } else { String::new() };
+                return Ok((lb, note, seen));
             }
             // the next save writes only what was read
             let copy = keep_original(path).map_err(|e| format!("{left_out} of its records cannot be read, and no copy could be made: {e}"))?;

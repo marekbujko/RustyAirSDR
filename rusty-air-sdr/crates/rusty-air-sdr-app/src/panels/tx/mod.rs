@@ -78,6 +78,8 @@ struct TxPanel {
     audit: Arc<AuditLog>,
     measured: Option<String>,
     wav_audio: Option<(PathBuf, Arc<Vec<f32>>)>,
+    /// Why the last picked WAV file is not used.
+    wav_error: String,
     wav_loading: Option<Receiver<WavResult>>,
     /// The microphone queue and the open microphone (closed a few seconds after the last use).
     live: Arc<LiveAudio>,
@@ -115,6 +117,7 @@ impl Default for TxPanel {
             audit: Arc::new(AuditLog::new()),
             measured: None,
             wav_audio: None,
+            wav_error: String::new(),
             wav_loading: None,
             live: LiveAudio::new(),
             mic: None,

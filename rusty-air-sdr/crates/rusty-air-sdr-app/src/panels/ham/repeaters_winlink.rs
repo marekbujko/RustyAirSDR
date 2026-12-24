@@ -72,9 +72,8 @@ impl Panel for RepeaterPanel {
     }
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
         ui.horizontal_wrapped(|ui| {
-            if ui.button("Open CSV...").clicked()
-                && let Some(p) = pick_file("Open repeater list", &["csv", "txt"])
-            {
+            let clicked = ui.button("Open CSV...").clicked();
+            if let Some(p) = keep_file(clicked, "Open repeater list", &["csv", "txt"]) {
                 self.loaded = true;
                 self.open(p.to_string_lossy().into_owned());
             }

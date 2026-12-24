@@ -157,11 +157,8 @@ impl Panel for BandPlansPanel {
             cx.tune(Some(hz), Some(0.0));
         }
         ui.horizontal(|ui| {
-            if ui.button("Import a plan (CSV / JSON)...").clicked()
-                && let Some(path) = crate::filedlg::FileDialog::new()
-                    .add_filter("Band plan", &["csv", "json"])
-                    .pick_file()
-            {
+            let clicked = ui.button("Import a plan (CSV / JSON)...").clicked();
+            if let Some(path) = crate::filedlg::read_file("bandplan", clicked, || crate::filedlg::FileDialog::new().add_filter("Band plan", &["csv", "json"])) {
                 let text = std::fs::read(&path).map(|b| String::from_utf8_lossy(&b).into_owned());
                 let r = self.reg.as_mut().expect("loaded above");
                 self.status = match text

@@ -23,6 +23,7 @@ pub mod icons;
 pub mod long_menu;
 pub mod margin;
 pub mod mode_picker;
+pub mod images;
 pub mod outputs;
 pub mod sound_output;
 pub mod radio_settings;

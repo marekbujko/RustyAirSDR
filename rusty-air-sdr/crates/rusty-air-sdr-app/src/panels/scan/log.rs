@@ -87,9 +87,8 @@ impl Panel for LogPanel {
                 }
             });
             ui.toggle_value(&mut self.desc, "Descending").on_hover_text("The newest, the highest or the longest first");
-            if ui.button("Open hit log…").on_hover_text("Read a hit log file of the hunt (JSON lines)").clicked()
-                && let Some(p) = crate::filedlg::FileDialog::new().set_title("Open hit log").pick_file()
-            {
+            let clicked = ui.button("Open hit log…").on_hover_text("Read a hit log file of the hunt (JSON lines)").clicked();
+            if let Some(p) = crate::filedlg::read_file("hit-log", clicked, || crate::filedlg::FileDialog::new().set_title("Open hit log")) {
                 let rows = HitLogFile::new(p).read_all();
                 self.note = format!("{} hits read", rows.len());
                 for r in rows {

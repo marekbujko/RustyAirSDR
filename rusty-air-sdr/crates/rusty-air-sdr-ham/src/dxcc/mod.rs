@@ -141,6 +141,10 @@ impl DxccDb {
                 primary: f[7].to_ascii_uppercase(),
                 ..DxccEntity::default()
             };
+            // any text with enough ':' and ';' would pass without this
+            if !["NA", "SA", "EU", "AF", "AS", "OC", "AN"].contains(&e.cont.as_str()) || e.primary.is_empty() {
+                return Err("this is not a country file (cty.dat)".into());
+            }
             if let Some(r) = e.primary.strip_prefix('*') {
                 e.primary = r.to_owned();
                 e.wae = true;
