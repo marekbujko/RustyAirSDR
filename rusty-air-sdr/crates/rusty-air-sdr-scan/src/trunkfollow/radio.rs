@@ -152,6 +152,7 @@ fn second(v: &mut SliceView, r: &TuneRequest) {
         mode: ModeId(voice_mode(r.proto)),
         freq: r.freq_hz,
         audio: true,
+        call: true,
     })));
     if !r.keys.is_empty() {
         v.commands.push(Command::SetSecondParams(r.keys.clone()));

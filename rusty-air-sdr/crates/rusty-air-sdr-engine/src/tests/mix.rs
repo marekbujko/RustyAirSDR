@@ -153,7 +153,7 @@ fn play(s: &Setup, ring: usize) -> (Vec<f32>, Vec<f32>) {
         e.add_tap(Box::new(card)).unwrap();
     }
     if s.second {
-        assert!(e.send(Command::SetSecondMode(Some(SecondSpec { mode: ModeId("nfm"), freq: 100.02e6, audio: true }))));
+        assert!(e.send(Command::SetSecondMode(Some(SecondSpec { mode: ModeId("nfm"), freq: 100.02e6, audio: true, call: false }))));
     }
     assert!(e.send(channels(true)));
     assert!(e.send(Command::Start));

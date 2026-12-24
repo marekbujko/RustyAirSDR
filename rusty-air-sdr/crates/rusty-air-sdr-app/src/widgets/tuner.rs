@@ -36,7 +36,7 @@ impl Default for SecondForm {
 impl SecondForm {
     /// The engine's second mode (None: off).
     pub fn spec(&self) -> Option<SecondSpec> {
-        self.on.then_some(SecondSpec { mode: self.mode, freq: self.freq, audio: self.audio })
+        self.on.then_some(SecondSpec { mode: self.mode, freq: self.freq, audio: self.audio, call: false })
     }
 
     /// Repair a value from an old or a hand-edited settings file.

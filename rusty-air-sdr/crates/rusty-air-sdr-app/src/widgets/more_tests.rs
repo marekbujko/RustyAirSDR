@@ -114,7 +114,7 @@ fn tuner_rate_and_second_mode() {
     assert!(h.state().2.len() == 1, "a stopped second mode waits for Run");
     h.get_by_label("Run").click();
     h.run();
-    let spec = SecondSpec { mode: ModeId("ais"), freq: 162e6, audio: true };
+    let spec = SecondSpec { mode: ModeId("ais"), freq: 162e6, audio: true, call: false };
     assert!(matches!(h.state().2.last(), Some(Command::SetSecondMode(Some(x))) if *x == spec));
     h.get_by_label_contains("Second: ");
     // AIS at 162 MHz is far from the capture of this test: the pop-up says so before Run

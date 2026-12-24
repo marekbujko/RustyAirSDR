@@ -101,7 +101,7 @@ impl TrunkingPanel {
         if top && let Some(cc) = self.f.control_carrier(now, tuned) {
             let inside = (cc - center).abs() < cx.snapshot.sample_rate * 0.45;
             if inside && self.f.away().is_none() && !cx.snapshot.second.active && (cc - tuned).abs() > 2000.0 {
-                cx.tune(None, Some(cc - center));
+                cx.follow_tune(None, Some(cc - center));
             }
             control = cc;
         }
@@ -161,7 +161,7 @@ pub(crate) fn by_top(cx: &PanelCtx<'_>) -> bool {
 /// top bar's tuning (the frequency shown follows), never a gain or the amp.
 fn send(cx: &mut PanelCtx<'_>, c: Command) {
     match c {
-        Command::SetCenter(hz) => cx.tune(Some(hz), None),
+        Command::SetCenter(hz) => cx.follow_tune(Some(hz), None),
         c => {
             cx.send(c);
         }

@@ -74,6 +74,8 @@ pub(super) struct RecorderPanel {
     pub(super) error_iq: bool,
     /// The mode and the frequency the audio recording started in.
     pub(super) started: (String, f64),
+    /// The second mode whose sound is in the audio recording.
+    pub(super) sound: rec_scope::Sound,
     /// `Snapshot::follow_seq` of the last look: the moves of the receiver itself.
     pub(super) follow_seq: u64,
     /// Why the last audio recording ended by itself.
@@ -122,8 +124,9 @@ impl RecorderPanel {
             o = o.with_cleanup(&snap.cleanup.settings);
         }
         self.error = self.audio.start(&p, o).inspect_err(|e| log::warn!("audio recording: {e}")).err().or(moved).unwrap_or_default();
-        // the tuned channel, also when a second mode is recorded: `keep_or_stop` looks for a change of it
+        // the tuned channel and the second mode: `keep_or_stop` looks for a change of them
         self.started = (mode.to_owned(), freq);
+        self.sound = rec_scope::Sound::of(snap);
         if self.audio.active() && !self.ended.is_empty() {
             crate::filedlg::end_notice(std::mem::take(&mut self.ended));
         }
@@ -224,6 +227,9 @@ impl Panel for RecorderPanel {
     }
     fn recording(&self) -> bool {
         self.audio.active() || self.iq.active() || self.calls.busy()
+    }
+    fn follower_moved(&mut self, freq: rusty_air_sdr_core::Hz) {
+        self.started.1 = freq; // the recording goes on from call to call
     }
     fn share_calls(&mut self, desk: &crate::widgets::calls::desk::CallDesk) {
         self.calls.set_desk(desk.clone());

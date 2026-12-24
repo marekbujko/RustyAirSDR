@@ -264,6 +264,10 @@ impl RustyAirSdrApp {
         if let Some(o) = req.offset {
             self.set_offset(o);
         }
+        if req.follow {
+            let freq = self.panel_center() + self.s.offset;
+            self.panels.iter_mut().for_each(|p| p.follower_moved(freq));
+        }
         if let Some(st) = req.station {
             self.s.station = st;
         }

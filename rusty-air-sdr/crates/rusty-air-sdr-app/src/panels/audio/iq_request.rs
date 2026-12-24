@@ -64,12 +64,16 @@ mod tests {
         use rusty_air_sdr_engine::{SecondSpec, Snapshot};
         let dir = std::env::temp_dir().join(format!("rec-second-name-test-{}", std::process::id()));
         let st = Station::default();
-        for (audio, active) in [(true, true), (false, true), (true, false)] {
+        let failed = Some("does not fit in the captured band".to_owned());
+        // the last one: just after Start, the second mode begins with the first samples
+        for (audio, active, note) in [(true, true, None), (false, true, None), (true, false, failed), (true, false, None)] {
             let mut p = RecorderPanel::default();
             p.s.dir = dir.to_string_lossy().into_owned();
             let mut snap = Snapshot { running: true, sample_rate: 2.4e6, ..Default::default() };
-            snap.second.spec = Some(SecondSpec { mode: ModeId("nfm"), freq: 88.9e6, audio });
+            snap.second.spec = Some(SecondSpec { mode: ModeId("nfm"), freq: 88.9e6, audio, call: false });
             snap.second.active = active;
+            let second = audio && note.is_none();
+            snap.second.note = note;
             let mut req = crate::panels::Requests::default();
             let cx = PanelCtx {
                 snapshot: &snap,
@@ -92,7 +96,7 @@ mod tests {
             p.take_record_iq(&cx);
             assert!(p.audio.active(), "{}", p.error);
             let name = p.audio.stats().path.file_name().expect("a name").to_string_lossy().into_owned();
-            let (mode, freq) = if audio && active { ("nfm", 88.9e6) } else { ("fm", 89.6e6) };
+            let (mode, freq) = if second { ("nfm", 88.9e6) } else { ("fm", 89.6e6) };
             let want = audio_file_name(mode, freq, Utc::now());
             let start = |n: &str| n.split("MHz").next().map(str::to_owned);
             assert_eq!(start(&name), start(&want));

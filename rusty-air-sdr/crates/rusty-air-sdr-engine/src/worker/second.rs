@@ -20,6 +20,9 @@ pub struct SecondSpec {
     pub freq: Hz,
     /// Play its sound (in place of the sound of the first mode).
     pub audio: bool,
+    /// A trunk follower asked for it, for one call: the next call can be on another channel. The engine does the same
+    /// with it; it tells the UI that no user changed the sound.
+    pub call: bool,
 }
 
 /// The second mode now (`Snapshot::second`).

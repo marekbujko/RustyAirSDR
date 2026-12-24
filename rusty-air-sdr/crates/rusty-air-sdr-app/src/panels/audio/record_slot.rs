@@ -12,7 +12,7 @@ const TIP_CALLS: &str = "Digital voice modes (DMR, P25, NXDN, dPMR, TETRA ...): 
 /// Why the record buttons are grey, and what the Record key says, while the receiver is stopped.
 pub(super) const STOPPED: &str = "Press Start first: a stopped receiver gives nothing to record.";
 pub(super) const TIP_SIGMF: &str = "Write a SigMF metadata file beside the IQ file";
-const TIP_KEEP: &str = "Audio recording continues when you change the mode or the frequency, or stop the receiver. Off: it stops by itself then. The Stop button always works.";
+const TIP_KEEP: &str = "Audio recording continues when you change the mode, the frequency or the second mode, or stop the receiver. Off: it stops by itself then. The Stop button always works.";
 
 /// What became of a recording that ended; `failed`: the error is shown beside it. None: nothing to add to the error.
 fn saved_text(what: &str, files: u32, seconds: f64, name: &str, failed: bool, gated: bool) -> Option<String> {
@@ -87,9 +87,11 @@ impl RecorderPanel {
     }
 
     /// Without "Keep recording", the audio recording ends when the mode or
-    /// the frequency changes or the receiver stops (as in the C++ app). When
+    /// the frequency changes, when the second mode starts or stops to play or
+    /// changes while it plays, or when the receiver stops. When
     /// the receiver follows its signal, as the fine tuning (AFC) of FM
-    /// broadcast does, it is the same station: the recording goes on.
+    /// broadcast does, it is the same station: the recording goes on. It also
+    /// goes on when a follower of calls moves the receiver or the second mode.
     /// True when a change ended it: `ended` has the text for the user.
     pub(super) fn keep_or_stop(&mut self, cx: &PanelCtx<'_>) -> bool {
         self.take_record_iq(cx);
@@ -111,14 +113,17 @@ impl RecorderPanel {
         if followed && (freq - snap.center - snap.offset).abs() <= 1.0 {
             self.started.1 = freq;
         }
+        let swapped = if snap.running { self.sound.change(snap, std::time::Instant::now()) } else { None };
         if !self.audio.active() || self.s.keep {
             return false;
         }
         let changed = if cx.mode.0 != self.started.0 {
-            "mode"
+            "The mode changed"
         } else if (freq - self.started.1).abs() > 1.0 {
-            "frequency"
-        } else if cx.snapshot.running {
+            "The frequency changed"
+        } else if let Some(why) = swapped {
+            why
+        } else if snap.running {
             return false;
         } else {
             "" // the user pressed Stop
@@ -128,7 +133,7 @@ impl RecorderPanel {
         if !changed.is_empty() {
             let file = Path::new(&done.path).file_name().unwrap_or_default().to_string_lossy();
             let what = if done.files == 0 { "It has no sound, so no file.".into() } else { format!("Saved {file}.") };
-            self.ended = format!("The {changed} changed, so the audio recording ended. {what} To record on after a change, tick Keep recording.");
+            self.ended = format!("{changed}, so the audio recording ended. {what} To record on after a change, tick Keep recording.");
         }
         !changed.is_empty()
     }
@@ -313,13 +318,18 @@ impl RecorderPanel {
 mod tests {
     use super::*;
     use rusty_air_sdr_core::ModeId;
+    use rusty_air_sdr_engine::{SecondSpec, Snapshot};
 
     /// One tick of the recorder with the receiver on `freq` in `mode`, after `follow_seq` moves by the receiver.
     fn tick(p: &mut RecorderPanel, mode: &'static str, freq: f64, follow_seq: u64) {
-        let snap = rusty_air_sdr_engine::Snapshot { running: true, sample_rate: 2.4e6, center: 89.604e6, follow_seq, ..Default::default() };
+        tick_on(p, mode, freq, &Snapshot { running: true, sample_rate: 2.4e6, center: 89.604e6, follow_seq, ..Default::default() });
+    }
+
+    /// One tick of the recorder; true when a change ended the recording.
+    fn tick_on(p: &mut RecorderPanel, mode: &'static str, freq: f64, snap: &Snapshot) -> bool {
         let mut req = crate::panels::Requests::default();
         p.keep_or_stop(&PanelCtx {
-            snapshot: &snap,
+            snapshot: snap,
             new_decodes: &[],
             new_text: &[],
             mode: ModeId(mode),
@@ -334,7 +344,7 @@ mod tests {
             source: None,
             new_memories: &[],
             requests: &mut req,
-        });
+        })
     }
 
     /// The fine tuning of FM broadcast moved the frequency some seconds after the start, and the recording ended.
@@ -354,6 +364,74 @@ mod tests {
             assert!(!p.audio.active());
             assert!(p.ended.starts_with(word), "{}", p.ended);
         }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A second mode on `freq` that runs.
+    fn second(mode: &'static str, freq: f64, audio: bool, call: bool) -> Snapshot {
+        let mut s = Snapshot { running: true, sample_rate: 2.4e6, center: 89.6e6, ..Default::default() };
+        s.second.spec = Some(SecondSpec { mode: ModeId(mode), freq, audio, call });
+        s.second.active = true;
+        s
+    }
+
+    /// The file went on with the sound of another station, under the name of the first one.
+    #[test]
+    fn a_change_of_the_second_mode_that_is_heard_ends_the_recording_and_says_so() {
+        let dir = std::env::temp_dir().join(format!("rec-second-test-{}", std::process::id()));
+        let first = Snapshot { running: true, sample_rate: 2.4e6, center: 89.6e6, ..Default::default() };
+        let plays = second("wfm", 88.9e6, true, false);
+        let starts = Snapshot { second: rusty_air_sdr_engine::SecondState { active: false, ..plays.second.clone() }, ..plays.clone() };
+        let gone = "The second mode does not play any more";
+        let cases = [
+            (&plays, first.clone(), Some(gone)),
+            (&plays, second("wfm", 88.9e6, false, false), Some(gone)),
+            (&plays, second("wfm", 90.1e6, true, false), Some("The frequency of the second mode changed")),
+            (&plays, second("nfm", 88.9e6, true, false), Some("The second mode changed")),
+            (&first, plays.clone(), Some("The second mode plays now")),
+            (&first, starts.clone(), Some("The second mode plays now")),
+            // it is not heard
+            (&first, second("wfm", 88.9e6, false, false), None),
+            // the recording began just after Start
+            (&starts, plays.clone(), None),
+            // a follower goes from call to call
+            (&first, second("dmr", 90.0e6, true, true), None),
+        ];
+        for keep in [false, true] {
+            for (before, after, why) in &cases {
+                let mut p = RecorderPanel::default();
+                (p.s.dir, p.s.keep) = (dir.to_string_lossy().into_owned(), keep);
+                p.start_audio("wfm", 89.6e6, before);
+                assert!(!tick_on(&mut p, "wfm", 89.6e6, before) && p.audio.active(), "{}", p.error);
+                let ends = why.is_some() && !keep;
+                assert_eq!(tick_on(&mut p, "wfm", 89.6e6, after), ends, "{why:?}");
+                assert_eq!(p.audio.active(), !ends);
+                assert!(p.ended.starts_with(why.filter(|_| ends).unwrap_or_default()), "{}", p.ended);
+                p.stop_audio();
+            }
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn following_calls_is_one_recording_until_the_user_changes_something() {
+        let dir = std::env::temp_dir().join(format!("rec-follow-test-{}", std::process::id()));
+        let first = Snapshot { running: true, sample_rate: 2.4e6, center: 425e6, ..Default::default() };
+        let mut p = RecorderPanel::default();
+        p.s.dir = dir.to_string_lossy().into_owned();
+        p.start_audio("dmr", 425e6, &first);
+        // calls in the capture, then one outside it: the follower tunes the radio there and back
+        for (freq, snap) in [(425e6, second("dmr", 425.5e6, true, true)), (425e6, first.clone()), (425e6, second("dmr", 424.5e6, true, true)), (428e6, second("dmr", 428e6, true, true)), (425e6, first.clone())] {
+            if (freq - p.started.1).abs() > 1.0 {
+                p.follower_moved(freq);
+            }
+            assert!(!tick_on(&mut p, "dmr", freq, &snap) && p.audio.active(), "{}", p.ended);
+        }
+        // the second mode of the user, and a retune by the user
+        assert!(tick_on(&mut p, "dmr", 425e6, &second("nfm", 425.5e6, true, false)));
+        p.start_audio("dmr", 425e6, &first);
+        assert!(tick_on(&mut p, "dmr", 425.1e6, &second("dmr", 425.5e6, true, true)));
+        assert!(p.ended.starts_with("The frequency changed"), "{}", p.ended);
         let _ = std::fs::remove_dir_all(dir);
     }
 

@@ -129,6 +129,7 @@ fn second_mode_decodes_its_own_channel() {
         mode: ModeId("ais"),
         freq: 100.01e6,
         audio: false,
+        call: false,
     }))));
     let s = wait_for(&e, 5.0, |s| s.second.active && s.second.status.text == "0");
     assert!(s.second.note.is_none());
@@ -150,6 +151,7 @@ fn second_mode_decodes_its_own_channel() {
         mode: ModeId("ais"),
         freq: 200e6,
         audio: false,
+        call: false,
     }))));
     wait_for(&e, 5.0, |s| {
         !s.second.active && s.second.note.as_deref() == Some("does not fit in the captured band")
