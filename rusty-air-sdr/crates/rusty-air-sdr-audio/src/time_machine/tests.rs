@@ -318,3 +318,21 @@ fn a_running_clip_has_its_meta_file_and_a_failed_one_leaves_nothing() {
     assert_eq!(left, ["a.cs8", "a.sigmf-meta"]);
     std::fs::remove_dir_all(d).ok();
 }
+
+/// The engine ends: the clip is complete by itself.
+#[test]
+fn a_clip_does_not_wait_when_its_tap_is_gone() {
+    let d = dir("tap");
+    let mut tm = TimeMachine::new();
+    let mut tap = tm.tap();
+    tm.configure(4.0, 10_000.0, 1, 16);
+    feed(&mut tap, &tun(100e6), 0, 10_000);
+    let p = d.join("a.cs8");
+    tm.trigger(&p, 1.0, 60.0, 100e6, true).unwrap();
+    let t0 = Instant::now();
+    drop(tap);
+    tm.wait();
+    assert!(t0.elapsed() < Duration::from_secs(2));
+    has(&p, 0, 10_000);
+    std::fs::remove_dir_all(d).ok();
+}

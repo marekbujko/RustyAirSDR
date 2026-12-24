@@ -124,6 +124,7 @@ struct Blk {
 #[derive(Default)]
 struct Shared {
     active: AtomicBool,
+    taps: AtomicUsize,
     channel: AtomicBool,
     queued: AtomicUsize,
     dropped: AtomicU64,
@@ -134,6 +135,7 @@ struct Shared {
 pub struct IqRecTap {
     tx: Sender<Blk>,
     shared: Arc<Shared>,
+    stop: Arc<AtomicBool>,
     /// The radio stopped, or a block was lost, after the last block that was sent.
     cut: bool,
 }

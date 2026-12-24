@@ -307,6 +307,7 @@ impl eframe::App for Receivers {
     }
 
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
+        crate::app::ending::ask_all(&mut self.apps);
         for a in &mut self.apps {
             a.on_exit(gl);
         }
@@ -337,7 +338,7 @@ impl crate::away::Workers for Receivers {
         self.apps.iter_mut().for_each(RustyAirSdrApp::stop_all);
     }
     fn finish(&mut self) {
-        self.apps.iter_mut().for_each(RustyAirSdrApp::finish);
+        crate::app::leave::finish_all(&mut self.apps);
     }
 }
 

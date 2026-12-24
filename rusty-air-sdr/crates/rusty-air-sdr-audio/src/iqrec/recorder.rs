@@ -268,6 +268,15 @@ impl Tap for IqRecTap {
     }
 }
 
+impl Drop for IqRecTap {
+    /// The engine ended: the writer closes the file by itself. So all recorders of the app can end at the same time.
+    fn drop(&mut self) {
+        if self.shared.taps.fetch_sub(1, Ordering::AcqRel) == 1 {
+            self.stop.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
 impl Default for IqRecorder {
     fn default() -> Self {
         Self::new()
@@ -287,11 +296,13 @@ impl IqRecorder {
         }
     }
 
-    /// A tap for the engine.
+    /// A tap for the engine. A recording ends by itself when the last tap is gone.
     pub fn tap(&self) -> Box<dyn Tap> {
+        self.shared.taps.fetch_add(1, Ordering::AcqRel);
         Box::new(IqRecTap {
             tx: self.tx.clone(),
             shared: self.shared.clone(),
+            stop: self.stop.clone(),
             cut: false,
         })
     }

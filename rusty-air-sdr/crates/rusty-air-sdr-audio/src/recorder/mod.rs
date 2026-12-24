@@ -16,7 +16,7 @@ use crossbeam_channel::{Receiver, Sender, TrySendError, bounded};
 use rusty_air_sdr_engine::{Tap, TapCtx, TapEvent, TapMask};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -80,34 +80,9 @@ struct Block {
 #[derive(Default)]
 struct Shared {
     active: AtomicBool,
+    taps: AtomicUsize,
     dropped: AtomicU64,
     stats: Mutex<AudioRecStats>,
-}
-
-/// The engine side: copies audio blocks into the queue while recording.
-pub struct AudioRecTap {
-    tx: Sender<Block>,
-    shared: Arc<Shared>,
-}
-
-impl Tap for AudioRecTap {
-    fn name(&self) -> &str {
-        "audio recorder"
-    }
-    fn wants(&self) -> TapMask {
-        TapMask::AUDIO
-    }
-    fn event(&mut self, ev: &TapEvent<'_>, _ctx: &mut TapCtx) {
-        let TapEvent::Audio(a) = ev else { return };
-        if !self.shared.active.load(Ordering::Relaxed) || a.rate == 0 {
-            return;
-        }
-        let st = to_stereo(a);
-        let frames = (st.len() / 2) as u64;
-        if let Err(TrySendError::Full(_)) = self.tx.try_send(Block { rate: a.rate, st }) {
-            self.shared.dropped.fetch_add(frames, Ordering::Relaxed);
-        }
-    }
 }
 
 /// The UI side: start, stop and statistics. Make one, attach its tap to each
@@ -138,12 +113,10 @@ impl AudioRecorder {
         }
     }
 
-    /// A tap for the engine (one per engine; all feed this recorder).
+    /// A tap for the engine (one per engine; all feed this recorder). A
+    /// recording ends by itself when the last tap is gone.
     pub fn tap(&self) -> Box<dyn Tap> {
-        Box::new(AudioRecTap {
-            tx: self.tx.clone(),
-            shared: self.shared.clone(),
-        })
+        Box::new(AudioRecTap::new(self))
     }
 
     /// Starts a recording to `path` (".wav"; with split, "_2", "_3"... are
@@ -194,7 +167,10 @@ impl AudioRecorder {
                     w.push(b.rate, &b.st);
                 }
                 w.close();
-                shared.active.store(false, Ordering::Release);
+                // when the engine is gone, `active` stays until `stop`: the owner must see that a recording ended
+                if w.failed() || shared.taps.load(Ordering::Acquire) > 0 {
+                    shared.active.store(false, Ordering::Release);
+                }
                 w.publish(&shared);
             })
             .map_err(|e| format!("cannot start the recorder thread: {e}"))?;
@@ -501,10 +477,12 @@ mod mp3;
 mod options;
 mod sink;
 mod stereo;
+mod tap;
 pub use options::audio_file_name;
 pub use mp3::{MP3_KBPS, Mp3Writer, mp3_available};
 pub use sink::AudioFormat;
 pub use stereo::to_stereo;
+pub use tap::AudioRecTap;
 use sink::Sink;
 #[cfg(test)]
 mod tests;

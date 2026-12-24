@@ -103,9 +103,14 @@ impl EngineSlot {
         self.guard("decode_injector", Engine::decode_injector)
     }
 
+    /// Ask the engine thread to stop, without a wait: the recorders on its taps then close their files.
+    pub fn ask_shutdown(&mut self) {
+        self.send(Command::Shutdown);
+    }
+
     /// Ask the engine thread to stop and drop the handle.
     pub fn shutdown(&mut self) {
-        self.send(Command::Shutdown);
+        self.ask_shutdown();
         if let Some(e) = self.engine.take() {
             let _ = catch_unwind(AssertUnwindSafe(move || drop(e)));
         }

@@ -5,12 +5,21 @@
 //! does, one run without the window, and the stop from outside.
 
 use super::RustyAirSdrApp;
+use super::ending::ask_all;
 use crate::away::Work;
 use rusty_air_sdr_core::SourceKind;
 use std::time::{Duration, Instant};
 
-/// Most time for the last files when the process ends (Android waits some seconds).
-const LAST_FILES: Duration = Duration::from_secs(2);
+/// Most time for the last files of all receivers when the process ends (`ReceiverService.java` waits 4 seconds).
+const LAST_FILES: Duration = Duration::from_millis(3500);
+
+/// The process ends: every file of every receiver is closed. All are told before the first one is waited for, so
+/// they close at the same time.
+pub(crate) fn finish_all(apps: &mut [RustyAirSdrApp]) {
+    let end = Instant::now() + LAST_FILES;
+    ask_all(apps);
+    apps.iter_mut().for_each(|a| a.finish(end));
+}
 
 impl RustyAirSdrApp {
     pub(crate) fn work(&self) -> Work {
@@ -41,10 +50,8 @@ impl RustyAirSdrApp {
         self.stop();
     }
 
-    /// The process ends: every file is closed.
-    pub(crate) fn finish(&mut self) {
+    fn finish(&mut self, end: Instant) {
         eframe::App::on_exit(self, None);
-        let end = Instant::now() + LAST_FILES;
         while self.recording() && Instant::now() < end {
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -112,6 +119,32 @@ mod tests {
         assert!(wav.len() > 44 && riff as usize == wav.len() - 8, "{riff} {}", wav.len());
         let _ = std::fs::remove_dir_all(dir);
     }
+
+    /// The first step of the end: the files of all receivers are closed with no wait for one of them.
+    #[test]
+    fn the_files_close_when_the_receivers_are_only_told() {
+        let dir = std::env::temp_dir().join(format!("rusty-air-sdr-told-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut rx = receivers();
+        until(&mut rx, "it receives", |r| r.first().snap.running);
+        // a recorder that only its engine can end
+        let mut iq = rusty_air_sdr_audio::IqRecorder::new();
+        rx.first().engine.add_tap(iq.tap()).unwrap();
+        iq.start(&dir.join("x.cs8"), rusty_air_sdr_audio::IqRecOptions::default()).unwrap();
+        until(&mut rx, "it records", |_| iq.stats().seconds > 0.1);
+        super::ask_all(std::slice::from_mut(rx.first()));
+        let end = Instant::now() + Duration::from_secs(20);
+        while iq.stats().active {
+            assert!(Instant::now() < end, "the recording goes on");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let meta = std::fs::read_to_string(dir.join("x.sigmf-meta")).unwrap();
+        assert!(meta.contains("core:sample_count") && iq.stats().error.is_empty(), "{meta}");
+        rx.finish();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn a_start_that_fails_is_not_work_for_long() {
         let mut rx = receivers();

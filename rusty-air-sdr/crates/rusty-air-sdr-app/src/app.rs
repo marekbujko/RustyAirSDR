@@ -16,8 +16,9 @@ mod no_signal;
 mod docking;
 mod docking_menu;
 mod file_list;
+pub(crate) mod ending;
 #[cfg(any(target_os = "android", test))]
-mod leave;
+pub(crate) mod leave;
 mod lessons;
 mod link;
 mod lost_mode;
@@ -482,7 +483,6 @@ impl eframe::App for RustyAirSdrApp {
         self.engine.shutdown();
     }
 }
-
 
 #[cfg(test)]
 mod act_button_tests;

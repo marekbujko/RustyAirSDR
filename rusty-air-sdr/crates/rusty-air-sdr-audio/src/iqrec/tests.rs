@@ -373,3 +373,22 @@ fn a_capture_has_samples_at_the_size_limit() {
     assert_eq!(captures(&d.join("x.sigmf-meta")).len(), 1);
     std::fs::remove_dir_all(d).ok();
 }
+
+/// The engine ends: the recording is complete by itself, so many recorders end at the same time.
+#[test]
+fn the_last_tap_ends_the_recording() {
+    let d = tmp("taps");
+    let mut r = IqRecorder::new();
+    let (mut old, new) = (r.tap(), r.tap());
+    r.start(&d.join("x.cs8"), IqRecOptions::default()).unwrap();
+    feed(&mut old, &tuning(1e6), 10_000, 3);
+    drop(old);
+    std::thread::sleep(Duration::from_millis(60));
+    assert!(r.active(), "the tap of the next engine is there");
+    drop(new);
+    until("the end", || !r.active() && !r.stats().active && r.thread.as_ref().unwrap().is_finished());
+    assert_eq!((r.stats().error.as_str(), r.stats().bytes), ("", 60_000));
+    let meta = std::fs::read_to_string(d.join("x.sigmf-meta")).unwrap();
+    assert!(meta.contains("\"core:sample_count\": 30000"), "{meta}");
+    std::fs::remove_dir_all(d).ok();
+}

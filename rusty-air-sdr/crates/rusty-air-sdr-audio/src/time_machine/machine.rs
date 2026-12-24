@@ -105,6 +105,15 @@ impl TimeMachineTap {
     }
 }
 
+impl Drop for TimeMachineTap {
+    /// The engine ended: a clip does not wait for more samples.
+    fn drop(&mut self) {
+        if let Some(r) = &self.ring {
+            r.enough.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
 impl Tap for TimeMachineTap {
     fn name(&self) -> &str {
         "time machine"
