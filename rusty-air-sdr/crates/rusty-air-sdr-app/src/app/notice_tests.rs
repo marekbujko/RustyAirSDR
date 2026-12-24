@@ -25,8 +25,12 @@ fn has_text(h: &Harness<'static, State>, part: &str) -> bool {
         || h.root().children_recursive().any(|n| n.accesskit_node().value().is_some_and(|v| v.contains(part)))
 }
 
+/// One test at a time: the notice of an exported file goes to the first window that looks, also to that of another test.
+static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[test]
 fn a_copy_says_copied() {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let mut h = harness();
     h.run_steps(3);
     assert!(!has_text(&h, "Copied to the clipboard"));
@@ -41,6 +45,7 @@ fn a_copy_says_copied() {
 
 #[test]
 fn a_press_counts_when_the_look_for_radios_ends_in_the_same_frame() {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let mut h = harness();
     let (tx, rx) = std::sync::mpsc::channel();
     h.state_mut().0.source_ui.lists.look_with(rx);
@@ -55,6 +60,7 @@ fn a_press_counts_when_the_look_for_radios_ends_in_the_same_frame() {
 
 #[test]
 fn look_again_says_what_it_found() {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let mut h = harness();
     h.state_mut().0.open_panel("sdr_radios");
     h.run_steps(3);
@@ -84,6 +90,7 @@ fn wait_for(h: &mut Harness<'static, State>, part: &str) -> bool {
 
 #[test]
 fn an_export_of_the_memories_says_where() {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     // the file dialog of the tests writes into the files folder of the run (test_dirs)
     let mut h = harness();
     h.state_mut().0.open_panel("store_memories");

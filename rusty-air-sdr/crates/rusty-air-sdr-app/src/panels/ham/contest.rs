@@ -113,7 +113,7 @@ impl Panel for ContestPanel {
         PanelGroup::Ham
     }
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
-        let log = self.hub.borrow().log.clone();
+        let (log, saved) = (self.hub.borrow().log.clone(), self.hub.borrow().log_saved);
         {
             let mut h = self.hub.borrow_mut();
             let c = &mut h.contest;
@@ -129,6 +129,9 @@ impl Panel for ContestPanel {
                     }
                 });
             });
+            if !saved {
+                ui.label(RichText::new(super::NO_LOG_FILE).weak());
+            }
             Self::station_ui(ui, c, &cx.station.callsign);
             c.station.my_call = cx.station.callsign.clone();
             ui.horizontal_wrapped(|ui| {

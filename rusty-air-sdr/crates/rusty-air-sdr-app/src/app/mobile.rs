@@ -16,6 +16,8 @@
 //! More tab has the menus. Only the page on the screen is drawn, so a
 //! phone draws less than a desktop window.
 
+mod back;
+
 use super::RustyAirSdrApp;
 use crate::format::format_freq;
 use crate::settings::Workspace;
@@ -166,6 +168,7 @@ impl RustyAirSdrApp {
 
     /// One frame of the phone layout.
     pub(super) fn phone_ui(&mut self, ui: &mut Ui) {
+        self.phone_back(ui.ctx());
         let snap = Arc::clone(&self.snap);
         let st = ToolbarState {
             running: self.runs(),

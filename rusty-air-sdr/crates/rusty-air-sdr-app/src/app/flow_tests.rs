@@ -60,3 +60,16 @@ fn the_close_box_closes() {
     h.run();
     assert!(h.state().0.extras.quit_ok && !h.state().0.extras.ask_quit);
 }
+
+/// The X while the question is on the screen is no answer.
+#[test]
+fn a_second_press_of_the_x_does_not_close() {
+    let mut app = new_app();
+    app.extras.ask_quit = true;
+    let mut h = harness(app);
+    h.run();
+    h.input_mut().viewports.entry(egui::ViewportId::ROOT).or_default().events.push(egui::ViewportEvent::Close);
+    h.step();
+    let cancelled = h.output().viewport_output.get(&egui::ViewportId::ROOT).is_some_and(|v| v.commands.contains(&egui::ViewportCommand::CancelClose));
+    assert!(cancelled && h.state().0.extras.ask_quit && !h.state().0.extras.quit_ok);
+}

@@ -218,3 +218,35 @@ fn a_rate_a_stage_and_a_converter_from_a_panel_become_the_settings() {
     assert_eq!(app.s.sample_rate, None);
     assert!(!app.s.stage_gains.contains_key("hackrf.vga"));
 }
+
+/// After an IQ file the radio goes to the frequency of the settings (a profile, or the one it had before): the engine
+/// had the centre of the file, and the app sent nothing because its own value had not changed.
+#[test]
+fn a_radio_after_an_iq_file_is_on_the_frequency_of_the_settings() {
+    let path = std::env::temp_dir().join(format!("rusty-air-sdr-centre-{}.cu8", std::process::id()));
+    std::fs::write(&path, vec![128u8; 480_000]).unwrap();
+    let mut app = app_with_stages();
+    app.s.center = 346e6;
+    app.use_file(&path);
+    (app.s.source.file_rate, app.s.source.file_center) = ("240000".into(), "98".into());
+    app.spawn_engine(true);
+    let wait = |app: &mut RustyAirSdrApp, center: f64| {
+        let t0 = std::time::Instant::now();
+        while t0.elapsed() < std::time::Duration::from_secs(10) {
+            app.sync();
+            app.poll();
+            if app.snap.running && (app.snap.center - center).abs() < 1.0 {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        panic!("the centre is {}, not {center}; {:?}", app.snap.center, app.snap.error);
+    };
+    wait(&mut app, 98e6);
+    app.s.source.kind = crate::settings::SourceType::Device;
+    (app.s.source.device_driver, app.s.source.device_args) = ("bandsim".into(), "center=346, noise=-80".into());
+    app.apply_source();
+    wait(&mut app, 346e6);
+    app.engine.shutdown();
+    let _ = std::fs::remove_file(&path);
+}

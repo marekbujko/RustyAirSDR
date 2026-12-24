@@ -25,7 +25,7 @@ pub(super) fn body(ui: &mut Ui, w: &mut SettingsWindow, s: &mut Settings, rows: 
                     ui.selectable_value(&mut w.cat, c, label);
                 }
             });
-            if ui.button("Reset this page").clicked() {
+            if w.cat.can_reset() && ui.button("Reset this page").clicked() {
                 reset_page(s, w.cat);
             }
         });

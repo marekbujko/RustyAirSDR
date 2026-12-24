@@ -242,3 +242,43 @@ fn a_new_recording_comes_into_the_open_library() {
     assert!(h.query_by_label_contains(new).is_some());
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn back_closes_what_is_open_then_goes_to_the_spectrum() {
+    let mut h = harness(new_app(), PHONE);
+    h.run();
+    let back = |h: &mut Harness<'static, State>| {
+        for pressed in [true, false] {
+            h.event(Event::Key { key: egui::Key::BrowserBack, physical_key: None, pressed, repeat: false, modifiers: Default::default() });
+        }
+        h.run();
+    };
+    h.state_mut().0.show_phone_tab(PhoneTab::Radio);
+    h.state_mut().0.open_panel("audio_transcripts");
+    h.run();
+    back(&mut h);
+    assert!(h.state().0.mobile.sheets.is_empty() && h.state().0.mobile.tab == PhoneTab::Radio, "first the window");
+    back(&mut h);
+    assert_eq!(h.state().0.mobile.tab, PhoneTab::Spectrum);
+    h.state_mut().0.s.workspace = crate::settings::Workspace::Scan;
+    h.run();
+    back(&mut h);
+    assert!(h.state().0.s.workspace == crate::settings::Workspace::Rx && h.state().0.mobile.tab == PhoneTab::More, "a page goes back to the list it came from");
+    back(&mut h);
+    back(&mut h);
+    assert_eq!(h.state().0.mobile.tab, PhoneTab::Spectrum);
+    // what lies over the page closes first, one thing for each press
+    let app = &mut h.state_mut().0;
+    app.show_phone_tab(PhoneTab::Radio);
+    app.extras.palette.toggle();
+    app.aircraft.popped = true;
+    app.tour_start(Some(0));
+    h.run();
+    let tab = h.state().0.mobile.tab;
+    let open = |h: &Harness<'static, State>| (h.state().0.extras.palette.open, h.state().0.tour_state().is_some(), h.state().0.aircraft.popped);
+    for left in [(false, true, true), (false, false, true), (false, false, false)] {
+        back(&mut h);
+        assert_eq!(open(&h), left);
+        assert_eq!(h.state().0.mobile.tab, tab);
+    }
+}

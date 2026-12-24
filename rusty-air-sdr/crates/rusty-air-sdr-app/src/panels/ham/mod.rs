@@ -108,6 +108,10 @@ impl<T: Send + 'static> Job<T> {
     fn running(&self) -> bool {
         self.0.is_some()
     }
+    /// The answer of a job that runs, when it is there.
+    fn wait(&mut self) -> Option<T> {
+        self.0.take()?.recv().ok()
+    }
     fn poll(&mut self) -> Option<T> {
         let r = self.0.as_ref()?.try_recv();
         match r {
@@ -152,6 +156,9 @@ fn save_file(title: &str, name: &str) -> Option<PathBuf> {
 fn write_atomic(path: PathBuf, text: String) -> Result<(), String> {
     crate::filedlg::written(&path, rusty_air_sdr_store::util::write_atomic(&path, text.as_bytes())).map_err(|e| e.to_string())
 }
+
+/// For the pages that log.
+const NO_LOG_FILE: &str = "The log has no file: open or make one on the Log page, or the QSOs are lost when the app closes.";
 
 /// Write an export and say where it went.
 fn saved(path: PathBuf, text: String) -> Result<String, String> {

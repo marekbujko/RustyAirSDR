@@ -150,27 +150,27 @@ pub trait Panel {
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>);
     /// Draw compact controls in a place of the main window. Return false
     /// (the default) when the panel has nothing for this slot.
-    fn slot_ui(&mut self, slot: Slot, ui: &mut Ui, cx: &mut PanelCtx<'_>) -> bool {
-        let _ = (slot, ui, cx);
+    fn slot_ui(&mut self, _slot: Slot, _ui: &mut Ui, _cx: &mut PanelCtx<'_>) -> bool {
         false
     }
     /// Draw one named part of the panel on a page of a workspace tab
     /// (for example "awards" of the logbook). Return false (the default)
     /// when the panel has no such part: the page then draws [`Panel::ui`].
-    fn section_ui(&mut self, section: &str, ui: &mut Ui, cx: &mut PanelCtx<'_>) -> bool {
-        let _ = (section, ui, cx);
+    fn section_ui(&mut self, _section: &str, _ui: &mut Ui, _cx: &mut PanelCtx<'_>) -> bool {
         false
     }
     /// The app hands its Calls tab's desk (one per receiver) to the panels that save or show calls.
-    fn share_calls(&mut self, desk: &crate::widgets::calls::desk::CallDesk) {
-        let _ = desk;
-    }
+    fn share_calls(&mut self, _desk: &crate::widgets::calls::desk::CallDesk) {}
     /// Stop from outside the window (Android's notification): end the recordings, the sweep or the transmission.
     /// Nothing may start the receiver again.
     fn stop_all(&mut self) {}
     /// The app or this receiver closes: finish what must not be lost (files being written). Must not wait long.
     fn exit(&mut self) {
         self.stop_all();
+    }
+    /// What is lost when the app closes now, in words for the user: the app then asks first.
+    fn unsaved(&self) -> Option<String> {
+        None
     }
     /// True while the panel uses the radio without the receiver.
     fn uses_radio(&self) -> bool {

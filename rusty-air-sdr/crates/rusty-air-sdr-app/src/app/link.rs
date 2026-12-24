@@ -151,6 +151,11 @@ impl RustyAirSdrApp {
                     self.s.offset = 0.0;
                     self.followed_offset = None;
                 }
+                let file = |k: &SourceKind| matches!(k, SourceKind::File { .. });
+                if self.sent.source.as_ref().is_some_and(file) && !file(&k) {
+                    // the engine still has the centre of the file: it gets the one of the settings again
+                    self.sent.center = None;
+                }
                 if self.sent.source.as_ref().is_some_and(|old| *old != k) {
                     // another radio: the amp switch was for the old one. Nothing is
                     // sent: the new radio opens with its own default (off unless its
