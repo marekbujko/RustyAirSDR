@@ -9,6 +9,9 @@ use super::*;
 /// and black (1500 Hz); a signal that is 200 Hz off has neither on the right side of the untuned threshold.
 pub(super) const GUESSES: [f64; 7] = [0.0, 100.0, -100.0, 200.0, -200.0, 300.0, -300.0];
 const THRESHOLD_HZ: f64 = 1330.0;
+/// Pulses that go on within this many samples (1.2 s) after a complete picture, at its line period, are the rest of its
+/// transmission. The next picture comes later: a pause and the 0.9 s of its header.
+const TAIL_GAP: f64 = 9600.0;
 
 /// The last pulses seen below one threshold.
 #[derive(Clone, Default)]
@@ -29,14 +32,7 @@ impl PulseLog {
     }
 
     /// One sample of the 4 ms mean frequency. True when a pulse of `len` samples has just ended and was logged.
-    fn step(
-        &mut self,
-        i: u64,
-        fb: f64,
-        thr: f64,
-        len: std::ops::RangeInclusive<f64>,
-        hold: bool,
-    ) -> bool {
+    fn step(&mut self, i: u64, fb: f64, thr: f64, len: std::ops::RangeInclusive<f64>) -> bool {
         if fb < thr {
             if !self.in_pulse {
                 self.in_pulse = true;
@@ -49,7 +45,7 @@ impl PulseLog {
         }
         self.in_pulse = false;
         let l = (i - self.run_start) as f64;
-        if !len.contains(&l) || hold {
+        if !len.contains(&l) {
             return false;
         }
         self.events
@@ -64,11 +60,10 @@ impl PulseLog {
 }
 
 impl SstvDecoder {
-    /// No picture: five pulses at the line period of a mode start one.
+    /// No picture: five pulses at the line period of a mode start one, but not while the last picture still goes on.
     pub(super) fn pulse_idle(&mut self, i: u64, fb: f64) {
-        let hold = i < self.pulse_hold_until;
         for (g, &guess) in GUESSES.iter().enumerate() {
-            if self.pulses[g].step(i, fb, THRESHOLD_HZ + guess, 6.0..=320.0, hold)
+            if self.pulses[g].step(i, fb, THRESHOLD_HZ + guess, 6.0..=320.0)
                 && self.start_on_pulses(g)
             {
                 return;
@@ -104,6 +99,10 @@ impl SstvDecoder {
         let Some(s) = best else {
             return false;
         };
+        if p.events[m - 5] - self.tail < TAIL_GAP && (d - self.rx.period).abs() < 0.01 * d {
+            self.tail = p.events[m - 1];
+            return false;
+        }
         let sp = &table()[s];
         let start_of_pulse = p.events[m - 5] - sp.sync_ms * 4.0;
         // the guess only found the pulses (a guess 100 Hz too low sees their ends first): their tone is the tuning error
@@ -126,7 +125,7 @@ impl SstvDecoder {
     pub(super) fn pulse_active(&mut self, i: u64, fb: f64) {
         let sp = self.spec();
         let w = sp.sync_ms * 8.0;
-        if !self.pulses[0].step(i, fb, THRESHOLD_HZ + self.rx.off, 0.5 * w..=1.6 * w, false) {
+        if !self.pulses[0].step(i, fb, THRESHOLD_HZ + self.rx.off, 0.5 * w..=1.6 * w) {
             return;
         }
         self.last_pulse = i as f64;

@@ -32,7 +32,7 @@ impl SstvDecoder {
             pulses: vec![PulseLog::default(); GUESSES.len()],
             rx: Rx::default(),
             active: false,
-            pulse_hold_until: 0,
+            tail: f64::NEG_INFINITY,
             last_pulse: 0.0,
             noise_filter: true,
             dirty: false,
@@ -40,10 +40,30 @@ impl SstvDecoder {
         }
     }
 
+    /// Forget the signal. The picture being received is finished as it is (see `finished`).
     pub fn reset(&mut self) {
-        let nf = self.noise_filter;
+        self.end();
+        let (nf, done) = (self.noise_filter, std::mem::take(&mut self.finished));
         *self = SstvDecoder::new();
-        self.noise_filter = nf;
+        (self.noise_filter, self.finished) = (nf, done);
+    }
+
+    /// No more signal comes: the picture being received is finished as it is.
+    pub fn end(&mut self) {
+        if self.active {
+            self.finish(false);
+        }
+    }
+
+    /// The receiver moved up by `hz`: the picture being received goes on when its tones are still in reach. False when
+    /// there is no picture or it cannot go on.
+    pub fn moved(&mut self, hz: f64) -> bool {
+        let off = self.rx.off - hz;
+        let on = self.active && off.abs() <= MOST_OFF_HZ;
+        if on {
+            self.rx.off = off;
+        }
+        on
     }
 
     pub(super) fn spec(&self) -> &'static Spec {

@@ -60,7 +60,8 @@ pub(super) struct GalleryPanel {
     moved: bool,
     pub(super) index: Option<Index>,
     tracker: Tracker,
-    last_check: Option<Instant>,
+    /// When, and the list of pictures (its address): a new list is looked at at once, a Start empties it.
+    last_check: Option<(Instant, usize)>,
     pub(super) worker: Worker,
     pub(super) saved: Saved,
     thumbs: HashMap<String, TextureHandle>,
@@ -453,11 +454,11 @@ impl Panel for GalleryPanel {
         if !self.saved.collect || cx.snapshot.images.is_empty() {
             return;
         }
-        let now = Instant::now();
-        if self.last_check.is_some_and(|t| now.duration_since(t) < CHECK) {
+        let (now, list) = (Instant::now(), Arc::as_ptr(&cx.snapshot.images) as usize);
+        if self.last_check.is_some_and(|(t, l)| l == list && now.duration_since(t) < CHECK) {
             return;
         }
-        self.last_check = Some(now);
+        self.last_check = Some((now, list));
         let images = cx.snapshot.images.clone();
         self.check(&images, cx.mode.as_str(), util::now_ms());
     }
