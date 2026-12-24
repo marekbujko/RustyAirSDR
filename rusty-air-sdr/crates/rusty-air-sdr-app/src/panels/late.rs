@@ -58,7 +58,7 @@ impl Failures {
             .collect();
         let more = self.files.len().saturating_sub(NAMED);
         if more > 0 {
-            lines.push(format!("and {more} more files"));
+            lines.push(format!("and {more} more {}", if more == 1 { "recording" } else { "recordings" }));
         }
         lines.join("\n")
     }
@@ -81,10 +81,10 @@ pub(crate) fn not_saved(path: &Path, e: &dyn std::fmt::Display) {
     tell(name, not_saved_text(e));
 }
 
-/// Tell the user that a file cannot be made; `why` names it.
-pub(crate) fn not_made(why: &str) {
-    log::warn!("{why}");
-    tell(String::new(), why.to_owned());
+/// Tell the user of another failure of a recording; `text` says which one.
+pub(crate) fn failed(text: &str) {
+    log::warn!("{text}");
+    tell(String::new(), text.to_owned());
 }
 
 fn not_saved_text(e: &dyn std::fmt::Display) -> String {
@@ -125,7 +125,7 @@ mod tests {
         for i in 0..6 {
             f.add(format!("{i}.wav"), full.clone(), t);
         }
-        assert!(f.text().ends_with("and 2 more files"), "{}", f.text());
+        assert!(f.text().ends_with("and 2 more recordings"), "{}", f.text());
         assert_eq!(f.add("a.wav".into(), full, t + TOGETHER * 2), (None, one.to_owned()), "a later failure is a new text");
     }
 }

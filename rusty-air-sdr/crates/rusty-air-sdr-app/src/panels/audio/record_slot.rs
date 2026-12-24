@@ -6,7 +6,6 @@
 //! silence, Split and Keep recording; Library.
 
 use super::*;
-use std::time::{Duration, Instant};
 
 const TIP_FORMAT: &str = "WAV: 16-bit, large. MP3: small (needs the LAME library, libmp3lame: see Troubleshooting). FM stereo stays stereo.";
 const TIP_CALLS: &str = "Digital voice modes (DMR, P25, NXDN, dPMR, TETRA ...): each call that is heard is saved as its own file (WAV, or MP3 when that is the audio format) with a JSON file of its details, in the folder Calls/<date> of the recordings folder. Calls at the same time (the two DMR time slots) each get their own file. The file name has the time (UTC), the mode, the frequency, the talkgroup and the source. Encrypted calls are not decoded, so not recorded. Without this, the Calls tab saves single calls: Record or Save on a row.";
@@ -28,27 +27,13 @@ fn error_line(which: usize, e: &str) -> Option<String> {
 
 /// The errors of the IQ and the audio recording that the user was told.
 #[derive(Default)]
-pub(super) struct ErrorsTold {
-    /// Each with the time at which it came.
-    last: [(String, Option<Instant>); 2],
-}
+pub(super) struct ErrorsTold([String; 2]);
 
 impl ErrorsTold {
-    /// The two end some moments apart when the storage is full, and a notice replaces the one before it: so a new
-    /// error is told together with the other one of the last seconds.
-    const TOGETHER: Duration = Duration::from_secs(5);
-
-    fn next(&mut self, errors: [String; 2], at: Instant) -> Option<String> {
-        let mut new = false;
-        for (last, e) in self.last.iter_mut().zip(errors) {
-            if last.0 != e {
-                new |= !e.is_empty();
-                *last = (e, Some(at));
-            }
-        }
-        let lines = self.last.iter().enumerate().filter(|(_, (_, t))| t.is_some_and(|t| at.saturating_duration_since(t) < Self::TOGETHER));
-        let lines: Vec<String> = lines.filter_map(|(i, (e, _))| error_line(i, e)).collect();
-        new.then(|| lines.join("\n"))
+    /// The lines of the errors that are new.
+    fn next(&mut self, errors: [String; 2]) -> Vec<String> {
+        let old = std::mem::replace(&mut self.0, errors);
+        (0..2).filter(|i| old[*i] != self.0[*i]).filter_map(|i| error_line(i, &self.0[i])).collect()
     }
 }
 
@@ -72,8 +57,9 @@ impl RecorderPanel {
     /// A recording that ended by itself is told once: the Record section can be out of sight.
     pub(super) fn tell_error(&mut self) {
         let now = [self.iq.stats().error, self.audio.stats().error];
-        if let Some(text) = self.errors_told.next(now, Instant::now()) {
-            crate::filedlg::set_notice(text);
+        for line in self.errors_told.next(now) {
+            // in one notice with the other recordings that a full storage ends
+            crate::panels::late::failed(&line);
         }
     }
 
@@ -315,18 +301,14 @@ mod tests {
     }
 
     #[test]
-    fn two_recordings_that_fail_moments_apart_are_both_told() {
+    fn each_new_error_is_told_once() {
         let mut t = ErrorsTold::default();
-        let t0 = Instant::now();
-        let e = |iq: &str, audio: &str| [iq.to_owned(), audio.to_owned()];
-        assert_eq!(t.next(e("", ""), t0), None);
-        assert_eq!(t.next(e("full", ""), t0).unwrap(), "The IQ recording: full");
-        assert_eq!(t.next(e("full", ""), t0), None, "told once");
-        let both = t.next(e("full", "full"), t0 + Duration::from_millis(700)).unwrap();
-        assert_eq!(both, "The IQ recording: full\nThe audio recording: full");
-        // a new audio recording fails a minute later: the old IQ error is not repeated
-        let later = t0 + Duration::from_secs(60);
-        assert_eq!(t.next(e("full", ""), later), None);
-        assert_eq!(t.next(e("full", "gone"), later).unwrap(), "The audio recording: gone");
+        let mut next = |iq: &str, audio: &str| t.next([iq.into(), audio.into()]);
+        assert!(next("", "").is_empty());
+        assert_eq!(next("full", ""), ["The IQ recording: full"]);
+        assert!(next("full", "").is_empty());
+        assert_eq!(next("full", "full"), ["The audio recording: full"]);
+        assert!(next("", "full").is_empty(), "a new recording");
+        assert_eq!(next("full", "full"), ["The IQ recording: full"], "the same error of the next recording");
     }
 }
