@@ -23,6 +23,7 @@ import android.provider.Settings;
 import android.text.InputType;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
@@ -61,6 +62,8 @@ public class MainActivity extends NativeActivity {
     private KeyView keys;
     /** What had the focus before "keys": the view of the native code. */
     private View before;
+    /** The user left the app without a keyboard while a text field was active (takeClosed()). */
+    private volatile boolean closed;
 
     /** How often the question for the notification permission came in this run. */
     private int questions;
@@ -109,6 +112,7 @@ public class MainActivity extends NativeActivity {
             @Override public void run() {
                 InputMethodManager m = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
                 if (on) {
+                    closed = false;
                     if (keys == null) {
                         keys = new KeyView(MainActivity.this);
                         addContentView(keys, new ViewGroup.LayoutParams(1, 1));
@@ -121,13 +125,44 @@ public class MainActivity extends NativeActivity {
                     m.showSoftInput(keys, 0);
                 } else if (keys != null) {
                     m.hideSoftInputFromWindow(keys.getWindowToken(), 0);
-                    if (before != null) before.requestFocus();
-                    before = null;
-                    // it must not keep the focus: Android would open the keyboard for it at the next return to the app
-                    keys.setFocusable(false);
+                    leaveKeys();
                 }
             }
         });
+    }
+
+    /** "keys" must not keep the focus without a keyboard: Android would open one for it at the next return to the app. */
+    private void leaveKeys() {
+        if (before != null) before.requestFocus();
+        before = null;
+        keys.setFocusable(false);
+    }
+
+    /**
+     * The user leaves the app. A keyboard that they closed with Back stays closed when they return: the native code
+     * leaves the text field (takeClosed()), and a tap into it calls keyboard(true) again.
+     */
+    @Override
+    protected void onPause() {
+        if (keys != null && keys.isFocused() && !keyboardVisible()) {
+            leaveKeys();
+            closed = true;
+        }
+        super.onPause();
+    }
+
+    /** True once after the user left the app without a keyboard while a text field was active. Called from the native thread. */
+    public boolean takeClosed() {
+        boolean c = closed;
+        closed = false;
+        return c;
+    }
+
+    private boolean keyboardVisible() {
+        WindowInsets i = keys.getRootWindowInsets();
+        if (i == null) return false;
+        if (Build.VERSION.SDK_INT >= 30) return i.isVisible(WindowInsets.Type.ime());
+        return i.getSystemWindowInsetBottom() > i.getStableInsetBottom();
     }
 
     /** The view of keyboard(): each typed character becomes a key event. */

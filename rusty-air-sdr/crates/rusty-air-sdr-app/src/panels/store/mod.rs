@@ -38,6 +38,7 @@ mod freq_tests;
 mod frequencies;
 mod gallery;
 mod gallery_io;
+pub use gallery_io::write_png;
 #[cfg(test)]
 mod gallery_tests;
 mod history;

@@ -6,8 +6,8 @@
 //! tables. Every widget id comes from (mode id, key), never from a label.
 
 use crate::widgets::empty::Empty;
-use egui::{ColorImage, RichText, TextureHandle, TextureOptions, Ui};
-use rusty_air_sdr_core::{ImageOut, ModeId, Param, ParamKind, TableOut, TextOut};
+use egui::{RichText, Ui};
+use rusty_air_sdr_core::{ModeId, Param, ParamKind, TableOut, TextOut};
 use std::collections::HashMap;
 use std::hash::Hash;
 use std::sync::Arc;
@@ -301,81 +301,6 @@ fn cap_front(s: &mut String, cap: usize) {
     s.drain(..cut);
 }
 
-// ---------------------------------------------------------------- images
-
-/// The latest image of each key, as textures.
-#[derive(Default)]
-pub struct ImagesPanel {
-    textures: HashMap<String, (Arc<ImageOut>, TextureHandle)>,
-}
-
-impl ImagesPanel {
-    pub fn ui(&mut self, ui: &mut Ui, images: &[Arc<ImageOut>], empty: &Empty) {
-        self.textures.retain(|k, _| images.iter().any(|i| &i.key == k));
-        if images.is_empty() {
-            empty.show(ui);
-            return;
-        }
-        let max_side = ui.ctx().input(|i| i.max_texture_side).max(64);
-        egui::ScrollArea::vertical().id_salt("images-scroll").auto_shrink([false, false]).show(ui, |ui| {
-            for img in images {
-                if !img.is_valid() {
-                    continue;
-                }
-                let fresh = self.textures.get(&img.key).is_some_and(|(a, _)| Arc::ptr_eq(a, img));
-                if !fresh {
-                    let color = color_image(img, max_side);
-                    let opts = TextureOptions::LINEAR;
-                    match self.textures.get_mut(&img.key) {
-                        Some((a, tex)) => {
-                            tex.set(color, opts);
-                            *a = img.clone();
-                        }
-                        None => {
-                            let tex = ui.ctx().load_texture(format!("rx-image-{}", img.key), color, opts);
-                            self.textures.insert(img.key.clone(), (img.clone(), tex));
-                        }
-                    }
-                }
-                let Some((_, tex)) = self.textures.get(&img.key) else {
-                    continue;
-                };
-                let mut title = RichText::new(&img.title).strong();
-                if img.partial {
-                    title = title.italics();
-                }
-                ui.horizontal(|ui| {
-                    ui.label(title);
-                    ui.weak(format!("{} x {}{}", img.width, img.height, if img.partial { ", receiving" } else { "" }));
-                });
-                let w = ui.available_width().max(32.0);
-                let size = tex.resolution_vec2();
-                let scale = (w / size.x.max(1.0)).min(4.0);
-                ui.image((tex.id(), size * scale));
-                ui.add_space(6.0);
-            }
-        });
-    }
-}
-
-/// The image as an egui image, shrunk (nearest pixel) to fit `max_side`.
-fn color_image(img: &ImageOut, max_side: usize) -> ColorImage {
-    let (w, h) = (img.width as usize, img.height as usize);
-    let step = w.max(h).div_ceil(max_side).max(1);
-    if step == 1 {
-        return ColorImage::from_rgba_unmultiplied([w, h], &img.rgba);
-    }
-    let (ow, oh) = (w.div_ceil(step), h.div_ceil(step));
-    let mut px = Vec::with_capacity(ow * oh * 4);
-    for y in (0..h).step_by(step) {
-        for x in (0..w).step_by(step) {
-            let i = (y * w + x) * 4;
-            px.extend_from_slice(&img.rgba[i..i + 4]);
-        }
-    }
-    ColorImage::from_rgba_unmultiplied([ow, oh], &px)
-}
-
 // ---------------------------------------------------------------- tables
 
 /// The latest table of each key; one shown at a time.
@@ -467,13 +392,5 @@ mod tests {
         }
         assert!(t.channels.len() <= MAX_CHANNELS);
         assert!(t.text("rx").is_none(), "the oldest channel went first");
-    }
-
-    #[test]
-    fn big_images_shrink_to_the_texture_limit() {
-        let img = ImageOut { key: "k".into(), title: "t".into(), width: 1000, height: 10, rgba: vec![255; 1000 * 10 * 4], partial: false };
-        let c = color_image(&img, 256);
-        assert!(c.resolution()[0] <= 256 && c.resolution()[1] >= 1, "{:?}", c.resolution());
-        assert_eq!(color_image(&img, 4096).resolution(), [1000, 10]);
     }
 }

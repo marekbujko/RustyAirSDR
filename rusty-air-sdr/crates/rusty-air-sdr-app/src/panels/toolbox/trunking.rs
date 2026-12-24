@@ -108,8 +108,9 @@ impl TrunkingPanel {
         self.f.set_control_channel(control);
     }
 
-    fn import(&mut self, access: bool) {
-        let Some(p) = crate::filedlg::FileDialog::new().add_filter("CSV", &["csv", "txt"]).pick_file() else { return };
+    fn import(&mut self, clicked: bool, access: bool) {
+        let key = if access { "trunk-access" } else { "trunk-plan" };
+        let Some(p) = crate::filedlg::read_file(key, clicked, || crate::filedlg::FileDialog::new().add_filter("CSV", &["csv", "txt"])) else { return };
         let text = match std::fs::read_to_string(&p) {
             Ok(t) => t,
             Err(e) => return self.msg = format!("Cannot read {}: {e}", p.display()),
@@ -364,12 +365,10 @@ impl Panel for TrunkingPanel {
                 ui.label(format!("Grants waiting for a channel's frequency (not followed yet): {}", w.join(", ")));
             }
             ui.horizontal(|ui| {
-                if ui.button("Import channel plan (CSV)").clicked() {
-                    self.import(false);
-                }
-                if ui.button("Import access list (CSV)").clicked() {
-                    self.import(true);
-                }
+                let clicked = ui.button("Import channel plan (CSV)").clicked();
+                self.import(clicked, false);
+                let clicked = ui.button("Import access list (CSV)").clicked();
+                self.import(clicked, true);
             });
         });
         egui::CollapsingHeader::new("Settings").id_salt("trunk-cfg").show(ui, |ui| {

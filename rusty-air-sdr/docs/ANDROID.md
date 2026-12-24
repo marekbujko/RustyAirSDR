@@ -54,8 +54,10 @@ Low power** draws the screen 10 times per second.
 
 ## Files
 
-The file dialogs of the desktop program do not exist on Android. The app has the file picker of the system for two
-tasks: **Open IQ file > Pick a file on the phone…** and **Help > Voice codecs > Import .so or .zip…**. The picked file
+The file dialogs of the desktop program do not exist on Android. The app has the file picker of the system for
+**Open IQ file > Pick a file on the phone…**, **Help > Voice codecs > Import .so or .zip…** and the "Open" and "Import"
+buttons of the pages. **Ham > Log > Open...** lists the logs in `Download/RustyAirSDR` instead, because the app writes
+the log in its place; for a log of another app there is **Import ADIF...**. The picked file
 (or the two files of a SigMF recording) is copied into the folder `picked` of the app (the older copies are deleted when a new recording is open), because the program reads files by
 their path.
 

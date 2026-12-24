@@ -47,6 +47,21 @@ impl LogPanel {
         }
     }
 
+    /// "Country file...": the new file takes the place of the one in use only when it can be read.
+    fn pick_cty(&mut self, path: String) {
+        match read_cty(&path) {
+            Ok(_) => {
+                self.s.cty_path = path;
+                self.load_cty();
+            }
+            Err(e) => {
+                crate::filedlg::forget_kept(std::path::Path::new(&path));
+                let name = std::path::Path::new(&path).file_name().unwrap_or_default().to_string_lossy();
+                self.status = format!("{name} was not taken: {e}. The country table is the same as before.");
+            }
+        }
+    }
+
     /// Read the country file of the settings (a small file: read here).
     pub(super) fn load_cty(&mut self) {
         self.cty = None;
@@ -55,12 +70,7 @@ impl LogPanel {
             self.book.enrich = self.enricher();
             return;
         }
-        let r = std::fs::metadata(&self.s.cty_path)
-            .map_err(|e| e.to_string())
-            .and_then(|m| if m.len() > 16 << 20 { Err("the file is too large for a country file".into()) } else { Ok(()) })
-            .and_then(|_| std::fs::read(&self.s.cty_path).map_err(|e| e.to_string()))
-            .and_then(|b| DxccDb::from_cty(&String::from_utf8_lossy(&b)));
-        match r {
+        match read_cty(&self.s.cty_path) {
             Ok(db) => {
                 self.cty_info = format!("{} entities, {} prefixes", db.entities().len(), db.prefix_count());
                 self.cty = Some(Arc::new(db));
@@ -100,17 +110,19 @@ impl LogPanel {
                     ui.selectable_value(&mut self.qsl_src, i, s.name());
                 }
             });
-            if ui
+            let clicked = ui
                 .button("Import QSL confirmations...")
                 .on_hover_text("Reads a downloaded ADIF file (LoTW, eQSL, a card list) and marks the matching QSOs confirmed")
-                .clicked()
-                && let Some(p) = pick_file("QSL confirmations", &["adi", "adif"])
-            {
+                .clicked();
+            if let Some(p) = read_file(clicked, "QSL confirmations", &["adi", "adif"]) {
                 match std::fs::read(&p) {
                     Ok(b) => {
                         let r = merge_confirmations(&mut self.book, &String::from_utf8_lossy(&b), QslSource::ALL[self.qsl_src.min(2)]);
-                        self.status =
-                            format!("{} matched, {} newly confirmed, {} not in the log", r.matched, r.newly_confirmed, r.unmatched);
+                        self.status = if r.matched + r.unmatched == 0 {
+                            format!("No QSOs in {}: it is not an ADIF file, or it is empty.", p.file_name().unwrap_or_default().to_string_lossy())
+                        } else {
+                            format!("{} matched, {} newly confirmed, {} not in the log", r.matched, r.newly_confirmed, r.unmatched)
+                        };
                         self.changed();
                     }
                     Err(e) => self.status = e.to_string(),
@@ -119,11 +131,9 @@ impl LogPanel {
             let q = qsl_summary(self.book.qsos());
             ui.label(RichText::new(format!("QSL: {} confirmed, {} LoTW, {} sent and waiting", q.confirmed, q.lotw, q.pending)).weak());
             ui.separator();
-            if ui.button("Country file...").on_hover_text("Load a cty.dat file you have; this program never downloads it").clicked()
-                && let Some(p) = pick_file("Country file", &["dat"])
-            {
-                self.s.cty_path = p.to_string_lossy().into_owned();
-                self.load_cty();
+            let clicked = ui.button("Country file...").on_hover_text("Load a cty.dat file you have; this program never downloads it").clicked();
+            if let Some(p) = keep_file(clicked, "Country file", &["dat"]) {
+                self.pick_cty(p.to_string_lossy().into_owned());
             }
             if !self.s.cty_path.is_empty() && ui.small_button("Built-in").on_hover_text("Use the built-in country table again").clicked() {
                 self.s.cty_path.clear();
@@ -134,6 +144,50 @@ impl LogPanel {
         });
     }
 }
+
+fn read_cty(path: &str) -> Result<DxccDb, String> {
+    let size = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
+    if size > 16 << 20 {
+        return Err("the file is too large for a country file".into());
+    }
+    std::fs::read(path).map_err(|e| e.to_string()).and_then(|b| DxccDb::from_cty(&String::from_utf8_lossy(&b)))
+}
+
+/// "Open...": the log to open. The log is written in its place, so a copy from the picker of Android would not do: there
+/// the button lists the logs of the shared folder.
+#[cfg(not(any(target_os = "android", test)))]
+pub(super) fn open_button(ui: &mut Ui) -> Option<PathBuf> {
+    if ui.button("Open...").clicked() { dialog("Open log", &["adi", "adif"]).pick_file() } else { None }
+}
+
+#[cfg(any(target_os = "android", test))]
+pub(super) fn open_button(ui: &mut Ui) -> Option<PathBuf> {
+    let mut picked = None;
+    crate::widgets::long_menu::long_menu(ui, "Open...", |ui| {
+        // room for the text under the list
+        ui.set_min_width(240.0);
+        let Some(dir) = crate::filedlg::shared_dir().or_else(crate::filedlg::files_dir) else { return };
+        let logs = crate::filedlg::list_files(&dir, &["adi", "adif"], MAX_LOGS);
+        for p in &logs {
+            if ui.button(p.file_name().unwrap_or_default().to_string_lossy()).clicked() {
+                picked = Some(p.clone());
+                ui.close();
+            }
+        }
+        if logs.len() == MAX_LOGS {
+            ui.weak(format!("The newest {MAX_LOGS} are shown."));
+        }
+        if logs.is_empty() {
+            ui.label(format!("No logs in {}.", crate::filedlg::folder_text(&dir.to_string_lossy())));
+        }
+        ui.add(egui::Label::new(RichText::new("A log of another app: use Import ADIF...").weak()).wrap());
+    });
+    picked
+}
+
+/// Most logs in the list of "Open...", the newest first.
+#[cfg(any(target_os = "android", test))]
+const MAX_LOGS: usize = 200;
 
 #[cfg(test)]
 mod tests {
@@ -156,5 +210,41 @@ mod tests {
         let c = cabrillo_all(&[q], "K1ABC", "FN42");
         assert!(c.contains("CALLSIGN: K1ABC\nGRID-LOCATOR: FN42\n"));
         assert!(c.contains("QSO: 14074 DG 2026-11-12 1205 K1ABC         -10        W9XYZ         -05"));
+    }
+
+    #[test]
+    fn a_wrong_country_file_does_not_replace_the_good_one() {
+        let dir = std::env::temp_dir().join(format!("rasdr_cty_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let put = |n: &str, t: &str| {
+            std::fs::write(dir.join(n), t).unwrap();
+            dir.join(n).to_string_lossy().into_owned()
+        };
+        let good = put("cty.dat", "Sov Mil Order of Malta: 15: 28: EU: 41.90: -12.43: -1.0: 1A:\n    1A;\n");
+        let mut p = LogPanel::new(Default::default());
+        p.pick_cty(good.clone());
+        assert!(p.cty.is_some() && p.cty_info.starts_with("1 entities"), "{}", p.cty_info);
+        for bad in [put("a.bin", "a:b:c:d:e:f:g:h: x,y;"), put("b.txt", "hello"), dir.join("none").to_string_lossy().into_owned()] {
+            p.pick_cty(bad);
+            assert!(p.s.cty_path == good && p.cty.is_some() && p.status.contains("was not taken"), "{}", p.status);
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// On Android "Open..." did nothing, so after "New..." nothing led back to an older log.
+    #[test]
+    fn the_logs_of_the_folder_are_in_the_open_button() {
+        use egui_kittest::kittest::Queryable;
+        let dir = crate::filedlg::shared_dir().or_else(crate::filedlg::files_dir).expect("the tests have a files folder");
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("open-button-test.adi");
+        std::fs::write(&log, "<EOH>").unwrap();
+        let mut h = egui_kittest::Harness::new_ui_state(|ui, p: &mut Option<PathBuf>| *p = open_button(ui).or(p.take()), None);
+        h.get_by_label("Open...").click();
+        h.run();
+        h.get_by_label("open-button-test.adi").click();
+        h.run();
+        assert_eq!(h.state().as_ref(), Some(&log));
+        let _ = std::fs::remove_file(log);
     }
 }

@@ -10,7 +10,7 @@ mod file;
 #[cfg(test)]
 mod file_tests;
 mod log_tools;
-use log_tools::label_or;
+use log_tools::{label_or, open_button};
 
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default)]
@@ -58,6 +58,8 @@ pub(super) struct LogPanel {
     /// The country table of the loaded country file.
     cty: Option<Arc<DxccDb>>,
     cty_info: String,
+    /// The file is read from the shared folder of Android for the first time.
+    moved: bool,
     qsl_src: usize,
 }
 
@@ -68,6 +70,7 @@ impl LogPanel {
             publish: true,
             cty: None,
             cty_info: String::new(),
+            moved: false,
             qsl_src: 0,
             s: LogSettings::default(),
             book: new_logbook(),
@@ -344,12 +347,21 @@ impl Panel for LogPanel {
         true
     }
     fn tick(&mut self, _cx: &mut PanelCtx<'_>) {
-        if !self.loaded && !self.s.path.is_empty() && !self.load_job.running() {
-            let p = self.s.path.clone();
+        // on Android the start can still move the file to the shared folder
+        if !self.loaded && !self.s.path.is_empty() && !self.load_job.running() && crate::filedlg::moving().is_none() {
+            let p = crate::filedlg::moved_file(&self.s.path);
+            self.moved = p != self.s.path;
             self.open(p);
         }
         if let Some(r) = self.load_job.poll() {
             self.loaded_log(r);
+            if std::mem::take(&mut self.moved) {
+                // an older version did not note the new name, so this can be another log
+                self.status += &format!(
+                    ". The log is now read from {}. If contacts are missing, use \"Open...\"",
+                    crate::filedlg::folder_text(&self.s.path)
+                );
+            }
         }
         if let Some(r) = self.save_job.poll()
             && let Err(e) = self.saved_log(r)
@@ -377,9 +389,7 @@ impl Panel for LogPanel {
             } else {
                 &self.s.path
             });
-            if ui.button("Open...").clicked()
-                && let Some(p) = pick_file("Open log", &["adi", "adif"])
-            {
+            if let Some(p) = open_button(ui) {
                 self.open(p.to_string_lossy().into_owned());
             }
             if ui.button("New...").clicked()
@@ -387,13 +397,16 @@ impl Panel for LogPanel {
             {
                 self.new_file(p.to_string_lossy().into_owned());
             }
-            if ui.button("Import ADIF...").clicked()
-                && let Some(p) = pick_file("Import ADIF", &["adi", "adif"])
-            {
+            let clicked = ui.button("Import ADIF...").clicked();
+            if let Some(p) = read_file(clicked, "Import ADIF", &["adi", "adif"]) {
                 match std::fs::read(&p) {
                     Ok(b) => {
                         let r = self.book.import_adif_bytes(&b, true);
-                        self.status = format!("{} QSOs imported, {} were in the log already, {} have no call sign.", r.added, r.dupes, r.bad);
+                        self.status = if r.added + r.dupes + r.bad == 0 {
+                            format!("No QSOs in {}: it is not an ADIF file, or it is empty.", p.file_name().unwrap_or_default().to_string_lossy())
+                        } else {
+                            format!("{} QSOs imported, {} were in the log already, {} have no call sign.", r.added, r.dupes, r.bad)
+                        };
                         self.changed();
                     }
                     Err(e) => self.status = e.to_string(),

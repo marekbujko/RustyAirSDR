@@ -196,7 +196,7 @@ impl Panel for PresetsPanel {
             self.status = super::write_now(&path, preset::export_text(&p, false).as_bytes());
         }
         ui.separator();
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.name)
                     .hint_text("name")
@@ -226,30 +226,26 @@ impl Panel for PresetsPanel {
                 self.name.clear();
                 self.persist();
             }
-            if ui.button("Import...").clicked()
-                && let Some(path) = crate::filedlg::FileDialog::new()
-                    .add_filter("RustyAirSDR preset", &["onairpreset", "json"])
-                    .pick_file()
-            {
+            let clicked = ui.button("Import...").clicked();
+            if let Some(path) = crate::filedlg::read_file("preset", clicked, || crate::filedlg::FileDialog::new().add_filter("RustyAirSDR preset", &["onairpreset", "json"])) {
                 let r = std::fs::read_to_string(&path)
                     .map_err(|e| e.to_string())
-                    .and_then(|t| preset::import_text(&t));
+                    .and_then(|t| preset::import_text(&t))
+                    .map_err(|e| format!("{} is not a preset of RustyAirSDR ({e}).", path.file_name().unwrap_or_default().to_string_lossy()));
                 match r {
                     Ok((p, notes)) => {
+                        // the list has the presets of the current mode only
+                        self.status = format!("Imported \"{}\" for {}. {notes}", p.name, rusty_air_sdr_modes::registry::lookup(&p.mode).map_or(p.mode.clone(), |d| d.info.name.to_string()));
+                        self.status.truncate(self.status.trim_end().len());
                         if let Some(s) = self.store.as_mut() {
                             s.add(p);
                         }
-                        self.status = if notes.is_empty() {
-                            "imported".into()
-                        } else {
-                            notes
-                        };
                         self.persist();
                     }
                     Err(e) => self.status = e,
                 }
             }
         });
-        ui.label(&self.status);
+        ui.add(egui::Label::new(&self.status).wrap());
     }
 }

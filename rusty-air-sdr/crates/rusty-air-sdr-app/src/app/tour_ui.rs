@@ -12,6 +12,7 @@ use super::{RustyAirSdrApp, Options};
 use crate::settings::Workspace;
 use crate::tour::{self, TOURS};
 use crate::widgets::long_menu::long_menu;
+use crate::widgets::phone_bar::{PhoneTab, is_touch, touch_sized};
 use egui::{Color32, Id, Key, LayerId, Order, Rect, RichText, Stroke, Ui, pos2, vec2};
 
 /// Frames that a tour waits for a part of the window to report itself.
@@ -31,6 +32,8 @@ pub(super) struct TourUi {
     waited: u8,
     /// Height of the callout in the last frame (to place it).
     height: f32,
+    /// The step whose part was on the screen.
+    seen: Option<usize>,
 }
 
 impl TourUi {
@@ -41,7 +44,7 @@ impl TourUi {
 
 impl Default for TourUi {
     fn default() -> Self {
-        TourUi { open: false, which: None, step: None, no_more: true, waited: 0, height: 150.0 }
+        TourUi { open: false, which: None, step: None, no_more: true, waited: 0, height: 150.0, seen: None }
     }
 }
 
@@ -116,8 +119,12 @@ impl RustyAirSdrApp {
             return;
         }
         let frame = ctx.cumulative_frame_nr();
-        let a = tour::anchors(ctx);
+        let phone = self.phone(ctx);
+        let mut a = tour::anchors(ctx);
         let steps = tour::steps_of(self.tour.which);
+        if phone {
+            steps.iter().filter(|s| phone_tab(s.anchor).is_some()).for_each(|s| a.can_open(s.anchor));
+        }
         if a.visible_count(steps, frame) == 0 {
             // nothing to point at yet (the first frames), or at all
             self.tour.waited += 1;
@@ -127,10 +134,9 @@ impl RustyAirSdrApp {
             ctx.request_repaint();
             return;
         }
-        self.tour.waited = 0;
         // the part of the step went away (a hidden panel): the next one, else the one before
         let cur = match self.tour.step {
-            Some(c) if c < steps.len() && a.has(steps[c].anchor, frame) => Some(c),
+            Some(c) if c < steps.len() && (a.has(steps[c].anchor, frame) || phone && phone_tab(steps[c].anchor).is_some()) => Some(c),
             Some(c) => a.next(steps, Some(c), true, frame).or_else(|| a.next(steps, Some(c), false, frame)),
             None => a.next(steps, None, true, frame),
         };
@@ -143,6 +149,20 @@ impl RustyAirSdrApp {
             (self.s.tour.guided, self.s.tour.guided_step) = (self.tour.which, cur);
         }
         tour::set_wanted(ctx, Some(steps[cur].anchor));
+        if !a.has(steps[cur].anchor, frame) {
+            // on another tab of the phone; when it was there already, the user went to another page: the tour ends
+            self.tour.waited += 1;
+            match phone_tab(steps[cur].anchor) {
+                Some(tab) if self.tour.waited <= WAIT_FRAMES && self.tour.seen != Some(cur) => {
+                    self.close_sheets();
+                    self.show_phone_tab(tab);
+                }
+                _ => self.tour_close(false),
+            }
+            ctx.request_repaint();
+            return;
+        }
+        (self.tour.waited, self.tour.seen) = (0, Some(cur));
         let screen = ctx.content_rect();
         let Some(part) = a.get(steps[cur].anchor).map(|p| p.expand(3.0).intersect(screen)).filter(Rect::is_positive) else {
             // the part comes into view
@@ -159,6 +179,9 @@ impl RustyAirSdrApp {
             egui::Frame::popup(ui.style()).inner_margin(14.0).show(ui, |ui| {
                 ui.set_width(width - 28.0);
                 let count = format!("{} / {}", a.position(steps, cur, frame), a.visible_count(steps, frame));
+                if phone {
+                    touch_sized(ui);
+                }
                 self.callout(ui, &steps[cur], &count, prev.is_none(), next.is_none(), &mut act);
             });
         });
@@ -201,7 +224,7 @@ impl RustyAirSdrApp {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.weak(count));
         });
         ui.add_space(2.0);
-        ui.add(egui::Label::new(tour::body(step.text, rusty_air_sdr_modes::registry::all().len())).wrap());
+        ui.add(egui::Label::new(tour::body(if is_touch(ui) { step.phone.unwrap_or(step.text) } else { step.text }, rusty_air_sdr_modes::registry::all().len())).wrap());
         ui.add_space(6.0);
         if self.tour.which.is_none() {
             // a guided tour is started on purpose, so it has no such box
@@ -256,17 +279,39 @@ fn dim(ctx: &egui::Context, screen: Rect, part: Rect) {
     painter.rect_stroke(part, 2.0, Stroke::new(1.5, ctx.global_style().visuals.selection.bg_fill), egui::StrokeKind::Outside);
 }
 
-/// Report a section of the left panel (its heading and its body) to the
-/// tours. The section that the step of the open tour points at comes into view.
+/// The tab of the phone layout that has this part. None: it is always there, or never.
+fn phone_tab(a: tour::Anchor) -> Option<PhoneTab> {
+    use tour::Anchor as A;
+    Some(match a {
+        A::Source | A::Tuning => PhoneTab::Radio,
+        A::Modes => PhoneTab::Modes,
+        A::Spectrum => PhoneTab::Spectrum,
+        A::Panel => PhoneTab::Results,
+        A::Memory | A::Workspace | A::View | A::Help => PhoneTab::More,
+        A::Audio | A::Receivers => return None,
+    })
+}
+
+/// Report a section of the left panel (its heading and its body) to the tours.
 pub(super) fn mark_section<R>(ui: &Ui, a: tour::Anchor, r: &egui::CollapsingResponse<R>) {
-    let rect = r.body_response.as_ref().map_or(r.header_response.rect, |b| b.rect.union(r.header_response.rect));
+    mark_part(ui, a, r.body_response.as_ref().map_or(r.header_response.rect, |b| b.rect.union(r.header_response.rect)));
+}
+
+/// Report a part inside a scroll area to the tours. The part that the step of the open tour points at comes into view.
+pub(super) fn mark_part(ui: &Ui, a: tour::Anchor, rect: Rect) {
+    let seen = into_view(ui, a, rect);
+    tour::mark(ui.ctx(), a, if seen.height() >= 12.0 && seen.width() > 0.0 { seen } else { rect });
+}
+
+/// Scrolls to `rect` when the step of the open tour points at `a` in it. Gives the part of `rect` that is on the screen.
+pub(super) fn into_view(ui: &Ui, a: tour::Anchor, rect: Rect) -> Rect {
     let clip = ui.clip_rect();
     let seen = rect.intersect(clip);
     // as much of it as the scroll area can show, less the margin that a scroll leaves
     let full = rect.height().min(clip.height());
-    if tour::wanted(ui.ctx()) == Some(a) && seen.height() < full - (full * 0.5).min(16.0) {
+    if tour::wanted(ui.ctx()) == Some(a) && (seen.height() < full - (full * 0.5).min(16.0) || seen.width() < rect.width().min(clip.width()) * 0.5) {
         ui.scroll_to_rect(rect, Some(egui::Align::Min));
         ui.ctx().request_repaint();
     }
-    tour::mark(ui.ctx(), a, if seen.height() >= 12.0 { seen } else { rect });
+    seen
 }
