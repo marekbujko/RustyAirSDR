@@ -22,7 +22,7 @@ use rusty_air_sdr_engine::{Command, ListenSpec, MAX_LISTEN};
 use rusty_air_sdr_scan::channels::{ChannelFilter, ChannelSet, DEFAULT_WIDTH_HZ, ListenChannel};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 /// The part of the captured band that a channel must be in.
 const USABLE: f64 = 0.9;
@@ -39,9 +39,6 @@ const SQUELCH: std::ops::RangeInclusive<f64> = -120.0..=0.0;
 const SQUELCH_TIP: &str = "Squelch: the channel opens over this level";
 /// A channel with no signal for this long (seconds) says when it closes.
 const SIGNAL_GONE: f64 = 0.3;
-/// The files of the recordings get this long to be closed when the app ends.
-/// Less on Android, which gives the whole app 4 s and where `app::leave` waits for the recordings after this.
-const EXIT_WAIT: Duration = Duration::from_secs(if cfg!(target_os = "android") { 1 } else { 2 });
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -470,9 +467,7 @@ impl Panel for ChannelsPanel {
         // Rec on a stopped receiver waits for the start: nothing is recorded yet
         (self.running && !self.recorders.is_empty()) || self.closing.iter().any(|(_, r)| !r.done())
     }
-    fn exit(&mut self) {
-        self.stop_all();
-        let end = Instant::now() + EXIT_WAIT;
+    fn exit_wait(&mut self, end: Instant) {
         self.closing.iter_mut().for_each(|(_, r)| r.finish_by(end));
     }
     fn save(&self) -> Option<String> {

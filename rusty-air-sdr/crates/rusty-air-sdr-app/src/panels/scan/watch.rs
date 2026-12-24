@@ -108,12 +108,11 @@ impl WatchPanel {
             if ui.button("Add a list").clicked() {
                 self.w.lists.push(WatchList { id: format!("list{}", self.w.lists.len() + 1), ..WatchList::default() });
             }
-            if ui
+            let clicked = ui
                 .button("Import plane-alert-db…")
                 .on_hover_text("plane-alert-db.csv (github.com/sdr-enthusiasts/plane-alert-db): one list for each category (military, government, police, historic ...), all off until you tick them. A new import comes in place of the old one.")
-                .clicked()
-                && let Some(path) = crate::filedlg::FileDialog::new().set_title("Import plane-alert-db").add_filter("CSV", &["csv"]).pick_file()
-            {
+                .clicked();
+            if let Some(path) = crate::filedlg::read_file("plane-alert", clicked, || crate::filedlg::FileDialog::new().set_title("Import plane-alert-db").add_filter("CSV", &["csv"])) {
                 match std::fs::read(&path) {
                     Ok(b) if b.len() <= 64_000_000 => self.import_plane_alert(&String::from_utf8_lossy(&b)),
                     Ok(_) => self.status = "The file is too large.".into(),

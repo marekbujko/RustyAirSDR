@@ -21,6 +21,7 @@ mod back;
 use super::RustyAirSdrApp;
 use crate::format::format_freq;
 use crate::settings::Workspace;
+use crate::tour::Anchor;
 use crate::widgets::mode_picker::{mode_tree, tune_toggle};
 use crate::widgets::phone_bar::{PhoneTab, TOUCH_H, phone_bar, phone_tabs};
 use crate::widgets::spectrum::Band;
@@ -142,6 +143,10 @@ impl RustyAirSdrApp {
                     self.pick_failed(format!("The recording was not opened: {why}"));
                 }
             },
+            (PickFor::Button(b), Ok(mut files)) => {
+                crate::picker::give(b, files.remove(0));
+                ctx.request_repaint();
+            }
             (PickFor::Codecs, Ok(files)) => {
                 let path = &files[0];
                 let mut report = crate::codec_import::Report::default();
@@ -181,7 +186,9 @@ impl RustyAirSdrApp {
             starred: self.starred,
         };
         let s = &mut self.s;
-        let top = Panel::top("phone-top").show(ui, |ui| phone_bar(ui, s, &st)).inner;
+        let top = Panel::top("phone-top").show(ui, |ui| phone_bar(ui, s, &st));
+        crate::tour::mark(ui.ctx(), Anchor::Audio, top.response.rect);
+        let top = top.inner;
         self.toolbar_actions(top.bar);
         if top.open_modes {
             self.show_phone_tab(PhoneTab::Modes);
@@ -206,6 +213,12 @@ impl RustyAirSdrApp {
             if self.s.workspace != Workspace::Rx {
                 self.workspace_page(ui);
                 return;
+            }
+            // the parts that a tour points at and that fill a tab
+            for (tab, part) in [(PhoneTab::Spectrum, Anchor::Spectrum), (PhoneTab::Modes, Anchor::Modes), (PhoneTab::Results, Anchor::Panel)] {
+                if self.mobile.tab == tab {
+                    crate::tour::mark(ui.ctx(), part, ui.max_rect());
+                }
             }
             match self.mobile.tab {
                 PhoneTab::Spectrum => self.central(ui),
@@ -324,7 +337,7 @@ impl RustyAirSdrApp {
         egui::ScrollArea::vertical().id_salt("phone-more").auto_shrink([false, false]).show(ui, |ui| {
             let w = ui.available_width();
             let big = |ui: &mut Ui, text: &str, tip: &str| ui.add_sized(vec2(w, TOUCH_H), egui::Button::new(RichText::new(text).size(16.0))).on_hover_text(tip).clicked();
-            ui.label(RichText::new("Pages").strong());
+            let pages = ui.label(RichText::new("Pages").strong()).rect;
             for (ws, text, tip) in [
                 (Workspace::Tx, "Transmit", "Transmit"),
                 (Workspace::Ham, "Ham", "Amateur radio: operate, logbook, awards, spots"),
@@ -334,6 +347,7 @@ impl RustyAirSdrApp {
                     self.s.workspace = ws;
                 }
             }
+            super::tour_ui::mark_part(ui, Anchor::Workspace, pages.union(egui::Rect::from_min_max(pages.min, ui.min_rect().max)));
             // the Android app has no SimTX (rusty_air_sdr_sdr::ANDROID_LEFT_OUT); the phone layout on a desktop has
             if !rusty_air_sdr_sdr::left_out("simtx") {
                 ui.add_space(8.0);
@@ -348,6 +362,7 @@ impl RustyAirSdrApp {
                 if half(ui, "Memory", "The memories (stored frequencies)") {
                     self.open_panel("store_memories");
                 }
+                super::tour_ui::mark_part(ui, Anchor::Memory, ui.min_rect());
                 if half(ui, "Satellite passes", "Pass schedule: arm passes, the receiver starts by itself at the rise") {
                     self.open_panel("geo_passes");
                 }
@@ -363,7 +378,18 @@ impl RustyAirSdrApp {
             }
             ui.add_space(8.0);
             ui.label(RichText::new("Menus").strong());
-            egui::ScrollArea::horizontal().id_salt("phone-menus").show(ui, |ui| self.menu(ui));
+            // with a height of its own: below the end of a small screen the row would get none
+            let row = ui
+                .allocate_ui(vec2(w, TOUCH_H), |ui| {
+                    ui.set_min_height(TOUCH_H);
+                    egui::ScrollArea::horizontal().id_salt("phone-menus").show(ui, |ui| self.menu(ui));
+                })
+                .response
+                .rect;
+            // the menus of the row report themselves, and their row can be below the screen
+            for part in [Anchor::View, Anchor::Help] {
+                super::tour_ui::into_view(ui, part, row);
+            }
             ui.add_space(8.0);
             ui.label(RichText::new("Layout").strong());
             if big(ui, "Use the desktop layout", "The layout of a large screen. View > Phone layout brings this layout back.") {

@@ -78,6 +78,19 @@ pub(super) fn list_recordings(dir: &Path) -> Vec<RecRow> {
     rows
 }
 
+/// Older versions listed a Rewind clip under the name of its data file until it was complete: a note that was typed
+/// then goes to the `.sigmf-meta` that the list shows, when that has none.
+fn take_old_names(rows: &[RecRow], notes: &mut std::collections::BTreeMap<String, String>) {
+    for r in rows {
+        if let Some(stem) = r.name.strip_suffix(".sigmf-meta")
+            && notes.get(&r.name).is_none_or(|n| n.trim().is_empty())
+            && let Some(old) = notes.remove(&format!("{stem}.cs8"))
+        {
+            notes.insert(r.name.clone(), old);
+        }
+    }
+}
+
 pub(super) fn length_text(sec: f64) -> String {
     if sec <= 0.0 {
         return String::new();
@@ -163,6 +176,7 @@ impl LibraryPanel {
         self.closed = self.seen.1 && std::fs::read_dir(&self.shown_dir).is_err();
         // a file that cannot be read now would be closed to the notes until the next start
         self.notes = if self.closed { Default::default() } else { rec_notes::load(Path::new(&self.shown_dir)) };
+        take_old_names(&self.rows, &mut self.notes);
         self.loaded = true;
         self.read_tags();
     }
@@ -180,6 +194,7 @@ impl LibraryPanel {
         if again || files != self.files {
             self.files = files;
             self.rows = list_recordings(Path::new(&self.shown_dir));
+            take_old_names(&self.rows, &mut self.notes);
         }
     }
 
@@ -439,6 +454,31 @@ mod tests {
         h.get_by_label("Open IQ file…").click();
         h.run();
         assert!(*h.state());
+    }
+
+    /// A clip has one name in the list, from its first moment to its end; a note under the old name is not lost.
+    #[test]
+    fn a_running_clip_keeps_its_name_and_its_note() {
+        let dir = std::env::temp_dir().join(format!("rusty-air-sdr-lib-clip-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let data = dir.join("rewind_x.cs8");
+        let info = rusty_air_sdr_audio::iqrec::SigmfInfo { format: Some(IqFormat::Cs8), rate: 1e6, center: 1e8, ..Default::default() };
+        rusty_air_sdr_audio::iqrec::write_sigmf_beside(&data, info).unwrap();
+        for samples in [0usize, 1_000_000] {
+            std::fs::write(&data, vec![1u8; 2 * samples]).unwrap();
+            let rows = list_recordings(&dir);
+            let names: Vec<_> = rows.iter().map(|r| (r.name.as_str(), r.seconds)).collect();
+            assert_eq!(names, [("rewind_x.sigmf-meta", samples as f64 / 1e6)]);
+        }
+        let rows = list_recordings(&dir);
+        let mut notes = std::collections::BTreeMap::from([("rewind_x.cs8".to_owned(), "old #a".to_owned()), ("rewind_x.sigmf-meta".to_owned(), String::new())]);
+        take_old_names(&rows, &mut notes);
+        assert_eq!(notes, std::collections::BTreeMap::from([("rewind_x.sigmf-meta".to_owned(), "old #a".to_owned())]));
+        // the new name has its own note: both stay
+        notes.insert("rewind_x.cs8".to_owned(), "older".to_owned());
+        take_old_names(&rows, &mut notes);
+        assert_eq!((notes["rewind_x.sigmf-meta"].as_str(), notes.len()), ("old #a", 2));
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

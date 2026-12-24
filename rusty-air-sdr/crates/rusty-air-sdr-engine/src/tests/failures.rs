@@ -350,3 +350,45 @@ fn a_retune_request_does_not_undo_a_tuning_command() {
     let s = e.snapshot();
     assert_eq!((s.offset, s.follow_seq), (50_000.0, 0));
 }
+
+/// A radio whose read does not come back: the end of the process does not wait for it for ever.
+#[test]
+fn the_end_does_not_wait_for_a_radio_that_does_not_answer() {
+    struct Stuck;
+    impl Source for Stuck {
+        fn sample_rate(&self) -> f64 {
+            RATE
+        }
+        fn center_frequency(&self) -> Hz {
+            100e6
+        }
+        fn set_center_frequency(&mut self, f: Hz) -> Result<Hz> {
+            Ok(f)
+        }
+        fn set_gain(&mut self, _db: Option<f32>) -> Result<()> {
+            Ok(())
+        }
+        fn read(&mut self, _out: &mut [Complex32]) -> Result<usize> {
+            std::thread::sleep(Duration::from_secs(4));
+            Ok(0)
+        }
+        fn is_realtime(&self) -> bool {
+            true
+        }
+        fn describe(&self) -> String {
+            "stuck".into()
+        }
+    }
+    let (mut f, _) = factories(tone_src(0.0), 0, None);
+    f.open_source = Box::new(|_k: &SourceKind, _r: &crate::deps::OpenRequest| Ok(Box::new(Stuck) as Box<dyn Source>));
+    let mut e = Engine::spawn_with(cfg(ModeId("ais"), 0.0, false), true, f);
+    std::thread::sleep(Duration::from_millis(200));
+    let t0 = Instant::now();
+    assert!(!e.finish_by(t0 + Duration::from_millis(100)));
+    drop(e);
+    assert!(t0.elapsed() < Duration::from_secs(2));
+    // an engine that works ends at once
+    let (f, _) = factories(tone_src(0.0), 0, None);
+    let mut e = Engine::spawn_with(cfg(ModeId("ais"), 0.0, false), true, f);
+    assert!(e.finish_by(Instant::now() + Duration::from_secs(20)));
+}

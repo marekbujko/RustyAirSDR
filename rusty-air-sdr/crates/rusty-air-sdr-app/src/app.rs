@@ -16,8 +16,9 @@ mod no_signal;
 mod docking;
 mod docking_menu;
 mod file_list;
+pub(crate) mod ending;
 #[cfg(any(target_os = "android", test))]
-mod leave;
+pub(crate) mod leave;
 mod lessons;
 mod link;
 mod lost_mode;
@@ -53,7 +54,7 @@ use crate::settings::{STORAGE_KEY, Settings, SourceType, Theme, Workspace, defau
 use crate::shot::Shot;
 use crate::widgets::about::about_window;
 use crate::widgets::decodes::DecodePanel;
-use crate::widgets::outputs::{ImagesPanel, ParamsPanel, TablesPanel, TextPanel};
+use crate::widgets::outputs::{ParamsPanel, TablesPanel, TextPanel};
 use crate::widgets::source::SourceUi;
 use crate::widgets::{spectrum::{Band, SpectrumView}, toolbar::ToolbarText};
 use crate::widgets::waterfall::Waterfall;
@@ -134,7 +135,7 @@ pub struct RustyAirSdrApp {
     aircraft: crate::widgets::aircraft::AircraftPanel,
     receiver: crate::widgets::receiver::ReceiverPanel,
     text: TextPanel,
-    images: ImagesPanel,
+    images: crate::widgets::images::ImagesPanel,
     tables: TablesPanel,
     toolbar_text: ToolbarText,
     about_open: bool,
@@ -271,7 +272,7 @@ impl RustyAirSdrApp {
             aircraft: Default::default(),
             receiver: Default::default(),
             text: TextPanel::default(),
-            images: ImagesPanel::default(),
+            images: Default::default(),
             tables: TablesPanel::default(),
             toolbar_text: ToolbarText::default(),
             about_open: false,
@@ -478,11 +479,9 @@ impl eframe::App for RustyAirSdrApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        self.panels.iter_mut().for_each(|p| p.exit());
-        self.engine.shutdown();
+        ending::close_all(std::slice::from_mut(self));
     }
 }
-
 
 #[cfg(test)]
 mod act_button_tests;

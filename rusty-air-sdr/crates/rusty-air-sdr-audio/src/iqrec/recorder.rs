@@ -214,15 +214,16 @@ impl Default for IqRecOptions {
 }
 
 impl IqRecTap {
-    fn take(&self, samples: &[Complex32], t: &Tuning, channel: bool) {
+    fn take(&mut self, samples: &[Complex32], t: &Tuning, channel: bool) {
         let sh = &self.shared;
-        if !sh.active.load(Ordering::Relaxed) || sh.channel.load(Ordering::Relaxed) != channel {
+        if !sh.active.load(Ordering::Relaxed) || sh.channel.load(Ordering::Relaxed) != channel || samples.is_empty() {
             return;
         }
         let bytes = std::mem::size_of_val(samples);
         if sh.queued.load(Ordering::Relaxed) + bytes > QUEUE_BYTES {
             sh.dropped
                 .fetch_add(samples.len() as u64, Ordering::Relaxed);
+            self.cut = true;
             return;
         }
         let (rate, center) = if channel {
@@ -230,6 +231,9 @@ impl IqRecTap {
         } else {
             (t.source_rate, t.center)
         };
+        let long = if rate > 0.0 { samples.len() as f64 / rate } else { 0.0 };
+        let now = SystemTime::now();
+        let at = now.checked_sub(Duration::from_secs_f64(long)).unwrap_or(now);
         sh.queued.fetch_add(bytes, Ordering::Relaxed);
         if self
             .tx
@@ -237,6 +241,8 @@ impl IqRecTap {
                 samples: samples.to_vec(),
                 rate,
                 center,
+                at,
+                cut: std::mem::take(&mut self.cut),
             })
             .is_err()
         {
@@ -250,13 +256,23 @@ impl Tap for IqRecTap {
         "IQ recorder"
     }
     fn wants(&self) -> TapMask {
-        TapMask::IQ | TapMask::CHANNEL_IQ
+        TapMask::IQ | TapMask::CHANNEL_IQ | TapMask::STATE
     }
     fn event(&mut self, ev: &TapEvent<'_>, _ctx: &mut TapCtx) {
         match ev {
             TapEvent::Iq { samples, tuning } => self.take(samples, tuning, false),
             TapEvent::ChannelIq { samples, tuning } => self.take(samples, tuning, true),
+            TapEvent::Started | TapEvent::Stopped => self.cut = true,
             _ => {}
+        }
+    }
+}
+
+impl Drop for IqRecTap {
+    /// The engine ended: the writer closes the file by itself. So all recorders of the app can end at the same time.
+    fn drop(&mut self) {
+        if self.shared.taps.fetch_sub(1, Ordering::AcqRel) == 1 {
+            self.stop.store(true, Ordering::Relaxed);
         }
     }
 }
@@ -280,11 +296,14 @@ impl IqRecorder {
         }
     }
 
-    /// A tap for the engine.
+    /// A tap for the engine. A recording ends by itself when the last tap is gone.
     pub fn tap(&self) -> Box<dyn Tap> {
+        self.shared.taps.fetch_add(1, Ordering::AcqRel);
         Box::new(IqRecTap {
             tx: self.tx.clone(),
             shared: self.shared.clone(),
+            stop: self.stop.clone(),
+            cut: false,
         })
     }
 
@@ -342,10 +361,22 @@ impl IqRecorder {
         Ok(())
     }
 
-    /// Ends the recording: the queue is written out, the SigMF file made.
-    pub fn stop(&mut self) {
+    /// Tells the recording to end, without a wait: the writer thread closes the file.
+    pub fn ask_stop(&self) {
         self.shared.active.store(false, Ordering::Release);
         self.stop.store(true, Ordering::Relaxed);
+    }
+
+    /// As [`Self::stop`], but waits at most until `end`. False: the file is not closed yet. Its thread goes on, and
+    /// [`Self::stop`] (also the drop) waits for it.
+    pub fn finish_by(&mut self, end: Instant) -> bool {
+        self.ask_stop();
+        crate::pause::join_by(&mut self.thread, end)
+    }
+
+    /// Ends the recording: the queue is written out, the SigMF file made.
+    pub fn stop(&mut self) {
+        self.ask_stop();
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }

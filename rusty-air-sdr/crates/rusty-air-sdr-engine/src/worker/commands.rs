@@ -311,6 +311,7 @@ impl Worker {
                         self.error = None;
                     }
                     self.source = Some(s);
+                    self.gave = false;
                     self.source_failed = false;
                     self.opened = true;
                 } else {

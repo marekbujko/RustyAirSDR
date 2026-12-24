@@ -36,12 +36,14 @@ mod faults;
 mod finder;
 mod flush;
 mod input;
+mod mix;
 mod pipeline;
 mod playback;
 mod radio;
 pub(crate) mod listen;
 pub(crate) mod second;
 mod step;
+mod tell;
 
 use pipeline::dispatch;
 #[cfg(test)]
@@ -131,6 +133,8 @@ struct TapEntry {
     name: String,
     mask: TapMask,
     tap: Box<dyn Tap>,
+    /// Not told yet how things are (tell.rs).
+    fresh: bool,
 }
 
 /// Most injected decodes handled per loop.
@@ -229,6 +233,8 @@ pub(crate) struct Worker {
     outside: bool,
     /// Listening channels (`Command::SetListen`).
     listen: Vec<listen::ListenChan>,
+    /// The sound of the channels that play and of the second mode (mix.rs).
+    mix: mix::OutMix,
     /// Decodes delivered since the start (all paths) and of them the injected ones.
     decodes: u64,
     injected: u64,
@@ -258,7 +264,12 @@ pub(crate) struct Worker {
     tune_seq: u64,
     follow_seq: u64,
     last_tuning: Option<Tuning>,
+    /// The taps were told `Started` last.
     was_reading: bool,
+    /// A source was closed since the taps were told the state: the samples of the next one do not follow its own.
+    reopened: bool,
+    /// The open source gave samples.
+    gave: bool,
     /// The FFT size is automatic (`Command::SetFftSize(0)`), else the size
     /// asked for.
     fft_auto: bool,

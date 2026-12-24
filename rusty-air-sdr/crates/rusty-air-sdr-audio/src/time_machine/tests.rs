@@ -161,7 +161,247 @@ fn a_full_memory_loses_only_what_was_overwritten() {
     }
     // the metadata has the time of the first sample, not of the button
     let meta = std::fs::read_to_string(d.join("full.sigmf-meta")).unwrap();
-    let time = |s: i64| Utc::from_unix(before - s).iso();
+    let time = |s: i64| crate::timefmt::Utc::from_unix(before - s).iso().replace('Z', ".");
     assert!((28..=31).any(|s| meta.contains(&time(s))), "{meta} {}", time(30));
+    std::fs::remove_dir_all(d).ok();
+}
+
+fn dir(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("rusty-air-sdr-tm-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    d
+}
+
+/// The file has the samples `from..from + n` of the ramp.
+fn has(p: &Path, from: usize, n: usize) {
+    let raw = std::fs::read(p).unwrap();
+    assert_eq!(raw.len(), 2 * n);
+    assert!(block(from, n).iter().enumerate().all(|(i, w)| raw[2 * i] as i8 == q8(w.re)));
+}
+
+/// Waits until the save has written what came.
+fn until_saved(tm: &TimeMachine, pct: f64) {
+    let end = Instant::now() + Duration::from_secs(10);
+    while tm.stats().save_pct < pct {
+        assert!(Instant::now() < end, "{:?}", tm.stats());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn a_clip_ends_where_the_frequency_changes() {
+    let d = dir("retune");
+    let mut tm = TimeMachine::new();
+    let mut tap = tm.tap();
+    tm.configure(4.0, 10_000.0, 1, 16);
+    feed(&mut tap, &tun(100e6), 0, 10_000);
+    let p = d.join("a.cs8");
+    tm.trigger(&p, 1.0, 1.0, 100e6, true).unwrap();
+    feed(&mut tap, &tun(100e6), 10_000, 5000);
+    feed(&mut tap, &tun(101e6), 0, 10_000);
+    tm.wait();
+    let s = tm.stats();
+    assert_eq!((s.saves, s.last_seconds), (1, 1.5));
+    assert_eq!((s.error.as_str(), s.early), ("", Some("the frequency or the sample rate changed")));
+    has(&p, 0, 15_000);
+    let meta = std::fs::read_to_string(d.join("a.sigmf-meta")).unwrap();
+    assert!(meta.contains("\"core:sample_count\": 15000"), "{meta}");
+    // the next clip is of the new frequency only, and whole
+    let q = d.join("b.cs8");
+    tm.trigger(&q, 5.0, 0.0, 101e6, true).unwrap();
+    tm.wait();
+    assert_eq!((tm.stats().error.as_str(), tm.stats().last_seconds), ("", 1.0));
+    has(&q, 0, 10_000);
+    std::fs::remove_dir_all(d).ok();
+}
+
+#[test]
+fn a_clip_stays_when_the_rate_changes_or_rewind_goes_off() {
+    let d = dir("rate");
+    for off in [false, true] {
+        let mut tm = TimeMachine::new();
+        let mut tap = tm.tap();
+        tm.configure(4.0, 10_000.0, 1, 16);
+        feed(&mut tap, &tun(100e6), 0, 10_000);
+        let p = d.join(format!("{off}.cs8"));
+        tm.trigger(&p, 1.0, 60.0, 100e6, true).unwrap();
+        if off {
+            tm.off();
+        } else {
+            let mut t = tun(100e6);
+            t.source_rate = 20_000.0;
+            feed(&mut tap, &t, 0, 10_000);
+            tm.configure(4.0, 20_000.0, 1, 16);
+            feed(&mut tap, &t, 0, 10_000);
+        }
+        tm.wait();
+        let s = tm.stats();
+        assert_eq!((s.saves, s.last_seconds, s.saving), (1, 1.0, false), "{}", s.error);
+        assert!(s.error.is_empty() && s.early.is_some(), "{}", s.error);
+        has(&p, 0, 10_000);
+        assert!(p.with_extension("sigmf-meta").exists());
+    }
+    std::fs::remove_dir_all(d).ok();
+}
+
+#[test]
+fn discard_and_the_end_of_the_app_keep_a_clip_that_runs() {
+    let d = dir("discard");
+    let mut tm = TimeMachine::new();
+    let mut tap = tm.tap();
+    tm.configure(4.0, 10_000.0, 1, 16);
+    feed(&mut tap, &tun(100e6), 0, 10_000);
+    let p = d.join("a.cs8");
+    tm.trigger(&p, 1.0, 0.5, 100e6, true).unwrap();
+    tm.discard();
+    assert_eq!(tm.stats().filled_seconds, 0.0);
+    feed(&mut tap, &tun(100e6), 10_000, 5000);
+    tm.wait();
+    assert_eq!((tm.stats().error.as_str(), tm.stats().last_seconds), ("", 1.5));
+    has(&p, 0, 15_000);
+    let q = d.join("b.cs8");
+    tm.trigger(&q, 0.5, 60.0, 100e6, true).unwrap();
+    drop(tm);
+    has(&q, 10_000, 5000);
+    assert!(q.with_extension("sigmf-meta").exists());
+    std::fs::remove_dir_all(d).ok();
+}
+
+#[test]
+fn a_retune_leaves_no_half_sample() {
+    let mut tm = TimeMachine::new();
+    let mut tap = tm.tap();
+    tm.configure(1.0, 10_000.0, 4, 16);
+    let mut ctx = TapCtx::default();
+    let mut give = |center: f64, v: f32, n: usize| {
+        let x = vec![Complex32::new(v, 0.0); n];
+        tap.event(&TapEvent::Iq { samples: &x, tuning: &tun(center) }, &mut ctx);
+    };
+    give(100e6, 1.0, 3);
+    give(101e6, 0.25, 4);
+    let r = tm.ring().unwrap();
+    assert_eq!(r.head.load(Ordering::Relaxed), 1);
+    assert_eq!(r.get(0)[0], q8(0.25) as u8);
+}
+
+/// The library lists a pair by its meta file, and keeps notes by that name: it is there from the start.
+#[test]
+fn a_running_clip_has_its_meta_file_and_a_failed_one_leaves_nothing() {
+    let d = dir("first");
+    let mut tm = TimeMachine::new();
+    let mut tap = tm.tap();
+    tm.configure(4.0, 10_000.0, 1, 16);
+    feed(&mut tap, &tun(100e6), 0, 10_000);
+    let p = d.join("a.cs8");
+    tm.trigger(&p, 1.0, 1.0, 100e6, true).unwrap();
+    until_saved(&tm, 50.0);
+    let meta = std::fs::read_to_string(p.with_extension("sigmf-meta")).expect("the meta file of a running clip");
+    let m = rusty_air_sdr_source::sigmf::parse_meta(&meta).unwrap();
+    assert_eq!((m.rate, m.center, m.dataset.as_deref()), (Some(10_000.0), Some(100e6), Some("a.cs8")));
+    tm.finish();
+    tm.wait();
+    // no samples: the frequency changed before the first one
+    let q = d.join("b.cs8");
+    tm.trigger(&q, 0.0, 1.0, 100e6, true).unwrap();
+    feed(&mut tap, &tun(101e6), 0, 10_000);
+    tm.wait();
+    assert!(!tm.stats().error.is_empty());
+    // the data file cannot be made
+    let r = d.join("c.cs8");
+    std::fs::create_dir_all(&r).unwrap();
+    super::save::save(tm.shared.clone(), tm.ring().unwrap(), r.clone(), 0, 100, 101e6, true);
+    assert!(tm.stats().error.contains("cannot create"), "{}", tm.stats().error);
+    std::fs::remove_dir(&r).unwrap();
+    let mut left: Vec<_> = std::fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    left.sort();
+    assert_eq!(left, ["a.cs8", "a.sigmf-meta"]);
+    std::fs::remove_dir_all(d).ok();
+}
+
+/// The engine ends: the clip is complete by itself.
+#[test]
+fn a_clip_does_not_wait_when_its_tap_is_gone() {
+    let d = dir("tap");
+    let mut tm = TimeMachine::new();
+    let mut tap = tm.tap();
+    tm.configure(4.0, 10_000.0, 1, 16);
+    feed(&mut tap, &tun(100e6), 0, 10_000);
+    let p = d.join("a.cs8");
+    tm.trigger(&p, 1.0, 60.0, 100e6, true).unwrap();
+    let t0 = Instant::now();
+    drop(tap);
+    tm.wait();
+    assert!(t0.elapsed() < Duration::from_secs(2));
+    has(&p, 0, 10_000);
+    std::fs::remove_dir_all(d).ok();
+}
+
+/// Two clips in one second: the second one leaves the first alone, also when it fails.
+#[test]
+fn a_clip_leaves_an_earlier_one_of_the_same_name_alone() {
+    let d = dir("names");
+    let mut tm = TimeMachine::new();
+    let mut tap = tm.tap();
+    tm.configure(4.0, 10_000.0, 1, 16);
+    feed(&mut tap, &tun(100e6), 0, 10_000);
+    let p = d.join("a.cs8");
+    tm.trigger(&p, 1.0, 0.0, 100e6, true).unwrap();
+    tm.wait();
+    let meta = std::fs::read(p.with_extension("sigmf-meta")).unwrap();
+    // fails: no samples before the frequency changes
+    tm.trigger(&p, 0.0, 1.0, 100e6, true).unwrap();
+    feed(&mut tap, &tun(101e6), 0, 5000);
+    tm.wait();
+    assert!(!tm.stats().error.is_empty());
+    assert_eq!(std::fs::read_dir(&d).unwrap().count(), 2);
+    tm.trigger(&p, 1.0, 0.0, 101e6, true).unwrap();
+    tm.wait();
+    assert_eq!((tm.stats().error.as_str(), tm.stats().last_path), ("", d.join("a_2.cs8")));
+    has(&d.join("a_2.cs8"), 0, 5000);
+    has(&p, 0, 10_000);
+    assert_eq!(std::fs::read(p.with_extension("sigmf-meta")).unwrap(), meta);
+    assert!(d.join("a_2.sigmf-meta").exists());
+    std::fs::remove_dir_all(d).ok();
+}
+
+/// The radio is lost and comes back at the same frequency: the two parts have not one time.
+#[test]
+fn a_clip_and_the_history_end_where_the_radio_stops() {
+    let d = dir("lost");
+    let mut ctx = TapCtx::default();
+    // with a stop between, or a source that opens again at once
+    for stop in [true, false] {
+        let mut tm = TimeMachine::new();
+        let mut tap = tm.tap();
+        tm.configure(4.0, 10_000.0, 1, 16);
+        feed(&mut tap, &tun(100e6), 0, 10_000);
+        let p = d.join(format!("{stop}.cs8"));
+        tm.trigger(&p, 1.0, 60.0, 100e6, true).unwrap();
+        if stop {
+            tap.event(&TapEvent::Stopped, &mut ctx);
+            tm.wait();
+            assert_eq!(tm.stats().filled_seconds, 1.0, "what is in memory can still be saved");
+        }
+        tap.event(&TapEvent::Started, &mut ctx);
+        assert_eq!(tm.stats().filled_seconds, 0.0);
+        feed(&mut tap, &tun(100e6), 500, 10_000);
+        tm.wait();
+        let s = tm.stats();
+        assert_eq!((s.saves, s.last_seconds), (1, 1.0));
+        assert_eq!((s.error.as_str(), s.early), ("", Some("the radio stopped or was opened again")));
+        has(&p, 0, 10_000);
+    }
+    // an engine that starts again: its tap goes, and another one comes
+    let mut tm = TimeMachine::new();
+    let mut tap = tm.tap();
+    tm.configure(4.0, 10_000.0, 1, 16);
+    feed(&mut tap, &tun(100e6), 0, 10_000);
+    tm.trigger(&d.join("engine.cs8"), 1.0, 60.0, 100e6, true).unwrap();
+    drop(tap);
+    let mut tap = tm.tap();
+    feed(&mut tap, &tun(100e6), 500, 10_000);
+    tm.wait();
+    assert_eq!((tm.stats().error.as_str(), tm.stats().early), ("", Some("the radio stopped or was opened again")));
+    has(&d.join("engine.cs8"), 0, 10_000);
     std::fs::remove_dir_all(d).ok();
 }

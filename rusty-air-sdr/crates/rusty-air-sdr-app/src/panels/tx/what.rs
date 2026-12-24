@@ -85,11 +85,10 @@ impl TxPanel {
             AudioIn::Microphone => self.mic_ui(ui),
             AudioIn::Wav => {
                 ui.horizontal_wrapped(|ui| {
-                    if ui.button("WAV file...").clicked()
-                        && let Some(p) = crate::filedlg::FileDialog::new().add_filter("WAV", &["wav"]).pick_file()
-                    {
+                    let clicked = ui.button("WAV file...").clicked();
+                    if let Some(p) = crate::filedlg::keep_file("tx-wav", clicked, std::path::Path::new(""), || crate::filedlg::FileDialog::new().add_filter("WAV", &["wav"])) {
                         self.s.wav = Some(p);
-                        self.wav_audio = None;
+                        self.wav_error.clear();
                     }
                     ui.checkbox(&mut self.s.looped, "loop");
                 });
@@ -138,9 +137,24 @@ impl TxPanel {
         {
             self.wav_loading = None;
             match r {
-                Ok((p, a)) => self.wav_audio = Some((p, Arc::new(a))),
-                Err(e) => self.message = e,
+                Ok((p, a)) => {
+                    if let Some((old, _)) = self.wav_audio.replace((p.clone(), Arc::new(a)))
+                        && old != p
+                    {
+                        crate::filedlg::forget_kept(&old);
+                    }
+                }
+                Err(e) => {
+                    // the one of before stays, and a file that cannot be read is not read again in each frame
+                    let bad = self.s.wav.take().unwrap_or_default();
+                    self.s.wav = self.wav_audio.as_ref().map(|(p, _)| p.clone()).filter(|p| *p != bad);
+                    crate::filedlg::forget_kept(&bad);
+                    self.wav_error = format!("{} cannot be used: {e}", bad.file_name().unwrap_or_default().to_string_lossy());
+                }
             }
+        }
+        if !self.wav_error.is_empty() {
+            ui.colored_label(ui.visuals().error_fg_color, &self.wav_error);
         }
         let Some(p) = self.s.wav.clone() else {
             ui.small("No WAV file.");
@@ -158,7 +172,7 @@ impl TxPanel {
                 self.wav_loading = Some(rx);
                 let started = crate::panels::spawn_job(move || {
                     let r = std::fs::read(&p)
-                        .map_err(|e| format!("{}: {e}", p.display()))
+                        .map_err(|e| e.to_string())
                         .and_then(|b| rusty_air_sdr_tx::voice::wav_to_voice_rate(&b).map_err(|e| e.to_string()))
                         .map(|a| (p, a));
                     let _ = tx.send(r);

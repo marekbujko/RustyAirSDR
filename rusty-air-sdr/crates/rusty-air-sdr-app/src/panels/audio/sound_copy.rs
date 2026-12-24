@@ -25,12 +25,16 @@ pub(super) struct OutputSaved {
     /// False in an old file, where a volume of 0 was "not set".
     #[serde(default)]
     volume_set: bool,
+    /// The volume was set: by the first switch-on, which takes the main
+    /// volume, or by the user. False in a file of an older version.
+    #[serde(default)]
+    volume_chosen: bool,
 }
 
 impl Default for OutputSaved {
     fn default() -> Self {
-        // full volume: 0 was "not set", and the window changed it when it opened
-        OutputSaved { device: String::new(), on: false, volume: 1.0, volume_set: true }
+        // the first switch-on sets the volume
+        OutputSaved { device: String::new(), on: false, volume: 1.0, volume_set: true, volume_chosen: false }
     }
 }
 
@@ -50,12 +54,31 @@ pub(super) struct OutputPanel {
     error: String,
     /// The clean-up the copy has (the main sound's).
     cleanup: Option<CleanupSettings>,
+    /// The volume and the output of the main sound.
+    main: (f32, String),
+    /// The copy's output is the one of the main sound; None: not known yet.
+    same: Option<bool>,
 }
 
 impl OutputPanel {
-    /// The device the copy should play on; None: off.
+    /// The device the copy should play on; None: off, or it would play on
+    /// the output of the main sound, or that is not known yet.
     fn wanted(&self) -> Option<&str> {
-        self.saved.on.then_some(self.saved.device.as_str())
+        (self.saved.on && self.same == Some(false)).then_some(self.saved.device.as_str())
+    }
+
+    /// Finds out if the main sound plays on the output of the copy.
+    fn compare(&mut self, ctx: &egui::Context) {
+        // the list is read only for a copy that is on
+        self.same = self.saved.on.then(|| crate::widgets::sound_output::devices(ctx)).and_then(|list| {
+            crate::widgets::sound_output::same_output(&self.saved.device, &self.main.1, list.as_deref().map(Vec::as_slice))
+        });
+    }
+
+    fn set_volume(&mut self, v: f32) {
+        self.saved.volume = if v.is_finite() { v.clamp(0.0, 1.0) } else { 1.0 };
+        self.saved.volume_chosen = true;
+        self.listen.ctl().set_volume(self.saved.volume);
     }
 
     /// Opens, changes or closes the output of the copy as the settings
@@ -121,6 +144,10 @@ impl OutputPanel {
             .changed()
         {
             self.failed = None;
+            if self.saved.on && !self.saved.volume_chosen {
+                self.set_volume(self.main.0);
+            }
+            self.compare(ui.ctx());
         }
         if !self.saved.on {
             return;
@@ -129,15 +156,23 @@ impl OutputPanel {
         let w = (ui.available_width() - 16.0).clamp(120.0, 300.0);
         if crate::widgets::sound_output::picker(ui, &mut self.saved.device, Some(w), "copy") {
             self.failed = None;
+            self.compare(ui.ctx());
+        }
+        if self.same == Some(true) {
+            let t = "This output already plays the sound. Pick another output for the copy.";
+            ui.add(egui::Label::new(egui::RichText::new(t).color(ui.visuals().warn_fg_color)).wrap());
         }
         ui.horizontal(|ui| {
-            ui.weak("Copy volume");
-            if ui.add(egui::Slider::new(&mut self.saved.volume, 0.0..=2.0)).changed() {
-                self.listen.ctl().set_volume(self.saved.volume);
+            let name = ui.weak("Copy volume").id;
+            let mut p = self.saved.volume * 100.0;
+            if ui.add(egui::Slider::new(&mut p, 0.0..=100.0).fixed_decimals(0).suffix(" %")).labelled_by(name).changed() {
+                self.set_volume(p / 100.0);
             }
         });
         super::rec_scope::line(ui, s, super::rec_scope::COPY);
-        if self.opening.is_some() {
+        if self.same.is_none() {
+            ui.weak(crate::widgets::sound_output::READING_TEXT);
+        } else if self.opening.is_some() {
             ui.weak("Opening the output\u{2026}");
         } else if !self.error.is_empty() {
             ui.colored_label(ui.visuals().warn_fg_color, format!("The copy does not play: {}", self.error));
@@ -165,6 +200,17 @@ impl Panel for OutputPanel {
     }
     fn attach(&mut self, engine: &mut EngineHost<'_>) {
         engine.add_tap(self.listen.tap());
+    }
+    fn main_sound(&mut self, ctx: &egui::Context, volume: f32, device: &str) {
+        self.main.0 = volume;
+        if self.main.1 != device {
+            self.main.1 = device.to_owned();
+        }
+        let before = self.same;
+        self.compare(ctx);
+        if self.same != before {
+            ctx.request_repaint(); // the line about it is drawn before this
+        }
     }
     fn tick(&mut self, cx: &mut PanelCtx<'_>) {
         // the copy sounds as the main sound: the mode's clean-up
@@ -195,7 +241,63 @@ impl Panel for OutputPanel {
                 self.saved.volume = 1.0; // an old file: 0 was "not set"
             }
             self.saved.volume_set = true;
-            self.listen.ctl().set_volume(self.saved.volume);
+            // an older version kept only the value: one that is not its default was chosen
+            let chosen = self.saved.volume_chosen || self.saved.volume != 1.0;
+            self.set_volume(self.saved.volume); // it went to 200 %, which played as 100 %
+            self.saved.volume_chosen = chosen;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rusty_air_sdr_engine::OutputDevice;
+
+    fn loaded(text: &str) -> OutputPanel {
+        let mut p = OutputPanel::default();
+        p.load(text);
+        p
+    }
+
+    #[test]
+    fn the_volume_of_an_older_version_is_kept_when_it_was_chosen() {
+        let v = |t: &str| (loaded(t).saved.volume, loaded(t).saved.volume_chosen);
+        assert_eq!(v(r#"{"device":"","on":false,"volume":1.0,"volume_set":true}"#), (1.0, false));
+        assert_eq!(v(r#"{"device":"","on":false,"volume":0.4,"volume_set":true}"#), (0.4, true));
+        assert_eq!(v(r#"{"device":"","on":true,"volume":1.7,"volume_set":true}"#), (1.0, true));
+        assert_eq!(v(r#"{"device":"","on":true,"volume":0.0}"#), (1.0, false), "0 was \"not set\"");
+        // the choice of 100 % is kept
+        let mut p = OutputPanel::default();
+        p.set_volume(1.0);
+        assert!(loaded(&p.save().expect("JSON")).saved.volume_chosen);
+    }
+
+    #[test]
+    fn the_copy_opens_only_an_output_that_is_known_to_be_another_one() {
+        let dev = |id: &str, default| OutputDevice { id: id.into(), name: id.into(), host: "WASAPI".into(), default };
+        let on = |d: &str| loaded(&format!(r#"{{"device":"{d}","on":true,"volume":0.5,"volume_set":true}}"#));
+        // the list is read slowly
+        let ctx = egui::Context::default();
+        crate::widgets::sound_output::read(&ctx, false, || {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            Vec::new()
+        });
+        let mut p = on("b");
+        p.main_sound(&ctx, 0.3, "");
+        assert_eq!((p.same, p.wanted()), (None, None), "it waits for the list");
+        crate::widgets::sound_output::set_devices(&ctx, vec![dev("a", true), dev("b", false)]);
+        p.main_sound(&ctx, 0.3, "");
+        assert_eq!(p.wanted(), Some("b"));
+        p.main_sound(&ctx, 0.3, "b");
+        assert_eq!(p.wanted(), None, "the main sound moved to the output of the copy");
+        let mut p = on("");
+        p.main_sound(&ctx, 0.3, "");
+        p.follow();
+        assert!(p.wanted().is_none() && p.opening.is_none() && p.playing.is_none());
+        // an unplugged output: it is tried, and the user sees the error
+        let mut p = on("gone");
+        p.main_sound(&ctx, 0.3, "");
+        assert_eq!(p.wanted(), Some("gone"));
     }
 }

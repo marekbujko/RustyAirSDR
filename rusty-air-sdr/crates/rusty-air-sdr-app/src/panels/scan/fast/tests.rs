@@ -177,3 +177,67 @@ fn tune_reaches_a_hit_in_a_recording_with_the_offset() {
     p.tune(&mut cx, 105e6, "NFM", None);
     assert!(p.msg.contains("outside the recording"), "{}", p.msg);
 }
+
+/// Three steady bare carriers are hidden as possible spurs: the list says so, and not that nothing was found.
+#[test]
+fn hidden_steady_carriers_are_named_and_can_be_shown() {
+    use super::FastPanel;
+    use crate::panels::{PanelCtx, Requests};
+    use egui_kittest::{Harness, kittest::Queryable};
+    use rusty_air_sdr_scan::fastscan::{ChannelInfo, Hit};
+    let chan = |id: u64, spur: bool, confirmed: bool| {
+        let hit = Hit { id, freq_hz: 100e6 + id as f64 * 1e6, bw_hz: 1000.0, ..Hit::default() };
+        ChannelInfo { hit, hint: "carrier".into(), confirmed, spur, sweeps: 5, ..ChannelInfo::default() }
+    };
+    let spurs = [chan(1, true, true), chan(2, true, true), chan(3, true, true)];
+    let three = "3 steady carriers are hidden: they can be spurs of the radio.";
+    for width in [1400.0, 390.0, 320.0] {
+        for more in [false, true] {
+            let mut p = FastPanel::new(Default::default());
+            let mut v = spurs.to_vec();
+            if more {
+                v.push(chan(4, false, false));
+            }
+            p.snap.channels = v.into();
+            let mut h = Harness::builder().with_size(egui::vec2(width, 600.0)).with_accessibility_check(false).build_ui_state(
+                move |ui, p: &mut FastPanel| {
+                    crate::widgets::sheet::set_area(ui.ctx(), (width < 600.0).then(|| ui.max_rect()));
+                    let (snap, st) = (rusty_air_sdr_engine::Snapshot::default(), rusty_air_sdr_core::Station::default());
+                    let mut req = Requests::default();
+                    let mut cx = PanelCtx {
+                        snapshot: &snap,
+                        new_decodes: &[],
+                        new_text: &[],
+                        mode: rusty_air_sdr_core::ModeId("nfm"),
+                        center: 100e6,
+                        offset: 0.0,
+                        station: &st,
+                        identify: None,
+                        identify_all: None,
+                        whole_span: false,
+                        follow_calls: false,
+                        muted: false,
+                        source: None,
+                        new_memories: &[],
+                        requests: &mut req,
+                    };
+                    p.table_ui(ui, &mut cx);
+                },
+                p,
+            );
+            h.run();
+            let r = h.get_by_label(three).rect();
+            assert!(r.right() <= width + 0.5, "{r:?}");
+            assert!(h.query_by_label("No confirmed channels yet.").is_none(), "something was found");
+            assert_eq!(h.query_by_label("1 hit is hidden: not confirmed yet, or an image of a strong signal.").is_some(), more);
+            let high = |h: &Harness<'_, FastPanel>, l| h.get_by_label(l).rect().height();
+            let show = high(&h, "Show all");
+            assert_eq!(show >= 44.0, width < 600.0, "{show}");
+            h.get_by_label("Show all").click();
+            h.run();
+            assert!(!h.state().saved.reliable_only && h.query_by_label(three).is_none());
+            assert!(h.query_all_by_label_contains("carrier (spur)").count() == 3);
+            assert_eq!(high(&h, "Confirmed only"), show, "the way back has the same size");
+        }
+    }
+}

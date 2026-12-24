@@ -71,6 +71,12 @@ pub fn panels() -> Vec<Box<dyn Panel>> {
     ]
 }
 
+/// The Rewind panel after its radio was lost and came back.
+#[cfg(test)]
+pub(crate) fn rewind_came_back(rate: f64) -> Box<dyn Panel> {
+    Box::new(time_machine::came_back(rate))
+}
+
 /// The folder of the user's files of this package (recordings, clips,
 /// models): `~/RustyAirSDR` on the desktop. Android gives an app no home
 /// folder (HOME is unset or `/`, which is read-only), so there it is the

@@ -102,7 +102,7 @@ impl RustyAirSdrApp {
                 self.view_items(ui);
                 self.display_items(ui);
             });
-            tour::mark(ui.ctx(), tour::Anchor::View, view.rect);
+            super::tour_ui::mark_part(ui, tour::Anchor::View, view.rect);
             for g in PanelGroup::ALL {
                 if !self.panels.iter().any(|p| p.group() == g && p.in_menu()) {
                     continue;
@@ -150,7 +150,7 @@ impl RustyAirSdrApp {
                     self.about_open = true;
                 }
             });
-            tour::mark(ui.ctx(), tour::Anchor::Help, help.rect);
+            super::tour_ui::mark_part(ui, tour::Anchor::Help, help.rect);
             // the attribution line is in About (and on the phone's More page)
             if self.mobile.on {
                 self.update_check.button(ui);

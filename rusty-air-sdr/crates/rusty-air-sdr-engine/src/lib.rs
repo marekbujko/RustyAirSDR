@@ -24,11 +24,11 @@ use rusty_air_sdr_core::{
     Decode, Hz, ImageOut, ModeId, Param, RadioSettings, RxStatus, SourceControls, SourceKind,
     Station, TableOut, TextOut,
 };
-use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::{Arc, atomic::Ordering};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+mod ending;
 mod audio;
 mod deps;
 pub mod faint;

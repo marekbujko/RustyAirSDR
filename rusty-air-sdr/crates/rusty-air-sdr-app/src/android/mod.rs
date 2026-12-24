@@ -127,7 +127,7 @@ pub(crate) fn inset_panels(ui: &mut egui::Ui) {
     // a turn, and while a bar is at the side (a turn by 180 degrees moves it
     // to the other side in a window of the same size)
     let size = ui.ctx().viewport_rect().size();
-    let turned = ui.ctx().data_mut(|d| std::mem::replace(d.get_temp_mut_or(egui::Id::new("android-inset-size"), egui::Vec2::ZERO), size)) != size;
+    let turned = ui.ctx().data_mut(|d| std::mem::replace(d.get_temp_mut_or(egui::Id::unique("android-inset-size"), egui::Vec2::ZERO), size)) != size;
     // the bar of the three buttons is at the side when the phone is on its side
     let (left, right) = insets::sides(activity, ppp, MAX_INSET);
     // and while a keyboard that is no longer wanted is still there, for its room must become free again

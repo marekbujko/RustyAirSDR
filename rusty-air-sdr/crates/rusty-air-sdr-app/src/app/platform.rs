@@ -59,6 +59,7 @@ impl RustyAirSdrApp {
                 new_memories: &self.memories_in,
                 requests: &mut req,
             };
+            p.main_sound(ctx, self.s.volume, &self.s.audio_device);
             p.tick(&mut cx);
             let id = p.id().to_owned();
             let mut open = self.open_set().contains(&id);
@@ -262,6 +263,10 @@ impl RustyAirSdrApp {
         }
         if let Some(o) = req.offset {
             self.set_offset(o);
+        }
+        if req.follow {
+            let freq = self.panel_center() + self.s.offset;
+            self.panels.iter_mut().for_each(|p| p.follower_moved(freq));
         }
         if let Some(st) = req.station {
             self.s.station = st;

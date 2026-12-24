@@ -179,9 +179,8 @@ pub(crate) fn ui_in(ui: &mut egui::Ui, s: &mut Settings, dir: &Path) {
             });
         }
         ui.horizontal_wrapped(|ui| {
-            if small_button(ui, "Import file…").clicked()
-                && let Some(p) = crate::filedlg::FileDialog::new().add_filter("Profile", &["json"]).pick_file()
-            {
+            let clicked = small_button(ui, "Import file…").clicked();
+            if let Some(p) = crate::filedlg::read_file("profile", clicked, || crate::filedlg::FileDialog::new().add_filter("Profile", &["json"])) {
                 msg = Some(load_file(&p).map(|l| {
                     before = Some(std::mem::replace(s, l));
                     "Loaded the file.".to_owned()

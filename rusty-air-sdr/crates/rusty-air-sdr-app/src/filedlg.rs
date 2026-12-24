@@ -15,8 +15,9 @@
 //! which file managers cannot open on Android 11 and later. There:
 //! * "save" writes the file with the proposed name into that folder;
 //! * "choose a folder" gives that folder;
-//! * "open" gives nothing; the Source section lists the recordings of the
-//!   folder ([`list_files`]).
+//! * "open" gives nothing: a button asks [`read_file`] or [`keep_file`],
+//!   which use the picker of Android, and the Source section lists the
+//!   recordings of the folder ([`list_files`]).
 //!
 //! Each call on Android leaves a notice ([`take_notice`]) that the app shows.
 
@@ -29,8 +30,11 @@ pub use fallback::FileDialog;
 
 mod access;
 mod export;
+mod open;
+mod renames;
 pub use access::*;
 pub use export::written;
+pub use open::{forget_kept, keep_file, read_file};
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -152,6 +156,7 @@ pub fn start_shared_dir() {
         }
         // pictures and lists that were saved while the app had no access
         crate::move_files::move_top(&files, &shared, &mut done, &mut say);
+        renames::note(&data, &done.renamed);
         MOVES.fetch_add(1, std::sync::atomic::Ordering::Release);
         if let Some(t) = moved_text(&done, &shared) {
             log::info!("{t}");
@@ -209,6 +214,12 @@ pub const SSB: &str = "SSB conversations";
 /// The file at `path`, or where it is now when the start moved it to the
 /// shared folder (the IQ file that was the source before the update).
 pub fn moved_file(path: &str) -> String {
+    if !cfg!(target_os = "android") {
+        return path.to_owned();
+    }
+    if let Some(new) = renames::find(&rusty_air_sdr_store::default_root(), Path::new(path)) {
+        return new.to_string_lossy().into_owned();
+    }
     match (shared_dir(), files_dir()) {
         (Some(shared), Some(files)) => moved_file_in(path, &files, &shared),
         _ => path.to_owned(),
@@ -367,7 +378,7 @@ mod fallback {
 
         pub fn pick_file(self) -> Option<PathBuf> {
             set_notice(match self.folder() {
-                Some(d) => format!("Android has no file dialog here. Copy the file to {} and open it from the Source section.", d.display()),
+                Some(d) => format!("Android has no file dialog here. The app can read the files in {}: type the path.", d.display()),
                 None => "No folder for files is available.".to_owned(),
             });
             None
@@ -427,7 +438,7 @@ mod tests {
         take_notice();
         assert_eq!(FolderDialog::new().in_dir(&dir).pick_folder().as_deref(), Some(dir.as_path()));
         assert!(FolderDialog::new().in_dir(&dir).pick_file().is_none());
-        assert!(take_notice().unwrap().contains("Source"));
+        assert!(take_notice().unwrap().contains("type the path"));
         assert!(take_notice().is_none());
 
         std::fs::write(dir.join("b.cs8"), b"1").unwrap();

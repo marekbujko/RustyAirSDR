@@ -26,6 +26,14 @@ impl egui::Plugin for Keyboard {
     }
 
     fn on_end_pass(&mut self, ui: &mut Ui) {
+        // the user closed the keyboard and left the app: the field is left too, else winit asks for the keyboard at the
+        // return, and Android 10 shows it
+        if ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::WindowFocused(_)))) && closed() {
+            if let Some(field) = ui.memory(|m| m.focused()) {
+                ui.memory_mut(|m| m.surrender_focus(field));
+            }
+            ui.output_mut(|o| o.ime = None);
+        }
         let typing = ui.output(|o| o.ime.is_some());
         let now = ui.input(|i| i.time);
         if typing {
@@ -52,6 +60,11 @@ pub(super) fn upright_typing(ctx: &egui::Context) -> bool {
     let size = ctx.viewport_rect().size();
     let now = ctx.input(|i| i.time);
     size.y > size.x && ctx.data(|d| d.get_temp::<f64>(typing_id())).is_some_and(|t| now - t < 2.0)
+}
+
+/// `MainActivity.takeClosed()`: the user left the app without a keyboard while a field was active.
+fn closed() -> bool {
+    with_env(|env, activity| env.call_method(activity, jni_str!("takeClosed"), jni_sig!("()Z"), &[])?.z()).unwrap_or(false)
 }
 
 fn call(on: bool) {

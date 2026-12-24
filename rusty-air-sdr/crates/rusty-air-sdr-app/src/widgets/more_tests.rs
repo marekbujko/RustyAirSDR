@@ -114,11 +114,117 @@ fn tuner_rate_and_second_mode() {
     assert!(h.state().2.len() == 1, "a stopped second mode waits for Run");
     h.get_by_label("Run").click();
     h.run();
-    let spec = SecondSpec { mode: ModeId("ais"), freq: 162e6, audio: true };
+    let spec = SecondSpec { mode: ModeId("ais"), freq: 162e6, audio: true, call: false };
     assert!(matches!(h.state().2.last(), Some(Command::SetSecondMode(Some(x))) if *x == spec));
     h.get_by_label_contains("Second: ");
     // AIS at 162 MHz is far from the capture of this test: the pop-up says so before Run
     h.get_by_label_contains("Does not fit");
+}
+
+/// The mode list of the pop-up was a drop-down of its own: egui keeps one pop-up open, so opening the list closed the
+/// Second mode pop-up and the mode could not be changed.
+#[test]
+fn the_second_mode_can_be_changed_in_its_pop_up() {
+    let mut s = Settings::default();
+    s.second.mode = ModeId("am");
+    let snap = snap_rtl();
+    let mut h = Harness::builder().with_size(egui::vec2(420.0, 700.0)).build_ui_state(
+        move |ui, (s, t, out): &mut TunerState| second_mode(ui, s, &snap, t, out),
+        (s, TunerUi::default(), Vec::new()),
+    );
+    h.run();
+    h.get_by_label("Second mode").click();
+    h.run();
+    let shown = |id| rusty_air_sdr_modes::registry::name(ModeId(id));
+    combo(&h, shown("am")).click();
+    h.run();
+    h.get_by_label("Play its sound");
+    // the search box has the keyboard, and finds a mode by its other name
+    assert!(h.get_by_label("Search modes").is_focused());
+    h.get_by_label("Search modes").type_text("nbfm");
+    h.run();
+    h.get_by_label(shown("nfm")).click();
+    h.run();
+    assert_eq!(h.state().0.second.mode, ModeId("nfm"));
+    assert!(h.query_by_label("Search modes").is_none(), "a choice closes the list");
+    h.get_by_label("Play its sound");
+    // the button closes the list too, and changes nothing
+    combo(&h, shown("nfm")).click();
+    h.run();
+    h.get_by_label("Search modes");
+    combo(&h, shown("nfm")).click();
+    h.run();
+    assert!(h.query_by_label("Search modes").is_none());
+    assert_eq!(h.state().0.second.mode, ModeId("nfm"));
+    h.get_by_label("Run").click();
+    h.run();
+    assert!(matches!(h.state().2.last(), Some(Command::SetSecondMode(Some(x))) if x.mode == ModeId("nfm")));
+}
+
+/// The default of the new mode is mostly outside the captured band: a second mode that ran stopped when its mode changed.
+#[test]
+fn a_new_second_mode_keeps_a_frequency_that_fits() {
+    let default = |m| rusty_air_sdr_modes::registry::info(ModeId(m)).expect("a mode").default_frequency;
+    let (ais, nfm) = (default("ais"), default("nfm"));
+    // the centre and the rate of the capture, the frequency before, and after
+    for (center, rate, before, after) in [
+        (100e6, 2.4e6, 100.3e6, 100.3e6), // it fits, the default does not
+        (nfm, 2.4e6, nfm + 0.3e6, nfm + 0.3e6), // both fit: the user's own stays
+        (nfm, 2.4e6, 100.3e6, nfm), // only the default fits
+        (100e6, 2.4e6, ais, nfm), // neither fits: the default of the old mode goes
+        (100e6, 2.4e6, 95e6, 95e6), // neither fits: the user's own stays
+        (ais, 2.4e6, ais, ais), // the default of the old mode, but the new one does not fit
+        (300e6, 900e6, ais, nfm), // both defaults fit
+    ] {
+        assert_eq!(freq_after_picks(center, rate, before, &["ais", "nfm"]), after, "{center} {before}");
+    }
+}
+
+/// AIS and ADS-B are on the same channels everywhere: on the frequency of another mode they decode nothing.
+#[test]
+fn a_new_second_mode_with_fixed_channels_goes_to_them() {
+    let default = |m| rusty_air_sdr_modes::registry::info(ModeId(m)).expect("a mode").default_frequency;
+    let (ais, adsb, nfm, aprs) = (default("ais"), default("adsb"), default("nfm"), default("aprs"));
+    for (center, rate, before, picks, after) in [
+        (ais, 2.4e6, 161.8e6, &["nfm", "ais"][..], ais),
+        (adsb, 2.4e6, 1090.5e6, &["nfm", "adsb"], adsb),
+        (100e6, 2.4e6, 100.3e6, &["nfm", "ais"], 100.3e6), // its channels do not fit
+        (aprs, 2.4e6, 144.8e6, &["nfm", "aprs"], 144.8e6), // another channel in each region
+        // the default of AIS stays while ADS-B does not fit: it is not the user's own at the next pick
+        (300e6, 900e6, ais, &["ais", "adsb", "nfm"], nfm),
+        (300e6, 900e6, 161.8e6, &["nfm", "ais", "adsb", "nfm"], nfm),
+        (300e6, 900e6, 161.8e6, &["ais", "adsb", "nfm"], 161.8e6),
+    ] {
+        assert_eq!(freq_after_picks(center, rate, before, picks), after, "{center} {before} {picks:?}");
+    }
+}
+
+/// The frequency of a second mode that runs on `freq` with the first mode of `modes`, after the user picked the others.
+fn freq_after_picks(center: f64, rate: f64, freq: f64, modes: &[&'static str]) -> f64 {
+    let name = |m| rusty_air_sdr_modes::registry::name(ModeId(m));
+    let second = crate::widgets::tuner::SecondForm { on: true, mode: ModeId(modes[0]), freq, audio: true };
+    let s = Settings { second, ..Settings::default() };
+    let snap = Snapshot { center, sample_rate: rate, running: true, ..Snapshot::default() };
+    let mut h = Harness::builder().with_size(egui::vec2(420.0, 700.0)).build_ui_state(
+        move |ui, (s, t, out): &mut TunerState| second_mode(ui, s, &snap, t, out),
+        (s, TunerUi::default(), Vec::new()),
+    );
+    h.run();
+    h.get_by_label_contains("Second: ").click();
+    h.run();
+    for pick in modes.windows(2) {
+        combo(&h, name(pick[0])).click();
+        h.run();
+        h.get_by_label("Search modes").type_text(name(pick[1]));
+        h.run();
+        h.get_by_label(name(pick[1])).click();
+        h.run();
+        let spec = SecondSpec { mode: ModeId(pick[1]), freq: h.state().0.second.freq, audio: true, call: false };
+        assert!(matches!(h.state().2.last(), Some(Command::SetSecondMode(Some(x))) if *x == spec), "{:?}", h.state().2);
+    }
+    let after = h.state().0.second.freq;
+    assert_eq!(h.query_by_label_contains("Does not fit").is_none(), (after - center).abs() < 0.45 * rate);
+    after
 }
 
 #[test]

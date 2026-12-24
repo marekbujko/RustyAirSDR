@@ -79,9 +79,8 @@ impl PassesPanel {
         });
         ui.weak(format!("Celestrak lists: {}", pass_tle::NAMES.join(", ")));
         ui.horizontal_wrapped(|ui| {
-            if ui.add(egui::Button::new("Open TLE file…").min_size(Vec2::new(0.0, h))).clicked()
-                && let Some(p) = crate::filedlg::FileDialog::new().add_filter("Elements", &["txt", "tle", "3le"]).pick_file()
-            {
+            let clicked = ui.add(egui::Button::new("Open TLE file…").min_size(Vec2::new(0.0, h))).clicked();
+            if let Some(p) = crate::filedlg::read_file("tle", clicked, || crate::filedlg::FileDialog::new().add_filter("Elements", &["txt", "tle", "3le"])) {
                 match std::fs::read(&p) {
                     Ok(b) if b.len() <= 8_000_000 => self.load_text(&String::from_utf8_lossy(&b)),
                     Ok(_) => self.message = "The file is too large.".into(),

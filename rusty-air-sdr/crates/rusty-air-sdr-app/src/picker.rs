@@ -20,6 +20,41 @@ pub enum PickFor {
     Codecs,
     /// An IQ recording to play.
     IqFile,
+    /// The file for one button of a page (`filedlg::read_file`), by its number ([`button`]).
+    Button(u64),
+}
+
+/// The number of the button with this name.
+pub fn button(name: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::hash::DefaultHasher::new();
+    name.hash(&mut h);
+    h.finish()
+}
+
+/// The files that were picked for buttons and not taken yet, and when they came.
+static GIVEN: Mutex<Vec<(u64, PathBuf, std::time::Instant)>> = Mutex::new(Vec::new());
+
+/// The files that a button took: the next pick deletes the copies.
+static TAKEN: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// A file waits this long for the page of its button. A page that was closed gets nothing when it opens again later.
+const WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The picked file is for the page of its button, which takes it when it is drawn.
+pub fn give(button: u64, file: PathBuf) {
+    let mut given = GIVEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    given.retain(|g| g.0 != button);
+    given.push((button, file, std::time::Instant::now()));
+}
+
+/// The file that was picked for this button, once.
+pub fn take(button: u64) -> Option<PathBuf> {
+    let mut given = GIVEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let i = given.iter().position(|g| g.0 == button)?;
+    let (_, file, at) = given.remove(i);
+    TAKEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(file.clone());
+    (at.elapsed() < WAIT).then_some(file)
 }
 
 /// The answer of the picker: the paths of the files (none when the user
@@ -57,7 +92,13 @@ pub fn start(what: PickFor) -> Result<(), String> {
     let mut slot = pending_slot();
     let r = if slot.is_some() { Err(if backend_copied().is_some() { "the files of the last pick are still being copied" } else { "a file picker is open already" }.to_owned()) } else { backend_start(what == PickFor::IqFile) };
     match &r {
-        Ok(()) => *slot = Some(what),
+        Ok(()) => {
+            *slot = Some(what);
+            // these were read when they came, or moved (`filedlg::keep_file`), or their page was closed
+            let mut old = std::mem::take(&mut *TAKEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+            old.extend(GIVEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner).drain(..).map(|g| g.1));
+            discard(&old);
+        }
         Err(why) => crate::filedlg::set_notice(format!("The file picker did not open: {why}.")),
     }
     r

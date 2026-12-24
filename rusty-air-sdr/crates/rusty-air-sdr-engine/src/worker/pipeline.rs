@@ -185,6 +185,7 @@ impl Worker {
             second_faults: Default::default(),
             outside: false,
             listen: Vec::new(),
+            mix: Default::default(),
             decodes: 0,
             injected: 0,
             cleanup: None,
@@ -206,6 +207,8 @@ impl Worker {
             follow_seq: 0,
             last_tuning: None,
             was_reading: false,
+            reopened: false,
+            gave: false,
             search: finder::Search::new(),
             fft_auto: cfg.fft_size == 0,
             fft_asked: if cfg.fft_size == 0 {
@@ -299,7 +302,7 @@ impl Worker {
     }
     /// Between blocks: add and remove taps, run the taps' commands and the
     /// receiver's retune request, take the injected decodes, and tell the
-    /// taps about a new tuning or a start or stop.
+    /// taps about a new tuning or a start or stop (tell.rs).
     fn service(&mut self) -> Flow {
         while let Ok(m) = self.q.tap_rx.try_recv() {
             match m {
@@ -313,6 +316,7 @@ impl Worker {
                         name: tap.name().to_owned(),
                         mask: tap.wants(),
                         tap,
+                        fresh: true,
                     }));
                     match entry {
                         Ok(e) => self.taps.push(e),
@@ -321,9 +325,6 @@ impl Worker {
                                 Some(format!("tap failed to start ({})", panic_text(e.as_ref())))
                         }
                     }
-                    // a new tap learns the tuning at once
-                    self.last_tuning = None;
-                    self.was_reading = false;
                 }
                 TapMsg::Remove(id) => self.taps.retain(|t| t.id != id),
             }
@@ -353,23 +354,7 @@ impl Worker {
             self.injected += 1;
             self.deliver_decode(d);
         }
-        if self.taps.is_empty() {
-            return Flow::Go;
-        }
-        let reading = self.running && self.source.is_some();
-        if reading != self.was_reading {
-            self.was_reading = reading;
-            self.emit_state(if reading {
-                &TapEvent::Started
-            } else {
-                &TapEvent::Stopped
-            });
-        }
-        let t = self.tuning();
-        if self.last_tuning != Some(t) {
-            self.last_tuning = Some(t);
-            self.emit_state(&TapEvent::Tuned(&t));
-        }
+        self.tell_state();
         Flow::Go
     }
     /// Ask each tap which events it wants now. A tap that is off gives a
@@ -390,23 +375,10 @@ impl Worker {
             self.tap_mask = TapMask(self.taps.iter().fold(0, |m, t| m | t.mask.0));
         }
     }
-    fn taps_changed(&mut self) {
+    pub(super) fn taps_changed(&mut self) {
         self.tap_mask = TapMask(self.taps.iter().fold(0, |m, t| m | t.mask.0));
         self.tap_names = Arc::new(self.taps.iter().map(|t| t.name.clone()).collect());
         self.dirty = true;
-    }
-    /// Give an event that does not borrow the worker to the taps.
-    pub(super) fn emit_state(&mut self, ev: &TapEvent<'_>) {
-        let mut taps = std::mem::take(&mut self.taps);
-        let err = dispatch(&mut taps, ev, &mut self.tap_commands);
-        self.taps = taps;
-        self.after_dispatch(err);
-    }
-    pub(super) fn after_dispatch(&mut self, err: Option<String>) {
-        if let Some(e) = err {
-            self.error = Some(e);
-            self.taps_changed();
-        }
     }
     /// The description of the mode in use. The registry is searched only
     /// after a mode change (it is a linear search through all modes).

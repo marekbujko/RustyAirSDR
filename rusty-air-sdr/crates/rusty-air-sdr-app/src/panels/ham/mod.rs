@@ -138,12 +138,18 @@ fn load_json<T: for<'de> Deserialize<'de> + Default>(s: &str) -> T {
     serde_json::from_str(s).unwrap_or_default()
 }
 
-fn pick_file(title: &str, ext: &[&str]) -> Option<PathBuf> {
-    crate::filedlg::FileDialog::new()
-        .set_title(title)
-        .add_filter("Files", ext)
-        .add_filter("All files", &["*"])
-        .pick_file()
+fn dialog(title: &str, ext: &[&str]) -> crate::filedlg::FileDialog {
+    crate::filedlg::FileDialog::new().set_title(title).add_filter("Files", ext).add_filter("All files", &["*"])
+}
+
+/// A file that is read now, for the button with this title (`filedlg::read_file`).
+fn read_file(clicked: bool, title: &str, ext: &[&str]) -> Option<PathBuf> {
+    crate::filedlg::read_file(title, clicked, || dialog(title, ext))
+}
+
+/// The same for a file whose path is kept.
+fn keep_file(clicked: bool, title: &str, ext: &[&str]) -> Option<PathBuf> {
+    crate::filedlg::keep_file(title, clicked, std::path::Path::new(""), || dialog(title, ext))
 }
 
 fn save_file(title: &str, name: &str) -> Option<PathBuf> {

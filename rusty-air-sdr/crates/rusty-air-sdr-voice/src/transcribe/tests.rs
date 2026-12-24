@@ -284,3 +284,30 @@ fn programs() {
     assert!(left.is_empty(), "temporary files stay: {left:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Another source at once, with no `Stopped`: what was said before it is not joined to what comes after.
+#[test]
+fn a_source_that_opens_again_ends_the_transmission() {
+    let t = Transcriber::new(TranscribeConfig { enabled: true, ..Default::default() }, Arc::new(TranscriptStore::new()));
+    t.set_engine(Some(fake("hello there")));
+    let any = |s: &str| s.to_owned();
+    t.set_routes(vec![Route { mode_id: any("*"), feed: true, mode: any("audio"), domain: any(""), channel: any(""), reject_music: false }]);
+    let (tx, rx) = bounded::<Msg>(16);
+    let mut tap = super::tap::TranscribeTap {
+        tx,
+        shared: t.shared.clone(),
+        freq: 145.5e6,
+        mode: "nfm".into(),
+        ver: 0,
+        src: None,
+        clock: None,
+        stopped: false,
+    };
+    let a = rusty_air_sdr_core::AudioBlock { rate: 8000, channels: 1, samples: vec![0.1; 80] };
+    let mut ctx = TapCtx::default();
+    for ev in [TapEvent::Started, TapEvent::Audio(&a), TapEvent::Started, TapEvent::Audio(&a)] {
+        tap.event(&ev, &mut ctx);
+    }
+    let got: Vec<_> = rx.try_iter().map(|m| matches!(m, Msg::End { .. })).collect();
+    assert_eq!(got, [false, true, false], "sound, the end, sound");
+}

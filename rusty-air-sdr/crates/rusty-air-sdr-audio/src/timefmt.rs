@@ -92,6 +92,13 @@ impl Utc {
     }
 }
 
+/// "2026-10-17T10:15:00.250Z": as [`Utc::iso`], with the milliseconds.
+pub fn iso_ms(t: SystemTime) -> String {
+    let ms = t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
+    let iso = Utc::from_unix(ms / 1000).iso();
+    format!("{}.{:03}Z", iso.trim_end_matches('Z'), ms % 1000)
+}
+
 /// Seconds since the Unix epoch now.
 pub fn unix_now() -> i64 {
     SystemTime::now()
@@ -118,6 +125,8 @@ mod tests {
         assert_eq!(Utc::from_unix(0).iso(), "1970-01-01T00:00:00Z");
         assert_eq!(Utc::from_unix(951_782_400).iso(), "2000-02-29T00:00:00Z");
         assert_eq!(Utc::from_unix(1_792_232_100).stamp(), "20261017-101500");
+        let t = UNIX_EPOCH + std::time::Duration::from_millis(1_792_232_100_050);
+        assert_eq!(iso_ms(t), "2026-10-17T10:15:00.050Z");
         assert_eq!(Utc::from_unix(-1).iso(), "1969-12-31T23:59:59Z");
     }
 

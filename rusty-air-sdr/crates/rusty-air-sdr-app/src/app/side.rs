@@ -107,7 +107,10 @@ impl RustyAirSdrApp {
                     self.mode_picked_now(ui.ctx());
                 }
             });
-            mark_section(ui, Anchor::Modes, &r);
+            // the phone has a tab for it
+            if !self.mobile.on {
+                mark_section(ui, Anchor::Modes, &r);
+            }
         });
     }
 
