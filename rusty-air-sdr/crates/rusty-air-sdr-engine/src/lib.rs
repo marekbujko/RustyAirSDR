@@ -268,10 +268,10 @@ pub struct Snapshot {
     pub tables: Arc<Vec<Arc<TableOut>>>,
     /// The station that the receivers got.
     pub station: Station,
-    /// Increments each time the engine tuned by itself (a receiver's
-    /// `RxOutput::retune`, or a tap's command): the UI then takes `center`
-    /// and `offset` from the snapshot.
+    /// Counts the times the engine tuned by itself (`RxOutput::retune`, a tap): the UI takes `center` and `offset` from here.
     pub tune_seq: u64,
+    /// The part of `tune_seq` of a receiver that follows its signal (fine tuning of FM broadcast).
+    pub follow_seq: u64,
     /// The names of the taps now in use.
     pub taps: Arc<Vec<String>>,
     /// What the open source can change (None: no source is open).
