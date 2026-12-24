@@ -25,6 +25,10 @@ const RESOLUTIONS: [f64; 10] = [0.0, 0.5, 1.0, 2.5, 5.0, 10.0, 25.0, 50.0, 100.0
 /// beside them, as SigDigger's window.
 const WIDE: f32 = 980.0;
 
+/// The width of the note under Relative BW (points): about its slider with
+/// the value, so that the note does not widen the column.
+const KEEP_NOTE_W: f32 = 240.0;
+
 const HELP: &[&str] = &[
     "The radio hops over the range step by step; each step is one capture of the radio's sample rate. The steps are put side by side into one spectrum and one waterfall line.",
     "A range narrower than one capture needs no hop: the panorama then shows it at the resolution you pick.",
@@ -195,6 +199,14 @@ impl PanoPanel {
         .labelled_by(name.id);
         s.keep_pct = if keep < 30.0 { 0.0 } else { keep };
         ui.end_row();
+        if let Some(own) = s.keep_over_own(cx.source, cx.mode) {
+            ui.label("");
+            ui.vertical(|ui| {
+                ui.set_max_width(ui.available_width().min(KEEP_NOTE_W));
+                ui.label(format!("Over {own:.0} % dark stripes can show where the steps meet, mostly on busy bands. Set {own:.0} % or less to avoid them."));
+            });
+            ui.end_row();
+        }
 
         let name = ui.label("Walk strategy");
         let walk = |r: bool| if r { "Stochastic" } else { "Progressive" };

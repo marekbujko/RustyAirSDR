@@ -283,9 +283,7 @@ impl FastScanTap {
         self.buf.clear();
         if !self.fixed {
             let Some(mut c) = self.hop_centre() else { return };
-            if self.start.as_ref().is_some_and(|s| s.continuous) {
-                c += self.jitter_hz();
-            }
+            c += self.beside_hz();
             self.centre = c;
             out.push(Command::SetCenter(c));
             let from = self.tuning.map_or(f64::NAN, |t| t.center);
