@@ -4,7 +4,8 @@
 //! Second mode (port of the C++ `engine_secondary.cpp`): a second receiver
 //! on the same capture, at its own antenna frequency. Its decodes go to the
 //! same queue as those of the first mode. Its sound stays off unless asked
-//! for; then it plays in place of the sound of the first mode.
+//! for; then it plays in place of the sound of the first mode, together with
+//! the Scan channels that play (mix.rs). The taps get only the second mode's.
 
 use super::*;
 

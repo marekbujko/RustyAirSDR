@@ -11,6 +11,7 @@ impl Worker {
         self.source = None;
         self.retry_at = None;
         self.pace = None;
+        self.clear_mix();
     }
     pub(super) fn retryable(&self) -> bool {
         matches!(

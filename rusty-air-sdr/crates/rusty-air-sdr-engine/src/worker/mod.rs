@@ -36,6 +36,7 @@ mod faults;
 mod finder;
 mod flush;
 mod input;
+mod mix;
 mod pipeline;
 mod playback;
 mod radio;
@@ -226,6 +227,8 @@ pub(crate) struct Worker {
     outside: bool,
     /// Listening channels (`Command::SetListen`).
     listen: Vec<listen::ListenChan>,
+    /// The sound of the channels that play and of the second mode (mix.rs).
+    mix: mix::OutMix,
     /// Decodes delivered since the start (all paths) and of them the injected ones.
     decodes: u64,
     injected: u64,

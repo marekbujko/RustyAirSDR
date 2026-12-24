@@ -63,6 +63,7 @@ impl Worker {
             self.audio_device = d;
             // close the old output first: some drivers open one stream at a time
             self.audio = None;
+            self.clear_mix();
             self.audio_tried = false;
             self.audio_error = None;
             self.dirty = true;
@@ -232,6 +233,7 @@ impl Worker {
             self.listen_step(&buf[..n]);
             self.buf = buf;
         }
+        self.mix_step(n);
 
         if self.audio_waits() {
             // sound of a file waits for the sound card

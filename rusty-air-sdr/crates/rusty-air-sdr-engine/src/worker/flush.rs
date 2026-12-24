@@ -10,10 +10,11 @@ impl Worker {
     /// decodes, and the sound of a call that was on the air at the end).
     /// The taps get all of it; a paced file waits until the sound card has it.
     pub(super) fn flush_receivers(&mut self) -> Flow {
-        let steps: [fn(&mut Worker) -> Flow; 3] = [
+        let steps: [fn(&mut Worker) -> Flow; 4] = [
             Worker::flush_receiver,
             Worker::second_flush,
             Worker::listen_flush,
+            Worker::mix_flush,
         ];
         for f in steps {
             if let Flow::Quit = f(self) {

@@ -23,6 +23,7 @@ mod detail;
 mod eof;
 mod failures;
 mod gain_stages;
+mod mix;
 mod new_input;
 mod radio;
 mod search;

@@ -4,7 +4,8 @@
 //! Sound to the taps and the sound card. A radio never waits for the
 //! device: the clock correction of `crate::audio` holds the ring at its
 //! target. A file loses no sound: it waits for the device, and the engine
-//! answers commands during that wait.
+//! answers commands during that wait. While Scan channels play, their sound
+//! and that of the second mode go to the card as one (mix.rs).
 
 use super::*;
 use crate::audio::Wait;
@@ -53,7 +54,8 @@ impl Worker {
         }
     }
 
-    /// Resample a block for the sound card and queue it (`push_frames`).
+    /// Resample a block for the sound card and queue it (`push_frames`);
+    /// while channels play it goes into their mix (mix.rs).
     fn audio_out(&mut self, a: &AudioBlock, whole: bool) -> Flow {
         let Some((dev, rs)) = self.audio.as_mut() else {
             return Flow::Go;
@@ -63,6 +65,11 @@ impl Worker {
         let mut frames = std::mem::take(&mut self.audio_frames);
         frames.clear();
         rs.process(a, &mut frames);
+        if self.mixes() {
+            self.mix.add_main(&frames);
+            self.audio_frames = frames;
+            return Flow::Go;
+        }
         if let Some(c) = self.cleanup.as_mut() {
             c.process(frames.as_flattened_mut());
         }

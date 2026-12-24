@@ -184,6 +184,7 @@ impl Worker {
             second_faults: Default::default(),
             outside: false,
             listen: Vec::new(),
+            mix: Default::default(),
             decodes: 0,
             injected: 0,
             cleanup: None,

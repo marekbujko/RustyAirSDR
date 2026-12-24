@@ -6,8 +6,9 @@
 //! own antenna frequency, all at the same time. Each channel measures its
 //! level, says when its receiver hears a voice call, and gives its
 //! decodes to the queue of the first mode. The sound of the channels that
-//! play is mixed and plays in place of the sound of the first mode. The
-//! sound of a channel can also go to a queue (a recording).
+//! play is mixed (mix.rs) and plays in place of the sound of the first mode,
+//! together with that of a second mode that plays. The sound of a channel can
+//! also go to a queue (a recording).
 //!
 //! The second mode (`second.rs`) is one receiver; this is a set of them.
 //! A channel runs only while its frequency is in the captured band.
@@ -59,7 +60,9 @@ pub(super) struct ListenChan {
     center: Hz,
     shift: Hz,
     state: ListenState,
-    rs: Option<AudioResampler>,
+    pub(super) rs: Option<AudioResampler>,
+    /// Where its next piece of sound goes in `Worker::mix`.
+    pub(super) at: usize,
 }
 
 /// Part of the band that a channel must be in (as the second mode).
@@ -79,17 +82,6 @@ pub(super) fn power_db(x: &[Complex32]) -> Option<f32> {
         .sum::<f32>()
         / x.len() as f32;
     Some(10.0 * p.max(1e-20).log10())
-}
-
-/// Add `b` into `mix` (frame by frame; `mix` grows to the longer one).
-pub(super) fn mix_into(mix: &mut Vec<[f32; 2]>, b: &[[f32; 2]]) {
-    if mix.len() < b.len() {
-        mix.resize(b.len(), [0.0; 2]);
-    }
-    for (m, x) in mix.iter_mut().zip(b) {
-        m[0] = (m[0] + x[0]).clamp(-1.0, 1.0);
-        m[1] = (m[1] + x[1]).clamp(-1.0, 1.0);
-    }
 }
 
 impl Worker {
@@ -115,6 +107,7 @@ impl Worker {
                         ..ListenState::default()
                     },
                     rs: None,
+                    at: 0,
                 },
             };
             if registry::info(s.mode).is_none() {
@@ -146,7 +139,8 @@ impl Worker {
         let center = self.tuned_center();
         let (rate, station) = (self.rate, self.station.clone());
         let mut chans = std::mem::take(&mut self.listen);
-        let mut mix = self.new_mix();
+        let dev = self.mix_dev();
+        let mut decodes = Vec::new();
         for c in &mut chans {
             if !c.sync(rate, center, &station, &self.f.make_receiver) {
                 continue;
@@ -184,30 +178,32 @@ impl Worker {
                     continue;
                 }
             }
-            c.take_output(&mut out, &mut mix);
+            c.take_output(&mut out, dev, &mut self.mix, &mut decodes);
             if let Some(p) = c.p.as_mut() {
                 p.out = out;
             }
         }
         self.listen = chans;
-        let _ = self.play_mix(mix, false);
+        self.listen_decodes(decodes);
     }
 
     /// The input ended: the decodes and the sound that each channel's
-    /// receiver still holds (a call that was on the air at the end).
+    /// receiver still holds (a call that was on the air at the end). The
+    /// sound waits in the mix for `mix_flush`.
     pub(super) fn listen_flush(&mut self) -> Flow {
         if self.listen.is_empty() {
             return Flow::Go;
         }
         let mut chans = std::mem::take(&mut self.listen);
-        let mut mix = self.new_mix();
+        let dev = self.mix_dev();
+        let mut decodes = Vec::new();
         for c in &mut chans {
             let Some(p) = c.p.as_mut() else { continue };
             let rx = &mut p.rx;
             match catch_unwind(AssertUnwindSafe(|| (rx.flush(), rx.status()))) {
                 Ok((mut out, st)) => {
                     c.state.status = st;
-                    c.take_output(&mut out, &mut mix);
+                    c.take_output(&mut out, dev, &mut self.mix, &mut decodes);
                 }
                 Err(e) => {
                     c.state.note = Some(format!(
@@ -219,56 +215,35 @@ impl Worker {
             }
         }
         self.listen = chans;
-        self.play_mix(mix, true)
+        self.listen_decodes(decodes);
+        Flow::Go
     }
 
-    /// An empty mix, at the rate of the sound card and with its clock correction (as `play_audio`).
-    fn new_mix(&self) -> Mix {
-        Mix {
-            dev: self.audio.as_ref().map(|(d, _)| (d.rate(), d.feed.trim())),
-            frames: Vec::new(),
-            played: false,
-            decodes: Vec::new(),
-        }
+    /// The rate of the sound card and its clock correction (as `play_audio`).
+    fn mix_dev(&self) -> Option<(u32, f64)> {
+        self.audio.as_ref().map(|(d, _)| (d.rate(), d.feed.trim()))
     }
 
-    /// The decodes of the channels to the queue, their mixed sound to the
-    /// speakers (`whole`: the end of a file, as `push_frames`).
-    fn play_mix(&mut self, mix: Mix, whole: bool) -> Flow {
-        for d in mix.decodes {
+    /// The decodes of the channels to the queue.
+    fn listen_decodes(&mut self, decodes: Vec<Decode>) {
+        for d in decodes {
             self.deliver_decode(d);
         }
         self.dirty = true;
-        let mut frames = mix.frames;
-        if !mix.played || self.audio.is_none() {
-            return Flow::Go;
-        }
-        if let Some(cl) = self.cleanup.as_mut() {
-            cl.process(frames.as_flattened_mut());
-        }
-        self.push_frames(&frames, whole)
     }
 }
 
-/// What the channels gave in one block: their decodes and their mixed sound.
-struct Mix {
-    /// The rate of the sound card and its clock correction.
-    dev: Option<(u32, f64)>,
-    frames: Vec<[f32; 2]>,
-    played: bool,
-    decodes: Vec<Decode>,
-}
-
 impl ListenChan {
-    /// One output of the receiver: its decodes to the mix, its sound to the
-    /// recording queue and, when the channel plays, into the mix.
-    fn take_output(&mut self, out: &mut RxOutput, mix: &mut Mix) {
+    /// One output of the receiver: its decodes to `decodes`, its sound to the
+    /// recording queue and, when the channel plays, into the mix (`dev`: the
+    /// rate of the sound card and its clock correction).
+    fn take_output(&mut self, out: &mut RxOutput, dev: Option<(u32, f64)>, mix: &mut mix::OutMix, decodes: &mut Vec<Decode>) {
         out.retune = None; // a channel never moves the radio
         // its calls' own sound (`streams`) is not dispatched, at a block or at the end: a stream is named only by its
         // slot, so the call recorder would file it under a call of the first mode; the channel's sound has `audio_out`
         out.streams.clear();
         self.state.decodes += out.decodes.len() as u64;
-        mix.decodes.append(&mut out.decodes);
+        decodes.append(&mut out.decodes);
         let audio = out.audio.take();
         self.state.sound = audio.is_some();
         let Some(a) = audio else { return };
@@ -276,14 +251,13 @@ impl ListenChan {
             let _ = tx.try_send(a.clone());
         }
         if self.spec.play
-            && let Some((r, trim)) = mix.dev
+            && let Some((r, trim)) = dev
         {
             let rs = self.rs.get_or_insert_with(|| AudioResampler::new(r));
             rs.set_trim(trim);
             let mut frames = Vec::new();
             rs.process(&a, &mut frames);
-            mix_into(&mut mix.frames, &frames);
-            mix.played = true;
+            mix.add(&mut self.at, &frames);
         }
     }
 
@@ -359,12 +333,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn power_and_mix() {
+    fn power_in_db() {
         let x = vec![Complex32::new(0.1, 0.0); 100];
         assert!((power_db(&x).unwrap() + 20.0).abs() < 0.01);
         assert_eq!(power_db(&[]), None);
-        let mut m = vec![[0.5, 0.5]];
-        mix_into(&mut m, &[[0.7, -0.2], [0.1, 0.1]]);
-        assert_eq!(m, vec![[1.0, 0.3], [0.1, 0.1]]);
     }
 }
