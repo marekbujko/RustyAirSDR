@@ -534,10 +534,11 @@ mode reports its first call.
 
 Report one decode at the start of the call, with `source`, `destination` or `talkgroup`, and `voice` = `on`. Report one
 at the end, with the same fields and `duration_s`, and without `voice`. When a decode has none of `source`,
-`destination`, `talkgroup` and `call_id`, it does not start a call. A call without `voice` = `on` ends when no decode of
+`destination`, `talkgroup` and `call_id`, it does not start a call. A decode with `source` and `destination` only is a
+message, not a call: `voice`, `duration_s` or `talkgroup` makes it a call. A call without `voice` = `on` ends when no decode of
 it comes for 5 seconds.
 
-A table with the key `quality` and the two columns `Item` and `Value` is not in the Tables tab: the Receiver tab shows
+A table with the key `quality` and the two columns `Item` and `Value` is not in the Tables tab: the Reception tab shows
 it. Its title is the verdict: `decoding well`, `decoding with errors` or `not decoding`.
 
 ## 7. Write a speech codec

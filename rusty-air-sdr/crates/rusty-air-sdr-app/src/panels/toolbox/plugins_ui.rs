@@ -128,7 +128,8 @@ impl PluginsPanel {
                 ui,
                 format!(
                     "Safe mode is on, because {}. The file says which plugins are disabled, so that is not known now. \
-                     Refresh reads it again. All plugins load again when you turn Safe mode off; disable those that you do not want first.",
+                     Refresh reads it again. A change here replaces a damaged file. Then every plugin \
+                     loads that you do not disable.",
                     self.state.damaged
                 ),
             );

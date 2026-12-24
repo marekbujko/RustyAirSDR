@@ -4,6 +4,7 @@
 //! What the receiver does now, in one word that is the same in every place (docs/UI_DESIGN.md, "The state of
 //! reception").
 
+use crate::widgets::tone::Tone;
 use egui::{Color32, RichText, Ui};
 use rusty_air_sdr_engine::Snapshot;
 
@@ -76,7 +77,7 @@ impl RxState {
                 ui.colored_label(Color32::from_rgb(110, 200, 120), self.word());
             }
             RxState::Error => {
-                ui.colored_label(ui.visuals().error_fg_color, self.word());
+                ui.colored_label(Tone::Error.color(ui), self.word());
             }
             _ => {
                 ui.weak(self.word()).on_hover_text(match self {

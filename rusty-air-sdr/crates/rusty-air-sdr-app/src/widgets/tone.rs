@@ -19,8 +19,8 @@ impl Tone {
     pub fn color(self, ui: &Ui) -> Color32 {
         let (dark, light) = match self {
             Tone::Good => ((110, 200, 120), (30, 120, 55)),
-            Tone::Attention => ((230, 170, 60), (140, 85, 0)),
-            Tone::Error => ((255, 110, 100), (190, 40, 35)),
+            Tone::Attention => return crate::colors::attention(ui.visuals()),
+            Tone::Error => return crate::colors::error(ui.visuals()),
             Tone::Weak => return ui.visuals().weak_text_color(),
         };
         let (r, g, b) = if ui.visuals().dark_mode { dark } else { light };
