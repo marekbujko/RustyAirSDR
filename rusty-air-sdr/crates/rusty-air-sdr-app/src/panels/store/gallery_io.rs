@@ -45,7 +45,7 @@ impl Pixels {
     }
 }
 
-pub(super) fn write_png(path: &Path, w: u32, h: u32, rgba: &[u8]) -> Result<u64, String> {
+pub fn write_png(path: &Path, w: u32, h: u32, rgba: &[u8]) -> Result<u64, String> {
     if w == 0 || h == 0 || rgba.len() != w as usize * h as usize * 4 {
         return Err("the picture has no pixels".into());
     }

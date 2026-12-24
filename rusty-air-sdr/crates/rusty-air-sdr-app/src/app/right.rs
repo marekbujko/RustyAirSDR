@@ -45,9 +45,24 @@ impl RustyAirSdrApp {
     /// receiver again.
     pub(super) fn reset_mode(&mut self) {
         self.s.params.remove(self.s.mode.0);
+        let pictures = self.snap.mode == Some(self.s.mode) && !self.snap.images.is_empty();
+        crate::notice::show(
+            &self.egui_ctx,
+            match (pictures, self.keeps_pictures()) {
+                (false, _) => "The settings of this mode are back to their defaults.",
+                (true, true) => "The settings of this mode are back to their defaults. The Images tab starts empty; the finished pictures are in Data > Images.",
+                (true, false) => "The settings of this mode are back to their defaults. The Images tab starts empty.",
+            },
+        );
         self.sent.mode = None; // sync sends SetMode again: a new receiver
         self.params = Default::default();
         self.text.clear();
+    }
+
+    /// Data > Images keeps the finished pictures (its switch).
+    fn keeps_pictures(&self) -> bool {
+        let saved = self.panels.iter().find(|p| p.id() == "store_gallery").and_then(|p| p.save());
+        saved.and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).and_then(|v| v["collect"].as_bool()).unwrap_or(true)
     }
 
     /// `--show <tab>:<mode>` (for screenshots): open that tab of the right panel in that mode. The tabs: settings,
@@ -226,9 +241,26 @@ impl RustyAirSdrApp {
                         .on_hover_text("Put the settings of this mode back to their defaults and start its receiver again")
                         .clicked()
                     {
-                        self.reset_mode();
+                        // pictures that are kept nowhere else cannot come back
+                        if here && !snap.images.is_empty() && !self.keeps_pictures() {
+                            self.extras.ask_reset = Some(mode);
+                        } else {
+                            self.reset_mode();
+                        }
                     }
                 });
+                if self.extras.ask_reset == Some(mode) {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(format!("Reset {} and delete the {} pictures of its Images tab? They are not kept in Data > Images.", registry::name(mode), snap.images.len()));
+                        if ui.button("Cancel").clicked() {
+                            self.extras.ask_reset = None;
+                        }
+                        if ui.button("Reset").clicked() {
+                            self.extras.ask_reset = None;
+                            self.reset_mode();
+                        }
+                    });
+                }
                 let limit = self.s.simple.then_some(SIMPLE_PARAMS);
                 let known = here && snap.running && !snap.starting && !snap.failed;
                 if snap.params.is_empty() && !known {
@@ -242,7 +274,16 @@ impl RustyAirSdrApp {
                 }
             }
             Tab::Text => self.text.ui(ui, &empty),
-            Tab::Images => self.images.ui(ui, if here { &snap.images } else { &[] }, &empty),
+            Tab::Images => {
+                if self.mobile.on {
+                    crate::widgets::phone_bar::touch_sized(ui);
+                }
+                let kept = self.keeps_pictures();
+                self.images.ui(ui, if here { &snap.images } else { &[] }, kept, &empty);
+                if std::mem::take(&mut self.images.open_kept) {
+                    self.open_panel("store_gallery");
+                }
+            }
             Tab::Tables => {
                 if self.tables.ui(ui, if here { &tables } else { &[] }, &empty) {
                     self.save_tables();
@@ -280,20 +321,23 @@ impl RustyAirSdrApp {
                 }
                 let band = self.band();
                 let (lo, hi) = self.channel_band();
+                // the dial of a sideband mode belongs to its channel: the edge of the signal is there
+                let (from, to) = (lo.min(0.0), hi.max(0.0));
                 let cx = ReceiverCtx {
                     spectrum: &snap.spectrum,
                     seq: snap.spectrum_seq,
                     center: band.center,
                     rate: band.rate,
-                    channel: band.center + self.s.offset + 0.5 * (lo + hi),
-                    channel_width: hi - lo,
+                    channel: band.center + self.s.offset + 0.5 * (from + to),
+                    channel_width: to - from,
                     running: snap.running && !snap.starting && !snap.failed,
                     state: empty.rx,
                     status: &snap.receiver_status,
                     quality,
                 };
                 if let Some(f) = self.receiver.ui(ui, &cx) {
-                    self.set_offset(f - band.center);
+                    // the carrier comes into the middle of the channel: on a sideband that is beside the dial
+                    self.set_offset(f - band.center - 0.5 * (lo + hi));
                 }
             }
         }

@@ -153,6 +153,12 @@ fn age_text(secs: u64) -> String {
     }
 }
 
+/// A carrier of which a part is in the channel (`half` of its width on each side of `channel`): it is the signal that the
+/// receiver has, or an edge of it, and no other station to tune to.
+fn in_channel(freq: Hz, width: f64, channel: Hz, half: f64) -> bool {
+    (freq - channel).abs() <= 1.05 * half + 0.5 * width
+}
+
 impl ReceiverPanel {
     /// Draw the tab. Returns the frequency of a carrier the user tunes to.
     pub fn ui(&mut self, ui: &mut Ui, cx: &ReceiverCtx<'_>) -> Option<Hz> {
@@ -177,7 +183,7 @@ impl ReceiverPanel {
                 }
                 ui.end_row();
                 for c in list.iter().filter(|c| c.on_air || !self.on_air_only) {
-                    let mine = (c.freq - cx.channel).abs() <= half.max(0.5 * c.width_hz);
+                    let mine = in_channel(c.freq, c.width_hz, cx.channel, half);
                     if ui.add_enabled(!mine, egui::Button::new("Tune").small()).on_hover_text(format!("Put the channel on {}", format_freq(c.freq))).clicked() {
                         tune = Some(c.freq);
                     }
@@ -210,6 +216,14 @@ impl ReceiverPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// SSTV on 14.230 MHz upper sideband: its picture signal and the weak edge of it at the dial are one signal.
+    #[test]
+    fn the_edge_of_the_own_signal_is_no_other_carrier() {
+        let own = |f: f64, w: f64| in_channel(f, w, 14.2315e6, 1500.0);
+        assert!(own(14.2318e6, 1300.0) && own(14.22998e6, 100.0));
+        assert!(!own(14.2243e6, 50.0) && !own(14.2359e6, 50.0));
+    }
 
     /// A click on the "codec missing" badge is given to the app one time.
     #[test]
