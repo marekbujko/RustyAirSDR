@@ -138,7 +138,10 @@ fn write(path: &Path, rx: &Receiver<AudioBlock>, error: &Mutex<String>, stop: &A
         {
             continue; // the mode changed its rate: the file keeps the first one
         }
-        if let Some(Err(e)) = w.as_mut().map(|(x, _)| x.write_f32(&b.samples)) {
+        if let Some((x, _)) = w.as_mut()
+            && let Err(e) = x.write_f32(&b.samples)
+        {
+            x.failed();
             fail(e.to_string());
             return;
         }
@@ -147,7 +150,7 @@ fn write(path: &Path, rx: &Receiver<AudioBlock>, error: &Mutex<String>, stop: &A
             return;
         }
     }
-    if let Some(Err(e)) = w.map(|(x, _)| x.finish().and_then(|_| Ok(storage::check(path)?))) {
+    if let Some(Err(e)) = w.map(|(x, _)| x.finish_file()) {
         fail(e.to_string());
     }
 }

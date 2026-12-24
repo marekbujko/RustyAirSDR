@@ -80,7 +80,7 @@ pub(super) struct RecorderPanel {
     /// The seconds of [`Self::paused`] that the user was told.
     pub(super) pause_told: [f64; 2],
     /// The errors of the IQ and the audio recording that the user was told.
-    pub(super) error_told: [String; 2],
+    pub(super) errors_told: super::record_slot::ErrorsTold,
 }
 
 impl RecorderPanel {
