@@ -318,7 +318,7 @@ impl VideoGenPanel {
                             .desired_width(150.0),
                     );
                     let clicked = ui.button("File...").clicked();
-                    if let Some(p) = crate::filedlg::keep_file("videogen-logo", clicked, || crate::filedlg::FileDialog::new().add_filter("Pictures", &PICTURE_EXTENSIONS)) {
+                    if let Some(p) = crate::filedlg::keep_file("videogen-logo", clicked, std::path::Path::new(&b.text), || crate::filedlg::FileDialog::new().add_filter("Pictures", &PICTURE_EXTENSIONS)) {
                         b.text = p.to_string_lossy().to_string();
                     }
                 });

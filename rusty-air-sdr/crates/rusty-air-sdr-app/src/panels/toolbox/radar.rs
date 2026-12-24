@@ -309,7 +309,7 @@ impl RadarPanel {
             let pick = |path: &mut String, what: &str, ui: &mut Ui| {
                 ui.horizontal(|ui| {
                     let clicked = ui.button(what).clicked();
-                    if let Some(p) = crate::filedlg::keep_file(what, clicked, || crate::filedlg::FileDialog::new().add_filter("cf32", &["cf32", "raw", "bin", "iq"])) {
+                    if let Some(p) = crate::filedlg::keep_file(what, clicked, std::path::Path::new(path.as_str()), || crate::filedlg::FileDialog::new().add_filter("cf32", &["cf32", "raw", "bin", "iq"])) {
                         *path = p.display().to_string();
                     }
                     ui.label(if path.is_empty() { "-" } else { path.as_str() });

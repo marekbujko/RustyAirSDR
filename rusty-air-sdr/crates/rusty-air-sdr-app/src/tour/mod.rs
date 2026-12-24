@@ -147,7 +147,8 @@ pub const TOURS: &[Tour] = &[
                 Anchor::Spectrum,
                 "Peak hold",
                 "Peak hold (the Spectrum button above the plot) keeps the strongest level seen on each frequency, so short bursts stay visible while scanning.",
-            ),
+            )
+            .phone("Peak hold (in the Display button above the plot) keeps the strongest level seen on each frequency, so short bursts stay visible while scanning."),
         ],
     },
 ];

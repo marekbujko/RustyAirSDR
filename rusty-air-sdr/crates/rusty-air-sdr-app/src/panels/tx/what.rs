@@ -86,7 +86,7 @@ impl TxPanel {
             AudioIn::Wav => {
                 ui.horizontal_wrapped(|ui| {
                     let clicked = ui.button("WAV file...").clicked();
-                    if let Some(p) = crate::filedlg::keep_file("tx-wav", clicked, || crate::filedlg::FileDialog::new().add_filter("WAV", &["wav"])) {
+                    if let Some(p) = crate::filedlg::keep_file("tx-wav", clicked, self.s.wav.as_deref().unwrap_or(std::path::Path::new("")), || crate::filedlg::FileDialog::new().add_filter("WAV", &["wav"])) {
                         self.s.wav = Some(p);
                         self.wav_audio = None;
                     }

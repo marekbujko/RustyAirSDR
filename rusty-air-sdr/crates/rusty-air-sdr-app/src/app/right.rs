@@ -7,6 +7,7 @@
 use crate::widgets::rx_state::RxState;
 use super::RustyAirSdrApp;
 use crate::widgets::band_scan::{self, Action, Input, UiAction};
+use crate::widgets::images::finished;
 use crate::widgets::outputs::tables_csv;
 use crate::widgets::receiver::{self, ReceiverCtx};
 use rusty_air_sdr_core::TableOut;
@@ -45,7 +46,7 @@ impl RustyAirSdrApp {
     /// receiver again.
     pub(super) fn reset_mode(&mut self) {
         self.s.params.remove(self.s.mode.0);
-        let pictures = self.snap.mode == Some(self.s.mode) && !self.snap.images.is_empty();
+        let pictures = self.snap.mode == Some(self.s.mode) && finished(&self.snap.images) > 0;
         crate::notice::show(
             &self.egui_ctx,
             match (pictures, self.keeps_pictures()) {
@@ -247,7 +248,7 @@ impl RustyAirSdrApp {
                         .clicked()
                     {
                         // pictures that are kept nowhere else cannot come back
-                        if here && !snap.images.is_empty() && !self.keeps_pictures() {
+                        if here && finished(&snap.images) > 0 && !self.keeps_pictures() {
                             self.extras.ask_reset = Some(mode);
                         } else {
                             self.reset_mode();
@@ -256,7 +257,11 @@ impl RustyAirSdrApp {
                 });
                 if self.extras.ask_reset == Some(mode) {
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(format!("Reset {} and delete the {} pictures of its Images tab? They are not kept in Data > Images.", registry::name(mode), snap.images.len()));
+                        let pictures = match finished(&snap.images) {
+                            1 => "picture of its Images tab? It is".to_owned(),
+                            n => format!("{n} pictures of its Images tab? They are"),
+                        };
+                        ui.label(format!("Reset {} and delete the {pictures} not kept in Data > Images.", registry::name(mode)));
                         if ui.button("Cancel").clicked() {
                             self.extras.ask_reset = None;
                         }

@@ -93,7 +93,7 @@ impl VideoGenPanel {
                 row(ui, "Picture", "A PNG, JPEG or BMP file, or a folder of them (shown in name order).", |ui| {
                     ui.add(egui::TextEdit::singleline(&mut c.path).desired_width(220.0));
                     let clicked = ui.button("File...").clicked();
-                    if let Some(p) = crate::filedlg::keep_file("videogen-picture", clicked, || crate::filedlg::FileDialog::new().add_filter("Pictures", &PICTURE_EXTENSIONS)) {
+                    if let Some(p) = crate::filedlg::keep_file("videogen-picture", clicked, std::path::Path::new(&c.path), || crate::filedlg::FileDialog::new().add_filter("Pictures", &PICTURE_EXTENSIONS)) {
                         c.path = p.to_string_lossy().to_string();
                     }
                     if ui.button("Folder...").clicked()

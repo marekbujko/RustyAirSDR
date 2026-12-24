@@ -326,4 +326,11 @@ fn a_guided_tour_goes_through_the_tabs_of_the_phone() {
         h.run();
         assert_eq!(h.state().0.tour_state(), None);
     }
+    // the user goes to another tab: the tour ends and does not pull them back
+    let mut h = harness(new_app(), PHONE);
+    h.state_mut().0.tour_start(Some(0));
+    h.run();
+    h.state_mut().0.show_phone_tab(PhoneTab::More);
+    h.run();
+    assert_eq!((h.state().0.tour_state(), h.state().0.mobile.tab), (None, PhoneTab::More));
 }

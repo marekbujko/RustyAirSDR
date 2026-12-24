@@ -149,7 +149,7 @@ fn read_file(clicked: bool, title: &str, ext: &[&str]) -> Option<PathBuf> {
 
 /// The same for a file whose path is kept.
 fn keep_file(clicked: bool, title: &str, ext: &[&str]) -> Option<PathBuf> {
-    crate::filedlg::keep_file(title, clicked, || dialog(title, ext))
+    crate::filedlg::keep_file(title, clicked, std::path::Path::new(""), || dialog(title, ext))
 }
 
 fn save_file(title: &str, name: &str) -> Option<PathBuf> {

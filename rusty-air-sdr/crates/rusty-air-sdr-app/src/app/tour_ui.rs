@@ -32,6 +32,8 @@ pub(super) struct TourUi {
     waited: u8,
     /// Height of the callout in the last frame (to place it).
     height: f32,
+    /// The step whose part was on the screen.
+    seen: Option<usize>,
 }
 
 impl TourUi {
@@ -42,7 +44,7 @@ impl TourUi {
 
 impl Default for TourUi {
     fn default() -> Self {
-        TourUi { open: false, which: None, step: None, no_more: true, waited: 0, height: 150.0 }
+        TourUi { open: false, which: None, step: None, no_more: true, waited: 0, height: 150.0, seen: None }
     }
 }
 
@@ -148,10 +150,10 @@ impl RustyAirSdrApp {
         }
         tour::set_wanted(ctx, Some(steps[cur].anchor));
         if !a.has(steps[cur].anchor, frame) {
-            // on another tab of the phone
+            // on another tab of the phone; when it was there already, the user went to another page: the tour ends
             self.tour.waited += 1;
             match phone_tab(steps[cur].anchor) {
-                Some(tab) if self.tour.waited <= WAIT_FRAMES => {
+                Some(tab) if self.tour.waited <= WAIT_FRAMES && self.tour.seen != Some(cur) => {
                     self.close_sheets();
                     self.show_phone_tab(tab);
                 }
@@ -160,7 +162,7 @@ impl RustyAirSdrApp {
             ctx.request_repaint();
             return;
         }
-        self.tour.waited = 0;
+        (self.tour.waited, self.tour.seen) = (0, Some(cur));
         let screen = ctx.content_rect();
         let Some(part) = a.get(steps[cur].anchor).map(|p| p.expand(3.0).intersect(screen)).filter(Rect::is_positive) else {
             // the part comes into view

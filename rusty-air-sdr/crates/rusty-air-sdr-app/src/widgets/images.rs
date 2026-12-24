@@ -20,10 +20,13 @@ pub struct ImagesPanel {
 
 impl ImagesPanel {
     pub fn ui(&mut self, ui: &mut Ui, images: &[Arc<ImageOut>], kept: bool, empty: &Empty) {
-        ui.horizontal_wrapped(|ui| {
-            ui.weak(if kept { "Finished pictures are kept in" } else { "Pictures are not kept. Switch it on in" });
-            self.open_kept |= small_button(ui, "Data > Images…").clicked();
-        });
+        // live displays (video, a sky plot) are never kept, so nothing is promised for them
+        if images.is_empty() || finished(images) > 0 {
+            ui.horizontal_wrapped(|ui| {
+                ui.weak(if kept { "Finished pictures are kept in" } else { "Pictures are not kept. Switch it on in" });
+                self.open_kept |= small_button(ui, "Data > Images…").clicked();
+            });
+        }
         self.textures.retain(|k, _| images.iter().any(|i| &i.key == k));
         if images.is_empty() {
             empty.show(ui);
@@ -31,7 +34,7 @@ impl ImagesPanel {
         }
         let max_side = ui.ctx().input(|i| i.max_texture_side).max(64);
         egui::ScrollArea::vertical().id_salt("images-scroll").auto_shrink([false, false]).show(ui, |ui| {
-            // the newest first
+            // the newest first; a picture that the receiver updates stays in its place
             for img in images.iter().rev() {
                 if !img.is_valid() {
                     continue;
@@ -73,6 +76,11 @@ impl ImagesPanel {
             }
         });
     }
+}
+
+/// How many of these are pictures that Data > Images can keep.
+pub fn finished(images: &[Arc<ImageOut>]) -> usize {
+    images.iter().filter(|i| !rusty_air_sdr_store::gallery::is_live_key(&i.key)).count()
 }
 
 /// The image as an egui image, shrunk (nearest pixel) to fit `max_side`.
@@ -132,6 +140,12 @@ mod tests {
         assert_eq!(file_name("SSTV Robot 36 (87 lines)"), "SSTV_Robot_36.png");
         assert_eq!(file_name("../a/b"), "a_b.png");
         assert_eq!(file_name("(?)"), "picture.png");
+    }
+
+    #[test]
+    fn a_live_display_is_no_finished_picture() {
+        let pic = |k: &str| Arc::new(ImageOut { key: k.into(), title: k.into(), width: 20, height: 10, rgba: vec![255; 800], partial: false });
+        assert_eq!(finished(&[pic("video"), pic("sstv-1"), pic("dvb-constellation")]), 1);
     }
 
     #[test]

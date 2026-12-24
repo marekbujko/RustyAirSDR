@@ -154,9 +154,10 @@ fn age_text(secs: u64) -> String {
 }
 
 /// A carrier of which a part is in the channel (`half` of its width on each side of `channel`): it is the signal that the
-/// receiver has, or an edge of it, and no other station to tune to.
+/// receiver has, or an edge of it, and no other station to tune to. A wide one reaches in only a little: the station of
+/// the next channel is another one.
 fn in_channel(freq: Hz, width: f64, channel: Hz, half: f64) -> bool {
-    (freq - channel).abs() <= 1.05 * half + 0.5 * width
+    (freq - channel).abs() <= 1.05 * half + (0.5 * width).min(0.1 * half)
 }
 
 impl ReceiverPanel {
@@ -223,6 +224,8 @@ mod tests {
         let own = |f: f64, w: f64| in_channel(f, w, 14.2315e6, 1500.0);
         assert!(own(14.2318e6, 1300.0) && own(14.22998e6, 100.0));
         assert!(!own(14.2243e6, 50.0) && !own(14.2359e6, 50.0));
+        // the next channel of a 12.5 kHz raster, measured as wide as the channel
+        assert!(!in_channel(145.5125e6, 12_500.0, 145.5e6, 6_250.0));
     }
 
     /// A click on the "codec missing" badge is given to the app one time.

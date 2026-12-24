@@ -283,7 +283,7 @@ impl ModeBuilderPanel {
             let name_lbl = ui.label("Recording");
             ui.add(egui::TextEdit::singleline(&mut self.s.rec_path).desired_width(260.0).hint_text("IQ file: raw, WAV or SigMF")).labelled_by(name_lbl.id);
             let clicked = ui.button("Browse...").clicked();
-            if let Some(p) = crate::filedlg::keep_file("modebuilder-recording", clicked, crate::filedlg::FileDialog::new) {
+            if let Some(p) = crate::filedlg::keep_file("modebuilder-recording", clicked, std::path::Path::new(&self.s.rec_path), crate::filedlg::FileDialog::new) {
                 self.s.rec_path = p.display().to_string();
             }
             ui.add(egui::DragValue::new(&mut self.s.rec_rate).range(0.0..=100e6).speed(1000.0).prefix("Rate ").suffix(" Hz"))

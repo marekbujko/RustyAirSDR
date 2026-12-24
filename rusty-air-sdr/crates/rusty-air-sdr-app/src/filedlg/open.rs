@@ -26,13 +26,25 @@ pub fn read_file(key: &str, clicked: bool, dialog: impl FnOnce() -> FileDialog) 
     }
 }
 
+/// A copy that was replaced is deleted when it is larger than this, bytes (a recording). A small one stays, for a saved
+/// profile can still name it.
+#[cfg(any(target_os = "android", test))]
+const LARGE: u64 = 20_000_000;
+
 /// [`read_file`] for a file whose path is kept in the settings: on Android its copy goes into a folder that stays.
-pub fn keep_file(key: &str, clicked: bool, dialog: impl FnOnce() -> FileDialog) -> Option<PathBuf> {
+/// `before`: the path that the settings have now.
+pub fn keep_file(key: &str, clicked: bool, before: &std::path::Path, dialog: impl FnOnce() -> FileDialog) -> Option<PathBuf> {
     let p = read_file(key, clicked, dialog)?;
+    #[cfg(not(any(target_os = "android", test)))]
+    let _ = before;
     #[cfg(any(target_os = "android", test))]
     if let Some(files) = super::files_dir() {
-        return match keep(&p, &files.join("opened")) {
-            Ok(to) => Some(to),
+        let dir = files.join("opened");
+        return match keep(&p, &dir) {
+            Ok(to) => {
+                forget_large(before, &dir, LARGE);
+                Some(to)
+            }
             Err(e) => {
                 super::set_notice(format!("The file could not be kept: {e}."));
                 None
@@ -42,14 +54,24 @@ pub fn keep_file(key: &str, clicked: bool, dialog: impl FnOnce() -> FileDialog) 
     Some(p)
 }
 
-/// Moves the copy `p` into `dir`; a file of the same name there is the one of an earlier pick.
+/// Moves the copy `p` into `dir`, in the folder of its pick: another pick can have a file of the same name.
 #[cfg(any(target_os = "android", test))]
 fn keep(p: &std::path::Path, dir: &std::path::Path) -> std::io::Result<PathBuf> {
+    let pick = p.parent().unwrap_or(p);
+    let to = dir.join(pick.file_name().unwrap_or_default());
     std::fs::create_dir_all(dir)?;
-    let to = dir.join(p.file_name().unwrap_or_default());
-    std::fs::rename(p, &to)?;
-    crate::picker::discard(&[p.to_path_buf()]);
-    Ok(to)
+    std::fs::rename(pick, &to)?;
+    Ok(to.join(p.file_name().unwrap_or_default()))
+}
+
+/// Deletes the copy `p` in `dir` when it is larger than `large`.
+#[cfg(any(target_os = "android", test))]
+fn forget_large(p: &std::path::Path, dir: &std::path::Path, large: u64) {
+    if let Some(pick) = p.parent().filter(|d| d.parent() == Some(dir))
+        && p.metadata().is_ok_and(|m| m.len() > large)
+    {
+        let _ = std::fs::remove_dir_all(pick);
+    }
 }
 
 #[cfg(test)]
@@ -59,14 +81,21 @@ mod tests {
     #[test]
     fn a_kept_file_leaves_the_folder_of_the_picks() {
         let dir = std::env::temp_dir().join(format!("rasdr_keep_{}", std::process::id()));
+        let mut kept = Vec::new();
         for text in ["one", "two"] {
-            let p = dir.join("picked/1/cty.dat");
+            let p = dir.join("picked").join(text).join("cty.dat");
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(&p, text).unwrap();
-            let to = keep(&p, &dir.join("opened")).unwrap();
-            assert_eq!((to.clone(), std::fs::read_to_string(&to).unwrap()), (dir.join("opened/cty.dat"), text.to_owned()));
-            assert!(!dir.join("picked/1").exists());
+            kept.push(keep(&p, &dir.join("opened")).unwrap());
+            assert!(!p.exists() && kept[0].ends_with("opened/one/cty.dat"), "{kept:?}");
         }
+        // two files of one name do not replace each other
+        assert_eq!(kept.iter().map(|p| std::fs::read_to_string(p).unwrap()).collect::<Vec<_>>(), ["one", "two"]);
+        forget_large(&kept[0], &dir.join("opened"), 3);
+        forget_large(&kept[1], &dir, 2);
+        assert!(kept[0].exists() && kept[1].exists());
+        forget_large(&kept[0], &dir.join("opened"), 2);
+        assert!(!kept[0].exists() && kept[1].exists());
         let _ = std::fs::remove_dir_all(dir);
     }
 
