@@ -23,6 +23,9 @@ pub(super) struct World {
     tones: Vec<(f64, f32)>,
     /// FM of the tones: deviation in Hz, by 1 kHz.
     dev: f64,
+    /// The FM is speech, as far as it matters here: harmonics of a 120 Hz voice, in syllables, `dev` Hz rms, with
+    /// pauses of 0.4 s in each second.
+    speech: bool,
     pub(super) centre: f64,
     offset: f64,
     /// The radio follows `SetCenter`.
@@ -50,6 +53,7 @@ impl World {
             kept: Vec::new(),
             tones: tones.to_vec(),
             dev: 0.0,
+            speech: false,
             centre,
             offset: 0.0,
             retunes,
@@ -97,10 +101,21 @@ impl World {
             let t = self.n as f64 / self.rate;
             self.n += 1;
             let mut x = Complex32::new(self.noise(), self.noise());
+            // the phase of a deviation of 1 Hz rms: the harmonics fall with 1/k, the syllables are 4 a second
+            let talk = |t: f64| {
+                let w = std::f64::consts::TAU * 120.0;
+                let e = 1.0 + (std::f64::consts::TAU * 4.0 * t).sin();
+                (3..12).map(f64::from).map(|k| e * (w * k * t + k * k).sin() / (k * k * w)).sum::<f64>() * 2.0
+            };
             for &(f, a) in &self.tones {
                 let d = f - c;
                 if d.abs() < self.rate / 2.0 {
-                    let fm = self.dev / 1e3 * (std::f64::consts::TAU * 1e3 * t).sin();
+                    let own = t + f / 7e6; // each its own words
+                    let fm = match self.speech {
+                        true if own.fract() > 0.6 => 0.0,
+                        true => self.dev * std::f64::consts::TAU * talk(own),
+                        false => self.dev / 1e3 * (std::f64::consts::TAU * 1e3 * t).sin(),
+                    };
                     let ph = (std::f64::consts::TAU * d * t + fm) % std::f64::consts::TAU;
                     x += Complex32::from_polar(a, ph as f32);
                 }
@@ -400,4 +415,25 @@ fn identify_collects_a_full_capture_at_radio_speed() {
     assert!(h.take_events(4096).into_iter().any(|ev| matches!(ev,
         FastScanEvent::Capture(c) if matches!(*c, Capture::Identify { ref samples, .. } if samples.len() >= 4_000_000)
     )));
+}
+
+/// Steady FM voices in a wide capture: their level does not move, and in a pause they are as narrow as a spur. The list
+/// hid them. A bare carrier is still taken for a spur.
+#[test]
+fn a_steady_voice_is_no_spur() {
+    for (dev, rows) in [(1500.0, 3), (0.0, 0)] {
+        let (c, t) = clock();
+        let (mut tap, h) = FastScanTap::with_clock(c);
+        let mut w = World::new(&[(446.2031e6, 0.01), (446.50625e6, 0.003), (446.7e6, 0.03)], 445e6, true);
+        (w.dev, w.speech) = (dev, true);
+        h.start(start("446-447", 0));
+        // the rule needs some looks before it calls a signal a spur
+        run(&mut tap, &h, &mut w, &t, 300);
+        for _ in 0..8 {
+            run(&mut tap, &h, &mut w, &t, 40);
+            let s = h.snapshot();
+            let shown: Vec<_> = s.channels.iter().filter(|c| c.reliable()).map(|c| (c.hit.freq_hz, c.hit.bw_hz)).collect();
+            assert_eq!(shown.len(), rows, "{dev} Hz: {shown:?} of {}", s.channels.len());
+        }
+    }
 }
