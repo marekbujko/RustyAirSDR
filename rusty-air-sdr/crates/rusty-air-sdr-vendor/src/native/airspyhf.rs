@@ -54,6 +54,7 @@ struct Api {
     set_hf_agc: Option<DevU8>,
     set_hf_agc_threshold: Option<DevU8>,
     set_hf_att: Option<DevU8>,
+    get_att_steps: Option<unsafe extern "C" fn(*mut Dev, *mut c_void, u32) -> c_int>,
     set_hf_lna: Option<DevU8>,
     set_bias_tee: Option<unsafe extern "C" fn(*mut Dev, i8) -> c_int>,
     get_bias_tee_count: Option<unsafe extern "C" fn(*mut Dev, *mut i32) -> c_int>,
@@ -93,6 +94,7 @@ fn load() -> Result<Api, String> {
         set_hf_agc: opt!("airspyhf_set_hf_agc"),
         set_hf_agc_threshold: opt!("airspyhf_set_hf_agc_threshold"),
         set_hf_att: opt!("airspyhf_set_hf_att"),
+        get_att_steps: opt!("airspyhf_get_att_steps"),
         set_hf_lna: opt!("airspyhf_set_hf_lna"),
         set_bias_tee: opt!("airspyhf_set_bias_tee"),
         get_bias_tee_count: opt!("airspyhf_get_bias_tee_count"),
@@ -294,9 +296,28 @@ impl Device {
         Ok(())
     }
 
-    /// The attenuator step 0..8 (6 dB each).
+    /// The attenuation of each step of the attenuator in dB. Empty when the
+    /// library cannot tell (too old).
+    pub fn att_steps(&mut self) -> Vec<f32> {
+        let Some(f) = self.api.get_att_steps else {
+            return Vec::new();
+        };
+        let mut n = 0u32;
+        // SAFETY: with len 0 the library writes the count, a uint32_t
+        if unsafe { f(self.dev.0, (&raw mut n).cast(), 0) } != 0 || !(1..=256).contains(&n) {
+            return Vec::new();
+        }
+        let mut v = vec![0f32; n as usize];
+        // SAFETY: the buffer holds n floats, as told
+        if unsafe { f(self.dev.0, v.as_mut_ptr().cast(), n) } != 0 {
+            return Vec::new();
+        }
+        v
+    }
+
+    /// The attenuator step, an index in the list of [`Device::att_steps`].
     pub fn set_att(&mut self, step: u8) -> Result<(), String> {
-        self.u8_call("attenuator", self.api.set_hf_att, step.min(8))
+        self.u8_call("attenuator", self.api.set_hf_att, step)
     }
 
     /// The +6 dB preamp. The driver passes only the user's own choice.
@@ -318,6 +339,8 @@ impl Device {
         let Some(f) = self.api.set_bias_tee else {
             return Err("libairspyhf: this library cannot switch antenna power".into());
         };
+        // before the call: also after a failed one it goes off at the end
+        self.bias |= on;
         // SAFETY: an open handle
         Self::check("antenna power", unsafe { f(self.dev.0, i8::from(on)) })?;
         self.bias = on;
@@ -377,5 +400,29 @@ impl Drop for Device {
             let mut r = reg();
             r.open = r.open.saturating_sub(1);
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// The library functions by name, so that a new one is looked at. None of
+    /// them writes the radio's flash (`airspyhf_flash_configuration`).
+    #[test]
+    fn only_harmless_library_functions_are_loaded() {
+        let src = include_str!("airspyhf.rs");
+        let mut names: Vec<&str> = ["req!(\"airspyhf_", "opt!(\"airspyhf_"]
+            .iter()
+            .flat_map(|m| src.split(m).skip(1).filter_map(|t| t.split(['"', '\\']).next()))
+            .filter(|n| !n.is_empty())
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        let want = [
+            "close", "get_att_steps", "get_bias_tee_count", "get_calibration", "get_samplerates", "is_streaming",
+            "list_devices", "open", "open_sn", "set_bias_tee", "set_calibration", "set_freq", "set_freq_double",
+            "set_hf_agc", "set_hf_agc_threshold", "set_hf_att", "set_hf_lna", "set_samplerate", "start", "stop",
+            "version_string_read",
+        ];
+        assert_eq!(names, want);
     }
 }

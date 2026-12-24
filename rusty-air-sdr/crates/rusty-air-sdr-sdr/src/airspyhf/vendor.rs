@@ -42,6 +42,7 @@ pub struct AirspyHfLibSource {
     rate: f64,
     center: Hz,
     has_bias: bool,
+    att_steps: Vec<f32>,
 }
 
 /// Opens the HF+ that `args` names through libairspyhf.
@@ -79,11 +80,12 @@ pub fn open(args: &Args, rate: f64) -> Result<AirspyHfLibSource> {
         d.set_calibration(ppb).map_err(dev)?;
     }
     d.set_freq(cfg.center).map_err(dev)?;
+    let att_steps = proto::usable_att_steps(d.att_steps());
     match cfg.agc {
         Some(high) => d.set_agc(Some(high)).map_err(dev)?,
         None => {
             d.set_agc(None).map_err(dev)?;
-            d.set_att(att_for(&DEFAULT_ATT_STEPS, cfg.gain).0 as u8)
+            d.set_att(att_for(&att_steps, cfg.gain).0 as u8)
                 .map_err(dev)?;
         }
     }
@@ -92,6 +94,11 @@ pub fn open(args: &Args, rate: f64) -> Result<AirspyHfLibSource> {
     let has_bias = d.has_bias_tee();
     if cfg.bias && has_bias {
         d.set_bias_tee(true).map_err(dev)?;
+    } else if has_bias
+        // the radio may still have it on from another program
+        && let Err(e) = d.set_bias_tee(false)
+    {
+        log::warn!("{e}");
     }
     let version = d.version();
     let name = if serial == 0 {
@@ -114,6 +121,7 @@ pub fn open(args: &Args, rate: f64) -> Result<AirspyHfLibSource> {
         center: cfg.center,
         cfg,
         has_bias,
+        att_steps,
     })
 }
 
@@ -153,7 +161,7 @@ impl Source for AirspyHfLibSource {
             Some(db) => {
                 self.dev.set_agc(None).map_err(dev)?;
                 self.dev
-                    .set_att(att_for(&DEFAULT_ATT_STEPS, db).0 as u8)
+                    .set_att(att_for(&self.att_steps, db).0 as u8)
                     .map_err(dev)?;
                 self.cfg.agc = None;
                 self.cfg.gain = db;
@@ -198,7 +206,7 @@ impl Source for AirspyHfLibSource {
     fn describe(&self) -> String {
         let g = match self.cfg.agc {
             Some(h) => format!("AGC {}", if h { "high" } else { "low" }),
-            None => format!("gain {} dB", att_for(&DEFAULT_ATT_STEPS, self.cfg.gain).1),
+            None => format!("gain {} dB", att_for(&self.att_steps, self.cfg.gain).1),
         };
         self.feed.describe(&format!("{} kHz, {g}", self.rate / 1e3))
     }
