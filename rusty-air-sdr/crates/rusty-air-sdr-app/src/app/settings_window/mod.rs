@@ -143,8 +143,8 @@ impl RustyAirSdrApp {
                 body(ui, w, s, &rows, &defaults);
             }
         });
-        if ctx.data_mut(|d| d.remove_temp::<bool>(crate::workspaces::loaded_id())).is_some() && self.runs() {
-            // the source of the profile, as with Apply
+        if ctx.data_mut(|d| d.remove_temp::<bool>(crate::workspaces::loaded_id())).is_some() {
+            // the source of the profile, as with Apply (it opens only when the receiver runs)
             self.apply_source();
         }
         open &= !close;
