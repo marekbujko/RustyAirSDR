@@ -113,7 +113,9 @@ impl RecorderPanel {
         }
         self.error = self.audio.start(&p, o).inspect_err(|e| log::warn!("audio recording: {e}")).err().or(moved).unwrap_or_default();
         self.started = (mode.to_owned(), freq);
-        self.ended.clear();
+        if !self.ended.is_empty() {
+            crate::filedlg::end_notice(std::mem::take(&mut self.ended));
+        }
         if let Some(c) = &self.captions {
             c.record_start();
         }
