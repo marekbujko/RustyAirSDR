@@ -27,6 +27,7 @@ mod failures;
 mod gain_stages;
 mod mix;
 mod new_input;
+mod old_run;
 mod radio;
 mod search;
 mod taps;

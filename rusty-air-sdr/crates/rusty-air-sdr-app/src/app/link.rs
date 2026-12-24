@@ -378,7 +378,11 @@ impl RustyAirSdrApp {
             self.aircraft.feed(&before);
             self.aircraft.feed(&d);
             self.band_scan_tick(&d);
-            self.decode_count += d.len() as u64;
+            if self.decode_count.0 != self.s.mode {
+                // also a profile or a memory changes the mode
+                self.decode_count = (self.s.mode, 0);
+            }
+            self.decode_count.1 += d.len() as u64;
             self.decodes.log.set_cap(self.s.prefs.decode_rows());
             for x in before {
                 self.decodes.log.push_in(x, was.unwrap_or(mode));

@@ -235,3 +235,26 @@ fn draws_on_a_phone() {
     assert!(s.map.is_some());
     assert_eq!(phone::PHONE_COLS[0], Col::Name);
 }
+
+/// After Stop the planes stay where they were heard, and the tab says that they are old.
+#[test]
+fn no_plane_flies_on_after_stop() {
+    use crate::widgets::{empty::{Empty, OLD_VALUES}, rx_state::RxState};
+    use egui_kittest::{Harness, kittest::Queryable as _};
+    crate::widgets::tile_map::with(|t| t.set_download(false));
+    for phone in [false, true] {
+        for (rx, still) in [(RxState::Receiving, false), (RxState::Stopped, true), (RxState::EndOfFile, true)] {
+            let mut p = AircraftPanel { phone, ..Default::default() };
+            p.feed(&[adsb("4CA1B2", now_unix() - 30.0)]);
+            let mut s = AircraftSettings::default();
+            let empty = Empty { rx, ..Empty::test() };
+            let size = if phone { egui::vec2(390.0, 700.0) } else { egui::vec2(900.0, 700.0) };
+            let mut h = Harness::builder().with_size(size).with_accessibility_check(false).build_ui_state(move |ui, p: &mut AircraftPanel| p.ui(ui, &mut s, None, false, &empty), p);
+            h.run_steps(3);
+            assert_eq!(h.query_by_label_contains(OLD_VALUES).is_some(), still, "{rx:?}");
+            // the line from the heard position to the predicted one
+            let dashed = h.output().shapes.iter().filter(|s| matches!(&s.shape, egui::Shape::Vec(v) if v.len() > 1 && v.iter().all(|s| matches!(s, egui::Shape::LineSegment { .. })))).count();
+            assert_eq!(dashed == 0, still, "{rx:?}");
+        }
+    }
+}

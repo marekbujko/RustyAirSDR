@@ -20,7 +20,7 @@ use crate::widgets::spectrum::{Band, CENTER_COLOR, SpectrumOut, SpectrumParams, 
 use crate::widgets::waterfall::DetailRow;
 use super::no_signal::{no_signal_blank, shade_no_signal, signal_part};
 use crate::widgets::{view::{FreqView, bin_range, zoom_limit}, waterfall_rate::{frames_per_row, rows_per_sec}, waterfall_scale::paint_scales};
-use egui::{Align2, Color32, CursorIcon, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
+use egui::{Color32, CursorIcon, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
 use rusty_air_sdr_core::Hz;
 use rusty_air_sdr_engine::{Snapshot, Tap, TapCtx, TapEvent, TapMask};
 use std::sync::Arc;
@@ -120,13 +120,19 @@ pub(super) struct Geom {
 
 impl RustyAirSdrApp {
     /// The view of the frequency axis (zoom of the settings, pan of this run).
-    fn view(&self, band: Band, bins: usize) -> FreqView {
-        FreqView { zoom: self.s.zoom, pan: self.view_pan }.clamped(band, zoom_limit(bins, band.rate))
+    fn view(&self, band: Band) -> FreqView {
+        FreqView { zoom: self.s.zoom, pan: self.view_pan }.clamped(band, self.view_limit())
     }
 
-    /// The highest zoom now (1 without a spectrum).
+    /// The highest zoom that the user can choose now (1 without a spectrum).
     pub(super) fn max_zoom(&self) -> f32 {
         zoom_limit(self.snap.spectrum.len(), self.band().rate)
+    }
+
+    /// The highest zoom that a view keeps (1 before the first spectrum): the spectrum is empty for a moment at each start
+    /// and change of the band, and the zoom of before must come back with it.
+    fn view_limit(&self) -> f32 {
+        zoom_limit(self.snap.spectrum.len().max(usize::from(self.snap.spectrum_seq > 0)), self.band().rate)
     }
 
     pub(super) fn set_view(&mut self, v: FreqView) {
@@ -273,12 +279,14 @@ impl RustyAirSdrApp {
             ui.separator();
         }
         let n = snap.spectrum.len();
-        let max_zoom = self.max_zoom();
+        // a lost radio still "runs" while it is tried again
+        let live = snap.running && !snap.failed;
+        let max_zoom = self.view_limit();
         if n > 0 && let Some(z) = self.zoom_option.take() {
             self.s.zoom = z;
         }
         // a new channel that is not on the screen: bring the view to it
-        let mut view = self.view(band, n);
+        let mut view = self.view(band);
         if self.followed_offset != Some(self.s.offset) {
             self.followed_offset = Some(self.s.offset);
             view = view.following(band, band.center + self.s.offset, max_zoom);
@@ -337,6 +345,9 @@ impl RustyAirSdrApp {
                 {
                     let x = |hz: f64| axis.x(hz);
                     crate::widgets::faint_marks::paint(&ui.painter_at(out.response.rect), out.response.rect, (vis.lo(), vis.hi()), data.center, f, self.s.show_labels, &x);
+                }
+                if n > 0 && !live && !snap.starting {
+                    super::no_signal::shade_old(ui, out.response.rect, self.rx_state());
                 }
                 self.scale_drag(ui, &out, axis);
                 self.plot_mouse(ui, &out.response, band, axis, max_zoom);
@@ -411,14 +422,15 @@ impl RustyAirSdrApp {
         }
         paint_center_arrow(&painter, rect, axis.x(band.center));
         paint_scales(&painter, rect, self.s.colormap, out.wf_levels, rows_per_sec(look.row_rate, fps), ui.ctx().pixels_per_point(), self.waterfall.rows_since_speed_change());
-        if !snap.running || snap.starting {
+        if !snap.running || snap.starting || snap.failed {
             let msg = match self.rx_state() {
                 RxState::Starting => "Starting…",
+                RxState::Error if snap.running => "Error. The radio is tried again…",
                 RxState::Error => "Error. Press Start to try again.",
                 RxState::EndOfFile => "End of file. Press Start to play it again.",
                 _ => "Stopped. Press Start.",
             };
-            painter.text(rect.center(), Align2::CENTER_CENTER, msg, egui::FontId::proportional(16.0), Color32::from_gray(170));
+            super::no_signal::plate(ui, &painter, rect.center(), msg);
         }
     }
 }

@@ -121,7 +121,8 @@ pub fn tune_toggle(ui: &mut Ui, on: &mut bool) {
 /// count, and the modes with their blurbs. A search opens every group that
 /// has a match; the group of the selected mode is open at first. Returns
 /// true when the user picked another mode.
-pub fn mode_tree(ui: &mut Ui, mode: &mut ModeId, search: &mut String) -> bool {
+/// `main`: the tree is what the user opened, not a part of a longer panel.
+pub fn mode_tree(ui: &mut Ui, mode: &mut ModeId, search: &mut String, main: bool) -> bool {
     let before = *mode;
     let dark = ui.visuals().dark_mode;
     ui.add(
@@ -139,12 +140,13 @@ pub fn mode_tree(ui: &mut Ui, mode: &mut ModeId, search: &mut String) -> bool {
     let selected_group = registry::info(*mode).map(|i| i.group);
     // the mode changed at another place (a scan, a memory, the menu): open
     // its group and bring its row into view
-    let seen = egui::Id::unique("mode-tree-seen");
+    let seen = egui::Id::unique(("mode-tree-seen", main));
     let moved = ui.data_mut(|d| {
         let old = d.get_temp::<ModeId>(seen);
         d.insert_temp(seen, *mode);
         old.is_some_and(|old| old != *mode)
     });
+    let reveal = moved && (main || !ui.data_mut(|d| d.remove_temp::<bool>(other_receiver_id())).is_some_and(|b| b));
     for (group, defs) in groups {
         let title = RichText::new(format!("{group}  {}", defs.len())).color(group_color(group, dark));
         let mut header = egui::CollapsingHeader::new(title).id_salt(("mode-tree-group", group)).default_open(selected_group == Some(group));
@@ -157,7 +159,7 @@ pub fn mode_tree(ui: &mut Ui, mode: &mut ModeId, search: &mut String) -> bool {
                     .right_text(RichText::new(short(d.info.blurb, 34)).weak().small())
                     .min_size(egui::vec2(ui.available_width(), 0.0));
                 let r = ui.add(b).on_hover_text(format!("{}\n{}\nid: {}", d.info.name, d.info.blurb, d.info.id));
-                if moved && *mode == d.info.id {
+                if reveal && *mode == d.info.id {
                     r.scroll_to_me(Some(egui::Align::Center));
                 }
                 if r.clicked() {
@@ -168,6 +170,15 @@ pub fn mode_tree(ui: &mut Ui, mode: &mut ModeId, search: &mut String) -> bool {
         });
     }
     *mode != before
+}
+
+fn other_receiver_id() -> egui::Id {
+    egui::Id::unique("mode-tree-other-receiver")
+}
+
+/// Another receiver is shown now. Its mode is no change of the mode: a panel with the tree in it does not scroll to it.
+pub fn other_receiver(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.insert_temp(other_receiver_id(), true));
 }
 
 /// The first `max` characters of `text`, with "..." when it was cut.

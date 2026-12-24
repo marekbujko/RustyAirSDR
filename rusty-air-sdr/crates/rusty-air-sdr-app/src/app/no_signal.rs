@@ -8,6 +8,7 @@
 //! channel does.
 
 use super::central::Axis;
+use crate::widgets::rx_state::RxState;
 use crate::widgets::spectrum::Band;
 use egui::{Align2, Color32, Rect, pos2};
 use rusty_air_sdr_core::Hz;
@@ -83,6 +84,34 @@ pub(super) fn shade_no_signal(painter: &egui::Painter, rect: Rect, axis: Axis, d
             );
         }
     }
+}
+
+/// A plot under this height (a phone on its side) is too low for a text on it: the one on the waterfall says enough.
+const LOW_PLOT: f32 = 90.0;
+
+/// The curve stays after the end of a run, to look at: paler, and with a text that it is no live picture.
+pub(super) fn shade_old(ui: &egui::Ui, rect: Rect, state: RxState) {
+    let text = match state {
+        RxState::EndOfFile => "The last picture of the file",
+        RxState::Error => "The last picture before the error",
+        _ => "The last picture before Stop",
+    };
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 0.0, ui.visuals().extreme_bg_color.gamma_multiply(0.5));
+    if rect.height() < LOW_PLOT {
+        return;
+    }
+    // low, because the names of the stations are at the top
+    plate(ui, &painter, pos2(rect.center().x, rect.bottom() - 16.0), text);
+}
+
+/// A text in the middle of `at` with a ground of its own, readable on each picture.
+pub(super) fn plate(ui: &egui::Ui, painter: &egui::Painter, at: egui::Pos2, text: &str) {
+    let color = ui.visuals().text_color();
+    let galley = painter.layout_no_wrap(text.to_owned(), egui::FontId::proportional(if painter.clip_rect().height() < LOW_PLOT { 11.0 } else { 14.0 }), color);
+    let place = Align2::CENTER_CENTER.anchor_size(at, galley.size());
+    painter.rect_filled(place.expand(4.0), 3.0, ui.visuals().extreme_bg_color);
+    painter.galley(place.min, galley, color);
 }
 
 #[cfg(test)]
