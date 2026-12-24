@@ -376,3 +376,19 @@ fn on_a_recording() {
         println!("{}", std::fs::read_to_string(w.with_extension("json")).unwrap_or_default());
     }
 }
+
+/// The time for the last files is over and the queue was full: the save still goes to the worker.
+#[test]
+fn a_save_that_waits_is_handed_over_after_the_deadline() {
+    let mut r = Rig::new("late");
+    r.frame(true, &[dmr(1, 2620001, 9).field("voice", "on")]);
+    r.rec.feed("1", &sound(1.2));
+    r.frame(true, &[]);
+    r.rec.with_full_queue(CallRecorder::ask_finish);
+    r.rec.finish_by(std::time::Instant::now());
+    let end = std::time::Instant::now() + Duration::from_secs(20);
+    while wavs(&r.dir).is_empty() {
+        assert!(std::time::Instant::now() < end, "the call is lost");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}

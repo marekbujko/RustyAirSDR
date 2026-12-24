@@ -247,12 +247,13 @@ impl Panel for RecorderPanel {
         self.calls.ask_finish();
     }
     fn exit_wait(&mut self, end: std::time::Instant) {
+        // first: a call that is not written yet is lost, but the files of the others are good up to their last second
+        self.calls.finish_by(end);
         self.audio.finish_by(end);
         if let (Some(p), Some(c)) = (self.last_audio.take(), &self.captions) {
             c.record_stop(&p);
         }
         self.iq.finish_by(end);
-        self.calls.finish_by(end);
     }
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
         crate::widgets::sheet::phone(ui);

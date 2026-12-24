@@ -11,18 +11,21 @@ use rusty_air_sdr_core::SourceKind;
 use std::time::{Duration, Instant};
 
 /// Most time for the last files of all receivers when the process ends (`ReceiverService.java` waits 4 seconds).
-const LAST_FILES: Duration = Duration::from_millis(3500);
+const LAST_FILES: Duration = Duration::from_millis(3200);
+/// The settings get at least this after them, also when a file took all of its time.
+const LAST_SETTINGS: Duration = Duration::from_millis(300);
 
 /// The process ends: all receivers are told to close their files, and then all get the same [`LAST_FILES`]. A file
 /// or a radio that takes longer is left to its thread, which goes on until Android ends the process: what a
-/// recording wrote until its last save (each second) is good then. Gives the time that is left.
+/// recording wrote until its last save (each second) is good then. Gives the time that the
+/// settings may still take, at least [`LAST_SETTINGS`].
 /// Only the small files of [`ask_all`] have no limit.
 pub(crate) fn finish_all(apps: &mut [RustyAirSdrApp]) -> Duration {
     let end = Instant::now() + LAST_FILES;
     ask_all(apps);
     wait_all(apps, end);
     apps.iter_mut().for_each(|a| a.engine.shutdown_by(end));
-    end.saturating_duration_since(Instant::now())
+    end.saturating_duration_since(Instant::now()) + LAST_SETTINGS
 }
 
 impl RustyAirSdrApp {
@@ -176,9 +179,9 @@ mod tests {
         }
         let t0 = Instant::now();
         let left = super::finish_all(apps);
-        // 3.5 s, and some for a slow test machine; two waits one after the other are 7 s
+        // 3.2 s, and some for a slow test machine; two waits one after the other are 6.4 s
         assert!(t0.elapsed() < Duration::from_secs(6), "{:?}", t0.elapsed());
-        assert_eq!(left, Duration::ZERO);
+        assert_eq!(left, super::LAST_SETTINGS, "the settings still have time");
         let seen = seen.lock().unwrap();
         let what: Vec<_> = seen.iter().map(|s| s.0).collect();
         assert_eq!(what, ["told", "told", "waits", "waits"]);

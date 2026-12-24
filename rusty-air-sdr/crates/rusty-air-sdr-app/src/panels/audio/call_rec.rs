@@ -373,16 +373,16 @@ impl CallRecorder {
         self.deliver();
     }
 
-    /// [`Self::ask_finish`], and waits at most until `until` for the files. After that the worker is left alone: a
+    /// [`Self::ask_finish`], and waits at most until `until` for the files (what waits is handed over once more
+    /// also when that is past). After that the worker is left alone: a
     /// call that it did not write by the end of the process is lost.
     pub(super) fn finish_by(&mut self, until: Instant) {
         self.ask_finish();
         let (Some(worker), Some(done)) = (self.worker.take(), self.quit.take()) else { return };
+        self.deliver();
         while !self.pending.is_empty() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
             self.deliver();
-            if !self.pending.is_empty() {
-                std::thread::sleep(Duration::from_millis(5));
-            }
         }
         if done.recv_timeout(until.saturating_duration_since(Instant::now())).is_ok() {
             let _ = worker.join();
@@ -484,21 +484,8 @@ impl CallRecorder {
         self.pending.extend(msgs);
         self.deliver();
     }
-
-    /// Hands a block of sound to the worker as the tap does (tests).
-    #[cfg(test)]
-    pub(super) fn feed(&self, stream: &str, a: &AudioBlock) {
-        let _ = self.tx.send(Msg::Audio(stream.to_owned(), a.clone()));
-    }
-
-    /// Waits until the worker did what it got (tests).
-    #[cfg(test)]
-    pub(super) fn flush(&mut self) {
-        for m in self.pending.drain(..) {
-            let _ = self.tx.send(m);
-        }
-        let (t, r) = sync_channel(1);
-        let _ = self.tx.send(Msg::Sync(t));
-        let _ = r.recv_timeout(Duration::from_secs(5));
-    }
 }
+
+#[cfg(test)]
+#[path = "call_rec_probe.rs"]
+mod probe;
