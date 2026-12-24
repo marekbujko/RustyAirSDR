@@ -44,6 +44,7 @@ fn check(d: &[Decode]) {
         has(&|d| f(d, "type") == "call"
             && f(d, "src") == "2001"
             && f(d, "emergency") == "true"
+            && f(d, "voice") != "on"
             && f(d, "cc") == "12"),
         "{s:#?}"
     );

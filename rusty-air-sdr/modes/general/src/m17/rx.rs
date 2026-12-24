@@ -15,6 +15,8 @@ pub const ID: ModeId = ModeId("m17");
 pub const FS: f64 = 48_000.0;
 const SPS: i64 = 10;
 const FRAME: i64 = 192 * SPS;
+/// A voice call whose link setup does not come is told after this many stream frames (0.8 s).
+const START_WAIT: u32 = 20;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Ft {
@@ -63,6 +65,8 @@ struct Tx {
     dur_s: f64,
     voice: bool,
     lsf_from_lich: bool,
+    /// The decode of the start of the voice call was sent: its end will be too.
+    told: bool,
     corr: u64,
     bits: u64,
     done: bool,
@@ -224,6 +228,14 @@ impl Receiver for M17Rx {
             self.up.push(&a, out);
             self.aud8 = a;
             self.aud8.clear();
+        }
+    }
+
+    fn flush(&mut self) -> RxOutput {
+        self.end_tx();
+        RxOutput {
+            decodes: std::mem::take(&mut self.pending),
+            ..RxOutput::default()
         }
     }
 

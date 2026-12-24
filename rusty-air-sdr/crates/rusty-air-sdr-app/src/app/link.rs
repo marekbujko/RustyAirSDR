@@ -356,9 +356,15 @@ impl RustyAirSdrApp {
             // at a change of mode, what came in the old one (also from its second receiver) stays with it
             let (before, d): (Vec<_>, Vec<_>) = d.into_iter().partition(|d| switched && d.mode != mode);
             self.calls.push(&before);
+            if !self.snap.running {
+                // what the receiver still gave at its stop ends the calls it heard: before they are over
+                self.calls.push(&d);
+            }
             // a stop, another mode or another frequency: the calls of before are over
             self.calls.scope(self.snap.running, self.snap.mode, self.snap.center + self.snap.offset);
-            self.calls.push(&d);
+            if self.snap.running {
+                self.calls.push(&d);
+            }
             self.calls.tick(std::time::SystemTime::now());
             self.calls.publish(std::time::SystemTime::now());
             self.aircraft.feed(&before);

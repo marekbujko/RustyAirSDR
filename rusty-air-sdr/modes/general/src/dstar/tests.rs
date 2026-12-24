@@ -4,6 +4,7 @@
 use super::rx::{DstarRx, FS};
 use super::signal::{DstarGen, GenTx, test_schedule};
 use super::*;
+use crate::call_check::no_starts;
 use crate::common::test_util::{Stretch, run};
 use crate::common::{Rng, noise_var};
 use rusty_air_sdr_core::{Complex32, Decode, Receiver, RxOutput};
@@ -39,24 +40,25 @@ fn field<'a>(d: &'a Decode, k: &str) -> Option<&'a str> {
 }
 
 fn check(d: &[Decode]) {
+    let d = no_starts(d);
     let s: Vec<&str> = d.iter().map(|x| x.summary.as_str()).collect();
     assert_eq!(d.len(), 2, "{s:#?}");
     assert_eq!(
         s[0],
         "N0CALL/ID51 -> CQCQCQ via LY0VNO B / LY0VNO G: OnAir D-STAR test 73"
     );
-    assert_eq!(field(&d[0], "voice_frames"), Some("200"));
-    assert_eq!(field(&d[0], "end"), Some("end pattern"));
-    assert_eq!(field(&d[0], "altitude_m"), Some("112.0"));
+    assert_eq!(field(d[0], "voice_frames"), Some("200"));
+    assert_eq!(field(d[0], "end"), Some("end pattern"));
+    assert_eq!(field(d[0], "altitude_m"), Some("112.0"));
     let (lat, lon) = d[0].position.expect("position");
     assert!(
         (lat - 54.6872).abs() < 1e-4 && (lon - 25.2797).abs() < 1e-4,
         "{lat} {lon}"
     );
     assert_eq!(s[1], "LY1TST -> CQCQCQ: Hello via simplex");
-    assert_eq!(field(&d[1], "dprs_call"), Some("LY1TST-7"));
-    assert_eq!(field(&d[1], "dprs_comment"), Some("OnAir D-PRS test"));
-    assert_eq!(field(&d[1], "squelch_code"), Some("12"));
+    assert_eq!(field(d[1], "dprs_call"), Some("LY1TST-7"));
+    assert_eq!(field(d[1], "dprs_comment"), Some("OnAir D-PRS test"));
+    assert_eq!(field(d[1], "squelch_code"), Some("12"));
     let (lat, lon) = d[1].position.expect("position");
     assert!(
         (lat - 54.8985).abs() < 1e-3 && (lon - 23.9036).abs() < 1e-3,
@@ -70,6 +72,7 @@ fn clean_and_noisy() {
     check(&decode(12.0, 0.0, 1.0, 4096, 2));
     // the header (with its FEC) and the voice frames hold further down; the uncoded slow data (text, GPS) needs about 11 dB
     let d = decode(9.0, 0.0, 1.0, 4096, 3);
+    let d = no_starts(&d);
     assert_eq!(d.len(), 2);
     assert!(
         d[0].summary
@@ -161,13 +164,14 @@ fn header_repair_and_late_entry() {
         4096,
         9,
     );
+    let d = no_starts(&d);
     assert_eq!(d.len(), 1, "{d:#?}");
     assert!(
         d[0].summary.starts_with("? (late entry"),
         "{}",
         d[0].summary
     );
-    assert_eq!(field(&d[0], "text"), Some("Hello via simplex"));
+    assert_eq!(field(d[0], "text"), Some("Hello via simplex"));
 }
 
 #[test]
@@ -176,7 +180,8 @@ fn block_sizes_agree() {
         .into_iter()
         .map(|d| d.summary)
         .collect();
-    assert_eq!(a.len(), 2);
+    // two calls, and the start of the next
+    assert_eq!(a.len(), 5, "{a:#?}");
     for b in [1, 37] {
         let x: Vec<String> = decode(18.0, 200.0, 1.0, b, 7)
             .into_iter()

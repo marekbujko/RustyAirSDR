@@ -124,7 +124,11 @@ impl P25p2Rx {
                 let c = &mut self.calls[ci];
                 if c.active && !c.late && c.src == src && c.dst == grp {
                     self.last_act[ci] = self.now();
-                } else if c.active && c.late {
+                } else if c.active
+                    && c.late
+                    && (!c.told
+                        || ((c.src < 0 || c.src == src) && (c.dst < 0 || c.dst == grp)))
+                {
                     c.src = src;
                     c.dst = grp;
                     c.group = true;
@@ -134,6 +138,7 @@ impl P25p2Rx {
                     self.start_call(ci, src, grp, true, Some(alg), -1, false);
                 }
                 self.keyed(ci, alg, key);
+                self.tell_start(ci);
             }
             MAC_END_PTT if len >= PTT_LEN => {
                 self.color = Some(be16(&m[END_COLOR_OFF..]) & 0xFFF);

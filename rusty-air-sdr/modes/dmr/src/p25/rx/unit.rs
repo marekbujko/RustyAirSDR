@@ -191,7 +191,8 @@ impl P25Receiver {
                             if !c.announced {
                                 c.announced = true;
                                 let c = c.clone();
-                                let d = self.call_decode(&c, Self::call_text(&c).to_string());
+                                // `voice` "on": the voice is heard and the end decode will come (as DMR)
+                                let d = self.call_decode(&c, Self::call_text(&c).to_string()).field("voice", "on");
                                 self.emit(d);
                                 self.dirty = true;
                             }

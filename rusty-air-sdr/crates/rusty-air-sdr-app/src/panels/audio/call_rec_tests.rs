@@ -19,16 +19,16 @@ fn tmp(name: &str) -> PathBuf {
 }
 
 /// The app's list of calls and the recorder of its desk.
-struct Rig {
-    calls: CallsPanel,
-    rec: CallRecorder,
-    dir: String,
+pub(super) struct Rig {
+    pub(super) calls: CallsPanel,
+    pub(super) rec: CallRecorder,
+    pub(super) dir: String,
 }
 
-const FREQ: f64 = 403_774_000.0;
+pub(super) const FREQ: f64 = 403_774_000.0;
 
 impl Rig {
-    fn new(name: &str) -> Rig {
+    pub(super) fn new(name: &str) -> Rig {
         let mut calls = CallsPanel::with_desk(CallDesk::default());
         calls.scope(true, Some(ModeId("dmr")), FREQ);
         let rec = CallRecorder::with_desk(calls.desk.clone().unwrap());
@@ -36,7 +36,7 @@ impl Rig {
     }
 
     /// A frame: the decodes go to the list, the list to the recorder.
-    fn frame(&mut self, auto: bool, decodes: &[Decode]) {
+    pub(super) fn frame(&mut self, auto: bool, decodes: &[Decode]) {
         self.calls.push(decodes);
         self.calls.tick(SystemTime::now());
         self.calls.publish(SystemTime::now());
@@ -55,7 +55,7 @@ impl Rig {
         d.lock().row(c)
     }
 
-    fn wait_end(&mut self, auto: bool) {
+    pub(super) fn wait_end(&mut self, auto: bool) {
         std::thread::sleep(Duration::from_millis(600));
         self.frame(auto, &[]);
         self.frame(auto, &[]);
@@ -75,7 +75,7 @@ fn sound(secs: f64) -> AudioBlock {
     AudioBlock { rate: 8000, channels: 1, samples }
 }
 
-fn wavs(dir: &str) -> Vec<PathBuf> {
+pub(super) fn wavs(dir: &str) -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = walk(&PathBuf::from(dir)).into_iter().filter(|p| p.extension().is_some_and(|e| e == "wav")).collect();
     v.sort();
     v

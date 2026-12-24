@@ -87,6 +87,7 @@ impl DpmrRx {
             return;
         }
         if matches!(h.comm_mode, DATA1 | DATA2 | PACKET) {
+            self.end_call(false);
             self.end_data();
             self.data = Some(Data {
                 src: h.own,
@@ -184,10 +185,10 @@ impl DpmrRx {
                     let hv = self.id_halves;
                     let cc = self.cc;
                     if let Some(call) = &mut self.call {
-                        if hv[0] >= 0 && hv[1] >= 0 {
+                        if call.dst < 0 && hv[0] >= 0 && hv[1] >= 0 {
                             call.dst = (i64::from(hv[0]) << 12) | i64::from(hv[1]);
                         }
-                        if hv[2] >= 0 && hv[3] >= 0 {
+                        if call.src < 0 && hv[2] >= 0 && hv[3] >= 0 {
                             call.src = (i64::from(hv[2]) << 12) | i64::from(hv[3]);
                         }
                         if call.cc < 0 {
@@ -195,6 +196,7 @@ impl DpmrRx {
                         }
                     }
                 }
+                self.tell_start();
                 if let Some(call) = &mut self.call
                     && (ok || !self.fly)
                 {
@@ -271,7 +273,36 @@ impl DpmrRx {
             start_s: self.now(),
             voice: 0,
             late,
+            told: false,
         });
+        self.tell_start();
+    }
+    /// The start of the call, at once when its two ends are known (the Calls tab shows the call while it is on the air,
+    /// and its sound belongs to it). The decode with the length comes when it ends.
+    pub(super) fn tell_start(&mut self) {
+        let Some(c) = &mut self.call else { return };
+        if c.told || ((c.src < 0 || c.dst < 0) && c.voice < START_WAIT) {
+            return;
+        }
+        c.told = true;
+        let d = Decode::new(
+            ID,
+            format!(
+                "dPMR call {} -> {} ({}){} starts",
+                id_text(c.src),
+                id_text(c.dst),
+                call_type_name(c.call_type),
+                if c.emergency { ", EMERGENCY," } else { "" }
+            ),
+        )
+        .field("type", "call")
+        .field("src", c.src)
+        .field("dst", c.dst)
+        .field("call_type", call_type_name(c.call_type))
+        .field("cc", c.cc)
+        .field("emergency", c.emergency)
+        .field("voice", "on");
+        self.emit(d);
     }
     pub(super) fn end_call(&mut self, seen: bool) {
         self.voice.end_call();
