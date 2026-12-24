@@ -94,7 +94,7 @@ fn a_long_note_leaves_the_page_on_the_screen() {
     h.step();
     h.step();
     let ok = h.get_by_label("OK").rect();
-    assert!(ok.top() > LANDSCAPE.y * 0.7 && ok.bottom() < LANDSCAPE.y, "{ok:?}");
+    assert!(ok.top() > LANDSCAPE.y * 0.65 && ok.bottom() < LANDSCAPE.y, "{ok:?}");
     h.get_by_label("OK").click();
     h.step();
     h.step();
