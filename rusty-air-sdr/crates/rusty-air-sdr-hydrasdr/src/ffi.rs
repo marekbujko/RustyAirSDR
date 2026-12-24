@@ -73,6 +73,8 @@ pub struct Transfer {
     pub ctx: *mut c_void,
     pub samples: *mut c_void,
     pub sample_count: c_int,
+    /// libairspy: lost since the transfer before this one. libhydrasdr: lost
+    /// since the start.
     pub dropped_samples: u64,
     pub sample_type: c_int,
 }

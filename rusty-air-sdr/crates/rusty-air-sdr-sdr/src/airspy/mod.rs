@@ -352,9 +352,8 @@ impl AirspySource {
 
     pub fn set_airspy_gain(&mut self, g: AirspyGain) -> Result<()> {
         let b = self.cfg.board;
-        g.apply(&mut *lock(&self.ctl)).map_err(|e| b.relabel(e))?;
-        self.cfg.gain = g;
-        Ok(())
+        let r = self.cfg.gain.change(g, &mut *lock(&self.ctl));
+        r.map_err(|e| b.relabel(e))
     }
 
     pub fn dropped_samples(&self) -> u64 {
@@ -443,6 +442,10 @@ impl Source for AirspySource {
         self.reader
             .feed
             .describe(&format!("{} Msps, {g}{port}", self.rate / 1e6))
+    }
+
+    fn notes(&self) -> Vec<String> {
+        self.reader.feed.loss_note()
     }
 }
 

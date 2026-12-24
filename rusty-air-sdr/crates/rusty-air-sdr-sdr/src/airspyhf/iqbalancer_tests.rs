@@ -107,3 +107,71 @@ fn any_block_size_gives_finite_samples() {
     }
     assert!(v.iter().all(|s| s.re.is_finite() && s.im.is_finite()));
 }
+
+/// What the library's own balancer makes of the same input: `iqbalancer.c` of
+/// github.com/airspy/airspyhf (commit 2e2bf92), compiled with gcc on x86-64
+/// with `iq_balancer_create(0.00006, -0.0045)`, `iq_balancer_set_optimal_point(0)`
+/// and blocks of 5888 samples; the numbers are its `phase` and `amplitude`, and
+/// the first and the last sample of the block. Its FFT is less exact than ours,
+/// so the last digits differ.
+#[test]
+fn the_correction_is_that_of_libairspyhf() {
+    let c = Complex32::new;
+    let want = [
+        (
+            1,
+            0.000_06,
+            -0.0045,
+            c(-0.255_555_66, -0.154_607_43),
+            c(-0.468_716_47, 0.139_701_23),
+        ),
+        (
+            200,
+            -0.025_601_996,
+            -0.026_137_01,
+            c(0.241_512_34, -0.251_627_4),
+            c(-0.312_447_25, 0.302_363_34),
+        ),
+        (
+            350,
+            -0.025_811_32,
+            -0.025_504_28,
+            c(-0.025_302_75, 0.447_385_22),
+            c(-0.098_184_064, -0.064_294_15),
+        ),
+        (
+            500,
+            -0.025_475_817,
+            -0.025_314_936,
+            c(-0.338_229_42, -0.446_180_28),
+            c(0.464_948_27, -0.388_902_13),
+        ),
+    ];
+    let mut b = IqBalancer::new();
+    b.reset();
+    // noise, with the I/Q gain and phase off and a DC
+    let mut state = 1u32;
+    let mut noise = || {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        ((state >> 17) as f32 - 16384.0) / 32768.0
+    };
+    let mut v = vec![Complex32::default(); BLOCK];
+    for k in 1..=500 {
+        for s in &mut v {
+            let (x, y) = (noise(), noise());
+            *s = c(x * 1.05 + 0.02, y + 0.05 * x - 0.01);
+        }
+        b.process(&mut v);
+        if let Some(&(_, phase, amplitude, first, last)) = want.iter().find(|w| w.0 == k) {
+            let got = b.correction();
+            let near = |a: f32, b: f32| (a - b).abs() < 2e-6;
+            assert!(
+                near(got.phase, phase) && near(got.amplitude, amplitude),
+                "{k}: {got:?}"
+            );
+            for (got, want) in [(v[0], first), (v[BLOCK - 1], last)] {
+                assert!((got - want).norm() < 2e-6, "{k}: {got} {want}");
+            }
+        }
+    }
+}

@@ -24,8 +24,9 @@ use std::time::Duration;
 
 /// Raw sample bytes of a running stream go to this (on the library's thread).
 pub type ByteSink = Box<dyn FnMut(&[u8]) + Send>;
-/// Float IQ samples of a running stream go to this (on the library's thread).
-pub type IqSink = Box<dyn FnMut(&[Complex32]) + Send>;
+/// Float IQ samples of a running stream go to this (on the library's thread),
+/// with how many the library lost before them.
+pub type IqSink = Box<dyn FnMut(&[Complex32], u64) + Send>;
 
 /// A pointer moved to another thread. The libraries here allow their
 /// handles to be used from any thread; the wrappers serialise the calls.

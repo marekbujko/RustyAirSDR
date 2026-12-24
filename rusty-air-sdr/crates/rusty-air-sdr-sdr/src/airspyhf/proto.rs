@@ -64,7 +64,10 @@ pub struct FlashConfig {
 
 /// None when the flash holds no calibration. Only read, never written.
 pub fn flash_config(c: &mut Guarded) -> Option<FlashConfig> {
-    let v = c.vendor_in(req::CONFIG_READ, 0, 0, 256).ok()?;
+    parse_flash(&c.vendor_in(req::CONFIG_READ, 0, 0, 256).ok()?)
+}
+
+fn parse_flash(v: &[u8]) -> Option<FlashConfig> {
     if v.len() != 256 {
         return None;
     }
@@ -76,18 +79,36 @@ pub fn flash_config(c: &mut Guarded) -> Option<FlashConfig> {
     })
 }
 
+/// For the guard: the requests (number, wValue, wIndex) that give the radio
+/// the settings of its own flash, from the answer to a request.
+pub fn from_flash(request: u8, answer: &[u8]) -> Option<Vec<(u8, u16, u16)>> {
+    (request == req::CONFIG_READ).then(|| {
+        parse_flash(answer).map_or(Vec::new(), |f| {
+            vec![
+                (req::SET_VCTCXO_CALIBRATION, f.vctcxo, 0),
+                frontend(f.frontend),
+            ]
+        })
+    })
+}
+
+/// The request with the front end options.
+fn frontend(flags: u32) -> (u8, u16, u16) {
+    (
+        req::SET_FRONTEND_OPTIONS,
+        flags as u16,
+        (flags >> 16) as u16,
+    )
+}
+
 pub fn set_vctcxo(c: &mut Guarded, v: u16) -> Result<()> {
     out(c, "reference calibration", req::SET_VCTCXO_CALIBRATION, v)
 }
 
 pub fn set_frontend_options(c: &mut Guarded, flags: u32) -> Result<()> {
-    c.vendor_out(
-        req::SET_FRONTEND_OPTIONS,
-        flags as u16,
-        (flags >> 16) as u16,
-        &[],
-    )
-    .map_err(|e| dev_err("front end options", e))
+    let (request, value, index) = frontend(flags);
+    c.vendor_out(request, value, index, &[])
+        .map_err(|e| dev_err("front end options", e))
 }
 
 pub fn set_freq_khz(c: &mut Guarded, khz: u32) -> Result<()> {

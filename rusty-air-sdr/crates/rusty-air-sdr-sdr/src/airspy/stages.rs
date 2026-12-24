@@ -93,10 +93,35 @@ pub trait GainPort {
     fn set_agc(&mut self, stage: Stage, on: bool) -> Result<()>;
 }
 
+/// (lna, mixer, vga); None: the radio's AGC.
+type Values = (Option<u8>, Option<u8>, u8);
+
+/// Sends `to`; `now` follows each request that the radio took.
+fn send(to: Values, now: &mut Values, port: &mut dyn GainPort) -> Result<()> {
+    let (lna, mixer, vga) = to;
+    // of a stage that was by hand the old value stays until the new one is set
+    let after_agc = |old: Option<u8>, new: Option<u8>| new.and(old.or(new));
+    port.set_agc(Stage::Mixer, mixer.is_none())?;
+    now.1 = after_agc(now.1, mixer);
+    port.set_agc(Stage::Lna, lna.is_none())?;
+    now.0 = after_agc(now.0, lna);
+    port.set_value(Stage::Vga, vga)?;
+    now.2 = vga;
+    if let Some(v) = mixer {
+        port.set_value(Stage::Mixer, v)?;
+        now.1 = mixer;
+    }
+    if let Some(v) = lna {
+        port.set_value(Stage::Lna, v)?;
+        now.0 = lna;
+    }
+    Ok(())
+}
+
 impl AirspyGain {
     /// (lna, mixer, vga); None where the radio's AGC sets the value, which
     /// the radio does not tell.
-    pub fn values(self) -> (Option<u8>, Option<u8>, u8) {
+    pub fn values(self) -> Values {
         match self {
             AirspyGain::Auto => (None, None, AUTO_VGA),
             AirspyGain::Step { step, sensitivity } => {
@@ -107,19 +132,25 @@ impl AirspyGain {
         }
     }
 
-    /// Gives the radio all of this gain, in the order of libairspy.
+    /// Gives a radio that starts all of this gain.
     pub fn apply(self, port: &mut dyn GainPort) -> Result<()> {
-        let (lna, mixer, vga) = self.values();
-        port.set_agc(Stage::Mixer, mixer.is_none())?;
-        port.set_agc(Stage::Lna, lna.is_none())?;
-        port.set_value(Stage::Vga, vga)?;
-        if let Some(v) = mixer {
-            port.set_value(Stage::Mixer, v)?;
+        let mut now = self;
+        now.change(self, port)
+    }
+
+    /// Gives the radio all of `to`, in the order of libairspy. When a request
+    /// fails, `self` is what the radio has then: a stage whose AGC went off
+    /// shows the value asked for, never "auto".
+    pub fn change(&mut self, to: AirspyGain, port: &mut dyn GainPort) -> Result<()> {
+        let mut now = self.values();
+        let r = send(to.values(), &mut now, port);
+        if r.is_ok() {
+            *self = to;
+        } else if now != self.values() {
+            let (lna, mixer, vga) = now;
+            *self = AirspyGain::Stages { lna, mixer, vga };
         }
-        if let Some(v) = lna {
-            port.set_value(Stage::Lna, v)?;
-        }
-        Ok(())
+        r
     }
 
     /// Sets one stage by its key ("airspy.lna"). The others keep what they
@@ -143,16 +174,23 @@ impl AirspyGain {
         let x = st.snap(value) as u8;
         if st.auto {
             port.set_agc(stage, false)?;
+            // from here by hand, also when the value fails
+            *self = self.with(stage, x);
         }
         port.set_value(stage, x)?;
+        *self = self.with(stage, x);
+        Ok(())
+    }
+
+    /// This gain with one stage by hand.
+    fn with(self, stage: Stage, x: u8) -> AirspyGain {
         let (mut lna, mut mixer, mut vga) = self.values();
         match stage {
             Stage::Lna => lna = Some(x),
             Stage::Mixer => mixer = Some(x),
             Stage::Vga => vga = x,
         }
-        *self = AirspyGain::Stages { lna, mixer, vga };
-        Ok(())
+        AirspyGain::Stages { lna, mixer, vga }
     }
 
     /// The stages with the values the radio has, for `Source::gain_stages`.

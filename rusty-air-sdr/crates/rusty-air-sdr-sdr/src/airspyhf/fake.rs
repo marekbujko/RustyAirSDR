@@ -41,6 +41,11 @@ pub struct FakeHf {
     pub alt: u8,
     pub khz: u32,
     pub rate: Option<usize>,
+    /// The other end of the stream: gone, with an error of the stream, once the
+    /// receiver goes off while it streams.
+    pub ends: Option<mpsc::Sender<Vec<u8>>>,
+    /// Requests (with their wValue) that fail.
+    pub refuse: Vec<(u8, u16)>,
 }
 
 pub const RATES: [u32; 4] = [912_000, 768_000, 384_000, 192_000];
@@ -86,6 +91,14 @@ impl Control for FakeHf {
         data: &[u8],
     ) -> std::result::Result<(), String> {
         lock(&self.log).push(Ev::Out(request, value, index, data.to_vec()));
+        if self.refuse.contains(&(request, value)) {
+            return stall().map(|_| ());
+        }
+        if (request, value) == (req::RECEIVER_MODE, 0) && self.rx.is_none() && self.ends.is_some() {
+            self.ends = None;
+            // the reader sees the error before the driver goes on
+            std::thread::sleep(Duration::from_millis(100));
+        }
         let zero_if = |i: usize| LOW_IF[i] == 0;
         let ok = match (request, value, index, data.len()) {
             (req::SET_FREQ, 0, 0, 4) => {

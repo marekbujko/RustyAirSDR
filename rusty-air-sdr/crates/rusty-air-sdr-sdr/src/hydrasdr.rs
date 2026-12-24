@@ -133,7 +133,7 @@ fn open_board(board: Board, a: &Args, rate: f64) -> Result<HydraLibSource> {
     }
     let feed = Feed::new(name, DEFAULT_QUEUE);
     let f = feed.clone();
-    d.start(Box::new(move |s: &[Complex32]| f.push(s)))
+    d.start(Box::new(move |s: &[Complex32], lost| f.push_after(lost, s)))
         .map_err(dev)?;
     Ok(HydraLibSource {
         dev: d,
@@ -194,9 +194,7 @@ impl Source for HydraLibSource {
                 sensitivity: false,
             },
         };
-        g.apply(&mut self.dev)?;
-        self.cfg.gain = g;
-        Ok(())
+        self.cfg.gain.change(g, &mut self.dev)
     }
 
     fn gain_stages(&self) -> Vec<GainStage> {
@@ -246,6 +244,10 @@ impl Source for HydraLibSource {
         };
         self.feed
             .describe(&format!("{} Msps, {g}{port}", self.rate / 1e6))
+    }
+
+    fn notes(&self) -> Vec<String> {
+        self.feed.loss_note()
     }
 }
 

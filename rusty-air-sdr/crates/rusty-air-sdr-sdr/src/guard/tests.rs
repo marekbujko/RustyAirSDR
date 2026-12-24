@@ -107,13 +107,18 @@ fn a_request_goes_only_in_its_own_direction_and_range() {
             let (v, i) = start(of(In));
             assert_eq!(g.vendor_in(r, v, i, 1).is_ok(), known.contains(&(r, In)));
             let (v, i) = start(of(Out));
+            // the flash of this one was never read
+            let flash = of(Out).is_some_and(|a| a.from_flash);
             assert_eq!(
                 g.vendor_out(r, v, i, &[]).is_ok(),
-                known.contains(&(r, Out))
+                known.contains(&(r, Out)) && !flash
             );
-            want += usize::from(of(In).is_some()) + usize::from(of(Out).is_some());
+            let out = of(Out).is_some_and(|a| !a.from_flash);
+            want += usize::from(of(In).is_some()) + usize::from(out);
         }
-        assert_eq!((*sent.lock().unwrap(), known.len()), (want, want));
+        let flash = rules.allow.iter().filter(|a| a.from_flash).count();
+        assert_eq!(*sent.lock().unwrap(), want);
+        assert_eq!(known.len(), want + flash);
     }
 }
 
@@ -136,4 +141,78 @@ fn antenna_power_is_the_only_output_pin() {
     }
     assert!(g.vendor_out(hydra::SET_RF_BIAS, 0, 1, &[]).is_ok());
     assert_eq!(*sent.lock().unwrap(), 1);
+}
+
+/// A radio whose flash holds what the test puts there.
+struct Flash(Arc<Mutex<Vec<u8>>>);
+
+impl Control for Flash {
+    fn vendor_in(
+        &mut self,
+        _: u8,
+        _: u16,
+        _: u16,
+        _: usize,
+    ) -> std::result::Result<Vec<u8>, String> {
+        Ok(self.0.lock().unwrap().clone())
+    }
+    fn vendor_out(&mut self, _: u8, _: u16, _: u16, _: &[u8]) -> std::result::Result<(), String> {
+        Ok(())
+    }
+}
+
+impl Port for Flash {
+    fn select_alt(&mut self, _: u8) -> Result<()> {
+        Ok(())
+    }
+    fn clear_rx_halt(&mut self) -> Result<()> {
+        Ok(())
+    }
+    fn rx_stream(&mut self, _: usize, _: usize) -> Result<Box<dyn ByteStream>> {
+        Err(Error::Unsupported("no stream".into()))
+    }
+}
+
+#[test]
+fn the_calibration_is_only_that_of_the_flash() {
+    use crate::airspyhf::{CALIBRATION_MAGIC, req};
+    let flash = |magic: u32, vctcxo: u32, frontend: u32| {
+        let mut v = [magic, 0, vctcxo, frontend].map(u32::to_le_bytes).concat();
+        v.resize(256, 0xff);
+        v
+    };
+    let held = Arc::new(Mutex::new(flash(CALIBRATION_MAGIC, 0x8123, 0x0002_0005)));
+    let mut g = Guarded::new(Box::new(Flash(held.clone())), &AIRSPYHF);
+    let (cal, front) = (req::SET_VCTCXO_CALIBRATION, req::SET_FRONTEND_OPTIONS);
+    let mut ok = |read: bool, r, v, i| {
+        if read {
+            g.vendor_in(req::CONFIG_READ, 0, 0, 256).unwrap();
+        }
+        g.vendor_out(r, v, i, &[]).is_ok()
+    };
+    // not before it is read
+    assert!(!ok(false, cal, 0x8123, 0) && !ok(false, front, 5, 2));
+    assert!(ok(true, cal, 0x8123, 0) && ok(false, front, 5, 2));
+    for (r, v, i) in [
+        (cal, 0x8124, 0),
+        (cal, 0, 0),
+        (cal, 0x8123, 1),
+        (cal, 5, 2),
+        (front, 5, 0),
+        (front, 4, 2),
+        (front, 0x8123, 0),
+    ] {
+        assert!(!ok(false, r, v, i), "{r} {v:#x} {i}");
+    }
+    // the last read counts
+    *held.lock().unwrap() = flash(CALIBRATION_MAGIC, 7, 0);
+    assert!(ok(true, cal, 7, 0) && !ok(false, cal, 0x8123, 0) && !ok(false, front, 5, 2));
+    // a flash without a calibration, or a short answer: none
+    for bad in [
+        flash(1, 7, 0),
+        flash(CALIBRATION_MAGIC, 7, 0)[..16].to_vec(),
+    ] {
+        *held.lock().unwrap() = bad;
+        assert!(!ok(true, cal, 7, 0) && !ok(false, front, 0, 0));
+    }
 }

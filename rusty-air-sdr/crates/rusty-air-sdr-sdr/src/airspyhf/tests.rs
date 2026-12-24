@@ -30,6 +30,8 @@ fn fake() -> (FakeHf, mpsc::Sender<Vec<u8>>) {
         alt: 0,
         khz: 0,
         rate: None,
+        ends: None,
+        refuse: vec![],
     };
     (f, tx)
 }
@@ -299,7 +301,7 @@ fn the_guard_lists_what_the_driver_sends() {
     let (f, _tx) = fake();
     f.log.lock().unwrap().append(&mut lock(&log));
     let log = f.log.clone();
-    drop(start(f, "freq=7M"));
+    drop(start(f, "freq=7M,gain=48"));
     let sent = lock(&log)
         .iter()
         .filter_map(|e| match e {
@@ -372,7 +374,12 @@ fn the_attenuator_steps_of_the_radio() {
 #[test]
 fn a_failed_start_leaves_receiver_and_antenna_power_off() {
     // no stream; then a receiver that may be on although the request failed
-    for stream in [false, true] {
+    for (stream, args, power) in [
+        (false, "freq=7M,bias=on", [1, 0]),
+        (true, "freq=7M,bias=on", [1, 0]),
+        // not asked for: off too, whatever the radio has
+        (true, "freq=7M", [0, 0]),
+    ] {
         let (mut f, tx) = fake();
         if stream {
             f.starts = false;
@@ -380,12 +387,64 @@ fn a_failed_start_leaves_receiver_and_antenna_power_off() {
             f.rx = None;
         }
         let log = f.log.clone();
-        let cfg = HfConfig::from_args(&Args::parse("freq=7M,bias=on"), 768e3).unwrap();
+        let cfg = HfConfig::from_args(&Args::parse(args), 768e3).unwrap();
         assert!(AirspyHfSource::start(Box::new(f), "x".into(), cfg).is_err());
-        assert_eq!(sent(&log, req::SET_BIAS_TEE), [1, 0]);
+        assert_eq!(sent(&log, req::SET_BIAS_TEE), power);
         let receiver: &[u16] = if stream { &[0, 0, 1, 0] } else { &[0, 0, 0] };
         assert_eq!(sent(&log, req::RECEIVER_MODE), receiver);
         // the reader has let go of the stream
         assert!(tx.send(vec![0; 4]).is_err());
     }
+}
+
+/// As every other radio: automatic gain, unless the arguments give a gain.
+#[test]
+fn the_agc_is_on_unless_a_gain_is_given() {
+    for (args, agc, threshold, att) in [
+        ("", 1, &[0][..], &[][..]),
+        ("agc=low,gain=30", 1, &[0], &[]),
+        ("agc=high", 1, &[1], &[]),
+        ("gain=30", 0, &[], &[3]),
+        ("agc=off", 0, &[], &[0]),
+    ] {
+        let (f, _tx) = fake();
+        let log = f.log.clone();
+        let s = start(f, args);
+        assert_eq!(sent(&log, req::SET_AGC), [agc], "{args}");
+        assert_eq!(sent(&log, req::SET_AGC_THRESHOLD), threshold, "{args}");
+        assert_eq!(sent(&log, req::SET_ATT), att, "{args}");
+        assert_eq!(s.describe().contains("AGC"), agc == 1, "{args}");
+    }
+}
+
+#[test]
+fn an_agc_that_went_off_is_not_shown_when_the_attenuator_fails() {
+    let (mut f, _tx) = fake();
+    f.refuse = vec![(req::SET_ATT, 3)];
+    let mut s = start(f, "freq=7M");
+    assert!(s.describe().contains("AGC low"));
+    assert!(s.set_gain(Some(30.0)).is_err());
+    assert!(!s.describe().contains("AGC"), "{}", s.describe());
+}
+
+/// The driver switches the receiver off before the stream, which may then
+/// fail: that is no fault. A radio that is lost is one.
+#[test]
+fn our_own_stop_is_no_fault() {
+    let (mut f, tx) = fake();
+    f.ends = Some(tx);
+    let s = start(f, "freq=7M");
+    let feed = Arc::clone(&s.reader.feed);
+    drop(s);
+    assert_eq!(feed.down(), None);
+    let (f, tx) = fake();
+    let s = start(f, "freq=7M");
+    let feed = Arc::clone(&s.reader.feed);
+    drop(tx);
+    let until = Instant::now() + Duration::from_secs(5);
+    while feed.down().is_none() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    drop(s);
+    assert!(feed.down().is_some());
 }

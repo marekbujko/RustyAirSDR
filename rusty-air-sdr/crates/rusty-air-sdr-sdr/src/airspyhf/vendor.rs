@@ -112,7 +112,7 @@ pub fn open(args: &Args, rate: f64) -> Result<AirspyHfLibSource> {
     }
     let feed = Feed::new(name, feed::DEFAULT_QUEUE);
     let f = feed.clone();
-    d.start(Box::new(move |s: &[Complex32]| f.push(s)))
+    d.start(Box::new(move |s: &[Complex32], lost| f.push_after(lost, s)))
         .map_err(dev)?;
     Ok(AirspyHfLibSource {
         dev: d,
@@ -160,10 +160,11 @@ impl Source for AirspyHfLibSource {
             }
             Some(db) => {
                 self.dev.set_agc(None).map_err(dev)?;
+                // off now, also when the attenuator fails
+                self.cfg.agc = None;
                 self.dev
                     .set_att(att_for(&self.att_steps, db).0 as u8)
                     .map_err(dev)?;
-                self.cfg.agc = None;
                 self.cfg.gain = db;
             }
         }
@@ -209,6 +210,10 @@ impl Source for AirspyHfLibSource {
             None => format!("gain {} dB", att_for(&self.att_steps, self.cfg.gain).1),
         };
         self.feed.describe(&format!("{} kHz, {g}", self.rate / 1e3))
+    }
+
+    fn notes(&self) -> Vec<String> {
+        self.feed.loss_note()
     }
 }
 

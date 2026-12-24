@@ -282,3 +282,39 @@ fn the_guard_lists_what_the_driver_sends() {
         guard::tests::listed(&guard::AIRSPY)
     );
 }
+
+/// Of a change that fails half way, what the radio took is shown: a stage
+/// whose AGC went off is never "auto".
+#[test]
+fn a_change_that_fails_half_way_shows_what_the_radio_has() {
+    let b = airspy(&R2);
+    let (mut s, _tx) = b.start("", 2.4e6);
+    let matches = |s: &AirspySource| {
+        let auto: Vec<bool> = s.gain_stages().iter().map(|g| g.auto).collect();
+        let now = b.now();
+        assert_eq!(auto, [now.lna_agc, now.mixer_agc, false]);
+    };
+    // one stage
+    b.now().refuse = vec![get(req::SET_LNA_GAIN, 9)];
+    assert!(s.set_gain_stage("airspy.lna", 9.0).is_err());
+    assert_eq!(values(&s), [Some(9.0), None, Some(5.0)]);
+    matches(&s);
+    // step 10 (LNA 6, mixer 1, VGA 10): the value of a stage that was by hand
+    // stays until the new one is set
+    b.now().refuse = vec![get(req::SET_MIXER_GAIN, 1)];
+    assert!(s.set_gain(Some(10.0)).is_err());
+    assert_eq!(values(&s), [Some(9.0), Some(1.0), Some(10.0)]);
+    matches(&s);
+    // back to the AGC: both go on, then the VGA fails
+    b.now().refuse = vec![get(req::SET_VGA_GAIN, 5)];
+    s.set_gain(None).unwrap_err();
+    assert_eq!(values(&s), [None, None, Some(10.0)]);
+    matches(&s);
+    // nothing taken: nothing changes
+    b.now().refuse = vec![];
+    s.set_gain(None).unwrap();
+    b.now().refuse = vec![get(req::SET_MIXER_AGC, 1)];
+    let before = s.describe();
+    assert!(s.set_gain(None).is_err());
+    assert_eq!(s.describe(), before);
+}

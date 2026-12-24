@@ -64,6 +64,8 @@ pub struct Allow {
     pub dir: Dir,
     pub value: RangeInclusive<u16>,
     pub index: RangeInclusive<u16>,
+    /// Only with the values that this radio had in its flash when it was last read.
+    pub from_flash: bool,
 }
 
 const fn allow(
@@ -77,14 +79,31 @@ const fn allow(
         dir,
         value,
         index,
+        from_flash: false,
     }
 }
+
+const fn allow_from_flash(request: u8) -> Allow {
+    Allow {
+        request,
+        dir: Out,
+        value: ANY,
+        index: ANY,
+        from_flash: true,
+    }
+}
+
+/// A request (number, wValue, wIndex) to the radio.
+type Request = (u8, u16, u16);
 
 /// All that may go to one kind of radio.
 #[derive(Debug)]
 pub struct Rules {
     pub radio: &'static str,
     pub allow: &'static [Allow],
+    /// The requests that the answer to a request gives leave for (`from_flash`);
+    /// None: the answer is not of the flash.
+    pub learn: fn(u8, &[u8]) -> Option<Vec<Request>>,
 }
 
 const ANY: RangeInclusive<u16> = 0..=u16::MAX;
@@ -96,6 +115,7 @@ pub static AIRSPY: Rules = {
     use crate::airspy::{BIAS_GPIO, req};
     Rules {
         radio: "Airspy",
+        learn: |_, _| None,
         allow: &[
             allow(req::RECEIVER_MODE, Out, ON_OFF, ZERO),
             allow(req::VERSION_STRING_READ, In, ZERO, ZERO),
@@ -119,6 +139,7 @@ pub static HYDRASDR: Rules = {
     use crate::airspy::{hydra, req};
     Rules {
         radio: "HydraSDR",
+        learn: |_, _| None,
         allow: &[
             allow(req::RECEIVER_MODE, Out, ON_OFF, ZERO),
             allow(req::VERSION_STRING_READ, In, ZERO, ZERO),
@@ -148,6 +169,7 @@ pub static AIRSPYHF: Rules = {
     use crate::airspyhf::req;
     Rules {
         radio: "Airspy HF+",
+        learn: crate::airspyhf::proto::from_flash,
         allow: &[
             allow(req::RECEIVER_MODE, Out, ON_OFF, ZERO),
             allow(req::SET_FREQ, Out, ZERO, ZERO),
@@ -161,8 +183,8 @@ pub static AIRSPYHF: Rules = {
             allow(req::GET_SAMPLERATE_ARCHITECTURES, In, ZERO, 1..=100),
             allow(req::GET_FILTER_GAIN, In, ZERO, ZERO),
             allow(req::GET_FREQ_DELTA, In, ZERO, ZERO),
-            allow(req::SET_VCTCXO_CALIBRATION, Out, ANY, ZERO),
-            allow(req::SET_FRONTEND_OPTIONS, Out, ANY, ANY),
+            allow_from_flash(req::SET_VCTCXO_CALIBRATION),
+            allow_from_flash(req::SET_FRONTEND_OPTIONS),
             allow(req::GET_ATT_STEPS, In, ZERO, 0..=256),
             allow(req::GET_BIAS_TEE_COUNT, In, ZERO, ZERO),
             allow(req::SET_BIAS_TEE, Out, ON_OFF, ZERO),
@@ -177,11 +199,13 @@ impl Rules {
         request: u8,
         value: u16,
         index: u16,
+        flash: &[Request],
     ) -> std::result::Result<(), String> {
         let ok = self.allow.iter().any(|a| {
             (a.request, a.dir) == (request, dir)
                 && a.value.contains(&value)
                 && a.index.contains(&index)
+                && (!a.from_flash || flash.contains(&(request, value, index)))
         });
         if ok {
             return Ok(());
@@ -201,11 +225,17 @@ impl Rules {
 pub struct Guarded {
     dev: Box<dyn Port>,
     rules: &'static Rules,
+    /// What the last read of the flash gave leave for.
+    flash: Vec<Request>,
 }
 
 impl Guarded {
     pub fn new(dev: Box<dyn Port>, rules: &'static Rules) -> Guarded {
-        Guarded { dev, rules }
+        Guarded {
+            dev,
+            rules,
+            flash: Vec::new(),
+        }
     }
 
     /// Device to host: reads up to `len` bytes.
@@ -216,8 +246,12 @@ impl Guarded {
         index: u16,
         len: usize,
     ) -> std::result::Result<Vec<u8>, String> {
-        self.rules.check(In, request, value, index)?;
-        self.dev.vendor_in(request, value, index, len)
+        self.rules.check(In, request, value, index, &self.flash)?;
+        let v = self.dev.vendor_in(request, value, index, len)?;
+        if let Some(f) = (self.rules.learn)(request, &v) {
+            self.flash = f;
+        }
+        Ok(v)
     }
 
     /// Host to device: sends `data`.
@@ -228,7 +262,7 @@ impl Guarded {
         index: u16,
         data: &[u8],
     ) -> std::result::Result<(), String> {
-        self.rules.check(Out, request, value, index)?;
+        self.rules.check(Out, request, value, index, &self.flash)?;
         self.dev.vendor_out(request, value, index, data)
     }
 

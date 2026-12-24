@@ -303,8 +303,10 @@ mod tests {
         assert!(out[0].re.is_finite());
     }
 
-    /// What libairspy's converter, compiled from its C source, makes of the
-    /// same samples.
+    /// What the converter of 2014 of libairspy (MIT licence, Youssef Touil)
+    /// makes of the same samples: `iqconverter_float.c` of
+    /// github.com/hydrasdr/rfone_host, which still has it, compiled as it is
+    /// with its `HB_KERNEL_FLOAT`.
     #[test]
     fn the_result_is_that_of_libairspy() {
         let x: Vec<f32> = (0..4000u32)

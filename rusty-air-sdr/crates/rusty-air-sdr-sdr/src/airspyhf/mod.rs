@@ -20,7 +20,7 @@
 //! Arguments: `serial=`, `index=`, `gain=` (0..48 dB: 48 less the attenuation,
 //! which goes to the nearest step that the radio has, usually 6 dB each),
 //! `preamp=on` (the +6 dB preamp: only ever switched by the user),
-//! `agc=off|low|high`, `bias=on`, `ppm=`.
+//! `agc=off|low|high` (without `agc=` and `gain=`: low), `bias=on`, `ppm=`.
 
 use crate::args::Args;
 use crate::feed::{self, Feed, Reader, lock};
@@ -130,7 +130,9 @@ pub struct HfConfig {
 
 impl HfConfig {
     pub fn from_args(a: &Args, rate: f64) -> Result<HfConfig> {
-        let agc = match a.str_or("agc", "off").to_ascii_lowercase().as_str() {
+        // as every other radio: automatic gain, unless a gain is given
+        let default = if a.get("gain").is_some() { "off" } else { "low" };
+        let agc = match a.str_or("agc", default).to_ascii_lowercase().as_str() {
             "off" | "0" => None,
             "high" => Some(true),
             "low" | "on" | "1" => Some(false),
@@ -239,9 +241,7 @@ impl AirspyHfSource {
             Err(e) => {
                 // a failed start leaves neither the receiver nor the antenna power on
                 let _ = proto::set_receiver(&mut c, false);
-                if cfg.bias {
-                    let _ = proto::set_bias_tee(&mut c, false);
-                }
+                let _ = proto::set_bias_tee(&mut c, false);
                 Err(e)
             }
         }
@@ -374,8 +374,9 @@ impl Source for AirspyHfSource {
             }
             Some(db) => {
                 proto::set_agc(&mut c, false, false)?;
-                proto::set_att(&mut c, att_for(&self.att_steps, db).0)?;
+                // off now, also when the attenuator fails
                 self.cfg.agc = None;
+                proto::set_att(&mut c, att_for(&self.att_steps, db).0)?;
                 self.cfg.gain = db;
             }
         }
@@ -420,6 +421,10 @@ impl Source for AirspyHfSource {
             self.rate / 1e3,
             if self.tuner.low_if { " low IF" } else { "" }
         ))
+    }
+
+    fn notes(&self) -> Vec<String> {
+        self.reader.feed.loss_note()
     }
 }
 

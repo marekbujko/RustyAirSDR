@@ -8,7 +8,7 @@
 use rusty_air_sdr_core::{Complex32, Error, Result};
 use rusty_air_sdr_source::SampleQueue;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -28,8 +28,12 @@ pub struct Feed {
     down: Mutex<Option<String>>,
     stop: AtomicBool,
     ending: AtomicBool,
-    /// Blocks or packets that the radio lost (sequence gaps), when it tells.
+    /// What the radio or its library lost, when it tells: samples for the
+    /// Airspy family, blocks or packets (sequence gaps) for the others.
     pub lost: AtomicU64,
+    /// What the queue had dropped at the first `read`: until then the program
+    /// was still starting, and nothing was missed.
+    unread: OnceLock<u64>,
 }
 
 impl Feed {
@@ -41,6 +45,7 @@ impl Feed {
             stop: AtomicBool::new(false),
             ending: AtomicBool::new(false),
             lost: AtomicU64::new(0),
+            unread: OnceLock::new(),
         })
     }
 
@@ -48,6 +53,25 @@ impl Feed {
     pub fn push(&self, s: &[Complex32]) {
         if !s.is_empty() {
             self.queue.push(s);
+        }
+    }
+
+    /// Adds the samples of a maker's library, which lost `lost` before them.
+    pub fn push_after(&self, lost: u64, s: &[Complex32]) {
+        self.lost.fetch_add(lost, Ordering::Relaxed);
+        self.push(s);
+    }
+
+    /// `Source::notes` of a radio whose `lost` counts samples: how many of
+    /// them never reached the receivers. Empty while there are none.
+    pub fn loss_note(&self) -> Vec<String> {
+        let unread = self.unread.get().copied();
+        let queue = unread.map_or(0, |u| self.queue.dropped().saturating_sub(u));
+        match self.lost.load(Ordering::Relaxed).saturating_add(queue) {
+            0 => Vec::new(),
+            n => vec![format!(
+                "{n} samples lost since the start: the computer did not keep up with the radio"
+            )],
         }
     }
 
@@ -83,6 +107,7 @@ impl Feed {
 
     /// `Source::read`: queued samples, else the stop reason as `Error::Device`.
     pub fn read(&self, out: &mut [Complex32]) -> Result<usize> {
+        self.unread.get_or_init(|| self.queue.dropped());
         let n = self.queue.pop_into(out);
         if n == 0
             && let Some(why) = self.down()
@@ -316,6 +341,48 @@ mod tests {
         let nan = f32::NAN.to_le_bytes();
         let v = all(cf32_converter(), &[nan, 1f32.to_le_bytes()].concat(), 8);
         assert_eq!(v, vec![Complex32::new(0.0, 1.0)]);
+    }
+
+    /// Runs a reader until its stream has failed; true: `expect_end` first.
+    fn ended(expected: bool) -> Option<String> {
+        let (tx, rx) = mpsc::channel();
+        let feed = Feed::new("fake", 100);
+        let mut r = Reader::bytes(
+            Arc::clone(&feed),
+            "t",
+            Box::new(Chan(rx)),
+            cs8_converter(),
+            Duration::from_secs(5),
+        )
+        .unwrap();
+        if expected {
+            feed.expect_end();
+        }
+        drop(tx);
+        r.thread.take().unwrap().join().unwrap();
+        // after the failure: too late to hide it
+        feed.expect_end();
+        feed.down()
+    }
+
+    #[test]
+    fn an_error_is_hidden_only_after_our_own_stop() {
+        assert_eq!(ended(true), None);
+        assert_eq!(ended(false).as_deref(), Some("unplugged"));
+    }
+
+    #[test]
+    fn lost_samples_are_noted() {
+        let feed = Feed::new("fake", 100);
+        let mut buf = [Complex32::default(); 10];
+        // dropped before the first read: the program was still starting
+        feed.push(&[Complex32::default(); 150]);
+        feed.read(&mut buf).unwrap();
+        assert!(feed.loss_note().is_empty());
+        // 7 by the library, 30 by the queue (90 + 40 of 100)
+        feed.push_after(7, &[Complex32::default(); 40]);
+        let n = feed.loss_note();
+        assert!(n.len() == 1 && n[0].starts_with("37 samples lost"), "{n:?}");
     }
 
     #[test]

@@ -32,6 +32,7 @@ pub struct Transfer {
     pub ctx: *mut c_void,
     pub samples: *mut Complex32,
     pub sample_count: c_int,
+    /// Lost since the transfer before this one.
     pub dropped_samples: u64,
 }
 
@@ -174,7 +175,7 @@ unsafe extern "C" fn on_samples(t: *mut Transfer) -> c_int {
         // SAFETY: sample_count pairs of f32 (airspyhf_complex_float_t = Complex32)
         let s = unsafe { std::slice::from_raw_parts(t.samples as *const Complex32, t.sample_count as usize) };
         let mut sink = ctx.sink.lock().unwrap_or_else(|e| e.into_inner());
-        sink(s);
+        sink(s, t.dropped_samples);
     });
     0
 }
@@ -405,6 +406,29 @@ impl Drop for Device {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn the_sink_hears_of_lost_samples() {
+        let seen = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let s2 = seen.clone();
+        let sink: IqSink = Box::new(move |s, lost| s2.lock().unwrap().push((s.len(), lost)));
+        let ctx = Ctx { sink: Mutex::new(sink) };
+        let mut samples = [Complex32::default(); 4];
+        for dropped_samples in [0, 8, 0, 4] {
+            let mut t = Transfer {
+                device: std::ptr::null_mut(),
+                ctx: (&raw const ctx).cast_mut().cast(),
+                samples: samples.as_mut_ptr(),
+                sample_count: 4,
+                dropped_samples,
+            };
+            // SAFETY: ctx and the samples live, with the count told
+            assert_eq!(unsafe { on_samples(&mut t) }, 0);
+        }
+        assert_eq!(*seen.lock().unwrap(), [(4, 0), (4, 8), (4, 0), (4, 4)]);
+    }
+
     /// The library functions by name, so that a new one is looked at. None of
     /// them writes the radio's flash (`airspyhf_flash_configuration`).
     #[test]
