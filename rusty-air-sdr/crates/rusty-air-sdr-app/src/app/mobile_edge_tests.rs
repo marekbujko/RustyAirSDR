@@ -179,3 +179,23 @@ fn the_app_takes_the_centre_that_the_radio_has() {
     r.app.follow_radio(&s);
     assert_eq!(r.app.s.center, to);
 }
+
+#[test]
+fn out_and_back_is_the_same_station_on_a_radio_that_is_a_few_hz_off() {
+    let mut r = radio("nfm", 1.0, 900e3);
+    let f = listens(&r);
+    let a = r.in_waterfall(r.view().center) - vec2(100.0, 0.0);
+    r.finger(TouchPhase::Start, a);
+    let mut edge = false;
+    for k in (1..=40).chain((1..=39).rev()) {
+        r.finger(TouchPhase::Move, a + vec2(6.0 * k as f32, 0.0));
+        edge |= r.app.kept.edge;
+        if k % 5 == 0 {
+            let (center, offset) = (r.app.s.center, r.app.s.offset);
+            answer(&mut r, center + 2.3, offset - 2.3);
+            assert_eq!(r.app.s.center, center + 2.3, "the app follows the radio");
+        }
+    }
+    assert!(edge && !r.app.kept.edge);
+    assert!((listens(&r) - f).abs() < 0.01, "{} for {f}", listens(&r));
+}
