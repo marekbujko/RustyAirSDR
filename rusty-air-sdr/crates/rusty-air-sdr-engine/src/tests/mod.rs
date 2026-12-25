@@ -15,8 +15,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 mod amp;
 mod audio;
+mod auto_gain;
 mod band;
 mod breaks;
+mod calls;
 mod commands;
 mod counts;
 mod dc;
@@ -30,6 +32,7 @@ mod old_run;
 mod radio;
 mod search;
 mod taps;
+mod usable;
 
 fn info(id: ModeId) -> &'static rusty_air_sdr_core::ModeInfo {
     registry::info(id).expect("registered mode")
@@ -184,7 +187,7 @@ fn factories(
             }) as Box<dyn Receiver>)
         }),
         rate_follows_mode: |_| false,
-        open_audio: Box::new(crate::audio::AudioOut::open),
+        open_audio: Arc::new(crate::audio::AudioOut::open),
     };
     (f, counts)
 }

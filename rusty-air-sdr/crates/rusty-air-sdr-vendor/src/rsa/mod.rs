@@ -53,7 +53,7 @@ pub struct RsaSource {
 impl RsaSource {
     pub fn open(o: &Options, rate: f64) -> Result<RsaSource> {
         let Some(a) = api() else {
-            return Err(Error::Unsupported(INSTALL_HINT.into()));
+            return Err(Error::Unsupported(crate::load::problem("RSA_API", api::ENV, &api::lib_names(), INSTALL_HINT)));
         };
         let mut c = conn();
         if c.streaming {

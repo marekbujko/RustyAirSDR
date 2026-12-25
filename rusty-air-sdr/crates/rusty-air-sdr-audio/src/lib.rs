@@ -29,7 +29,7 @@ pub use recorder::{
     mp3_available,
 };
 pub mod iqrec;
-pub use iqrec::{IqRecOptions, IqRecStats, IqRecorder, IqTapPoint, iq_file_name};
+pub use iqrec::{Empty, IqRecOptions, IqRecStats, IqRecorder, IqTapPoint, auto_format, iq_file_name};
 pub mod time_machine;
 pub use time_machine::{TimeMachine, TimeMachineStats};
 pub mod listen;

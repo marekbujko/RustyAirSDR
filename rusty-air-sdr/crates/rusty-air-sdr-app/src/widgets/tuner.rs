@@ -6,8 +6,8 @@
 //! The section edits the settings and puts the engine commands in `out`.
 
 use crate::settings::Settings;
-use crate::widgets::mode_picker::mode_picker_inline;
-use crate::widgets::phone_bar::TOUCH_H;
+use crate::widgets::mode_picker::{around_inline, mode_picker_inline};
+use crate::widgets::phone_bar::{TOUCH_H, is_touch};
 use egui::Ui;
 use rusty_air_sdr_core::{Hz, ModeId};
 use rusty_air_sdr_engine::{Command, SecondSpec, Snapshot};
@@ -60,6 +60,29 @@ pub struct TunerUi {
     second_list: bool,
     /// The frequency of the second mode, when it is the default of a mode that was picked before.
     second_default: Option<Hz>,
+    /// The height of its content with the list closed.
+    closed_height: f32,
+}
+
+/// Fewest rows that the mode list in the pop-up shows beside the rest of the pop-up.
+const LIST_ROWS: f32 = 4.0;
+
+impl TunerUi {
+    /// The height of the mode list in a pop-up with `room` for its content, and if the list takes the place of the rest
+    /// of the pop-up: on a phone where only few rows fit beside it.
+    fn list_room(&self, ui: &Ui, room: f32) -> (f32, bool) {
+        let around = around_inline(ui);
+        let beside = room - self.closed_height - around;
+        let row = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
+        if !is_touch(ui) {
+            (beside.clamp(110.0, 260.0), false)
+        } else if beside >= LIST_ROWS * row {
+            (beside.min(300.0), false)
+        } else {
+            // the button that closes the list stays
+            ((room - row - around).max(row), true)
+        }
+    }
 }
 
 /// Rates offered when the radio does not give its list.
@@ -199,10 +222,70 @@ fn freq_for(new: ModeId, freq: Hz, chosen: bool, fits: impl Fn(Hz) -> bool) -> (
     if stays { (freq, chosen) } else { (d, false) }
 }
 
+/// The content of the Second mode pop-up, in `room` points of height. `tuned`: the centre and the rate of the capture.
+fn second_popup(ui: &mut Ui, f: &mut SecondForm, snap: &Snapshot, t: &mut TunerUi, (center, rate): (Hz, f64), room: f32) {
+    let was_open = t.second_list;
+    let (height, alone) = t.list_room(ui, room);
+    let alone = alone && was_open;
+    if !alone {
+        ui.weak("A second receiver decodes from the same samples as the first mode; its sound stays off unless chosen.");
+        ui.label("Mode");
+    }
+    let old = f.mode;
+    if mode_picker_inline(ui, "second-mode-picker", &mut f.mode, &mut t.second_search, &mut t.second_list, height) {
+        let is = |d: Option<Hz>| d.is_some_and(|d| (d - f.freq).abs() <= 1.0);
+        let chosen = !is(registry::info(old).map(|i| i.default_frequency)) && !is(t.second_default);
+        let (freq, chosen) = freq_for(f.mode, f.freq, chosen, |hz| second_fit(center, rate, hz).is_ok());
+        f.freq = freq;
+        t.second_default = (!chosen).then_some(freq);
+    }
+    if alone {
+        return;
+    }
+    ui.horizontal(|ui| {
+        let mut mhz = f.freq / 1e6;
+        let d = ui.add(egui::DragValue::new(&mut mhz).speed(0.001).max_decimals(4).range(0.001..=100_000.0));
+        if d.changed() {
+            f.freq = mhz * 1e6;
+            t.second_default = None;
+        }
+        d.labelled_by(ui.label("MHz").id);
+    });
+    ui.checkbox(&mut f.audio, "Play its sound");
+    match second_fit(center, rate, f.freq) {
+        Ok(t) => ui.weak(t),
+        Err(t) => ui.colored_label(ui.visuals().warn_fg_color, t),
+    };
+    ui.horizontal(|ui| {
+        if ui.button("Run").clicked() {
+            f.on = true;
+        }
+        if ui.add_enabled(f.on, egui::Button::new("Off")).clicked() {
+            f.on = false;
+        }
+    });
+    if let Some(n) = &snap.second.note {
+        ui.colored_label(ui.visuals().warn_fg_color, n);
+    }
+    if snap.second.active {
+        let st = &snap.second.status;
+        let text = if st.text.is_empty() { String::new() } else { format!(", {}", st.text) };
+        ui.weak(format!(
+            "Running: {}level {:.1} dBFS, {} decodes{text}",
+            if st.locked { "locked, " } else { "" },
+            st.level_db,
+            st.decodes
+        ));
+    }
+    if !was_open && !t.second_list {
+        t.closed_height = ui.min_rect().height();
+    }
+}
+
 /// The Second mode button and its pop-up.
 pub fn second_mode(ui: &mut Ui, s: &mut Settings, snap: &Snapshot, t: &mut TunerUi, out: &mut Vec<Command>) {
-    let first_center = s.center;
-    let first_rate = registry::info(s.mode).map_or(0.0, |i| i.source_rate);
+    // for the same check the engine makes: what the radio runs at (or will)
+    let tuned = if snap.sample_rate > 0.0 { (snap.center, snap.sample_rate) } else { (s.center, registry::info(s.mode).map_or(0.0, |i| i.source_rate)) };
     let f = &mut s.second;
     let name = registry::info(f.mode).map_or(f.mode.0, |i| i.name);
     let label = if f.on { format!("Second: {name} {:.3} MHz", f.freq / 1e6) } else { "Second mode".to_owned() };
@@ -212,56 +295,15 @@ pub fn second_mode(ui: &mut Ui, s: &mut Settings, snap: &Snapshot, t: &mut Tuner
         .add(button)
         .on_hover_text("Decode a second mode from the same radio samples.\nIts frequency must lie inside the band the radio captures.");
     let before = f.clone();
-    let shown = egui::Popup::from_toggle_button_response(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+    let popup = egui::Popup::from_toggle_button_response(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+    let shown = popup.show(|ui| {
         crate::widgets::sheet::phone(ui);
         ui.set_max_width((ui.ctx().content_rect().width() - 32.0).clamp(200.0, 380.0));
-        ui.weak("A second receiver decodes from the same samples as the first mode; its sound stays off unless chosen.");
-        ui.label("Mode");
-        // the same check the engine makes, with what the radio runs at (or will)
-        let (center, rate) = if snap.sample_rate > 0.0 { (snap.center, snap.sample_rate) } else { (first_center, first_rate) };
-        let old = f.mode;
-        if mode_picker_inline(ui, "second-mode-picker", &mut f.mode, &mut t.second_search, &mut t.second_list) {
-            let is = |d: Option<Hz>| d.is_some_and(|d| (d - f.freq).abs() <= 1.0);
-            let chosen = !is(registry::info(old).map(|i| i.default_frequency)) && !is(t.second_default);
-            let (freq, chosen) = freq_for(f.mode, f.freq, chosen, |hz| second_fit(center, rate, hz).is_ok());
-            f.freq = freq;
-            t.second_default = (!chosen).then_some(freq);
-        }
-        ui.horizontal(|ui| {
-            let mut mhz = f.freq / 1e6;
-            let d = ui.add(egui::DragValue::new(&mut mhz).speed(0.001).max_decimals(4).range(0.001..=100_000.0));
-            if d.changed() {
-                f.freq = mhz * 1e6;
-                t.second_default = None;
-            }
-            d.labelled_by(ui.label("MHz").id);
+        // the pop-up is not higher than the free part of the screen: what does not fit scrolls
+        let room = ui.ctx().content_rect().height() - egui::Frame::popup(ui.style()).total_margin().sum().y;
+        egui::ScrollArea::vertical().id_salt("second-mode").max_height(room).min_scrolled_height(room).show(ui, |ui| {
+            second_popup(ui, f, snap, t, tuned, room);
         });
-        ui.checkbox(&mut f.audio, "Play its sound");
-        match second_fit(center, rate, f.freq) {
-            Ok(t) => ui.weak(t),
-            Err(t) => ui.colored_label(ui.visuals().warn_fg_color, t),
-        };
-        ui.horizontal(|ui| {
-            if ui.button("Run").clicked() {
-                f.on = true;
-            }
-            if ui.add_enabled(f.on, egui::Button::new("Off")).clicked() {
-                f.on = false;
-            }
-        });
-        if let Some(n) = &snap.second.note {
-            ui.colored_label(ui.visuals().warn_fg_color, n);
-        }
-        if snap.second.active {
-            let st = &snap.second.status;
-            let text = if st.text.is_empty() { String::new() } else { format!(", {}", st.text) };
-            ui.weak(format!(
-                "Running: {}level {:.1} dBFS, {} decodes{text}",
-                if st.locked { "locked, " } else { "" },
-                st.level_db,
-                st.decodes
-            ));
-        }
     });
     if shown.is_none() {
         t.second_list = false; // the pop-up opens with the list closed

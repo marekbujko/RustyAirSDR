@@ -37,40 +37,6 @@ impl Worker {
             self.dirty = true;
         }
     }
-    pub(super) fn ensure_audio(&mut self) {
-        let audio = self.mode_info().is_some_and(|i| i.audio);
-        if !self.cfg.audio || self.audio_tried || !audio {
-            return;
-        }
-        self.audio_tried = true;
-        match (self.f.open_audio)(&self.audio_device, self.audio_ctl.clone()) {
-            Ok(a) => {
-                let rs = AudioResampler::new(a.rate());
-                self.make_cleanup(a.rate());
-                // the sound that waits, and the channels' resamplers, are at the rate of the output of before
-                self.clear_mix();
-                self.audio = Some((a, rs));
-                self.audio_error = None;
-            }
-            Err(e) => {
-                log::warn!("audio: {e}");
-                self.audio_error = Some(format!("audio: {e}"));
-            }
-        }
-        self.dirty = true;
-    }
-    /// Another sound output: it opens when the receiver next plays.
-    pub(super) fn set_audio_device(&mut self, d: String) {
-        if d != self.audio_device {
-            self.audio_device = d;
-            // close the old output first: some drivers open one stream at a time
-            self.audio = None;
-            self.clear_mix();
-            self.audio_tried = false;
-            self.audio_error = None;
-            self.dirty = true;
-        }
-    }
     /// One block: read, spectrum, mix, resample, receiver, outputs.
     pub(super) fn step(&mut self) -> Flow {
         let Some(src) = self.source.as_mut() else {
@@ -146,6 +112,7 @@ impl Worker {
         if let Some(frame) = self.spectrum.take() {
             self.spec_out = frame;
             dc::blank_wrapped(&mut self.spec_out, self.rate, self.beside.shift);
+            self.usable = self.usable_now();
             self.spec_seq += 1;
             let (base, shift) = (self.spectrum.size(), self.beside.shift);
             self.detail
@@ -158,13 +125,13 @@ impl Worker {
         // the spectrum taps get the frame after it is published (`spectrum_taps`)
         self.spectrum_due |= new_frame && self.tap_mask.contains(TapMask::SPECTRUM);
         if self.tap_mask.contains(TapMask::IQ) {
-            let t = self.tuning();
+            let (t, bits) = (self.tuning(), self.source_bits());
             let mut taps = std::mem::take(&mut self.taps);
             let ev = TapEvent::Iq {
                 samples: &self.buf[..n],
                 tuning: &t,
             };
-            let err = dispatch(&mut taps, &ev, &mut self.tap_commands);
+            let err = dispatch_iq(&mut taps, &ev, &mut self.tap_commands, bits);
             self.taps = taps;
             self.after_dispatch(err);
         }
@@ -204,12 +171,12 @@ impl Worker {
                 if self.tap_mask.contains(TapMask::CHANNEL_IQ)
                     && let Some(p) = self.pipeline.as_ref()
                 {
-                    let t = self.tuning();
+                    let (t, bits) = (self.tuning(), self.source_bits());
                     let ev = TapEvent::ChannelIq {
                         samples: &p.resampled,
                         tuning: &t,
                     };
-                    err = dispatch(&mut taps, &ev, &mut self.tap_commands).or(err);
+                    err = dispatch_iq(&mut taps, &ev, &mut self.tap_commands, bits).or(err);
                 }
                 if self.tap_mask.contains(TapMask::STATUS) {
                     self.refresh_status();
@@ -343,6 +310,7 @@ impl Worker {
             offset: self.offset,
             spectrum: self.spec_out.clone(),
             spectrum_seq: self.spec_seq,
+            usable: self.usable.filter(|_| !self.spec_out.is_empty()),
             detail: self.detail.out(),
             faint: self.faint.out(),
             status: self.status.clone(),
@@ -351,6 +319,7 @@ impl Worker {
             failed: self.source_failed && self.source.is_none(),
             starting,
             error: self.error.clone().or_else(|| self.audio_error.clone()),
+            audio_fallback: self.audio.as_ref().is_some_and(|(a, _)| a.fallback),
             dropped: self.shared.dropped.load(Ordering::Relaxed),
             finished: self.finished,
             params: self.params.clone(),

@@ -81,7 +81,7 @@ pub const FIRST_RUN: &[Step] = &[
         "Tuner",
         "Set the sample rate and the centre frequency here. Second mode decodes another mode from the same capture. The Gain section above sets the input level.",
     ),
-    step(Anchor::Modes, "Modes", "{modes} modes, grouped by family. Use the search box to find one by name."),
+    step(Anchor::Modes, "Modes", "{modes} modes, grouped by family. Use the search box to find one by name. The star before a mode keeps it at the top of the list."),
     step(
         Anchor::Spectrum,
         "Spectrum and waterfall",
@@ -108,7 +108,7 @@ pub const TOURS: &[Tour] = &[
         title: "First steps",
         steps: &[
             step(Anchor::Source, "Source", "Pick the radio or the recording that supplies the samples. Nothing is received until a source is chosen."),
-            step(Anchor::Modes, "Mode", "The mode decides what is decoded. Use the search box to find one by name."),
+            step(Anchor::Modes, "Mode", "The mode decides what is decoded. Use the search box to find one by name. The star before a mode keeps it at the top of the list."),
             step(Anchor::Tuning, "Tuning", "Enter the centre frequency and the sample rate here. The Gain section above sets the input level."),
             step(Anchor::Audio, "Listen", "Start the receiver with the button on the left of this bar. Mute and the volume are here."),
         ],

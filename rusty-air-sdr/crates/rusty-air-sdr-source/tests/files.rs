@@ -79,6 +79,7 @@ fn round_trip_every_raw_format() {
         assert_eq!(src.sample_rate(), 250e3, "{ext}");
         assert_eq!(src.center_frequency(), 100e6, "{ext}");
         assert!(!src.is_realtime());
+        assert_eq!(src.controls().bits, if fmt.bytes_per_sample() == 2 { 8 } else { 0 }, "{ext}");
         assert_eq!(src.info().total_samples(), Some(sig.len() as u64));
         // odd chunk size: reads cross the buffer edges
         let got = read_all(&mut src, 999);

@@ -4,7 +4,7 @@
 //! Yaesu System Fusion receiver (port of `core/src/fusion/fusion_rx.cpp`): channel filter, FM discriminator, a short triangular
 //! smoothing, frame sync search (either polarity), level and offset fitted on the sync and then the whole frame, soft FICH and
 //! DCH decoding, callsigns (CSD1..3) of V/D mode 1 and 2, data FR and voice FR, the slow data (text and the GPS block), call mode,
-//! routing and squelch code. One decode per transmission. Voice goes to the user's codec plug-ins (rusty_air_sdr_core::codec), as the
+//! routing and squelch code. One decode at the start of a voice call and one at the end of each transmission. Voice goes to the user's codec plug-ins (rusty_air_sdr_core::codec), as the
 //! C++ app: a V/D mode 1 frame (9 bytes, the 72 bit AMBE+2 frame of DMR and NXDN) to `ambe2` when it is installed, else and
 //! every other frame (7 bytes V/D mode 2, 18 bytes voice FR) as it is to `ysf`.
 
@@ -17,6 +17,9 @@ pub const ID: ModeId = ModeId("yaesu_fusion");
 pub const FS: f64 = 48_000.0;
 const SPS: i64 = 10;
 const FRAME: i64 = p::FRAME_DIBITS as i64 * SPS;
+/// A voice call whose names do not come is told after this many voice sub-frames (0.8 s; voice FR has the names only in
+/// its header and its terminator).
+const START_WAIT: u32 = 40;
 
 fn slice(z: f32) -> i8 {
     if z >= 2.0 {
@@ -46,6 +49,13 @@ struct Tx {
     up: String,
     rem: [String; 4],
     have_csd: [bool; 3],
+    /// The called one and the caller were received (also as empty fields).
+    ids: [bool; 2],
+    /// The decode of the start of the voice call was sent: its end will be too.
+    told: bool,
+    /// The time of the first and of the last frame, seconds.
+    start_s: f64,
+    last_s: f64,
     dt: u8,
     cm: u8,
     mr: u8,
@@ -322,6 +332,14 @@ impl Receiver for FusionRx {
             if let Some(a) = v.take_audio() {
                 append_audio(&mut out.audio, a);
             }
+        }
+    }
+
+    fn flush(&mut self) -> RxOutput {
+        self.end_tx();
+        RxOutput {
+            decodes: std::mem::take(&mut self.pending),
+            ..RxOutput::default()
         }
     }
 

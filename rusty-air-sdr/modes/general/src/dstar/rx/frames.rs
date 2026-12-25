@@ -30,6 +30,7 @@ impl DstarRx {
         self.begin_tx();
         self.call.late = true;
         self.call.sync_ok = 2;
+        self.tell_start();
         self.fi = 1;
         self.nb = 0;
         self.sync_miss_run = 0;
@@ -99,6 +100,7 @@ impl DstarRx {
         if let Some(hd) = hd {
             self.apply_header(hd, false);
             self.call.header_repaired = repaired;
+            self.tell_start();
         }
         self.fi = 0;
         self.nb = 0;
@@ -172,6 +174,7 @@ impl DstarRx {
             self.half1 = None;
             if e <= 6 {
                 self.call.sync_ok += 1;
+                self.tell_start(); // when the header did not decode
                 self.sync_miss_run = 0;
             } else {
                 self.call.sync_miss += 1;

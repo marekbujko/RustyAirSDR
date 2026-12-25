@@ -11,12 +11,12 @@ Platform package `sdr`: see [docs/PLATFORM_PLAN.md](../../docs/PLATFORM_PLAN.md)
 | `hackrf` | HackRF One, Jawbreaker, rad1o | RX and TX (`open_sink`). With no gain set, a software AGC sets the LNA and VGA. |
 | `hackrf` + `use=vendor` | HackRF | Great Scott Gadgets' libhackrf, loaded at run time when installed (`rusty_air_sdr_vendor::native::hackrf`). Receive only; the amp is set off at open unless `amp=on`. |
 | `rtlsdr` | RTL-SDR dongles | Our own USB driver (as `SourceKind::RtlUsb`), or with `use=vendor` the installed librtlsdr (osmocom or RTL-SDR Blog build, `rusty_air_sdr_vendor::native::rtlsdr`). `index=`, `gain=`, `ppm=`, `bias=on`. The app's RTL-SDR source shows the choice as its Driver list. |
-| `airspy` | Airspy R2 and Mini | Real 12-bit samples to IQ (fs/4 shift, half-band filter). Gain modes: linearity, sensitivity, or by stage. |
-| `airspy` + `use=vendor` | Airspy R2 and Mini | Airspy's libairspy, loaded at run time when installed (the libhydrasdr wrapper of `rusty-air-sdr-hydrasdr`: the same API). |
-| `hydrasdr` | HydraSDR RFOne | The Airspy driver with the RFOne's requests (64-bit frequency, antenna power, three inputs `port=ant\|cable1\|cable2`, filter bandwidth). 12-bit real rates only. |
+| `airspy` | Airspy R2 and Mini | Real 12-bit samples to IQ (fs/4 shift, the half-band filter of libairspy). The requests and their order at open are those of libairspy. Gain modes: linearity, sensitivity, or by stage: a change of one stage sends only that stage. Antenna power is set at open to what the user chose (off unless `bias=on`), because the radio keeps it after another program. |
+| `airspy` + `use=vendor` | Airspy R2 and Mini | Airspy's libairspy, loaded at run time when installed (the libhydrasdr wrapper of `rusty-air-sdr-hydrasdr`: the same API). Gain stages and antenna power as with the own driver. |
+| `hydrasdr` | HydraSDR RFOne | The Airspy driver with the RFOne's requests (64-bit frequency, antenna power, three inputs `port=ant\|cable1\|cable2`, filter bandwidth), in the order of libhydrasdr. Antenna power goes only to the `ant` input. 12-bit real rates only. |
 | `hydrasdr` + `use=vendor` | HydraSDR RFOne | The vendor's libhydrasdr, loaded at run time when installed (crate `rusty-air-sdr-hydrasdr`): the Driver list of the Source section, so that the user can fall back on it. |
-| `airspyhf` | Airspy HF+ Dual, Discovery | Low-IF tuning with a software mixer. |
-| `airspyhf` + `use=vendor` | Airspy HF+ Dual, Discovery | Airspy's libairspyhf, loaded at run time when installed (`rusty_air_sdr_vendor::native::airspyhf`): its own IQ correction and fine tuning. The preamp is set off at open unless `preamp=on`. |
+| `airspyhf` | Airspy HF+ Dual, Discovery | Tunes in whole kHz; a software mixer does the rest (at zero-IF rates also the 5 kHz that keep the DC spike off the centre). At zero-IF rates the IQ balancer of libairspyhf, ported to Rust (`airspyhf/iqbalancer.rs`), removes the DC and the mirror image. The attenuator uses the steps that the radio lists (9 of 6 dB when it lists none). Applies the calibration in the radio's flash, which is only read. The preamp is off unless `preamp=on`. |
+| `airspyhf` + `use=vendor` | Airspy HF+ Dual, Discovery | Airspy's libairspyhf, loaded at run time when installed (`rusty_air_sdr_vendor::native::airspyhf`): its own IQ correction and fine tuning. The attenuator steps come from the library when it can tell them. The preamp is set off at open unless `preamp=on`. |
 | `rx888` | RX888 MkII | FX3 firmware upload (the user gives `firmware=SDDC_FX3.img`), HF and VHF inputs, real 16-bit DDC. |
 | `bladerf` | bladeRF 1 (x40, x115), bladeRF 2.0 micro (xA4, xA9) | Through Nuand's libbladeRF, loaded at run time when installed (crate `rusty-air-sdr-bladerf`); FPGA image loaded when the radio has none (`fpga=` or `~/RustyAirSDR/Data/bladeRF`); `port=0\|1` (RX1/RX2), `gainmode=`, `xb200=on`, `bias=on`. Receive only. Not tested on a real bladeRF. |
 | `mirics` | SDRplay RSP1 (and clones, USB id 1df7:2500) and MSi2500 + MSi001 TV sticks | Bulk USB, 14/12/10/8-bit formats. On Windows the radio needs the WinUSB driver (Zadig). Not the RSP1A, RSP1B, RSP2, RSPduo or RSPdx: those need SDRplay's API (use them through `sdrpp`). |
@@ -49,7 +49,8 @@ Other parts:
 - `gain`: gain helpers (port of `gain.cpp`, `optimise.cpp`). This includes the LNA/VGA split, signal measurement, ADC status, auto gain, gain sweep, the signal optimiser and the software AGC.
 - `claims`: which receiver holds which radio (port of `device_claims.cpp`).
 - `feed`: a bounded queue with drop counting, and the reader thread.
-- `realiq`: real to IQ converters (fs/4 half-band; a decimating DDC).
+- `realiq`: real to IQ converters (fs/4 half-band, with the taps in `hb_kernel`; a decimating DDC).
+- `guard`: the list of USB requests that the Airspy, Airspy HF+ and HydraSDR drivers may send. All others (flash, firmware, clock chip, tuner registers) are refused and not sent.
 
 ## C++ folders replaced
 
@@ -71,7 +72,6 @@ All drivers are untested on real radios.
 
 - HPSDR protocol 2 (`source_hpsdr2.cpp`) and more than one receiver on the Hermes-Lite 2.
 - Airspy: the packed 12-bit transfer mode and the 10 Msps rate of the Mini.
-- Airspy HF+: IQ balance correction.
 - HydraSDR (own driver): the newer firmware's non-12-bit and direct-IQ rates, and the host decimated rates below 2.5 Msps (both in `libhydrasdr`).
 - SDR++ server: changing the rate and gain through its menu (UI_ACTION).
 - KiwiSDR waterfall stream. OpenWebRX waterfall.
@@ -86,7 +86,7 @@ All drivers are untested on real radios.
 
 ## Third-party facts
 
-These were used as facts, not as code:
+These were used as facts, not as code (two parts are code: the Airspy HF+ IQ balancer is a port of libairspyhf's `iqbalancer.c`, BSD-3-Clause, Youssef Touil and Leif Asbrink, its notice is in `src/airspyhf/iqbalancer.rs`; the half-band taps are the table of libairspy's `filters.h`, MIT, Youssef Touil, its notice is in `src/hb_kernel.rs`):
 
 - The vendor requests and gain tables of the Airspy and Airspy HF+ come from libairspy and libairspyhf (BSD-3-Clause, Airspy).
 - The HydraSDR RFOne requests follow rfone_host (libhydrasdr, MIT, Benjamin Vernoux).

@@ -27,8 +27,11 @@ use std::sync::Arc;
 mod call_file;
 mod call_rec;
 #[cfg(test)]
+mod call_rec_modes_tests;
+#[cfg(test)]
 mod call_rec_tests;
 mod codec_keys;
+mod iq_format;
 mod iq_request;
 mod output_rec;
 mod rec_library;
@@ -75,6 +78,18 @@ pub fn panels() -> Vec<Box<dyn Panel>> {
 #[cfg(test)]
 pub(crate) fn rewind_came_back(rate: f64) -> Box<dyn Panel> {
     Box::new(time_machine::came_back(rate))
+}
+
+/// The recorder after an IQ recording from a radio that gave only zeros.
+#[cfg(test)]
+pub(crate) fn recorded_nothing() -> Box<dyn Panel> {
+    Box::new(iq_format::recorded_nothing())
+}
+
+/// The recorder after a recording with a loss that came to its size limit.
+#[cfg(test)]
+pub(crate) fn recorded_with_loss() -> Box<dyn Panel> {
+    Box::new(iq_format::recorded_with_loss())
 }
 
 /// The folder of the user's files of this package (recordings, clips,

@@ -22,7 +22,6 @@ mod service;
 mod storage;
 mod usb;
 
-pub(crate) use keyboard::Keyboard;
 pub(crate) use picker::{pick_copied, pick_file, take_picked};
 pub(crate) use service::AndroidService;
 pub(crate) use storage::{open_folder, shared_dir};
@@ -100,6 +99,12 @@ pub(crate) fn insets_of(window_px: f32, content: (i32, i32), pixels_per_point: f
     (pt(top), pt(window_px - bottom))
 }
 
+/// The parts of egui that Android needs: the screen keyboard, and the free part of the window for pop-ups.
+pub(crate) fn add_plugins(ctx: &egui::Context) {
+    ctx.add_plugin(keyboard::Keyboard::default());
+    ctx.add_plugin(insets::SafeArea);
+}
+
 /// Keeps the status bar and the navigation bar of Android free: an empty
 /// panel at each side of the window that a bar covers.
 pub(crate) fn inset_panels(ui: &mut egui::Ui) {
@@ -117,6 +122,8 @@ pub(crate) fn inset_panels(ui: &mut egui::Ui) {
     } else {
         bottom
     };
+    let sides = insets::sides(activity, ppp, MAX_INSET);
+    insets::SafeArea::set(ui.ctx(), egui::epaint::MarginF32 { left: sides.0, right: sides.1, top, bottom });
     if top > 0.0 {
         egui::Panel::top("android-inset-top").exact_size(top).show_separator_line(false).show(ui, |_| {});
     }
@@ -137,7 +144,7 @@ pub(crate) fn inset_panels(ui: &mut egui::Ui) {
         now - last.1 < 3.0
     });
     // the bar of the three buttons is at the side when the phone is on its side
-    let (left, right) = insets::sides(activity, ppp, MAX_INSET);
+    let (left, right) = sides;
     // and while a keyboard that is no longer wanted is still there, for its room must become free again
     if turned || left > 0.0 || right > 0.0 || bottom >= MAX_INSET {
         ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));

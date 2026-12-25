@@ -307,6 +307,10 @@ impl Source for BlueFileSource {
     fn is_realtime(&self) -> bool {
         false
     }
+    fn controls(&self) -> rusty_air_sdr_core::SourceControls {
+        let eight = matches!(self.r.info().kind, b'B' | b'O');
+        rusty_air_sdr_core::SourceControls { bits: if eight { 8 } else { 0 }, ..Default::default() }
+    }
     fn describe(&self) -> String {
         format!(
             "BLUE file {} ({}, {:.0} S/s)",

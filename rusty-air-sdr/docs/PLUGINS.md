@@ -286,7 +286,7 @@ Rules for all functions:
 | `rusty_air_sdr_mode_param(key: i32, key_len: i32, value: i32, value_len: i32) -> i32` | No | A setting got a value. The program sends each setting after `rusty_air_sdr_mode_open` and after each change. Return 0 to accept the value. |
 | `rusty_air_sdr_mode_tuning(center_hz: f64, offset_hz: f64)` | No | The centre frequency of the radio and the offset of the channel. The channel is at `center_hz + offset_hz`. |
 | `rusty_air_sdr_mode_reset()` | No | The receiver was tuned to another signal: forget the state. The settings stay, and the tables keep their definition ([section 6](#tables-and-the-reset)). |
-| `rusty_air_sdr_mode_flush()` | No | The input ended (the end of a file): report what is held back. |
+| `rusty_air_sdr_mode_flush()` | No | The input ended (the end of a file, Stop, a lost radio, another frequency): report what is held back, such as the end of a call on the air. `reset` follows when the receiver goes on. |
 | `rusty_air_sdr_codec_open(index: i32) -> i32` | For codecs | Starts codec number `index`. Returns 0 when the decoder started. |
 | `rusty_air_sdr_codec_decode(coded: i32, len: i32, pcm: i32, max_samples: i32) -> i32` | For codecs | Decodes one coded frame of `len` bytes (at most 4096). Writes signed 16-bit samples at `pcm` and returns their count (at most `max_samples`). Returns 0 for a bad frame. |
 
@@ -534,9 +534,10 @@ mode reports its first call.
 
 Report one decode at the start of the call, with `source`, `destination` or `talkgroup`, and `voice` = `on`. Report one
 at the end, with the same fields and `duration_s`, and without `voice`. When a decode has none of `source`,
-`destination`, `talkgroup` and `call_id`, it does not start a call. A decode with `source` and `destination` only is a
-message, not a call: `voice`, `duration_s` or `talkgroup` makes it a call. A call without `voice` = `on` ends when no decode of
-it comes for 5 seconds.
+`destination`, `talkgroup` and `call_id`, it does not start a call. When the voice is heard and the names are not known
+yet, send them as `?`: the end decode names them. A decode with `source` and `destination` only is a message, not a call:
+`voice`, `duration_s` or `talkgroup` makes it a call. A call without `voice` = `on` ends when no decode of it comes for 5
+seconds.
 
 A table with the key `quality` and the two columns `Item` and `Value` is not in the Tables tab: the Reception tab shows
 it. Its title is the verdict: `decoding well`, `decoding with errors` or `not decoding`.

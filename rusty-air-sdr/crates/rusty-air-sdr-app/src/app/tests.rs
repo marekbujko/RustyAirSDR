@@ -224,7 +224,7 @@ fn commands_palette_and_panel_windows() {
     app.run_cmd(&ctx, Cmd::ResetView);
     assert_eq!((app.s.zoom, app.s.show_left, app.s.auto_range, app.s.center), (1.0, true, true, 433e6));
     // the palette lists commands, windows and modes, and runs them
-    let items = app.palette_items();
+    let items = app.palette_items(&egui::Context::default());
     for kind in ["Command", "Tab", "Window", "Mode"] {
         assert!(items.iter().any(|i| i.kind == kind), "{kind}");
     }

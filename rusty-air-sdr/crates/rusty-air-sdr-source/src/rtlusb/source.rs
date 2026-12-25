@@ -311,6 +311,7 @@ impl Source for RtlUsbSource {
             offset_tuning: true,
             amp: false,
             amp_on: false,
+            bits: 8,
             ..Default::default()
         }
     }
@@ -404,7 +405,10 @@ pub fn list_rtl_devices() -> Vec<(u32, String)> {
 }
 
 fn open_error(name: &str, what: &str, e: &OpenError) -> Error {
-    let hint = if cfg!(windows) && e.kind != Some(nusb::ErrorKind::Busy) {
+    use nusb::ErrorKind as K;
+    let hint = if cfg!(windows)
+        && !matches!(e.kind, Some(K::Busy | K::Disconnected | K::NotFound))
+    {
         "another program may have the dongle open: close it; if none has, install the WinUSB driver with Zadig (Options > List All Devices, pick \"Bulk-In, Interface (Interface 0)\" of the dongle)".to_owned()
     } else {
         usbhost::access_hint(e, "dongle")

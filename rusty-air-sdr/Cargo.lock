@@ -3940,6 +3940,7 @@ version = "0.2.0"
 dependencies = [
  "libloading 0.9.1",
  "log",
+ "rusty-air-sdr-core",
 ]
 
 [[package]]
@@ -3981,6 +3982,7 @@ version = "0.2.0"
 dependencies = [
  "libloading 0.9.1",
  "log",
+ "rusty-air-sdr-core",
 ]
 
 [[package]]
@@ -4999,6 +5001,7 @@ dependencies = [
  "hidapi",
  "log",
  "nusb",
+ "rustfft",
  "rustls",
  "rusty-air-sdr-bladerf",
  "rusty-air-sdr-core",

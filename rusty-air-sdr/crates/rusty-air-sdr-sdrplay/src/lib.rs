@@ -130,8 +130,11 @@ pub fn install_note(name: &str) -> String {
 }
 
 /// How to get SDRplay's API.
-pub const INSTALL_HINT: &str = "SDRplay radios run through SDRplay's own API: install it from https://www.sdrplay.com/api/ \
-     (on Linux it installs libsdrplay_api.so.3 and the sdrplay service), then look for radios again";
+pub const INSTALL_HINT: &str = rusty_air_sdr_core::maker_lib::here(
+    "SDRplay radios run through SDRplay's own API: install it from https://www.sdrplay.com/api/ (it installs libsdrplay_api.so.3 and the sdrplay service), then look for radios again",
+    "SDRplay radios run through SDRplay's own API: install it from https://www.sdrplay.com/api/, then look for radios again",
+    "SDRplay radios run through SDRplay's own API: install it from https://www.sdrplay.com/api/, then look for radios again",
+);
 
 #[cfg(test)]
 mod tests {

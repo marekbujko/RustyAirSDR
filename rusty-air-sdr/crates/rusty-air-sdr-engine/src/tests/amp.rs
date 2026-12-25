@@ -32,6 +32,7 @@ impl Source for AmpSource {
             amp: true,
             amp_on: self.on,
             bias_tee: true,
+            bits: 8,
             ..Default::default()
         }
     }
@@ -173,4 +174,33 @@ fn antenna_power_stays_off_on_another_radio() {
         *calls.lock().unwrap(),
         ["rtlsdr bias true", "rtlsdr bias true"]
     );
+}
+
+/// The IQ recorder fixes its format by the bits of the radio, also when it starts before the radio.
+#[test]
+fn a_tap_gets_the_bits_of_the_radio_with_the_samples() {
+    struct Bits(Arc<Mutex<Vec<(TapMask, u8)>>>);
+    impl Tap for Bits {
+        fn name(&self) -> &str {
+            "bits"
+        }
+        fn wants(&self) -> TapMask {
+            TapMask::IQ | TapMask::CHANNEL_IQ
+        }
+        fn event(&mut self, ev: &TapEvent<'_>, ctx: &mut TapCtx) {
+            self.0.lock().unwrap().push((ev.mask(), ctx.bits));
+        }
+    }
+    let (f, _) = logged(&Arc::default());
+    let mut c = cfg(ModeId("ais"), 0.0, false);
+    c.source = device("hackrf");
+    let e = Engine::spawn_with(c, false, f);
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    e.add_tap(Box::new(Bits(seen.clone()))).unwrap();
+    assert!(e.send(Command::Start));
+    wait_for(&e, 5.0, |_| {
+        let s = seen.lock().unwrap();
+        [TapMask::IQ, TapMask::CHANNEL_IQ].iter().all(|m| s.contains(&(*m, 8)))
+    });
+    assert!(seen.lock().unwrap().iter().all(|s| s.1 == 8));
 }

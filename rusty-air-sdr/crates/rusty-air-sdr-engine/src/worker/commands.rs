@@ -16,6 +16,9 @@ impl Worker {
                     // antenna power too: DC goes to another radio's antenna only
                     // when the user turns it on there
                     self.bias_tee = None;
+                    // automatic gain asked of the radio of before must not take
+                    // away a gain in the arguments of this one
+                    self.auto_gain = false;
                 }
                 // the samples of the new input have nothing to do with those of
                 // the old one: open() starts the receivers again
@@ -70,6 +73,7 @@ impl Worker {
                 if !f.is_finite() {
                     return Flow::Go;
                 }
+                self.end_calls();
                 let old = self.center.replace(f);
                 if self.source.is_none() && old.is_some_and(|c| (c - f).abs() > 0.5) {
                     self.forget_picture();
@@ -97,6 +101,7 @@ impl Worker {
                 if !o.is_finite() {
                     return Flow::Go;
                 }
+                self.end_calls();
                 self.offset = o;
                 self.search.hand_tune();
                 if let Some(p) = self.pipeline.as_mut() {
@@ -111,6 +116,7 @@ impl Worker {
             Command::ResetParam { key } => self.reset_param(key),
             Command::SetGain(g) => {
                 self.gain = g;
+                self.auto_gain = g.is_none();
                 if let Some(s) = self.source.as_mut()
                     && let Err(e) = s.set_gain(g)
                 {
@@ -133,7 +139,7 @@ impl Worker {
                 }
             }
             Command::Stop => {
-                self.finish_receiver();
+                self.finish_receiver(true);
                 self.running = false;
                 self.close_source();
             }
@@ -248,7 +254,7 @@ impl Worker {
                         Err(e) => self.error = Some(format!("tune: {e}")),
                     }
                 }
-                if self.gain.is_some()
+                if (self.gain.is_some() || self.auto_gain)
                     && let Err(e) = s.set_gain(self.gain)
                 {
                     self.error = Some(format!("gain: {e}"));
@@ -399,6 +405,7 @@ impl Worker {
         Some(rx)
     }
     pub(super) fn build_pipeline(&mut self) {
+        self.retune = None;
         self.faults.reset();
         let Some(info) = self.mode_info() else {
             self.pipeline = None;
@@ -434,8 +441,10 @@ impl Worker {
         }
     }
     /// The user moved the frequency: another input for the receivers, so
-    /// one that was stopped after failures may run again.
+    /// one that was stopped after failures may run again. A move the receiver
+    /// asked for on the frequency of before is dropped.
     fn retuned_by_hand(&mut self) {
+        self.retune = None;
         self.faults.reset();
         self.second_faults.reset();
         self.tune_receiver();

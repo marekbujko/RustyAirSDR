@@ -427,3 +427,10 @@ fn listen_settings() {
         (Some("2"), Some("9"))
     );
 }
+
+/// The input goes away in a call: `flush` gives the end of it, with its two ends and its length.
+#[test]
+fn a_call_ends_with_its_input() {
+    let mut g = DmrGen::new(GenOptions::default());
+    crate::common::ends_with_its_input(&mut g, &mut DmrReceiver::new(), 48_000);
+}

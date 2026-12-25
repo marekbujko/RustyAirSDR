@@ -206,6 +206,33 @@ fn the_radio_tab_stays_still_when_the_radio_search_ends() {
     assert!(h.query_by_label_contains(" found").is_some());
 }
 
+/// A radio that was unplugged: the source fails, and the Radio list does not go on showing it as there.
+#[test]
+fn a_failed_source_refreshes_the_radio_list() {
+    let mut h = harness(new_app(), PHONE);
+    h.run();
+    h.get_by_label("Radio").click();
+    h.run();
+    let ended = |h: &mut Harness<'static, State>| {
+        let t = std::time::Instant::now();
+        while h.state().0.source_ui.lists.busy() {
+            assert!(t.elapsed().as_secs() < 20, "the search ends");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            h.step();
+        }
+    };
+    ended(&mut h);
+    let gone = rusty_air_sdr_sdr::DeviceInfo { driver: "airspyhf".into(), args: "serial=AB01".into(), name: "AIRSPY HF+ AB01".into() };
+    h.state_mut().0.source_ui.lists.sdr.get_or_insert_default().push(gone.clone());
+    let listed = |h: &Harness<'static, State>| h.state().0.source_ui.lists.sdr.as_ref().is_some_and(|v| v.iter().any(|d| d.name == gone.name));
+    h.step();
+    assert!(listed(&h) && !h.state().0.source_ui.lists.busy(), "nothing failed: no look");
+    std::sync::Arc::make_mut(&mut h.state_mut().0.snap).failed = true;
+    h.step();
+    ended(&mut h);
+    assert!(!listed(&h));
+}
+
 /// The Signal identifier as a phone sheet: its capture buttons are on the screen, finger sized, and off
 /// while nothing runs (they need live samples), with the reason in text and not only on hover.
 #[test]
@@ -378,4 +405,30 @@ fn a_stopped_receiver_says_on_the_radio_tab_why_it_cannot_record() {
     }
     let why = h.get_by_label_contains("Press Start first: a stopped receiver").rect();
     assert!(why.left() >= 0.0 && why.right() <= PHONE.x, "{why:?}");
+}
+
+#[test]
+fn the_reason_of_a_greyed_driver_is_text_on_the_phone() {
+    let lib = rusty_air_sdr_sdr::driver_choices("airspyhf").remove(1);
+    for size in [PHONE, vec2(320.0, 568.0)] {
+        let mut app = new_app();
+        app.mobile.tab = PhoneTab::Radio;
+        (app.s.source.kind, app.s.source.device_driver) = (crate::settings::SourceType::Device, "airspyhf".into());
+        let mut h = harness(app, size);
+        h.run();
+        let list = h.get_by(|n| n.role() == egui::accesskit::Role::ComboBox && n.value().is_some_and(|v| v == "Built-in (Rust)"));
+        let (label, r) = (h.get_by(|n| n.role() == egui::accesskit::Role::Label && n.value().is_some_and(|v| v == "Driver")).rect(), list.rect());
+        assert!(r.y_range().contains(label.center().y) && r.height() >= 44.0 && r.right() <= size.x, "{label:?} {r:?}");
+        assert!(h.query_by_label(&lib.note).is_none());
+        list.click();
+        h.run();
+        if lib.available {
+            h.get_by_label(&lib.label);
+            continue;
+        }
+        let item = h.get_by_label(&format!("{} (not available)", lib.label)).rect();
+        let why = h.get_by_label(&lib.note).rect();
+        assert!(item.height() >= 44.0, "{item:?}");
+        assert!(why.top() >= item.bottom() && why.left() >= 0.0 && why.right() <= size.x && why.bottom() <= size.y, "{why:?}");
+    }
 }

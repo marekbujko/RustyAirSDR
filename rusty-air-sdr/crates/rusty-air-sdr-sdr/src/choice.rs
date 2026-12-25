@@ -29,7 +29,7 @@ pub struct DriverChoice {
     pub label: String,
     /// False when it cannot run here (the maker's library is not installed).
     pub available: bool,
-    /// Why it is not available, or what it needs (for a hover text).
+    /// Why it is not available, or what it is: the hover text, and on the phone a line of text.
     pub note: String,
 }
 

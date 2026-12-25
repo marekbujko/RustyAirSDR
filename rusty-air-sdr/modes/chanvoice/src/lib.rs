@@ -7,6 +7,11 @@
 #![allow(clippy::needless_range_loop)]
 
 pub mod analog;
+#[cfg(test)]
+#[path = "../../general/src/call_check.rs"]
+mod call_check;
+#[cfg(test)]
+mod call_tests;
 pub mod common;
 pub mod dpmr;
 pub mod edacs;

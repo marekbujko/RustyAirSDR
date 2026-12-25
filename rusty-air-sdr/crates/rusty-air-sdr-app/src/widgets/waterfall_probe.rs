@@ -13,7 +13,8 @@
 //! noise together: the SNR stays). `cargo test -p rusty-air-sdr-app
 //! waterfall_probe -- --nocapture` prints the table.
 
-use super::spectrum::{auto_ranges, floor_and_peak, smooth};
+use super::auto_levels::{AutoLevels, auto_ranges};
+use super::band_edges::{BandEdges, WHOLE, floor_and_peak, part_bins};
 use super::waterfall::reduce_max;
 use super::waterfall_look::WfLook;
 use crate::colormap::level;
@@ -31,10 +32,10 @@ const AFTER: std::ops::Range<usize> = 100..145;
 /// How the colours are chosen.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Way {
-    /// One range for the view, smoothed 0.2 a frame (main before this change).
+    /// One range for the view, smoothed 0.2 a frame (what it was at first).
     WholeOld,
-    /// The same, jumps of the floor taken at once.
-    WholeJump,
+    /// One range for the view, held (`AutoLevels`).
+    WholeHeld,
     /// Each row from its own floor.
     PerRow,
 }
@@ -106,11 +107,13 @@ fn score(rows: &[Vec<f32>], cols: usize, way: Way) -> Score {
     let carrier = (n / 2 + n / 8) * cols / n;
     let noise = |c: usize| c.abs_diff(carrier) > 2;
     let mut range = None;
+    let (mut held, mut edges) = (AutoLevels::default(), BandEdges::default());
     let (mut lit, mut cells, mut over, mut lost) = (0usize, 0usize, 0usize, 0usize);
     let mut shown = Vec::new();
     let mut levels_at = Vec::new();
     for (i, row) in rows.iter().enumerate() {
-        let (f, pk) = floor_and_peak(row).unwrap();
+        let inner = edges.update(row, WHOLE, RATE, 0.0, 1);
+        let (f, pk) = floor_and_peak(row, WHOLE, inner).unwrap();
         let (_, w) = auto_ranges(f, pk, &look);
         let w = match way {
             Way::WholeOld => {
@@ -118,10 +121,14 @@ fn score(rows: &[Vec<f32>], cols: usize, way: Way) -> Score {
                 range = Some(v);
                 v
             }
-            _ => smooth(&mut range, w, 0.2),
+            _ => {
+                held.update(f, pk, 1);
+                let (f, pk) = held.shown().unwrap();
+                auto_ranges(f, pk, &look).1
+            }
         };
         let r = reduce_max(row, cols);
-        let lv = look.levels(true, w).for_row(&r);
+        let lv = look.levels(true, w).for_row(&r[part_bins(cols, WHOLE, inner)]);
         let idx: Vec<u8> = r.iter().map(|&v| index(v, lv)).collect();
         if STEADY.contains(&i) {
             let mut nz: Vec<u8> = (0..cols).filter(|&c| noise(c)).map(|c| idx[c]).collect();
@@ -164,7 +171,7 @@ fn weak_carrier_across_gain_steps() {
     for n in [2048usize, 8192] {
         let rows = rows(n);
         for cols in [1024usize, 256] {
-            for way in [Way::WholeOld, Way::WholeJump, Way::PerRow] {
+            for way in [Way::WholeOld, Way::WholeHeld, Way::PerRow] {
                 let s = score(&rows, cols, way);
                 lines.push(format!("FFT {n:5} / {cols:4} cols  {way:9?}  lit {:5.1} %  over p99 {:2}/70  lost after steps {:2}/45  old rows black {:2}/70", s.lit * 100.0, s.over, s.lost, s.old_black));
                 if way == Way::PerRow {
@@ -174,7 +181,7 @@ fn weak_carrier_across_gain_steps() {
                     // the carrier stands out of the noise in nearly every steady row
                     assert!(s.over >= 60, "{n}/{cols}: {s:?}");
                 }
-                if way == Way::WholeJump {
+                if way == Way::WholeHeld {
                     assert!(s.lost <= 2, "{n}/{cols}: {s:?}");
                 }
             }

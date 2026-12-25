@@ -393,8 +393,13 @@ impl PanoPanel {
                     _ => st.value,
                 };
                 let unit = if st.unit.is_empty() { String::new() } else { format!(" {}", st.unit) };
+                let mut slider = egui::Slider::new(&mut v, st.min..=st.max).step_by(f64::from(st.step)).suffix(unit);
+                if st.auto && self.gain_drag.as_ref().is_none_or(|(k, _)| *k != st.key) {
+                    // the radio's own automatic gain has this stage, and does not tell the value
+                    slider = slider.custom_formatter(|_, _| "auto".to_owned());
+                }
                 let r = ui
-                    .add_enabled(!auto, egui::Slider::new(&mut v, st.min..=st.max).step_by(f64::from(st.step)).suffix(unit))
+                    .add_enabled(!auto, slider)
                     .on_disabled_hover_text("Turn Radio AGC off to set this stage")
                     .labelled_by(name.id);
                 if r.dragged() {

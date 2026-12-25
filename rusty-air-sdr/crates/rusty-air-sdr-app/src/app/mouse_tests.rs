@@ -281,6 +281,60 @@ fn right_click_menu_identifies_the_signal() {
 }
 
 #[test]
+fn identify_leaves_out_the_end_without_signal() {
+    let mut r = Rig::new();
+    // tuned 300 kHz beside the DC spike: the top eighth holds no signal; the other end is a filter edge
+    let s = &mut Arc::make_mut(&mut r.app.snap);
+    s.dc_shift = 300e3;
+    for (v, e) in s.spectrum.iter_mut().zip(crate::widgets::auto_levels_probe::band(4096, 0.10, 0.05, 45.0)) {
+        *v = e;
+    }
+    s.spectrum[3584..].fill(-160.0);
+    r.run(vec![]);
+    let g = &r.app.geom;
+    let axis = super::central::test_axis(g.view.unwrap(), g.x);
+    // only noise there: a small region, not all of the band
+    let (lo, hi) = r.app.identify_region_for_test(axis, 100.2e6);
+    assert!(hi - lo < 120e3, "{lo} {hi}");
+}
+
+#[test]
+fn the_edges_that_the_radio_tells_are_used_at_once() {
+    let mut r = Rig::new();
+    // 25 % of the band on each side is 12 dB lower: no edge that can be known by its shape
+    let quiet = crate::widgets::auto_levels_probe::band(4096, 0.25, 0.002, 12.0);
+    Arc::make_mut(&mut r.app.snap).spectrum = quiet;
+    r.run(vec![]);
+    let floor = |r: &Rig| r.app.spectrum.shown_range().unwrap().0;
+    let click = |r: &Rig| {
+        let g = &r.app.geom;
+        let (lo, hi) = r.app.identify_region_for_test(super::central::test_axis(g.view.unwrap(), g.x), 100.2e6);
+        hi - lo
+    };
+    assert_eq!(r.app.geom.inner, (0.0, 1.0));
+    let guessed = floor(&r);
+    assert!(click(&r) > 1e6, "{}", click(&r));
+    // the radio tells it: 0.26 .. 0.74 of the 2.4 MHz, from the next frame on
+    Arc::make_mut(&mut r.app.snap).usable = Some((-576e3, 576e3));
+    r.run(vec![]);
+    let near = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).abs() < 1e-9 && (a.1 - b.1).abs() < 1e-9;
+    assert!(near(r.app.geom.inner, (0.26, 0.74)), "{:?}", r.app.geom.inner);
+    assert!(click(&r) < 120e3, "{}", click(&r));
+    for _ in 0..60 {
+        r.run(vec![]);
+    }
+    assert!(floor(&r) > guessed + 8.0, "{} {guessed}", floor(&r));
+    // another rate of the radio, then a source that tells nothing
+    let s = Arc::make_mut(&mut r.app.snap);
+    (s.sample_rate, s.usable) = (1.2e6, Some((-480e3, 420e3)));
+    r.run(vec![]);
+    assert!(near(r.app.geom.inner, (0.1, 0.85)), "{:?}", r.app.geom.inner);
+    Arc::make_mut(&mut r.app.snap).usable = None;
+    r.run(vec![]);
+    assert_eq!(r.app.geom.inner, (0.0, 1.0));
+}
+
+#[test]
 fn a_zoomed_view_asks_for_a_finer_spectrum_and_draws_it() {
     let mut r = Rig::new();
     assert_eq!(r.app.spectrum_view, Some((0.0, 1.0)));
@@ -313,7 +367,7 @@ fn finding_sound_outputs_does_not_move_the_spectrum() {
         Vec::new()
     }
     let ctx = egui::Context::default();
-    crate::widgets::sound_output::read(&ctx, false, slow);
+    crate::widgets::sound_output::read(&ctx, true, slow);
     let mut r = Rig::in_context(ctx);
     assert!(crate::widgets::sound_output::reading(&r.ctx), "the frames came before the list");
     let x = r.app.geom.x;

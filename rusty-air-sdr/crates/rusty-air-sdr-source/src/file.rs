@@ -6,7 +6,7 @@
 
 use crate::format::IqFormat;
 use crate::{hints, sigmf, wav};
-use rusty_air_sdr_core::{Complex32, Error, Hz, Result, Source};
+use rusty_air_sdr_core::{Complex32, Error, Hz, Result, Source, SourceControls};
 use std::fs::File;
 use std::io::{BufReader, ErrorKind, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -369,6 +369,11 @@ impl Source for IqFileSource {
 
     fn is_realtime(&self) -> bool {
         false
+    }
+
+    fn controls(&self) -> SourceControls {
+        let eight = matches!(self.info.format, IqFormat::Cu8 | IqFormat::Cs8);
+        SourceControls { bits: if eight { 8 } else { 0 }, ..Default::default() }
     }
 
     fn describe(&self) -> String {

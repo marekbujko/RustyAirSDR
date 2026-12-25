@@ -102,6 +102,7 @@ fn fake_server_stream_commands_and_reconnect() {
     assert_eq!(src.sample_rate(), 1_024_000.0);
     assert_eq!(src.greeting().unwrap().tuner_name(), "R820T");
     assert!(src.describe().contains("RTL0"));
+    assert_eq!(src.controls().bits, 8);
 
     let got = read_n(&mut src, 1000);
     assert_eq!(got.len(), 1000);

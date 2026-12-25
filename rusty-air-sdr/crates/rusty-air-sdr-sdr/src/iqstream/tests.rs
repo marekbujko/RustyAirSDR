@@ -79,6 +79,7 @@ fn tcp_stream_with_header() {
         vec![Complex32::new(0.5, -0.5), Complex32::new(1.0, 0.0)]
     );
     assert_eq!(src.lost_samples(), 1);
+    assert_eq!(src.controls().bits, 0);
     drop(src);
     t.join().unwrap();
 }
@@ -96,6 +97,7 @@ fn udp_raw_and_header() {
     )
     .unwrap();
     assert_eq!(src.sample_rate(), 250e3);
+    assert_eq!(src.controls().bits, 8);
     assert_eq!(src.set_center_frequency(434e6).unwrap(), 434e6);
     let tx = UdpSocket::bind("127.0.0.1:0").unwrap();
     tx.send_to(&[64, 192, 0], ("127.0.0.1", port)).unwrap();

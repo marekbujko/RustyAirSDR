@@ -406,6 +406,7 @@ impl Source for MiricsSource {
             fm_notch: rsp1b,
             dab_notch: rsp1b,
             ppm: true,
+            bits: if self.cfg.format == Format::S8 { 8 } else { 0 },
             ..Default::default()
         }
     }

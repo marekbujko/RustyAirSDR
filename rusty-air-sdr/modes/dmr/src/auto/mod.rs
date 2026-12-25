@@ -317,6 +317,18 @@ impl Receiver for AutoReceiver {
     fn status(&self) -> RxStatus {
         AutoReceiver::status(self)
     }
+    fn flush(&mut self) -> RxOutput {
+        for (sys, end) in [("DMR", self.dmr.flush()), ("P25", self.p25.flush()), ("TETRA", self.tetra.flush())] {
+            self.sub = end;
+            self.take(sys);
+        }
+        let mut out = RxOutput::default();
+        out.decodes.append(&mut self.out);
+        out.tables.append(&mut self.tables);
+        out.streams.append(&mut self.streams);
+        out.audio = self.audio.take();
+        out
+    }
     fn reset(&mut self) {
         *self = AutoReceiver::new();
     }

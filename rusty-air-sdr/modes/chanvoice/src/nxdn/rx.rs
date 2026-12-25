@@ -458,6 +458,10 @@ impl Receiver for NxdnRx {
             append_audio(&mut out.audio, a);
         }
     }
+    fn flush(&mut self) -> RxOutput {
+        self.lost();
+        RxOutput { decodes: std::mem::take(&mut self.out), ..RxOutput::default() }
+    }
     fn status(&self) -> RxStatus {
         let locked = self.last_chain.is_some();
         let mut text = String::from(match self.last_chain {

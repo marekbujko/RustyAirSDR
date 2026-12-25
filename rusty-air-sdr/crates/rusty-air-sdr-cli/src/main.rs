@@ -268,7 +268,10 @@ fn main() -> ExitCode {
         engine.send(Command::SetCenter(
             args.center.unwrap_or(info.default_frequency),
         ));
-        engine.send(Command::SetGain(args.gain));
+        // none given: the gain in the radio's arguments, else automatic
+        if args.gain.is_some() {
+            engine.send(Command::SetGain(args.gain));
+        }
     }
     let stdout = std::io::stdout();
     let mut out = std::io::BufWriter::new(stdout.lock());
