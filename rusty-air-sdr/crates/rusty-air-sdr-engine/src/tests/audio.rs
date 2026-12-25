@@ -271,19 +271,25 @@ fn a_slow_open_of_a_lost_output_does_not_stop_the_radio() {
     let opens = Opens::default();
     let busy = Arc::new(AtomicU64::new(0));
     let (o2, b2) = (opens.clone(), busy.clone());
+    let (release, hold) = std::sync::mpsc::channel();
+    let hold = Mutex::new(hold);
     f.open_audio = Arc::new(move |_dev, _ctl| {
         assert_eq!(b2.fetch_add(1, Ordering::SeqCst), 0, "two opens at a time");
         let (out, r) = AudioOut::for_test(48_000, 24_000);
-        let first = {
+        let attempt = {
             let mut o = o2.lock().unwrap();
             o.push((Instant::now(), out.lost.clone(), Some(r)));
-            o.len() == 1
+            o.len()
         };
-        if !first {
+        if attempt == 2 {
+            // Keep the first reopen pending until the radio has advanced.
+            // A synchronous reopen times out and fails the progress check.
+            let _ = hold.lock().unwrap().recv_timeout(Duration::from_secs(10));
+        } else if attempt > 2 {
             std::thread::sleep(Duration::from_millis(1500));
         }
         b2.fetch_sub(1, Ordering::SeqCst);
-        if first { Ok(out) } else { Err("the audio device did not open".into()) }
+        if attempt == 1 { Ok(out) } else { Err("the audio device did not open".into()) }
     });
     let mut c = cfg(ModeId("fm"), 0.0, false);
     c.audio = true;
@@ -291,13 +297,12 @@ fn a_slow_open_of_a_lost_output_does_not_stop_the_radio() {
     until(&opens, 1);
     opens.lock().unwrap()[0].1.store(true, Ordering::Relaxed);
     until(&opens, 2);
-    std::thread::sleep(Duration::from_millis(100));
     let s0 = e.stream_seconds();
-    std::thread::sleep(Duration::from_millis(1000));
-    let read = e.stream_seconds() - s0;
-    assert!(read > 0.2, "the radio gave {read:.2} s in 1 s");
+    wait_for(&e, 5.0, |_| e.stream_seconds() - s0 > 0.2);
+    assert_eq!(busy.load(Ordering::SeqCst), 1);
     // a new start and another mode while the output is away
     assert!(e.send(Command::Stop) && e.send(Command::Start));
+    release.send(()).unwrap();
     until(&opens, 3);
     assert!(e.send(Command::SetMode(ModeId("am"))));
     until(&opens, 5);
