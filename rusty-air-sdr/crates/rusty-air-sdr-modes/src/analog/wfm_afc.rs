@@ -30,7 +30,10 @@
 //!   channel again: a radio that drifts, a new frequency correction.
 //!
 //! A frequency from the user (`tuned` with another channel, `restart`)
-//! starts from the beginning.
+//! starts from the beginning. A drag of the picture moves the radio's centre
+//! and leaves the channel on its station: the measurement goes on. The
+//! engine makes no move of ours meanwhile, and says so with the tuning of
+//! before.
 
 use rusty_air_sdr_core::Hz;
 use std::collections::VecDeque;
@@ -39,6 +42,9 @@ use std::collections::VecDeque;
 const IN_TUNE: f32 = 3_000.0;
 /// The most the channel moves away from the frequency the user chose (Hz).
 const PULL_MAX: f64 = 45_000.0;
+/// A move of the radio's centre leaves the channel this near to where it was
+/// (Hz): the steps of its tuner.
+const CENTER_STEP: Hz = 50.0;
 /// The errors a station that was in tune can get (Hz): more is another station.
 const DRIFT: std::ops::RangeInclusive<f32> = 5_000.0..=15_000.0;
 /// Samples (240 kHz) of a slice, in which the envelope is judged: 10 ms.
@@ -162,16 +168,25 @@ impl Afc {
         let same = |a: Hz, b: Hz| (a - b).abs() < 1.0;
         let (now, was) = (center + offset, self.center + self.offset);
         let asked = self.asked.take().map(|o| self.center + o);
+        self.request = None;
+        let kept = same(now, was) || (center != self.center && (now - was).abs() <= CENTER_STEP);
         self.center = center;
         self.offset = offset;
-        if self.chosen.is_some() && asked.is_some_and(|a| same(a, now)) {
+        let Some(chosen) = self.chosen.filter(|_| kept || asked.is_some_and(|a| same(a, now))) else {
+            self.restart();
+            self.chosen = Some(now);
+            return None;
+        };
+        if asked.is_some_and(|a| same(a, now)) {
             self.clear();
             return Some(now - was);
         }
         // the same channel after a move of the radio's centre is no news
-        if self.chosen.is_none() || !same(now, was) {
-            self.restart();
-            self.chosen = Some(now);
+        self.chosen = Some(chosen + now - was);
+        if asked.is_some() {
+            // the move that was asked for was not made: ask again when it is still wanted
+            self.state = State::Find;
+            self.clear();
         }
         None
     }

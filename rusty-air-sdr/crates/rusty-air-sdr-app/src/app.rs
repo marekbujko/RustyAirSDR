@@ -31,6 +31,7 @@ mod palette;
 pub(crate) mod plugin_stop;
 mod pages;
 mod platform;
+mod plot_input;
 mod plot_mouse;
 mod plot_tools;
 mod plot_touch;
@@ -47,7 +48,6 @@ mod view_menu;
 mod whole_span;
 
 use crate::engine_slot::EngineSlot;
-use crate::format::snap_offset;
 use crate::panels::{Panel as PlatformPanel, storage_key};
 use crate::receivers::rx_key;
 use crate::settings::{STORAGE_KEY, Settings, SourceType, Theme, Workspace, default_frequency};
@@ -110,9 +110,6 @@ const FRAME: Duration = Duration::from_millis(33);
 const FRAME_WITH_TAP: Duration = Duration::from_millis(250);
 /// Spectrum frames per second that the engine makes.
 const SPECTRUM_FPS: f32 = 30.0;
-/// Least time between two centre frequencies that go to the radio (a drag
-/// of the frequency scale or a wheel on the frequency digits makes many).
-const CENTER_PERIOD: Duration = Duration::from_millis(80);
 /// After a command, poll this long even when stopped (to see the engine react).
 const GRACE: Duration = Duration::from_secs(2);
 
@@ -167,7 +164,9 @@ pub struct RustyAirSdrApp {
     view_pan: Hz,
     /// The offset that the view last followed (a new offset that is not on the screen moves the view).
     followed_offset: Option<Hz>,
-    /// Part of a wheel step that a touch pad has made so far.
+    grid: Option<central::Grid>,
+    /// The channel in a drag of the picture (central/kept.rs).
+    kept: central::Kept,
     wheel_acc: f32,
     /// To wake the window from the engine thread.
     egui_ctx: egui::Context,
@@ -185,8 +184,8 @@ pub struct RustyAirSdrApp {
     /// The user's speech codec plug-ins (installed for the voice modes at start) and Help > Voice codecs.
     codecs: Arc<rusty_air_sdr_codecs::Codecs>,
     codecs_window: crate::widgets::codecs::CodecsWindow,
-    /// The band centre that the waterfall history is lined up with.
-    waterfall_center: Option<Hz>,
+    /// The band centre that the waterfall history is lined up with, and the centre of its newest row.
+    drawn: Option<plot_input::Drawn>,
     /// The part of the band that the spectrum shows (fractions), for the engine.
     spectrum_view: Option<(f64, f64)>,
     /// `Options::zoom`, until it is set.
@@ -293,6 +292,8 @@ impl RustyAirSdrApp {
             last_center_send: None,
             view_pan: 0.0,
             followed_offset: None,
+            grid: None,
+            kept: central::Kept::default(),
             wheel_acc: 0.0,
             egui_ctx: ctx.clone(),
             repaint_tap: false,
@@ -302,7 +303,7 @@ impl RustyAirSdrApp {
             search_on: false,
             codecs,
             codecs_window: Default::default(),
-            waterfall_center: None,
+            drawn: None,
             spectrum_view: None,
             zoom_option: None,
             #[cfg(test)]
@@ -371,9 +372,8 @@ impl RustyAirSdrApp {
     }
 
     fn set_offset(&mut self, offset: Hz) {
-        let band = self.band();
-        let half = band.rate / 2.0;
-        self.s.offset = snap_offset(offset, self.s.step()).clamp(-half, half);
+        let (lo, hi) = self.steps_in_band(self.s.step());
+        self.s.offset = self.on_step(offset, self.s.step()).clamp(lo, hi);
     }
 
     /// The mode changed (a panel, a scan, a memory): reset what belongs to

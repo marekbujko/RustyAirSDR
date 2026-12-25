@@ -144,14 +144,14 @@ fn wheel_at_the_band_edge_moves_a_radio() {
     let mut r = Rig::new();
     r.app.s.offset = 1_195_000.0;
     let p = r.in_spectrum(100e6);
-    // a file can not move: the channel stops at the edge
+    // a file can not move: the channel stops at the last step in the band (at the edge the engine gives no signal)
     r.app.s.source.kind = SourceType::File;
     r.wheel(p, 2.0);
-    assert_eq!((r.app.s.offset, r.app.s.center), (1_200_000.0, 100e6));
-    // a radio moves its centre and the channel stays at the edge
+    assert_eq!((r.app.s.offset, r.app.s.center), (1_190_000.0, 100e6));
+    // a radio moves its centre and the channel stays there
     r.app.s.source.kind = SourceType::RtlUsb;
     r.wheel(p, 2.0);
-    assert_eq!((r.app.s.offset, r.app.s.center), (1_200_000.0, 100.02e6));
+    assert_eq!((r.app.s.offset, r.app.s.center), (1_190_000.0, 100.02e6));
 }
 
 #[test]
@@ -237,7 +237,7 @@ fn scale_drag_moves_the_radio() {
     r.app.s.source.kind = SourceType::RtlUsb;
     r.drag(a, b, PointerButton::Primary);
     assert!((r.app.s.center - 100.4e6).abs() < 5e3, "{}", r.app.s.center);
-    assert_eq!(r.app.s.offset, 0.0);
+    assert_eq!(r.app.s.center + r.app.s.offset, 100e6, "the channel stays on its frequency");
     // the radio did not answer yet (its samples are still from 100.0 MHz):
     // the screen shows the new centre already, so the picture moved with the
     // pointer, and the samples stay at their true frequencies
@@ -249,6 +249,57 @@ fn scale_drag_moves_the_radio() {
     Arc::make_mut(&mut r.app.snap).center = r.app.s.center;
     r.run(vec![]);
     assert_eq!(r.app.geom.view.unwrap().center, v.center);
+}
+
+#[test]
+fn a_right_or_middle_drag_at_the_band_edge_moves_a_radio() {
+    for button in [PointerButton::Secondary, PointerButton::Middle] {
+        for waterfall in [false, true] {
+            let mut r = Rig::new();
+            let at = |r: &Rig, f| if waterfall { r.in_waterfall(f) } else { r.in_spectrum(f) };
+            let (a, b) = (at(&r, 100.4e6), at(&r, 100.0e6));
+            // a file cannot tune: the whole band is on the screen, nothing moves
+            r.app.s.source.kind = SourceType::File;
+            r.drag(a, b, button);
+            assert_eq!((r.app.s.center, r.app.s.offset, r.app.view_pan), (100e6, 0.0, 0.0));
+            // a radio goes on where the band ends
+            r.app.s.source.kind = SourceType::RtlUsb;
+            r.drag(a, b, button);
+            assert!((r.app.s.center - 100.4e6).abs() < 5e3, "{}", r.app.s.center);
+            // zoomed in: first the view goes to the edge of the band, then the radio moves
+            r.app.s.center = 100e6;
+            (r.app.s.zoom, r.app.view_pan) = (4.0, 0.8e6);
+            r.run(vec![]);
+            r.run(vec![]);
+            let (a, b) = (at(&r, 100.9e6), at(&r, 100.6e6));
+            r.drag(a, b, button);
+            assert!((r.app.view_pan - 0.9e6).abs() < 1.0, "{}", r.app.view_pan);
+            assert!((r.app.s.center - 100.2e6).abs() < 5e3, "{}", r.app.s.center);
+        }
+    }
+}
+
+#[test]
+fn a_drag_is_in_the_picture_of_its_own_frame() {
+    // the scale, and the picture with the right button
+    for (button, scale) in [(PointerButton::Primary, true), (PointerButton::Secondary, false)] {
+        let mut r = Rig::new();
+        r.app.s.source.kind = SourceType::RtlUsb;
+        r.run(vec![]);
+        let mut a = r.in_waterfall(100.2e6);
+        if scale {
+            a.y = r.app.geom.scale.unwrap().center().y;
+        }
+        r.move_to(a);
+        r.button(a, button, true);
+        r.move_to(a + vec2(20.0, 0.0));
+        let x = r.x(100.2e6);
+        for k in 1..=5 {
+            let dx = -30.0 * k as f32;
+            r.move_to(a + vec2(20.0 + dx, 0.0));
+            assert!((r.x(100.2e6) - x - dx).abs() < 0.5, "{dx}: {}", r.x(100.2e6) - x);
+        }
+    }
 }
 
 #[test]
@@ -337,7 +388,7 @@ fn the_edges_that_the_radio_tells_are_used_at_once() {
 #[test]
 fn a_zoomed_view_asks_for_a_finer_spectrum_and_draws_it() {
     let mut r = Rig::new();
-    assert_eq!(r.app.spectrum_view, Some((0.0, 1.0)));
+    assert_eq!(r.app.spectrum_view, None, "the whole band has no finer part");
     r.app.s.zoom = 16.0;
     r.run(vec![]);
     // the view is 1/16 of the band around the centre
@@ -345,7 +396,7 @@ fn a_zoomed_view_asks_for_a_finer_spectrum_and_draws_it() {
     assert!((lo - (0.5 - 1.0 / 32.0)).abs() < 1e-9 && (hi - (0.5 + 1.0 / 32.0)).abs() < 1e-9, "{lo} {hi}");
     assert!(!r.app.waterfall.fine_shown());
     // the engine answers with 4096 bins of 0.4375..0.5625 (an FFT of 32768)
-    let detail = rusty_air_sdr_engine::SpectrumDetail { spectrum: vec![-104.0; 4096], span: (0.4375, 0.5625), fft_size: 32768, rbw_hz: 146.8, seq: 0 };
+    let detail = rusty_air_sdr_engine::SpectrumDetail { spectrum: vec![-104.0; 4096], span: (0.4375, 0.5625), fft_size: 32768, rbw_hz: 146.8, ..Default::default() };
     Arc::make_mut(&mut r.app.snap).detail = Some(Arc::new(detail));
     r.run(vec![]);
     assert!(r.app.waterfall.fine_shown());

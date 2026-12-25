@@ -21,16 +21,31 @@ fn unhex(s: &str) -> Vec<u8> {
     (0..s.len() / 2).map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap()).collect()
 }
 
+/// True for a write of the tuner register `reg`.
+fn writes(line: &str, reg: &str) -> bool {
+    line.starts_with("T O 40 00 0") && line.contains(&std::format!("4 0610 2 300 {reg}"))
+}
+
+/// True for a write that the C makes and the Rust driver does not (see [`Replay`]).
+fn skips(line: &str) -> bool {
+    line.ends_with("-> 2") && ["17", "1a", "1b"].iter().any(|r| writes(line, r))
+}
+
 /// Replays a golden log: checks each transfer against the next `T` line and answers with the logged result.
+/// The two differences allowed are of an RTL-SDR Blog V4 (`v4`), as the samples of the old frequency are used until the PLL
+/// moves. The C writes its notch register (0x17) before the PLL and again after it, the Rust driver only after it. On the HF
+/// input the C writes the tracking filter (0x1a, 0x1b) before the PLL and the way around it after it, the Rust driver the
+/// way around it before the PLL. The registers at the end are the same (`moves.rs`).
 struct Replay {
+    v4: bool,
     lines: Vec<String>,
     pos: usize,
     mismatches: Vec<String>,
 }
 
 impl Replay {
-    fn new(log: &str) -> Self {
-        Replay { lines: log.lines().map(|l| l.to_string()).collect(), pos: 0, mismatches: Vec::new() }
+    fn new(log: &str, v4: bool) -> Self {
+        Replay { v4, lines: log.lines().map(|l| l.to_string()).collect(), pos: 0, mismatches: Vec::new() }
     }
 
     fn next_line(&mut self, what: &str) -> Option<String> {
@@ -59,6 +74,9 @@ impl Replay {
     /// Checks an `R name value` line.
     fn check_r(&mut self, name: &str, value: i64) {
         let want = std::format!("R {name} {value}");
+        while self.v4 && self.lines.get(self.pos).is_some_and(|l| skips(l)) {
+            self.pos += 1;
+        }
         match self.lines.get(self.pos) {
             Some(l) if *l == want => self.pos += 1,
             other => {
@@ -91,7 +109,13 @@ impl UsbTransfer for Replay {
         let prefix = std::format!("T O {rt:02x} {req:02x} {value:04x} {index:04x} {} {timeout_ms} {} -> ", data.len(), hex(data));
         // an empty payload is logged as two spaces' worth: "len timeout  -> " (the C prints the hex of zero bytes)
         let prefix = if data.is_empty() { prefix.replace("  ->", " ->") } else { prefix };
-        let line = line.replace("  ->", " ->");
+        let mut line = line.replace("  ->", " ->");
+        while self.v4 && !line.starts_with(&prefix) && skips(&line) {
+            if ["1a", "1b"].iter().any(|r| writes(&line, r) && writes(&prefix, r)) {
+                return 2; // the same register, for the other way
+            }
+            line = self.next_line("OUT").unwrap_or_default();
+        }
         if !self.expect_prefix(&line, &prefix) {
             return -1;
         }
@@ -155,9 +179,9 @@ fn pair(arg: &str) -> (i64, Option<i64>) {
 }
 
 /// Runs the command script (the language of ref_harness.c) over the replay; the R lines are checked as they come.
-pub(super) fn run_script(name: &str, cmds: &str, log: &str) {
+pub(super) fn run_script(name: &str, v4: bool, cmds: &str, log: &str) {
     let mut dev: Option<RtlSdr<Replay>> = None;
-    let mut replay = Some(Replay::new(log));
+    let mut replay = Some(Replay::new(log, v4));
     for cmd in cmds.split_whitespace() {
         let (c, arg) = cmd.split_once('=').unwrap_or((cmd, ""));
         if c == "open" {

@@ -69,48 +69,16 @@ impl Worker {
                     self.build_pipeline();
                 }
             }
-            Command::SetCenter(f) => {
-                if !f.is_finite() {
-                    return Flow::Go;
-                }
-                self.end_calls();
-                let old = self.center.replace(f);
-                if self.source.is_none() && old.is_some_and(|c| (c - f).abs() > 0.5) {
-                    self.forget_picture();
-                }
-                self.search.hand_tune();
-                let conv = &self.radio.converter;
-                if let Some(s) = self.source.as_mut() {
-                    match dc::tune(s.as_mut(), conv, self.beside.shift, f) {
-                        Ok(used) => {
-                            self.center = Some(used);
-                            // the average holds the old frequency: start again
-                            self.spectrum.reset();
-                            self.detail.reset();
-                            if let Some(p) = self.pipeline.as_mut() {
-                                p.channel.reset();
-                                p.rx.reset();
-                            }
-                            self.retuned_by_hand();
-                        }
-                        Err(e) => self.error = Some(format!("tune: {e}")),
-                    }
-                }
+            Command::SetCenter(f) => self.set_center(f),
+            Command::SetTuning { center, offset } => {
+                self.set_center(center);
+                self.set_offset(self.pair_offset(center, offset).unwrap_or(offset));
             }
             Command::SetOffset(o) => {
-                if !o.is_finite() {
-                    return Flow::Go;
+                if o.is_finite() {
+                    self.search.hand_tune();
                 }
-                self.end_calls();
-                self.offset = o;
-                self.search.hand_tune();
-                if let Some(p) = self.pipeline.as_mut() {
-                    p.channel.set_shift(-o);
-                    // no samples of the channel of before (band.rs)
-                    p.channel.reset();
-                    p.rx.reset();
-                }
-                self.retuned_by_hand();
+                self.set_offset(o);
             }
             Command::SetParam { key, value } => self.set_param(key, value),
             Command::ResetParam { key } => self.reset_param(key),
@@ -321,6 +289,8 @@ impl Worker {
                         self.error = None;
                     }
                     self.source = Some(s);
+                    self.moves.told = Some(center + self.offset);
+                    self.moves.fresh(center + self.offset);
                     self.gave = false;
                     self.source_failed = false;
                     self.opened = true;
@@ -414,6 +384,7 @@ impl Worker {
             self.dirty = true;
             return;
         };
+        self.moves.fresh(self.tuned_center() + self.offset);
         self.pipeline = self
             .new_receiver()
             .map(|rx| Pipeline::new(rx, info, self.rate, self.offset));
@@ -443,7 +414,7 @@ impl Worker {
     /// The user moved the frequency: another input for the receivers, so
     /// one that was stopped after failures may run again. A move the receiver
     /// asked for on the frequency of before is dropped.
-    fn retuned_by_hand(&mut self) {
+    pub(super) fn retuned_by_hand(&mut self) {
         self.retune = None;
         self.faults.reset();
         self.second_faults.reset();
@@ -452,6 +423,7 @@ impl Worker {
     /// Tell the receiver the centre and the offset (after a retune).
     pub(super) fn tune_receiver(&mut self) {
         let (center, offset) = (self.tuned_center(), self.offset);
+        self.moves.told = Some(center + offset);
         if let Some(p) = self.pipeline.as_mut() {
             let rx = &mut p.rx;
             let _ = catch_unwind(AssertUnwindSafe(|| rx.set_tuning(center, offset)));

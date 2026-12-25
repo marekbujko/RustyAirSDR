@@ -149,7 +149,7 @@ impl Mcp {
                     );
                 }
                 let db = bridge::decimate_max(&snap.spectrum, bins);
-                let mut o = spectrum_summary(&db, snap.center, snap.sample_rate, peaks);
+                let mut o = spectrum_summary(&db, snap.picture().center, snap.sample_rate, peaks);
                 if with_bins {
                     let v: Vec<f64> = bridge::decimate_max(&db, 256)
                         .iter()

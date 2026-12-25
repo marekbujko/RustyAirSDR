@@ -76,6 +76,10 @@ impl<T: UsbTransfer> RtlSdr<T> {
                     0
                 };
         }
+        if self.direct_sampling != 0 || !self.has_tuner_stage_gains() {
+            // (an R820T / R828D tells it at its PLL)
+            self.usb.frequency_moves();
+        }
         if self.direct_sampling != 0 {
             self.set_i2c_repeater(false);
             r = self.set_if_freq(freq);

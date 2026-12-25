@@ -26,7 +26,7 @@ impl CallsPanel {
     /// The decodes of a frame, and what the receiver listens to at its end. What came at a stop, and the ends of calls
     /// that came with a new frequency (the receiver gives them before it leaves), are of the calls of before.
     pub fn take(&mut self, d: &[Decode], running: bool, mode: Option<ModeId>, tuned_hz: f64) {
-        let left = |t: (Option<ModeId>, f64)| t.0 == mode && (t.1 - tuned_hz).abs() > RETUNE_HZ;
+        let left = |t: (Option<ModeId>, f64)| t.0 == mode && (t.1 - tuned_hz).abs() > retune_hz(mode);
         let before = match running {
             false => d.len(),
             true if self.tuned.is_some_and(left) => ends_before(d),
@@ -94,4 +94,12 @@ fn ends_before(d: &[Decode]) -> usize {
         }
     }
     n
+}
+
+/// Keep a voice call and its trailing end event in the same session for exactly
+/// the corrections the engine allows. Other modes can carry secondary calls.
+pub(super) fn retune_hz(mode: Option<ModeId>) -> f64 {
+    mode.filter(|&id| rusty_air_sdr_modes::outputs::of(id).calls)
+        .and_then(rusty_air_sdr_modes::registry::info)
+        .map_or(RETUNE_HZ, rusty_air_sdr_engine::same_signal_hz)
 }

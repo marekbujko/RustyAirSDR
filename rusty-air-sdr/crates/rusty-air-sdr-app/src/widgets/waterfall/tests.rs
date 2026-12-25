@@ -4,6 +4,7 @@
 //! Tests of the waterfall: the ring, the reduction and the finer history.
 
 use super::*;
+use crate::widgets::band_edges::{ROW_SHARE, floor_of};
 
 #[test]
 fn reduce_keeps_peaks() {
@@ -84,7 +85,7 @@ fn row_of_the_view() {
     let mut s = vec![-100.0f32; 1000];
     s[300] = -10.0;
     w.feed(&s, 1, None);
-    w.shown = (250..350, 50);
+    w.held = (250..350, 50);
     w.render_row(w.ring.head(), WfLevels::Fixed(-100.0, 0.0));
     assert_eq!(w.scratch.len(), 50);
     // bin 300 is column 25 of the 50
@@ -106,7 +107,7 @@ fn levels_per_row_follow_each_rows_floor() {
     // two rows 20 dB apart (a gain change) get the same colours
     let mut w = Waterfall::default();
     w.feed(&row, 1, None);
-    w.shown = (0..100, 100);
+    w.held = (0..100, 100);
     w.render_row(w.ring.head(), per);
     let before = w.scratch.clone();
     let up: Vec<f32> = row.iter().map(|v| v + 20.0).collect();
@@ -131,7 +132,7 @@ fn a_detail_makes_a_finer_history() {
     // 2048 bins of the part 0.5..0.625 (an FFT of 16384), a carrier in bin 1000
     let mut db = vec![-102.0f32; 2048];
     db[1000] = -10.0;
-    let d = DetailRow { db: &db, span: (0.5, 0.625), fft: 16384, fresh: true };
+    let d = DetailRow { db: &db, span: (0.5, 0.625), fft: 16384, fresh: true, moved: 0.0 };
     w.feed(&band, 2, Some(d));
     let f = w.fine.as_ref().unwrap();
     assert_eq!((f.ring.width(), f.ring.head()), (2048, w.ring.head()));
@@ -141,11 +142,8 @@ fn a_detail_makes_a_finer_history() {
     // the same detail again: the history stays, a row is added
     w.feed(&band, 3, Some(d));
     assert_eq!(w.fine.as_ref().unwrap().ring.row_by_age(1)[1000], -10.0);
-    // a retune and the end of the detail drop it
-    w.shift(3);
-    assert!(w.fine.is_none());
+    // the end of the detail drops it (a retune: retune_tests.rs)
     w.feed(&band, 4, Some(d));
-    assert!(w.fine.is_some());
     w.feed(&band, 5, None);
     assert!(w.fine.is_none() && !w.fine_shown());
     w.feed(&band, 6, Some(DetailRow { db: &[], ..d }));
@@ -229,33 +227,34 @@ fn levels_per_row_leave_out_the_filter_edges() {
     let noise = |w: &Waterfall| w.lut[(3.0f32 / 40.0 * 255.0 + 0.5) as usize];
     let mut w = Waterfall::default();
     w.set_inner((0.08, 0.92));
-    w.shown = (0..1000, 500);
+    w.held = (0..1000, 500);
     w.feed(&edged(0.0), 1, None);
     w.render_row(w.ring.head(), per);
     // the noise is the dark grain that it is without edges, and the edges are drawn (black)
     assert_eq!((w.scratch[250], w.scratch[45]), (noise(&w), noise(&w)));
     assert_eq!(w.scratch[10], w.lut[0]);
     // a view of one edge and some of the band, and one of an edge only: its own floor
-    w.shown = (0..160, 160);
+    w.held = (0..160, 160);
     w.render_row(w.ring.head(), per);
     assert_eq!(w.scratch[100], noise(&w));
-    w.shown = (0..70, 70);
+    w.held = (0..70, 70);
     w.render_row(w.ring.head(), per);
     assert_eq!(w.scratch[10], noise(&w));
     // a retune moves the old rows with their edges, also when the height changes
-    w.shift(300);
+    w.follow(0.0, 1000.0);
+    w.follow(-300.0, 1000.0);
     w.ring.set_height(40);
     assert_eq!(w.ring.inner(w.ring.head()), (0.38, 1.22));
-    w.shown = (0..1000, 1000);
+    w.held = (0..1000, 1000);
     w.render_row(w.ring.head(), per);
     assert_eq!((w.scratch[600], w.scratch[320]), (noise(&w), w.lut[0]));
     // the finer history of a zoomed view knows where its part is in the band
     let mut w = Waterfall::default();
     w.set_inner((0.08, 0.92));
     let db: Vec<f32> = (0..2000).map(|i| if i < 320 { -157.0 } else { -112.0 }).collect();
-    w.feed(&edged(0.0), 1, Some(DetailRow { db: &db, span: (0.0, 0.5), fft: 4000, fresh: true }));
+    w.feed(&edged(0.0), 1, Some(DetailRow { db: &db, span: (0.0, 0.5), fft: 4000, fresh: true, moved: 0.0 }));
     w.fine_on = true;
-    w.shown = (0..1000, 1000);
+    w.held = (0..1000, 1000);
     w.render_row(w.active().head(), per);
     assert_eq!((w.scratch[500], w.scratch[100]), (noise(&w), w.lut[0]));
 }

@@ -241,8 +241,12 @@ fn toolbar_tail(ui: &mut Ui, s: &mut Settings, st: &ToolbarState<'_>, text: &mut
     let left = ui.cursor().left();
     ui.weak("offset");
     let mut khz = s.offset / 1e3;
+    // as wide as the longest offset: a drag changes the number many times a second, and all to the right of it jumped
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let widest = ui.fonts_mut(|f| f.layout_no_wrap("-88888.888 kHz".to_owned(), font, Color32::WHITE).size().x);
+    let size = vec2(widest + 2.0 * ui.spacing().button_padding.x, ui.spacing().interact_size.y);
     let r = ui
-        .add(egui::DragValue::new(&mut khz).speed(s.step() / 1e3).max_decimals(3).suffix(" kHz"))
+        .add_sized(size, egui::DragValue::new(&mut khz).speed(s.step() / 1e3).max_decimals(3).suffix(" kHz"))
         .on_hover_text(format!("The channel is {} from the centre. Drag or type to move it.", format_offset(s.offset)));
     if r.changed() && khz.is_finite() {
         s.offset = khz * 1e3;

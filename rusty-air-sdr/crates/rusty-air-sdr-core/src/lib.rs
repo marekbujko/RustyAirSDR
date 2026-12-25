@@ -247,6 +247,12 @@ pub trait Receiver: Send {
     }
     /// Forget the state (after a retune).
     fn reset(&mut self);
+    /// The channel was dragged, in small steps, to another signal and rests there; the samples of the way were given
+    /// without a gap. Forget what belongs to the signal of before. A receiver that only makes sound of what it gets
+    /// keeps the rest, so that the sound goes on.
+    fn moved(&mut self) {
+        self.reset();
+    }
     /// The mode's own settings, with their current values. The engine reads
     /// them after building the receiver and after each `set_param`.
     fn params(&self) -> Vec<Param> {
@@ -401,6 +407,16 @@ pub trait Source: Send {
     fn center_frequency(&self) -> Hz;
     /// Ask for a new centre frequency. Return the frequency that is in use now.
     fn set_center_frequency(&mut self, f: Hz) -> Result<Hz>;
+    /// Start to tune to `f`, for a caller that wants to read on meanwhile. `Some`: done, the frequency in use.
+    /// `None`: it still runs; until [`Source::poll_tune`] says the end, `center_frequency` and the samples of
+    /// `read` stay those of before. The default tunes and waits.
+    fn start_tune(&mut self, f: Hz) -> Result<Option<Hz>> {
+        self.set_center_frequency(f).map(Some)
+    }
+    /// The end of the tune that `start_tune` left running, told once (None: it still runs, or there is none).
+    fn poll_tune(&mut self) -> Option<Result<Hz>> {
+        None
+    }
     /// Ask for a gain in dB, or None for automatic gain.
     fn set_gain(&mut self, db: Option<f32>) -> Result<()>;
     /// Read the next samples into `out`. Return the count read (0 = no data now).

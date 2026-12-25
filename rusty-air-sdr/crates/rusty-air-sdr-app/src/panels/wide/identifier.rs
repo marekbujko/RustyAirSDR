@@ -28,8 +28,9 @@ pub(super) struct Identifier {
     wide: Rc<Wide>,
     pub(super) cap: Capture,
     seconds: f64,
-    tps: Option<Vec<Transponder>>,
-    tp_min_rs: f64,
+    /// The transponders found, and the centre of the spectrum they were found in.
+    tps: Option<(f64, Vec<Transponder>)>,
+    pub(super) tp_min_rs: f64,
     note: String,
     /// The note is an error (red), not a confirmation.
     note_bad: bool,
@@ -459,7 +460,7 @@ impl Identifier {
                     min_rs_hz: self.tp_min_rs,
                     ..TransponderParams::default()
                 };
-                self.tps = Some(detect_transponders(&snap.spectrum, snap.sample_rate, &p));
+                self.tps = Some((snap.picture().center, detect_transponders(&snap.spectrum, snap.sample_rate, &p)));
             }
             ui.label("narrowest");
             ui.add(
@@ -469,7 +470,7 @@ impl Identifier {
                     .suffix(" Bd"),
             );
         });
-        if let Some(t) = &self.tps {
+        if let Some((center, t)) = &self.tps {
             if t.is_empty() {
                 ui.label("No transponder in the spectrum.");
             }
@@ -481,7 +482,7 @@ impl Identifier {
                     }
                     ui.end_row();
                     for x in t {
-                        ui.monospace(mhz(snap.center + x.center_hz));
+                        ui.monospace(mhz(center + x.center_hz));
                         ui.monospace(sigid::rate_text(x.rs_hz));
                         ui.monospace(sigid::hz_text(x.bw_hz));
                         ui.monospace(if x.roll_off > 0.0 {

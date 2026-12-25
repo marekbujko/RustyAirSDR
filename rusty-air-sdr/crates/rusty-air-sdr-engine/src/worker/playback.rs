@@ -88,7 +88,15 @@ impl Worker {
         let Some((dev, _)) = self.audio.as_mut() else {
             return Flow::Go;
         };
-        let piece = if whole && !live && !unpaced {
+        if live {
+            let rate = f64::from(dev.rate());
+            let frames = self.bridge.play(frames, rate, || dev.feed.missing());
+            if !dev.feed.push_live(frames) {
+                self.shared.dropped.fetch_add(1, Ordering::Relaxed);
+            }
+            return Flow::Go;
+        }
+        let piece = if whole && !unpaced {
             dev.feed.capacity().max(1)
         } else {
             frames.len().max(1)
@@ -97,9 +105,7 @@ impl Worker {
             let Some((dev, _)) = self.audio.as_mut() else {
                 return Flow::Go;
             };
-            let ok = if live {
-                dev.feed.push_live(part)
-            } else if unpaced {
+            let ok = if unpaced {
                 dev.feed.push_plain(part)
             } else {
                 // the frames with no room wait for `drain_audio`
@@ -149,7 +155,7 @@ impl Worker {
             }
             match self.cmd_rx.recv_timeout(WAIT_SLICE) {
                 Ok(c) => {
-                    if let Flow::Quit = self.handle(c) {
+                    if let Flow::Quit = self.user_command(c) {
                         return Flow::Quit;
                     }
                     if !self.running || self.source.is_none() {

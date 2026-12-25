@@ -208,3 +208,79 @@ fn not_rtl_tcp_or_nothing_there() {
     ));
     assert!(RtlTcpSource::connect("no-such-host.invalid", 1234).is_err());
 }
+
+/// A server in real time (240 kS/s, blocks of 5 ms) whose samples are all the number of its frequency. A tune is done
+/// `delay` after its command came.
+fn numbered_server(delay: Duration) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        let (mut s, _) = listener.accept().unwrap();
+        s.write_all(&greeting()).unwrap();
+        let now = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let (mut c, n2) = (s.try_clone().unwrap(), Arc::clone(&now));
+        std::thread::spawn(move || {
+            let mut b = [0u8; 5];
+            while c.read_exact(&mut b).is_ok() {
+                if b[0] == cmd::FREQ {
+                    // not a sleep: that of a busy macOS is much longer
+                    let t = std::time::Instant::now();
+                    while t.elapsed() < delay {
+                        std::thread::yield_now();
+                    }
+                    n2.store(u32::from_be_bytes([b[1], b[2], b[3], b[4]]), std::sync::atomic::Ordering::SeqCst);
+                }
+            }
+        });
+        let v = || (now.load(std::sync::atomic::Ordering::SeqCst) / 1000 % 200) as u8;
+        while s.write_all(&[v(); 2400]).is_ok() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    });
+    port
+}
+
+#[test]
+fn the_samples_of_a_tune_have_the_right_frequency() {
+    for delay in [0, 15, 30] {
+        let port = numbered_server(Duration::from_millis(delay));
+        let cfg = RtlTcpConfig { sample_rate: 240_000, center: 100_000_000.0, ..RtlTcpConfig::default() };
+        let mut src = RtlTcpSource::connect_with("127.0.0.1", port, cfg).unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        // the first samples can be of the time before the first command
+        let mut buf = vec![Complex32::default(); 4096];
+        while src.read(&mut buf).unwrap() > 0 {}
+        // the protocol does not tell when the server is late, and a busy computer makes it late now and then
+        let mut late = 0;
+        for k in 1..=12u32 {
+            std::thread::sleep(Duration::from_millis(30)); // some samples wait in the queue
+            let to = 100_000_000.0 + f64::from(k) * 7_000.0;
+            assert_eq!(src.start_tune(to).unwrap(), None);
+            let (mut old, mut new, mut wrong) = (0, 0, false);
+            let mut check = |src: &mut RtlTcpSource, new: bool| {
+                let n = src.read(&mut buf).unwrap();
+                let want = U8_LUT[((src.center_frequency() / 1000.0) as u32 % 200) as usize];
+                let right = buf[..n].iter().all(|s| s.re == want);
+                assert!(right || new, "delay {delay}, tune {k}: what waited is of the old frequency");
+                wrong |= !right;
+                n
+            };
+            while src.center_frequency() != to {
+                old += check(&mut src, false);
+                if let Some(r) = src.poll_tune() {
+                    assert_eq!(r.unwrap(), to);
+                    assert_eq!(src.center_frequency(), to);
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            wait_for("new samples", || {
+                new += check(&mut src, true);
+                new > 2400
+            });
+            assert!(old > 0, "what waited in the queue is not lost");
+            late += u32::from(wrong);
+        }
+        assert!(late <= 3, "delay {delay}: {late} of 12 tunes gave old samples as new ones");
+        assert_eq!(src.start_tune(src.center_frequency()).unwrap(), Some(src.center_frequency()), "nothing to do");
+    }
+}

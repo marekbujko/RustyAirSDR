@@ -28,6 +28,7 @@ use std::sync::{Arc, atomic::Ordering};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+mod config;
 mod ending;
 mod audio;
 mod deps;
@@ -39,10 +40,12 @@ pub mod tap;
 mod tests;
 mod worker;
 
+pub use config::{EngineConfig, SpectrumAt};
 pub use detail::{DETAIL_MAX_SIZE, DETAIL_SECONDS, DETAIL_VIEW_BINS, SpectrumDetail, detail_max_size, detail_size};
 pub use tap::{DecodeInjector, DecodeTap, SpanStatus, Tap, TapCtx, TapEvent, TapId, TapMask, Tuning, valid_span};
 pub use worker::band::OUT_OF_BAND;
 pub use worker::listen::{ListenSpec, ListenState, MAX_LISTEN};
+pub use worker::moves::same_signal as same_signal_hz;
 pub use worker::second::{FIELD_SECOND, SecondSpec, SecondState};
 pub use audio::{OutputDevice, output_devices};
 use worker::{Factories, Shared, TapMsg};
@@ -87,6 +90,9 @@ pub enum Command {
     SetCenter(Hz),
     /// Offset of the wanted channel from the centre, in Hz.
     SetOffset(Hz),
+    /// The centre and the offset together: no sample is received with one of them only. An offset that takes back the
+    /// move of the centre leaves the channel where it is, and the receiver goes on.
+    SetTuning { center: Hz, offset: Hz },
     /// Gain in dB, or None for automatic gain.
     SetGain(Option<f32>),
     /// One gain stage of the radio (`Snapshot::gain_stages`), kept and applied again when the radio
@@ -175,44 +181,15 @@ pub enum Command {
     Shutdown,
 }
 
-/// Engine settings at start.
-#[derive(Debug, Clone)]
-pub struct EngineConfig {
-    pub source: SourceKind,
-    pub mode: ModeId,
-    pub offset: Hz,
-    /// FFT size (as `Command::SetFftSize`; 0 = Auto).
-    pub fft_size: usize,
-    /// Spectrum frames per second sent to the UI.
-    pub spectrum_fps: f32,
-    /// Play audio, on `audio_device` (as `Command::SetAudioDevice`; "": default).
-    pub audio: bool,
-    pub audio_device: String,
-    /// Run as fast as possible with no real-time pacing (CLI file decode).
-    pub unpaced: bool,
-}
-
-impl Default for EngineConfig {
-    fn default() -> Self {
-        EngineConfig {
-            source: SourceKind::TestSignal(ModeId("fm")),
-            mode: ModeId("fm"),
-            offset: 0.0,
-            fft_size: 2048,
-            spectrum_fps: 25.0,
-            audio: true,
-            audio_device: String::new(), // opened first: no sound elsewhere before the command
-            unpaced: false,
-        }
-    }
-}
-
 /// The state that the UI draws. Immutable once published.
 #[derive(Debug, Clone, Default)]
 pub struct Snapshot {
     pub running: bool,
     pub source: String,
     pub center: Hz,
+    /// The centre that the user asked for last (`SetCenter`, `SetTuning`), as asked, once the radio is there or refused
+    /// it; None while the radio still goes to it.
+    pub center_done: Option<Hz>,
     pub sample_rate: f64,
     pub mode: Option<ModeId>,
     pub offset: Hz,
@@ -225,7 +202,11 @@ pub struct Snapshot {
     pub fft_auto: bool,
     /// Increments each time `spectrum` is new (the waterfall adds a row then).
     pub spectrum_seq: u64,
-    /// The part of `spectrum` between the filter edges of the radio, Hz from `center` (`SourceControls::usable_hz`).
+    /// Where the radio was for `spectrum` and `detail` (read it with [`Snapshot::picture`]): a retune
+    /// can be done before the first frame of the new centre.
+    pub spectrum_at: Option<SpectrumAt>,
+    /// The part of `spectrum` between the filter edges of the radio, Hz from the centre of [`Snapshot::picture`]
+    /// (`SourceControls::usable_hz`).
     pub usable: Option<(Hz, Hz)>,
     /// A finer spectrum of the part a zoomed-in plot shows (`Command::SetSpectrumView`).
     pub detail: Option<Arc<SpectrumDetail>>,

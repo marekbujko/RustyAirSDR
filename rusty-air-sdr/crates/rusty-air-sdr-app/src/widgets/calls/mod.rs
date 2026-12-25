@@ -62,7 +62,7 @@ pub const REJOIN_NO_ID: Duration = Duration::from_secs(10);
 pub const RELEASE_TAIL: Duration = Duration::from_secs(4);
 /// A call picked with Listen keeps its slot held this long after the last event on that slot.
 pub const LISTEN_LINGER: Duration = Duration::from_secs(10);
-/// The receiver moved when it is tuned this far away, Hz: the calls of before are not the calls of now.
+/// Fallback distance in Hz for calls without a known voice mode.
 const RETUNE_HZ: f64 = 1000.0;
 
 // the names the voice modes give the two ends (EDACS `lid` / `gid`, D-STAR `my` / `ur`, MPT 1327 `caller` / `called` ...)
@@ -279,7 +279,7 @@ impl CallsPanel {
     pub fn scope(&mut self, running: bool, mode: Option<ModeId>, tuned_hz: f64) {
         let now = running.then_some((mode, tuned_hz));
         let same = match (self.tuned, now) {
-            (Some(a), Some(b)) => a.0 == b.0 && (a.1 - b.1).abs() <= RETUNE_HZ,
+            (Some(a), Some(b)) => a.0 == b.0 && (a.1 - b.1).abs() <= take::retune_hz(mode),
             _ => false, // also while stopped: a call that comes late is over too
         };
         if !same {

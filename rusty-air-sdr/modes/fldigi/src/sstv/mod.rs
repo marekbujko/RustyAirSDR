@@ -437,13 +437,19 @@ impl Receiver for SstvReceiver {
         self.front.reset();
         self.was_reset = true;
     }
+    // A hand tune calls this after set_tuning, possibly at the end of a drag.
+    // Keep its decision for a picture, but discard stale header search state.
+    fn moved(&mut self) {
+        self.front.reset();
+        self.was_reset |= !self.dec.active;
+    }
     /// A small correction of the tuning keeps the picture; after a larger move it is finished as it is.
     fn set_tuning(&mut self, center: f64, offset: f64) {
         let f = center + offset;
         if let Some(old) = self.tuned.replace(f)
-            && self.dec.moved(f - old)
+            && self.dec.active
         {
-            self.was_reset = false;
+            self.was_reset = !self.dec.moved(f - old);
         }
     }
     fn flush(&mut self) -> RxOutput {

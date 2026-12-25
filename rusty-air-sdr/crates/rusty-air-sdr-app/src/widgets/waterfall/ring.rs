@@ -1,9 +1,28 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-//! The history of the waterfall: a ring of rows.
+//! The history of the waterfall: a ring of rows of levels in dB.
 
 use crate::widgets::band_edges::WHOLE;
+
+/// Reduce `src` to `dst` columns, keeping the maximum of each group of bins
+/// (a narrow carrier must not vanish). If `dst >= src.len()` the input is copied.
+pub fn reduce_max(src: &[f32], dst: usize) -> Vec<f32> {
+    if dst == 0 || src.is_empty() {
+        return Vec::new();
+    }
+    if dst >= src.len() {
+        return src.to_vec();
+    }
+    (0..dst)
+        .map(|i| {
+            let a = i * src.len() / dst;
+            let b = ((i + 1) * src.len() / dst).max(a + 1);
+            // NaN is never higher
+            src[a..b].iter().fold(f32::NEG_INFINITY, |m, &v| if v > m { v } else { m })
+        })
+        .collect()
+}
 
 /// The ring of rows (levels in dB). `head` is the newest row; older rows
 /// follow it downwards and wrap at the end.
@@ -16,6 +35,9 @@ pub struct Ring {
     /// Of each row: the part of its columns (fractions) between the edges
     /// of the radio's filter.
     inner: Vec<(f64, f64)>,
+    /// Of each row: its noise floor when it was drawn whole on so many
+    /// columns of the screen (0: not yet).
+    floor: Vec<(usize, Option<f32>)>,
 }
 
 impl Ring {
@@ -27,6 +49,7 @@ impl Ring {
             db: vec![f32::NEG_INFINITY; width * height],
             head: 0,
             inner: vec![WHOLE; height],
+            floor: vec![(0, None); height],
         }
     }
 
@@ -50,6 +73,7 @@ impl Ring {
             *d = row.get(i).copied().unwrap_or(f32::NEG_INFINITY);
         }
         self.inner[self.head] = WHOLE;
+        self.floor[self.head] = (0, None);
     }
 
     /// The part between the filter edges of the newest row.
@@ -60,6 +84,16 @@ impl Ring {
     /// The part between the filter edges of the row in storage order `r`.
     pub fn inner(&self, r: usize) -> (f64, f64) {
         self.inner.get(r).copied().unwrap_or(WHOLE)
+    }
+
+    /// The noise floor of the whole row `r`, drawn on `columns` of the screen. `find` measures it once: a retune then
+    /// takes columns out of the row, and its colours must stay.
+    pub fn floor(&mut self, r: usize, columns: usize, find: impl FnOnce() -> Option<f32>) -> Option<f32> {
+        let f = &mut self.floor[r];
+        if f.0 != columns {
+            *f = (columns, find());
+        }
+        f.1
     }
 
     /// An empty ring of `width` columns with the height and the newest row
@@ -118,7 +152,8 @@ impl Ring {
         let mut n = Ring::new(self.width, height);
         for age in 0..height.min(self.height) {
             n.db[age * self.width..(age + 1) * self.width].copy_from_slice(self.row_by_age(age));
-            n.inner[age] = self.inner[(self.head + age) % self.height];
+            let from = (self.head + age) % self.height;
+            (n.inner[age], n.floor[age]) = (self.inner[from], self.floor[from]);
         }
         *self = n;
     }

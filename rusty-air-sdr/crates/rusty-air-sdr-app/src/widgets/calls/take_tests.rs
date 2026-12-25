@@ -16,6 +16,22 @@ fn rows(p: &CallsPanel) -> Vec<(&str, bool, End)> {
 }
 
 #[test]
+fn dmr_hand_tuning_keeps_the_call_until_the_engine_leaves_the_signal() {
+    let mut p = CallsPanel::default();
+    let on = || dmr(1).field("voice", "on");
+    p.take(&[on()], true, MODE, 430e6);
+    for hz in [1500.0, 2500.0] {
+        p.take(&[], true, MODE, 430e6 + hz);
+        assert_eq!(rows(&p), [("1", true, End::Open)], "{hz}");
+    }
+    p.take(&[on()], true, MODE, 430e6 + 2500.0);
+    assert_eq!(p.len(), 1);
+    // Relative to the start of this signal, not to the preceding step.
+    p.take(&[dmr(1).field("duration_s", "2.00"), on()], true, MODE, 430e6 + 2501.0);
+    assert_eq!(rows(&p), [("1", false, End::Done), ("1", true, End::Open)]);
+}
+
+#[test]
 fn the_end_that_comes_with_a_retune_is_of_the_call_before() {
     let mut p = CallsPanel::default();
     p.take(&[dmr(1).field("voice", "on")], true, MODE, 430e6);

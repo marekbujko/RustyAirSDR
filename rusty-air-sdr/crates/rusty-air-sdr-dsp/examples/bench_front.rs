@@ -8,7 +8,7 @@
 //! best of some runs, in nanoseconds for each input sample and as the part
 //! of one CPU core that real time needs.
 
-use rusty_air_sdr_dsp::{Channelizer, Complex32, Mixer, Resampler, Spectrum, condition};
+use rusty_air_sdr_dsp::{Channelizer, Complex32, DcMean, Mixer, Resampler, Spectrum, condition};
 use std::hint::black_box;
 use std::time::Instant;
 
@@ -96,7 +96,7 @@ fn main() {
         old_remove_dc(b, &mut dc);
     });
     report("old: peak pass + DC pass", old);
-    let mut dc = Complex32::default();
+    let mut dc = DcMean::default();
     let new = time(&sig, |b| {
         black_box(condition(b, Some(&mut dc)));
     });
@@ -148,7 +148,7 @@ fn main() {
             black_box(&out);
         });
         report(&format!("old: whole path to {out_rate}"), old);
-        let mut dc = Complex32::default();
+        let mut dc = DcMean::default();
         let mut sp = Spectrum::new(8192, RATE, 25.0);
         let mut ch = Channelizer::new(RATE, out_rate, -300_000.0);
         let new = time(&sig, |b| {

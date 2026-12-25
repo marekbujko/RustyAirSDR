@@ -316,6 +316,16 @@ impl Spectrum {
         self.have_avg = false;
         self.ready = false;
     }
+
+    /// As [`Spectrum::reset`] for a retune by hand, `since_frame` seconds after the last frame: the first frame
+    /// comes after a third of a frame period (at least one block), and not before its time in the frame rate.
+    /// A radio that is tuned again and again so still gives a picture.
+    pub fn retuned(&mut self, since_frame: f64) {
+        self.reset();
+        let need = (self.hop / 3).max(self.size).min(self.hop);
+        let passed = if since_frame.is_finite() { (since_frame.max(0.0) * self.sample_rate) as usize } else { self.hop };
+        self.since = passed.min(self.hop - need);
+    }
 }
 
 #[cfg(test)]
@@ -369,6 +379,28 @@ mod tests {
         s.set_rate(1.024e6, 25.0);
         s.push(&[Complex32::new(0.5, 0.0); 50_000]);
         assert!(s.take().is_some());
+    }
+
+    #[test]
+    fn the_first_frame_after_a_retune_comes_early_but_not_too_often() {
+        // 3000 samples a frame period, blocks of 512: a third of the period is 1000 samples
+        let first = |size: usize, since: f64| {
+            let mut s = Spectrum::new(size, 30_000.0, 10.0);
+            s.push(&[Complex32::new(0.5, 0.0); 3000]);
+            assert!(s.take().is_some());
+            s.retuned(since);
+            (1..).find(|_| {
+                s.push(&[Complex32::new(0.5, 0.0)]);
+                s.take().is_some()
+            })
+        };
+        assert_eq!(first(512, 1.0), Some(1000));
+        // just after a frame: the frame rate holds
+        assert_eq!(first(512, 0.0), Some(3000));
+        assert_eq!(first(512, 0.04), Some(1800));
+        // a long block needs all of its samples
+        assert_eq!(first(2048, 1.0), Some(2048));
+        assert_eq!(first(512, f64::NAN), Some(1000));
     }
 
     #[test]

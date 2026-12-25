@@ -161,6 +161,7 @@ impl Worker {
             spec_out: Vec::new(),
             usable: None,
             spec_seq: 0,
+            spec_tuning: None,
             spectrum_due: false,
             meter: Default::default(),
             detail: Default::default(),
@@ -169,7 +170,7 @@ impl Worker {
             status_stale: false,
             info_cache: std::cell::Cell::new((cfg.mode, registry::info(cfg.mode))),
             buf: Vec::new(),
-            dc: Complex32::default(),
+            dc: DcMean::default(),
             dc_remove: true,
             iq_correct: false,
             iq: rusty_air_sdr_dsp::IqBalance::new(),
@@ -233,6 +234,9 @@ impl Worker {
                 cfg.fft_size
             },
             beside: dc::Beside::default(),
+            hand: Default::default(),
+            moves: Default::default(),
+            bridge: Default::default(),
             new_input: false,
             cfg,
             f,
@@ -263,7 +267,7 @@ impl Worker {
                 }
             }
             for c in coalesce(batch) {
-                if let Flow::Quit = self.handle(c) {
+                if let Flow::Quit = self.user_command(c) {
                     return self.quit();
                 }
             }
@@ -296,7 +300,7 @@ impl Worker {
             });
             match self.cmd_rx.recv_timeout(wait) {
                 Ok(c) => {
-                    if let Flow::Quit = self.handle(c) {
+                    if let Flow::Quit = self.user_command(c) {
                         return self.quit();
                     }
                 }
@@ -320,6 +324,8 @@ impl Worker {
     /// receiver's retune request, take the injected decodes, and tell the
     /// taps about a new tuning or a start or stop (tell.rs).
     fn service(&mut self) -> Flow {
+        self.hand_tune();
+        self.rest_channel();
         while let Ok(m) = self.q.tap_rx.try_recv() {
             match m {
                 TapMsg::Add(id, tap) => {
@@ -352,6 +358,7 @@ impl Worker {
         for c in coalesce(std::mem::take(&mut self.tap_commands)) {
             if matches!(c, Command::SetCenter(_) | Command::SetOffset(_)) {
                 self.tune_seq += 1;
+                self.end_hand_tune(matches!(c, Command::SetCenter(_)));
             }
             if let Flow::Quit = self.handle(c) {
                 return Flow::Quit;
@@ -403,9 +410,8 @@ impl Worker {
         if id == self.mode {
             return info;
         }
-        let info = registry::info(self.mode);
-        self.info_cache.set((self.mode, info));
-        info
+        self.info_cache.set((self.mode, registry::info(self.mode)));
+        self.info_cache.get().1
     }
     /// [`rusty_air_sdr_core::SourceControls::bits`] of the open source.
     pub(super) fn source_bits(&self) -> u8 {
@@ -436,6 +442,9 @@ impl Worker {
     /// A receiver's `RxOutput::retune`. The receiver is not reset (it asked
     /// for the change and keeps its state, for example a Doppler loop).
     fn apply_retune(&mut self, r: RetuneRequest) {
+        if self.hand.moves() || (self.hand.by_hand && self.moves.moving()) {
+            return self.tune_receiver(); // the user leaves the frequency of these samples: it hears that it was not moved
+        }
         self.dirty = true;
         self.tune_seq += 1;
         self.follow_seq += 1;
@@ -468,6 +477,7 @@ impl Worker {
             return;
         }
         let old = std::mem::replace(&mut self.offset, o);
+        self.moves.fresh(self.tuned_center() + o);
         if let Some(p) = self.pipeline.as_mut() {
             p.channel.set_shift(-o);
             // a move to another channel starts clean; a tracking step keeps the phase
@@ -481,6 +491,7 @@ impl Worker {
         if !c.is_finite() {
             return;
         }
+        self.end_hand_tune(true);
         self.center = Some(c);
         let conv = &self.radio.converter;
         if let Some(s) = self.source.as_mut() {
@@ -496,5 +507,6 @@ impl Worker {
             }
         }
         self.tune_receiver();
+        self.moves.fresh(self.tuned_center() + self.offset);
     }
 }

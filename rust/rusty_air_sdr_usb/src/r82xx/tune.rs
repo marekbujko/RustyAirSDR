@@ -173,7 +173,9 @@ impl<T: UsbTransfer> RtlSdr<T> {
         let upconvert_freq = if (is_v4 || is_v4l) && freq < 28_800_000 { freq.wrapping_add(28_800_000) } else { freq };
         let lo_freq = upconvert_freq.wrapping_add(self.r82.int_freq);
 
-        let mut rc = self.r82_set_mux(lo_freq);
+        // the HF input of a V4: the upconverter path does not use the tracking filter
+        let around = is_v4 && freq <= 28_800_000;
+        let mut rc = self.r82_set_mux(lo_freq, !is_v4, around);
         if rc < 0 {
             return rc;
         }
@@ -183,6 +185,14 @@ impl<T: UsbTransfer> RtlSdr<T> {
         }
         rc = self.r82_set_pll(lo_freq);
         if rc < 0 || !self.r82.has_lock {
+            if is_v4 {
+                // no notch code below: the open drain and the filter that the C leaves
+                let mut left = self.r82_set_open_drain(lo_freq);
+                if around && left >= 0 {
+                    left = self.r82_set_filter(lo_freq);
+                }
+                return if rc < 0 { rc } else { left };
+            }
             return rc;
         }
         if is_v4 {
@@ -204,17 +214,7 @@ impl<T: UsbTransfer> RtlSdr<T> {
             } else {
                 UHF
             };
-            // bypass the tracking filter on HF: the upconverter path does not use it (set_mux re-applies it on every frequency change)
-            if band == HF {
-                rc = self.r82_write_reg_mask(0x1a, 0x40, 0xc3);
-                if rc < 0 {
-                    return rc;
-                }
-                rc = self.r82_write_reg(0x1b, 0x00);
-                if rc < 0 {
-                    return rc;
-                }
-            }
+            // (on HF set_mux has set the filter to be gone around)
             // switch between tuner inputs on the RTL-SDR Blog V4
             if band != self.r82.input {
                 self.r82.input = band;

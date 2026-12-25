@@ -127,6 +127,6 @@ impl RustyAirSdrApp {
         let rx = self.rx_state();
         // the phone has the button in the line under its top bar
         let button = !above && !(self.mobile.on && matches!(rx, RxState::Error | RxState::EndOfFile));
-        Empty { what: tab.what(mode), rx, button, error, slots, mode, channel: self.band().center + self.s.offset, start: Default::default() }
+        Empty { what: tab.what(mode), rx, button, error, slots, mode, channel: self.shown_channel(), start: Default::default() }
     }
 }

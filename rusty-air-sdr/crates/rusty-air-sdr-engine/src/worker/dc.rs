@@ -97,11 +97,26 @@ pub(super) fn tune(
 }
 
 impl Worker {
+    /// The first pass over the `n` samples of a block: finite samples, their peak and the DC removal. The blocks after it
+    /// (spectrum, channelizer, taps) get finite samples. Returns how many of them can be of the time before a tune: the
+    /// DC of the new frequency starts after them.
+    pub(super) fn condition(&mut self, n: usize) -> usize {
+        let before = self.hand.unsettled(n);
+        let (old, new) = self.buf[..n].split_at_mut(before);
+        let mut peak = condition(old, self.dc_remove.then_some(&mut self.dc));
+        if before > 0 {
+            self.dc.restart();
+        }
+        peak = peak.max(condition(new, self.dc_remove.then_some(&mut self.dc)));
+        self.adc_peak = Some(self.adc_peak.map_or(peak, |p| p.max(peak)));
+        before
+    }
+
     /// `Command::SetDcMode`.
     pub(super) fn set_dc_mode(&mut self, m: DcMode) {
         self.beside.mode = m;
         self.dc_remove = m != DcMode::Off;
-        self.dc = Complex32::default();
+        self.dc = DcMean::default();
         self.plan_dc();
     }
 
@@ -135,6 +150,9 @@ impl Worker {
     /// Retune the radio when the shift must change (each block; cheap when
     /// nothing changes).
     pub(super) fn plan_dc(&mut self) {
+        if self.source.is_some() && (self.hand.holds_dc() || (self.hand.by_hand && self.moves.moving())) {
+            return; // the user still tunes (tune.rs)
+        }
         let want = if self.source.is_some() {
             self.wanted_shift()
         } else {
@@ -144,35 +162,45 @@ impl Worker {
             return;
         }
         let center = self.tuned_center();
+        if self.hand.by_hand && self.source.is_some() {
+            return self.begin_beside(want, center);
+        }
         let conv = &self.radio.converter;
         if let Some(s) = self.source.as_mut() {
             match tune(s.as_mut(), conv, want, center) {
                 Ok(_) => {
-                    let rate = self.rate;
-                    self.beside.set(want, rate);
-                    self.dc = Complex32::default();
+                    self.beside_done(want);
                     self.spectrum.reset();
                     self.detail.reset();
                 }
-                Err(e) => {
-                    // back to the centre the user chose, without a shift
-                    let back = tune(s.as_mut(), conv, 0.0, center);
-                    self.error = Some(match back {
-                        Ok(_) => format!("tune beside the DC spike: {e}"),
-                        Err(b) => format!("tune beside the DC spike: {e}; tune back: {b}"),
-                    });
-                    self.beside.mode = DcMode::Remove;
-                    self.dc_remove = true;
-                    let rate = self.rate;
-                    self.beside.set(0.0, rate);
-                    self.dc = Complex32::default();
-                    self.spectrum.reset();
-                    self.detail.reset();
-                }
+                Err(e) => self.beside_failed(&e, center),
             }
         } else {
             self.beside.shift = 0.0;
         }
+        self.dirty = true;
+    }
+
+    /// The radio is `shift` Hz below the centre now.
+    pub(super) fn beside_done(&mut self, shift: Hz) {
+        let rate = self.rate;
+        self.beside.set(shift, rate);
+        self.dc.restart();
+    }
+
+    /// The radio refused the tune beside: back to the centre the user chose, without a shift.
+    pub(super) fn beside_failed(&mut self, e: &Error, center: Hz) {
+        let conv = &self.radio.converter;
+        let Some(s) = self.source.as_mut() else { return };
+        self.error = Some(match tune(s.as_mut(), conv, 0.0, center) {
+            Ok(_) => format!("tune beside the DC spike: {e}"),
+            Err(b) => format!("tune beside the DC spike: {e}; tune back: {b}"),
+        });
+        self.beside.mode = DcMode::Remove;
+        self.dc_remove = true;
+        self.beside_done(0.0);
+        self.spectrum.reset();
+        self.detail.reset();
         self.dirty = true;
     }
 }

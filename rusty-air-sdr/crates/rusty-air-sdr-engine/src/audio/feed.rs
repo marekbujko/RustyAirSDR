@@ -84,6 +84,13 @@ impl Feed {
         self.clock.ppm()
     }
 
+    /// Frames that the ring is short of its target; None when the device ran dry since the last live block.
+    pub(crate) fn missing(&mut self) -> Option<usize> {
+        let fill = self.ring.fill();
+        let dry = !self.live || fill == 0 || self.ring.underruns() != self.seen_underruns;
+        (!dry).then(|| self.target().saturating_sub(fill))
+    }
+
     /// Queue a block from a radio. False when sound was dropped.
     pub(crate) fn push_live(&mut self, frames: &[Frame]) -> bool {
         self.backlog.clear();

@@ -10,6 +10,7 @@ impl Worker {
     pub(super) fn close_source(&mut self) {
         self.end_calls();
         self.reopened |= self.source.is_some();
+        self.keep_hand_tune();
         self.source = None;
         self.retry_at = None;
         self.pace = None;
@@ -44,7 +45,7 @@ impl Worker {
         self.spectrum.reset();
         self.detail.reset();
         self.meter.reset();
-        self.dc = Complex32::default();
+        self.dc = DcMean::default();
         self.iq.reset();
         // built again for the new input at the next block
         self.second = None;

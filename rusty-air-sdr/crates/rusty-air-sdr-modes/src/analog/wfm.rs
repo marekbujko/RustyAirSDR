@@ -406,6 +406,12 @@ impl Receiver for WfmReceiver {
         self.mono = mono;
     }
 
+    fn moved(&mut self) {
+        // the station of before: its name and text. The sound goes on, and the fine tuning knows it (`set_tuning`)
+        self.rds = RdsDecoder::default();
+        self.rds_demod = RdsDemod::new();
+    }
+
     fn set_tuning(&mut self, center: Hz, offset: Hz) {
         if let Some(moved) = self.afc.tuned(center, offset) {
             // the carrier is this much nearer: the mean need not settle again

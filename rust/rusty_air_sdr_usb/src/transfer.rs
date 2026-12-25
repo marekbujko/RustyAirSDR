@@ -43,6 +43,10 @@ pub trait UsbTransfer {
     fn reset_device(&mut self) -> i32 {
         0
     }
+    /// Told just before the first write that moves the received frequency (or that switches the input filter): the samples
+    /// from now until the end of the call are of no known frequency, the ones before it are good ones of the old one.
+    /// Default: nothing.
+    fn frequency_moves(&mut self) {}
     /// Waits `ms` milliseconds (the EEPROM write needs 5 ms between bytes). Default: no wait (fine for a fake device).
     fn delay_ms(&mut self, _ms: u32) {}
 }

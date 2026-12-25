@@ -36,6 +36,7 @@ pub mod sheet;
 pub mod source;
 pub mod spectrum;
 pub mod spectrum_avg;
+pub mod spectrum_trace;
 pub mod tile_map;
 pub mod tone;
 pub mod touch_scroll;

@@ -11,11 +11,22 @@
 //! is not one). One odd frame (a click) moves nothing: the engine averages
 //! its frames, so a click fades over some of them, and a level that is on
 //! its way back is not followed.
+//!
+//! While the user drags the radio through the band (`dragged`) each frame is
+//! the first one after a tune: it is an average of less, so the floor reads
+//! some dB lower, and the gain of the radio may still settle. The floor then
+//! follows only a large step, and goes to the new noise when the drag ends.
 
 use super::waterfall_look::WfLook;
 
 /// A move of the floor that is a step (gain), not the noise, dB.
 pub const FLOOR_STEP_DB: f32 = 3.0;
+/// The same while the radio is dragged, dB.
+const DRAG_STEP_DB: f32 = 6.0;
+/// Engine frames without a retune that end a drag, and those after it in
+/// which the noise is averaged again.
+const DRAG_FRAMES: u32 = 15;
+const REST_FRAMES: u32 = 15;
 /// The floor in its average over the frames may be this far from the held one, dB.
 const FLOOR_BAND_DB: f32 = 1.0;
 /// Room over the peak, dB.
@@ -71,16 +82,24 @@ pub struct AutoLevels {
     peak_age: u32,
     /// Engine frames left that are followed at once.
     follow: u32,
+    /// Engine frames left of the drag and of the rest after it.
+    drag: u32,
 }
 
 impl AutoLevels {
     /// Another band or source: its levels are taken at once.
     pub fn new_band(&mut self) {
-        self.follow = NEW_BAND_FRAMES;
+        (self.follow, self.drag) = (NEW_BAND_FRAMES, 0);
         self.away = (0, 0);
         self.high = None;
         self.peaks = (f32::NEG_INFINITY, f32::NEG_INFINITY);
         self.peak_age = 0;
+    }
+
+    /// The next frame is of a radio that moved a little: most of the picture is the same.
+    pub fn dragged(&mut self) {
+        self.drag = DRAG_FRAMES + REST_FRAMES;
+        self.follow = 0;
     }
 
     /// The floor and the peak to make the scale from.
@@ -107,22 +126,26 @@ impl AutoLevels {
         self.follow = self.follow.saturating_sub(steps);
         let k = |weight: f32| 1.0 - (1.0 - weight).powi(steps.min(1000) as i32);
 
+        let (moves, rests) = (self.drag > REST_FRAMES, (1..=REST_FRAMES).contains(&self.drag));
+        self.drag = self.drag.saturating_sub(steps);
+
         // the floor: a step that lasts, or a slow change of the average
         let off = floor - f;
-        self.away = if off.abs() >= FLOOR_STEP_DB { (self.away.0 + 1, self.away.1.saturating_add(steps)) } else { (0, 0) };
+        let far = if moves || rests { DRAG_STEP_DB } else { FLOOR_STEP_DB };
+        self.away = if off.abs() >= far { (self.away.0 + 1, self.away.1.saturating_add(steps)) } else { (0, 0) };
         let step = self.away.0 >= 2 && (floor - last.0) * off.signum() > -FLOOR_BACK_DB;
         if step || (at_once && off.abs() > FLOOR_BAND_DB) {
             // the gain moves the signals with the noise
             (f, p, self.noise, self.shown) = (floor, peak, floor, (floor, peak));
-            if step {
+            if step && !moves {
                 // it takes some frames to settle in the engine's average
                 self.new_band();
             }
         } else if !(1..CLICK_FRAMES).contains(&self.away.1) {
-            self.noise += if at_once { 0.3 } else { k(0.1).min(0.2) } * (floor.clamp(f - FLOOR_STEP_DB, f + FLOOR_STEP_DB) - self.noise);
+            self.noise += if at_once || rests { 0.3 } else { k(0.1).min(0.2) } * (floor.clamp(f - far, f + far) - self.noise);
             // the first frames of a band are noisier: its level is held when they are over
             let settled = at_once && self.follow == 0;
-            if (self.noise - f).abs() > if settled { FLOOR_BAND_DB / 4.0 } else { FLOOR_BAND_DB } {
+            if !moves && (!rests || self.drag == 0) && (self.noise - f).abs() > if settled { FLOOR_BAND_DB / 4.0 } else { FLOOR_BAND_DB } {
                 f = self.noise;
             }
         }

@@ -16,7 +16,7 @@ fn flash(magic: u32, ppb: i32, vctcxo: u32, frontend: u32) -> Vec<u8> {
 }
 
 /// A fake with a blank flash and an exact LO, and the sender of its samples.
-fn fake() -> (FakeHf, mpsc::Sender<Vec<u8>>) {
+pub(super) fn fake() -> (FakeHf, mpsc::Sender<Vec<u8>>) {
     let (tx, rx) = mpsc::channel();
     let f = FakeHf {
         log: Arc::default(),
@@ -36,7 +36,7 @@ fn fake() -> (FakeHf, mpsc::Sender<Vec<u8>>) {
     (f, tx)
 }
 
-fn start(f: FakeHf, args: &str) -> AirspyHfSource {
+pub(super) fn start(f: FakeHf, args: &str) -> AirspyHfSource {
     let cfg = HfConfig::from_args(&Args::parse(args), 768e3).unwrap();
     AirspyHfSource::start(Box::new(f), "Airspy HF+ 1".into(), cfg).unwrap()
 }

@@ -93,6 +93,44 @@ fn a_retune_is_followed_at_once() {
 }
 
 #[test]
+fn a_drag_does_not_move_the_scale_unless_the_noise_changed_a_lot() {
+    // each frame is the first one of a new centre: 2.5 dB lower or higher than the average of many
+    for off in [-2.5f32, 3.5] {
+        let mut l = steady();
+        for i in 0..90 {
+            if i % 3 == 0 {
+                l.dragged();
+            }
+            l.update(-100.0 + off + if i % 2 == 0 { 0.7 } else { -0.7 }, -50.0, 1);
+            assert_eq!(l.shown(), Some((-100.0, -50.0)), "{off}: frame {i}");
+        }
+        // the finger rests, and the frames are averages again
+        for i in 0..60 {
+            l.update(-100.0, -50.0, 1);
+            assert_eq!(l.shown(), Some((-100.0, -50.0)), "{off}: at rest, frame {i}");
+        }
+    }
+    // the noise at the end of the drag is another one: the scale goes there without a jump
+    let mut l = steady();
+    l.dragged();
+    let mut last = -100.0;
+    for i in 0..60 {
+        l.update(-96.0, -50.0, 1);
+        let f = l.shown().unwrap().0;
+        assert!((0.0..1.0).contains(&(f - last)), "frame {i}: {last} to {f}");
+        last = f;
+    }
+    assert!((last + 96.0).abs() < 0.3, "{last}");
+    // a band with much more noise is followed under the finger
+    let mut l = steady();
+    for _ in 0..5 {
+        l.dragged();
+        l.update(-85.0, -40.0, 1);
+    }
+    assert_eq!(l.shown(), Some((-85.0, -40.0)));
+}
+
+#[test]
 fn a_signal_is_not_cut_and_a_pause_keeps_the_scale() {
     // a stronger signal: over the top (10 dB over the old peak) for a frame or two only
     let mut l = steady();

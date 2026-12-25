@@ -2,15 +2,17 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 //! The mouse on the spectrum and the waterfall (see `central` for the list
-//! of what it does): tune, zoom, pan, the frequency scale and the menu.
+//! of what it does): tune, zoom, pan and the menu.
 
 use super::RustyAirSdrApp;
 use super::central::{Axis, POINTS_PER_STEP};
 use super::no_signal::signal_part;
 use crate::format::format_freq;
-use crate::widgets::spectrum::{Band, SpectrumOut};
+use crate::widgets::spectrum::Band;
+use crate::widgets::spectrum_trace::detail_span;
 use crate::widgets::view::{FreqView, wheel_steps};
-use egui::{CursorIcon, PointerButton, Rect, Response, Sense, Ui, pos2};
+use super::plot_touch::drag_view;
+use egui::{CursorIcon, PointerButton, Response, Ui};
 use rusty_air_sdr_core::Hz;
 
 /// The id of the panel that identifies signals (`panels::wide`).
@@ -60,33 +62,6 @@ pub(super) fn read_wheel(ui: &Ui) -> Wheel {
 }
 
 impl RustyAirSdrApp {
-    /// The frequency scale under the plot: a drag moves the radio's centre.
-    pub(super) fn scale_drag(&mut self, ui: &mut Ui, out: &SpectrumOut, axis: Axis) {
-        let plot = out.response.rect;
-        let bottom = ui.cursor().top();
-        if bottom - plot.bottom() < 4.0 {
-            return;
-        }
-        let rect = Rect::from_min_max(pos2(axis.x0, plot.bottom()), pos2(axis.x1, bottom));
-        let resp = ui.interact(rect, ui.make_persistent_id("spectrum-scale"), Sense::drag());
-        #[cfg(test)]
-        {
-            self.geom.scale = Some(rect);
-        }
-        if !self.can_retune() {
-            resp.on_hover_text("The frequency scale. A radio's centre frequency moves when you drag it.");
-            return;
-        }
-        if resp.dragged() {
-            let d = -f64::from(resp.drag_delta().x) * axis.hz_per_px();
-            self.s.center = (self.s.center + d).max(0.0).round();
-        }
-        if resp.hovered() || resp.dragged() {
-            ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
-        }
-        resp.on_hover_text(format!("Drag to move the radio's centre frequency ({})", format_freq(self.s.center)));
-    }
-
     /// The mouse on the spectrum or the waterfall: tune, zoom and pan.
     pub(super) fn plot_mouse(&mut self, ui: &Ui, resp: &Response, band: Band, axis: Axis, max_zoom: f32) {
         let k = axis.hz_per_px();
@@ -102,7 +77,7 @@ impl RustyAirSdrApp {
             if resp.clicked_by(PointerButton::Primary)
                 && let Some(p) = resp.interact_pointer_pos()
             {
-                self.identify_click(self.band(), axis, p.x);
+                self.identify_click(self.picture().0, axis, p.x);
             }
             if resp.hovered() {
                 ui.ctx().set_cursor_icon(CursorIcon::Help);
@@ -123,7 +98,11 @@ impl RustyAirSdrApp {
         resp.context_menu(|ui| self.plot_menu(ui, band, axis));
         let mut view = FreqView { zoom: self.s.zoom, pan: self.view_pan };
         if resp.dragged_by(PointerButton::Secondary) || resp.dragged_by(PointerButton::Middle) {
-            view = view.panned(band, -f64::from(resp.drag_delta().x) * k, max_zoom);
+            // at the edge of the band the rest of the drag is for the radio, as with a finger
+            let travel = self.kept.travel(self.s.center, self.s.offset);
+            let (v, rest) = drag_view(view, band, -f64::from(resp.drag_delta().x) * k, max_zoom, travel);
+            view = v;
+            self.move_radio(rest, k);
             ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
         }
         if resp.contains_pointer() {
@@ -155,7 +134,7 @@ impl RustyAirSdrApp {
         };
         ui.weak(format_freq(freq));
         if ui.button("Identify signal").on_hover_text("Find out what the signal at this frequency is (the Signal identifier window)").clicked() {
-            let (lo, hi) = self.identify_rf(self.band(), axis, freq);
+            let (lo, hi) = self.identify_rf(self.picture().0, axis, freq);
             self.ask_identify(crate::panels::IdentifyAsk::Region(lo, hi));
             ui.close();
         }
@@ -204,11 +183,11 @@ impl RustyAirSdrApp {
     pub(super) fn identify_region(&self, band: Band, axis: Axis, freq: Hz) -> (Hz, Hz) {
         let snap = &self.snap;
         let faint = if self.s.faint_marks { snap.faint.as_deref().map(|f| f.signals.as_slice()) } else { None };
-        let detail = snap.detail.as_deref().map(|d| crate::widgets::region::Fine { db: &d.spectrum, span: d.span, fft: d.fft_size });
+        let detail = snap.detail.as_deref().map(|d| crate::widgets::region::Fine { db: &d.spectrum, span: detail_span(d, band), fft: d.fft_size });
         let shown = crate::widgets::region::Shown {
             hz_per_px: axis.hz_per_px(),
             rate: axis.view.rate,
-            valid: signal_part(band.rate, snap.dc_shift),
+            valid: signal_part(band.rate, self.picture().1),
             usable: super::no_signal::usable_part(band.rate, snap.usable),
         };
         crate::widgets::region::click_region(&snap.spectrum, detail, faint.unwrap_or(&[]), band, shown, freq)

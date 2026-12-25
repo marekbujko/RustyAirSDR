@@ -60,6 +60,7 @@ impl<T: UsbTransfer> RtlSdr<T> {
 
     /// `_rtlsdr_set_direct_sampling`.
     pub(super) fn set_direct_sampling_inner(&mut self, on: i32) -> i32 {
+        self.usb.frequency_moves();
         let mut r = 0;
         if on != 0 {
             if self.t_has_tuner() {
@@ -116,6 +117,7 @@ impl<T: UsbTransfer> RtlSdr<T> {
         if self.direct_sampling != 0 {
             return -3;
         }
+        self.usb.frequency_moves();
         // based on keenerds 1/f noise measurements
         self.offs_freq = if on { (self.rate / 2).wrapping_mul(170) / 100 } else { 0 };
         let mut r = self.set_if_freq(self.offs_freq);

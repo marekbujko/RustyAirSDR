@@ -120,8 +120,11 @@ fn offset_is_snapped_and_clamped() {
     app.snap = Arc::new(Snapshot { center: 100e6, sample_rate: 2.4e6, ..Snapshot::default() });
     app.set_offset(123_456.0);
     assert_eq!(app.s.offset, 120_000.0);
+    // the last step in the band: at its edge itself (1.2 MHz) the engine gives no signal
     app.set_offset(5e6);
-    assert_eq!(app.s.offset, 1.2e6);
+    assert_eq!(app.s.offset, 1.19e6);
+    app.set_offset(-5e6);
+    assert_eq!(app.s.offset, -1.19e6);
 }
 
 #[test]

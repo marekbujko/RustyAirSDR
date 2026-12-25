@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
+use super::tune::{RTT_MAX, freq_u32};
 use super::*;
 
 /// The 5 bytes of a command.
@@ -139,15 +140,17 @@ fn resolve(addr: &str) -> std::result::Result<Vec<SocketAddr>, String> {
     Ok(v)
 }
 
-/// Connects and reads the greeting.
+/// Connects and reads the greeting. Also gives the round trip.
 fn connect_once(
     addr: &str,
     timeout: Duration,
-) -> std::result::Result<(TcpStream, Greeting), String> {
+) -> std::result::Result<(TcpStream, Greeting, Duration), String> {
     let mut last = String::from("no address");
     for sa in resolve(addr)? {
+        let t = Instant::now();
         match TcpStream::connect_timeout(&sa, timeout) {
             Ok(mut s) => {
+                let rtt = t.elapsed().min(RTT_MAX);
                 let _ = s.set_nodelay(true);
                 s.set_read_timeout(Some(timeout))
                     .map_err(|e| e.to_string())?;
@@ -159,7 +162,7 @@ fn connect_once(
                 })?;
                 let g = Greeting::parse(&hdr)
                     .ok_or_else(|| "the server did not greet like rtl_tcp".to_string())?;
-                return Ok((s, g));
+                return Ok((s, g, rtt));
             }
             Err(e) => last = format!("cannot connect to {sa}: {e}"),
         }
@@ -181,6 +184,9 @@ fn stream_loop(sh: &Shared, mut s: TcpStream) -> String {
             Ok(n) => {
                 last_data = Instant::now();
                 sh.queue.push(conv.convert(&buf[..n]));
+                if n < buf.len() {
+                    *lock(&sh.empty_at) = last_data;
+                }
             }
             Err(e)
                 if matches!(
@@ -205,7 +211,7 @@ fn run(sh: Arc<Shared>, mut first: Option<TcpStream>) {
         let stream = match first.take() {
             Some(s) => Some(s),
             None => match connect_once(&sh.addr, sh.cfg.connect_timeout) {
-                Ok((s, g)) => match s.try_clone() {
+                Ok((s, g, rtt)) => match s.try_clone() {
                     Ok(c) => {
                         log::info!(
                             "rtl_tcp {}: reconnected ({}, {})",
@@ -215,6 +221,7 @@ fn run(sh: Arc<Shared>, mut first: Option<TcpStream>) {
                         );
                         *lock(&sh.ctrl) = Some(c);
                         *lock(&sh.link) = Link::Connected(g);
+                        *lock(&sh.rtt) = rtt;
                         match sh.replay() {
                             Ok(()) => Some(s),
                             Err(e) => {
@@ -261,7 +268,7 @@ impl RtlTcpSource {
         } else {
             format!("{host}:{port}")
         };
-        let (stream, greeting) = connect_once(&addr, cfg.connect_timeout)
+        let (stream, greeting, rtt) = connect_once(&addr, cfg.connect_timeout)
             .map_err(|e| Error::Device(format!("rtl_tcp {addr}: {e}")))?;
         log::info!(
             "rtl_tcp {addr}: connected ({}, {}, {} gains)",
@@ -287,6 +294,8 @@ impl RtlTcpSource {
             link: Mutex::new(Link::Connected(greeting)),
             ctrl: Mutex::new(Some(ctrl)),
             settings: Mutex::new(settings),
+            rtt: Mutex::new(rtt),
+            empty_at: Mutex::new(Instant::now()),
             stop: AtomicBool::new(false),
         });
         shared
@@ -299,6 +308,7 @@ impl RtlTcpSource {
         Ok(RtlTcpSource {
             shared,
             thread: Some(thread),
+            tune: None,
         })
     }
 
@@ -324,7 +334,7 @@ impl RtlTcpSource {
         self.shared.queue.len()
     }
 
-    fn update(&self, f: impl FnOnce(&mut Settings), bytes: &[u8]) -> Result<()> {
+    pub(super) fn update(&self, f: impl FnOnce(&mut Settings), bytes: &[u8]) -> Result<()> {
         f(&mut lock(&self.shared.settings));
         self.shared.send(bytes)
     }
@@ -359,36 +369,26 @@ impl RtlTcpSource {
     }
 }
 
-pub(super) fn freq_u32(f: Hz) -> u32 {
-    if f.is_finite() {
-        f.round().clamp(0.0, f64::from(u32::MAX)) as u32
-    } else {
-        0
-    }
-}
-
-pub(super) fn gain_tenths(db: f32) -> u32 {
-    if db.is_finite() {
-        (db * 10.0).round().clamp(0.0, 1000.0) as u32
-    } else {
-        0
-    }
-}
-
 impl Source for RtlTcpSource {
     fn sample_rate(&self) -> f64 {
         f64::from(lock(&self.shared.settings).rate)
     }
 
     fn center_frequency(&self) -> Hz {
-        f64::from(lock(&self.shared.settings).freq)
+        let now = || lock(&self.shared.settings).freq;
+        f64::from(self.tune.as_ref().map_or_else(now, |t| t.old))
     }
 
-    /// The protocol takes the frequency as u32 Hz: it is cut to 0 .. 4.29 GHz.
     fn set_center_frequency(&mut self, f: Hz) -> Result<Hz> {
-        let hz = freq_u32(f);
-        self.update(|s| s.freq = hz, &command_bytes(cmd::FREQ, hz))?;
-        Ok(f64::from(hz))
+        self.send_freq(f).map(f64::from)
+    }
+
+    fn start_tune(&mut self, f: Hz) -> Result<Option<Hz>> {
+        self.begin_tune(f)
+    }
+
+    fn poll_tune(&mut self) -> Option<Result<Hz>> {
+        self.tune_done().map(Ok)
     }
 
     fn set_gain(&mut self, db: Option<f32>) -> Result<()> {
@@ -404,7 +404,8 @@ impl Source for RtlTcpSource {
     }
 
     fn read(&mut self, out: &mut [Complex32]) -> Result<usize> {
-        let n = self.shared.queue.pop_into(out);
+        let most = self.readable(out.len());
+        let n = self.shared.queue.pop_into(&mut out[..most]);
         if n == 0
             && let Link::Down(why) = &*lock(&self.shared.link)
         {

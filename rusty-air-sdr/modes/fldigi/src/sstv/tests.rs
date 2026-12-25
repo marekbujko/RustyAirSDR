@@ -369,8 +369,23 @@ fn interrupted(then: impl Fn(&mut SstvReceiver), shift: f64) -> RxOutput {
 }
 
 fn retune(rx: &mut SstvReceiver, hz: f64) {
-    rx.reset(); // the engine's order
+    rx.reset(); // a jump resets before the new frequency is known
     rx.set_tuning(14.230e6, hz);
+}
+
+#[test]
+fn a_hand_tune_keeps_only_a_picture_still_in_reach() {
+    // A drag tells the frequency first, then calls moved when it rests.
+    for hz in [100.0, 550.0] {
+        let out = interrupted(|rx| {
+            rx.set_tuning(14.230e6, hz);
+            rx.moved();
+        }, hz);
+        let first = out.decodes.first().unwrap();
+        let lines = first.fields.iter().find(|(k, _)| k == "lines").unwrap().1.parse::<usize>().unwrap();
+        // Robot 36 takes 150 ms per line. The drag is at 12 s and the final flush at 20 s.
+        assert_eq!(lines > 95, hz == 100.0, "{hz} Hz: {lines} lines");
+    }
 }
 
 #[test]
