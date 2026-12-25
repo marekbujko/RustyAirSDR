@@ -35,6 +35,11 @@ pub fn length_text(secs: f64) -> String {
     if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
 }
 
+/// The length of a call, "-" when it is not known.
+pub(super) fn length_of(c: &Call) -> String {
+    c.length_s().map_or("-".into(), length_text)
+}
+
 pub(super) fn state_color(ui: &Ui, c: &Call) -> Color32 {
     match c.state() {
         "encrypted" => Color32::from_rgb(230, 170, 60),
@@ -90,8 +95,8 @@ impl CallsPanel {
                 egui::Grid::new("calls-grid").num_columns(7).striped(true).min_row_height(row_h - 4.0).show(ui, |ui| {
                     for r in range {
                         if r == 0 {
-                            // the state is in view in a narrow panel; the count of events can wait for a scroll
-                            for h in ["Start (UTC)", "State", "Name", "Length", "Listen", "Sound", "Events"] {
+                            // the state and the length are in view in a narrow panel; the count of events can wait for a scroll
+                            for h in ["Start (UTC)", "State", "Length", "Name", "Listen", "Sound", "Events"] {
                                 ui.label(RichText::new(h).strong());
                             }
                             ui.end_row();
@@ -109,8 +114,8 @@ impl CallsPanel {
                         let color = state_color(ui, c);
                         let on_start = ui.selectable_label(sel, RichText::new(start_text(c.start)).monospace()).clicked();
                         ui.colored_label(color, c.state());
+                        ui.monospace(length_of(c));
                         let clicked = on_start | ui.selectable_label(sel, name).clicked();
-                        ui.monospace(length_text(c.length_s()));
                         if c.playing && c.active {
                             ui.colored_label(Color32::from_rgb(110, 200, 120), "playing").on_hover_text("The receiver plays this call now");
                         } else if listenable(c, caps) {
@@ -326,8 +331,9 @@ impl CallsPanel {
                     }
                 });
             }
-            ui.label(RichText::new(format!("{}, {:.0} s", c.name(), c.length_s())).strong());
-            ui.weak(format!("{} UTC  -  {}{}", start_text(c.start), length_text(c.length_s()), if c.active { "  (on the air)" } else { "" }));
+            let secs = c.length_s().map_or(String::new(), |s| format!(", {s:.0} s"));
+            ui.label(RichText::new(format!("{}{secs}", c.name())).strong());
+            ui.weak(format!("{} UTC  -  {}{}", start_text(c.start), length_of(c), if c.active { "  (on the air)" } else { "" }));
             ui.checkbox(&mut c.keep, "Keep (never delete)").on_hover_text("A kept call stays when the list is full and when you press Clear");
             let to = match (c.group, known(&c.to)) {
                 (true, true) => format!("TG {}", c.to),
@@ -371,7 +377,8 @@ impl CallsPanel {
                 egui::Grid::new(("call-fields", id)).num_columns(2).show(ui, |ui| {
                     for (k, v) in &c.details {
                         ui.weak(k);
-                        ui.monospace(v);
+                        // a long one (GPS, a message) is on more lines: the panel does not grow
+                        ui.add(egui::Label::new(RichText::new(v).monospace()).wrap());
                         ui.end_row();
                     }
                 });

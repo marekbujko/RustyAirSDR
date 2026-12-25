@@ -44,7 +44,7 @@ impl CallsPanel {
         match self.sort {
             Sort::Newest => v.sort_by_key(|c| std::cmp::Reverse(c.start)),
             Sort::ActiveNewest => v.sort_by(|a, b| b.active.cmp(&a.active).then(b.start.cmp(&a.start))),
-            Sort::Longest => v.sort_by(|a, b| b.length_s().total_cmp(&a.length_s())),
+            Sort::Longest => v.sort_by(|a, b| b.length_s().unwrap_or(-1.0).total_cmp(&a.length_s().unwrap_or(-1.0))),
         }
         v.into_iter().map(|c| c.id).collect()
     }
@@ -62,7 +62,7 @@ impl CallsPanel {
                 c.name(),
                 c.from.clone(),
                 c.to.clone(),
-                format!("{:.2}", c.length_s()),
+                c.length_s().map_or(String::new(), |s| format!("{s:.2}")),
                 c.events.to_string(),
                 c.state().to_owned(),
                 c.errors_pct.map_or(String::new(), |e| format!("{e:.1}")),

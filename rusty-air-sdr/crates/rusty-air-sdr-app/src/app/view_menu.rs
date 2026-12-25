@@ -175,6 +175,10 @@ impl RustyAirSdrApp {
     /// The keys of the commands (not while a text box has the keyboard for
     /// the plain keys).
     pub(super) fn shortcuts(&mut self, ctx: &egui::Context) {
+        // on the air or armed, Escape stops the transmitter; the bar of the first does not show a held push-to-talk
+        if self.transmitting().is_none() && self.panels.iter().all(|p| p.transmitting().is_none()) {
+            crate::widgets::inline_list::escape(ctx);
+        }
         if ctx.input_mut(|i| i.consume_shortcut(&KEY_PALETTE)) {
             self.extras.palette.toggle();
         }

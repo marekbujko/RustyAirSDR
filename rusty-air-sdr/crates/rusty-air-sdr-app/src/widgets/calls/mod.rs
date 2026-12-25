@@ -33,6 +33,8 @@ mod take;
 mod ui;
 mod view;
 
+use take::goes_on;
+
 #[cfg(test)]
 mod take_tests;
 #[cfg(test)]
@@ -54,6 +56,8 @@ pub const VOICE_MAX: Duration = Duration::from_secs(5 * 60);
 
 /// A call that has a call identifier and went silent goes on when an event of it comes within this time.
 pub const REJOIN: Duration = Duration::from_secs(60);
+/// The same for a call without one: later, the same two ends are another call.
+pub const REJOIN_NO_ID: Duration = Duration::from_secs(10);
 /// The receiver says the end of the voice this long after the release of the call, at most (it waits for the last bursts).
 pub const RELEASE_TAIL: Duration = Duration::from_secs(4);
 /// A call picked with Listen keeps its slot held this long after the last event on that slot.
@@ -95,6 +99,10 @@ pub struct Call {
     pub last: SystemTime,
     /// The length the receiver gave at the end of the call, seconds.
     pub duration_s: Option<f64>,
+    /// How long the call is on the air here until now, and the sound of it that the recorder got, seconds
+    /// ([`CallsPanel::tick`]).
+    pub live_s: f64,
+    pub sound_s: f64,
     pub from: String,
     pub to: String,
     /// True when the destination is a talkgroup.
@@ -155,11 +163,6 @@ fn get<'a>(d: &'a Decode, key: &str) -> Option<&'a str> {
 }
 
 impl Call {
-    /// Seconds from the start to the last event, or the receiver's own length.
-    pub fn length_s(&self) -> f64 {
-        self.duration_s.unwrap_or_else(|| self.last.duration_since(self.start).map_or(0.0, |d| d.as_secs_f64()))
-    }
-
     /// "P25 TG 141" or "DMR 2145 -> 4601".
     pub fn name(&self) -> String {
         let mode = registry::name(self.mode);
@@ -272,8 +275,7 @@ impl CallsPanel {
         }
     }
 
-    /// What the receiver listens to now. A stop, another mode or another frequency ends the calls of before: the
-    /// decodes that come after are never tied to them, whatever call identifier or addresses they carry.
+    /// A stop, another mode or a retune ends local calls. Grants elsewhere can still be followed.
     pub fn scope(&mut self, running: bool, mode: Option<ModeId>, tuned_hz: f64) {
         let now = running.then_some((mode, tuned_hz));
         let same = match (self.tuned, now) {
@@ -285,28 +287,12 @@ impl CallsPanel {
             self.tuned = now;
             self.session += 1;
             for c in self.calls.iter_mut() {
-                // a call that was granted another channel goes on when the receiver went there (Follow calls):
-                // its voice, heard now, belongs to its row
-                if mode_kept && c.active && c.elsewhere() {
-                    c.session = self.session;
-                } else {
+                // Keep the old session until the next grant or the voice confirms the match.
+                if !mode_kept || !c.elsewhere() {
                     c.active = false;
                 }
             }
         }
-    }
-
-    /// End the calls that have been silent; `now` is the wall clock.
-    pub fn tick(&mut self, now: SystemTime) {
-        for c in self.calls.iter_mut().filter(|c| c.active) {
-            if now.duration_since(c.last).is_ok_and(|d| d > c.idle_after()) {
-                c.active = false;
-            }
-        }
-        for c in self.calls.iter_mut().filter(|c| !c.active) {
-            c.playing = false;
-        }
-        self.tick_listen(now);
     }
 
     fn push_one(&mut self, d: &Decode) {
@@ -346,8 +332,12 @@ impl CallsPanel {
         let covers = |c: &Call| c.end == End::Open && dur.is_some_and(|s| gap(c).as_secs_f64() <= s + IDLE.as_secs_f64());
         let session = self.session;
         let found = self.calls.iter().rposition(|c| {
-            if c.mode != d.mode || c.session != session || !same(&c.network, network) {
+            if c.mode != d.mode || !same(&c.network, network) {
                 false
+            } else if c.session != session && (grant || !c.active || !c.elsewhere()) {
+                // Recheck the grant even if we retuned before idle. An active grant's
+                // first voice decode still matches by call ID or endpoints below.
+                grant && !(setup && c.setup) && goes_on(c, d, from_v, to_v, call_id, gap(c))
             } else if !call_id.is_empty() && known(&c.call_id) {
                 // the call identifier ties the events, on whatever slot
                 c.call_id == call_id
@@ -383,6 +373,8 @@ impl CallsPanel {
                     start: d.time,
                     last: d.time,
                     duration_s: None,
+                    live_s: 0.0,
+                    sound_s: 0.0,
                     from: String::new(),
                     to: String::new(),
                     group: false,
@@ -414,6 +406,7 @@ impl CallsPanel {
         let c = &mut self.calls[i];
         c.events += 1;
         c.active = true;
+        c.session = session;
         if c.slot.is_empty() {
             c.slot = slot;
         }

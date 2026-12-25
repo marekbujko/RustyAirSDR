@@ -94,6 +94,7 @@ impl SaveNote {
         }
         let failed = failed.filter(|t| *t != self.closed);
         if failed.is_none() && self.damaged.is_none() {
+            ui.skip_ahead_auto_ids(1); // an open pop-up of the page stays when the panel comes: tx_guard.rs
             return;
         }
         let size = if touch { vec2(88.0, TOUCH_H) } else { vec2(0.0, 0.0) };

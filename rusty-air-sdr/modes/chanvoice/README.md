@@ -9,7 +9,7 @@ This crate holds the channelised voice modes. It covers 14 rows of the C++ mode 
 - the analog data bursts, MDC-1200 and FleetSync;
 - the digital and trunked systems: NXDN, dPMR, EDACS, Motorola Type II, TETRAPOL and P25 Phase 2.
 
-Digital voice is never decoded. The voice frames are counted, and each call is reported as clear, encrypted or unknown. Nothing is decrypted.
+The voice frames are counted; clear NXDN, dPMR and P25 Phase 2 voice goes to a codec plug-in when one is installed. Each call is reported as clear, encrypted or unknown. Nothing is decrypted.
 
 It is ported from `core/src/{chanvoice, nxdn, dpmr, edacs, smartnet, tetrapol, p25p2}`. Path dependencies:
 

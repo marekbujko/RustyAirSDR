@@ -4,7 +4,7 @@
 //! A list for use inside a pop-up: a button that shows the value and opens the list under itself. A drop-down there
 //! closed the pop-up around it, because egui keeps one pop-up open.
 
-use egui::{Context, Id, Order, Ui};
+use egui::{Context, Id, Key, Modifiers, Order, Ui};
 
 /// The list that is open in a pop-up: the frame that drew it last, and if Back closes it.
 #[derive(Clone, Copy, Default)]
@@ -17,7 +17,7 @@ fn key() -> Id {
     Id::unique("inline-list-open")
 }
 
-/// Back on a phone: closes the list that is open in the pop-up on the screen; false when there is none.
+/// Back on a phone, and [`escape`]: closes the list that is open in the pop-up on the screen; false when there is none.
 pub fn close_open(ctx: &Context) -> bool {
     let now = ctx.cumulative_frame_nr();
     let open = ctx.data(|d| d.get_temp::<Open>(key())).is_some_and(|o| !o.close && o.frame + 1 >= now);
@@ -26,6 +26,20 @@ pub fn close_open(ctx: &Context) -> bool {
         ctx.request_repaint();
     }
     open
+}
+
+/// A list is open in a pop-up.
+#[cfg(test)]
+pub fn open_for_test(ctx: &Context) {
+    let frame = ctx.cumulative_frame_nr();
+    ctx.data_mut(|d| d.insert_temp(key(), Open { frame, close: false }));
+}
+
+/// Escape: closes the list that is open in a pop-up, and the pop-up stays.
+pub fn escape(ctx: &Context) {
+    if ctx.input(|i| i.key_pressed(Key::Escape)) && close_open(ctx) {
+        ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+    }
 }
 
 /// The accessible name of a box that shows the value `selected` (its label is not a part of it).

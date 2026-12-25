@@ -8,6 +8,7 @@
 use crate::settings::Settings;
 use crate::widgets::mode_picker::{around_inline, mode_picker_inline};
 use crate::widgets::phone_bar::{TOUCH_H, is_touch};
+use crate::widgets::popup_room;
 use egui::Ui;
 use rusty_air_sdr_core::{Hz, ModeId};
 use rusty_air_sdr_engine::{Command, SecondSpec, Snapshot};
@@ -298,12 +299,8 @@ pub fn second_mode(ui: &mut Ui, s: &mut Settings, snap: &Snapshot, t: &mut Tuner
     let popup = egui::Popup::from_toggle_button_response(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
     let shown = popup.show(|ui| {
         crate::widgets::sheet::phone(ui);
-        ui.set_max_width((ui.ctx().content_rect().width() - 32.0).clamp(200.0, 380.0));
-        // the pop-up is not higher than the free part of the screen: what does not fit scrolls
-        let room = ui.ctx().content_rect().height() - egui::Frame::popup(ui.style()).total_margin().sum().y;
-        egui::ScrollArea::vertical().id_salt("second-mode").max_height(room).min_scrolled_height(room).show(ui, |ui| {
-            second_popup(ui, f, snap, t, tuned, room);
-        });
+        ui.set_max_width(popup_room::width(ui, 380.0));
+        popup_room::scrolled(ui, "second-mode", |ui, room| second_popup(ui, f, snap, t, tuned, room));
     });
     if shown.is_none() {
         t.second_list = false; // the pop-up opens with the list closed

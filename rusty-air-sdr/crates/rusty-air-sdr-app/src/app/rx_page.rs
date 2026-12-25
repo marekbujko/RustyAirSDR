@@ -71,7 +71,11 @@ impl RustyAirSdrApp {
         }
         if self.s.show_decodes {
             let range = side_range(ui, "decode-panel", 400.0, PANEL_MIN, side_max);
-            let r = Panel::right("decode-panel").resizable(true).default_size(400.0).size_range(range).show(ui, |ui| self.right_panel(ui));
+            let r = Panel::right("decode-panel").resizable(true).default_size(400.0).size_range(range).show(ui, |ui| {
+                self.right_panel(ui);
+                #[cfg(test)]
+                ui.data_mut(|d| d.insert_temp(egui::Id::unique("right-content"), ui.min_rect().width() - ui.max_rect().width()));
+            });
             side_drawn(ui, "decode-panel", 400.0, r.response.rect.width(), side_max);
             tour::mark(ui.ctx(), Anchor::Panel, r.response.rect);
         }

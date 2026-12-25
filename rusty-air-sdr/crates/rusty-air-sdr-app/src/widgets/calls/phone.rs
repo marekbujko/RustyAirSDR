@@ -5,7 +5,7 @@
 //! place of the list, with a button back. The search, the order and the export are folded under "Filter".
 
 use super::desk::RowAudio;
-use super::ui::{length_text, start_text, state_color};
+use super::ui::{length_of, start_text, state_color};
 use super::{CallsPanel, ListenCaps, listen::Listen};
 use crate::widgets::empty::Empty;
 use egui::{Align2, Rect, Sense, TextStyle, Ui, vec2};
@@ -73,7 +73,10 @@ impl CallsPanel {
     fn phone_row(&mut self, ui: &mut Ui, id: u64, rect: Rect) {
         let r = ui.interact(rect, ui.scope_id().with(("call", id)), Sense::click());
         let Some(c) = self.find(id) else { return };
-        let mut second = format!("{} UTC, {}", start_text(c.start), length_text(c.length_s()));
+        let mut second = format!("{} UTC", start_text(c.start));
+        if c.length_s().is_some() {
+            second += &format!(", {}", length_of(c));
+        }
         if c.playing && c.active {
             second.push_str(", playing");
         }

@@ -6,6 +6,9 @@
 
 use egui::{Color32, Visuals};
 
+/// Recording indicator background in every theme, with white lettering.
+pub const RECORDING: Color32 = Color32::from_rgb(200, 55, 50);
+
 fn pick(v: &Visuals, dark: [u8; 3], light: [u8; 3]) -> Color32 {
     let [r, g, b] = if v.dark_mode { dark } else { light };
     Color32::from_rgb(r, g, b)

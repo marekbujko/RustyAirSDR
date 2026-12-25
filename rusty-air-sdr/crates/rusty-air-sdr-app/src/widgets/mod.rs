@@ -40,6 +40,9 @@ pub mod tile_map;
 pub mod tone;
 pub mod touch_scroll;
 pub mod phone_bar;
+pub mod popup_room;
+#[cfg(any(target_os = "android", test))]
+pub mod system_bars;
 pub mod toolbar;
 pub mod tuner;
 pub mod view;

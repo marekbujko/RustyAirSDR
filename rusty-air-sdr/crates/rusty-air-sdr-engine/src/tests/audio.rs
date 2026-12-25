@@ -270,26 +270,26 @@ fn a_slow_open_of_a_lost_output_does_not_stop_the_radio() {
     let (mut f, _) = factories(src, 0, None);
     let opens = Opens::default();
     let busy = Arc::new(AtomicU64::new(0));
-    let (o2, b2) = (opens.clone(), busy.clone());
-    let (release, hold) = std::sync::mpsc::channel();
-    let hold = Mutex::new(hold);
+    let held = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let (o2, b2, h2) = (opens.clone(), busy.clone(), held.clone());
     f.open_audio = Arc::new(move |_dev, _ctl| {
         assert_eq!(b2.fetch_add(1, Ordering::SeqCst), 0, "two opens at a time");
         let (out, r) = AudioOut::for_test(48_000, 24_000);
-        let attempt = {
+        let n = {
             let mut o = o2.lock().unwrap();
             o.push((Instant::now(), out.lost.clone(), Some(r)));
             o.len()
         };
-        if attempt == 2 {
-            // Keep the first reopen pending until the radio has advanced.
-            // A synchronous reopen times out and fails the progress check.
-            let _ = hold.lock().unwrap().recv_timeout(Duration::from_secs(10));
-        } else if attempt > 2 {
+        let first = n == 1;
+        let t0 = Instant::now();
+        while n == 2 && h2.load(Ordering::SeqCst) && t0.elapsed() < Duration::from_secs(20) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        if n > 2 {
             std::thread::sleep(Duration::from_millis(1500));
         }
         b2.fetch_sub(1, Ordering::SeqCst);
-        if attempt == 1 { Ok(out) } else { Err("the audio device did not open".into()) }
+        if first { Ok(out) } else { Err("the audio device did not open".into()) }
     });
     let mut c = cfg(ModeId("fm"), 0.0, false);
     c.audio = true;
@@ -297,12 +297,23 @@ fn a_slow_open_of_a_lost_output_does_not_stop_the_radio() {
     until(&opens, 1);
     opens.lock().unwrap()[0].1.store(true, Ordering::Relaxed);
     until(&opens, 2);
-    let s0 = e.stream_seconds();
-    wait_for(&e, 5.0, |_| e.stream_seconds() - s0 > 0.2);
-    assert_eq!(busy.load(Ordering::SeqCst), 1);
+    std::thread::sleep(Duration::from_millis(100));
+    // the open runs until `held` ends; a receiver that waited for it would stand still for 5 s (`OPEN_WAIT`)
+    let (t0, s0) = (Instant::now(), e.stream_seconds());
+    while e.stream_seconds() - s0 < 0.2 {
+        let read = e.stream_seconds() - s0;
+        assert!(t0.elapsed() < Duration::from_secs(4), "the radio gave {read:.2} s in 4 s");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(busy.load(Ordering::SeqCst), 1, "the open still runs");
     // a new start and another mode while the output is away
-    assert!(e.send(Command::Stop) && e.send(Command::Start));
-    release.send(()).unwrap();
+    assert!(e.send(Command::Stop));
+    wait_for(&e, 20.0, |s| !s.running);
+    assert!(e.send(Command::Start));
+    wait_for(&e, 20.0, |s| s.running);
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(busy.load(Ordering::SeqCst), 1, "the open still runs after the new start");
+    held.store(false, Ordering::SeqCst);
     until(&opens, 3);
     assert!(e.send(Command::SetMode(ModeId("am"))));
     until(&opens, 5);
@@ -400,4 +411,23 @@ fn the_default_output_plays_until_the_chosen_one_opens() {
     wait_for(&e, 2.0, |s| !s.audio_fallback);
     let o = opens.lock().unwrap();
     assert!(o[2] - o[1] >= Duration::from_millis(1900) && o[3] - o[2] >= Duration::from_millis(3900));
+}
+
+/// After Stop the output stays open; the app still said that the sound plays on the default one.
+#[test]
+fn a_stopped_receiver_plays_on_no_output() {
+    let e = with_outputs(
+        |_| {
+            let (mut out, r) = AudioOut::for_test(48_000, 24_000);
+            out.fallback = true;
+            std::mem::forget(r);
+            Ok(out)
+        },
+        "usb",
+    );
+    wait_for(&e, 10.0, |s| s.running && s.audio_fallback);
+    assert!(e.send(Command::Stop));
+    wait_for(&e, 10.0, |s| !s.running && !s.audio_fallback);
+    assert!(e.send(Command::Start));
+    wait_for(&e, 10.0, |s| s.running && s.audio_fallback);
 }

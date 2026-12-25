@@ -50,6 +50,8 @@ enum Msg {
     Sync(SyncSender<()>),
 }
 
+type SaveResult = Result<(PathBuf, f64), String>;
+
 #[derive(Default)]
 struct Shared {
     files: AtomicU64,
@@ -62,7 +64,7 @@ struct Shared {
     /// When sound last came for each call.
     heard: Mutex<HashMap<u64, Instant>>,
     /// What saving each call gave.
-    results: Mutex<HashMap<u64, Result<PathBuf, String>>>,
+    results: Mutex<HashMap<u64, SaveResult>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -116,12 +118,12 @@ fn work(rx: &Receiver<Msg>, s: &Shared) {
                 Msg::Route(r) => t.set_route(r),
                 Msg::Save { id, path, json, mp3 } => {
                     let r = match t.save(id, &path, &json, mp3) {
-                        Ok(Done::Saved(p, _)) => {
+                        Ok(Done::Saved(p, secs)) => {
                             s.files.fetch_add(1, Ordering::Relaxed);
                             // a save went through: an error of before is over
                             lock(&s.error).clear();
                             *lock(&s.last_file) = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                            Ok(p)
+                            Ok((p, secs))
                         }
                         Ok(Done::Silent) => Err("no sound".to_owned()),
                         Err(e) => {
@@ -245,7 +247,7 @@ pub(super) fn ready_for_test(dir: &mut String, r: &CallRecorder, def: &str) {
     ready_or(dir, &mut None, &r.shared, || def.to_owned());
 }
 
-/// The details of a call, for the JSON file (`audio_s` and `file` are filled in by the writer).
+/// The details of a call, for the JSON file (`audio_s` and `file`, and a `length_s` of 0, are filled in by the writer).
 pub(super) fn call_json(c: &Call, freq_hz: f64, end: SystemTime) -> String {
     let opt = |v: &str| if known(v) { json_str(v) } else { "null".into() };
     let mut j = String::from("{\n");
@@ -255,7 +257,8 @@ pub(super) fn call_json(c: &Call, freq_hz: f64, end: SystemTime) -> String {
     j += &format!("  \"slot\": {},\n  \"call_id\": {},\n  \"network\": {},\n", opt(&c.slot), opt(&c.call_id), opt(&c.network));
     j += &format!("  \"emergency\": {},\n", c.emergency);
     j += &format!("  \"start_utc\": {},\n  \"end_utc\": {},\n", json_str(&crate::format::iso_utc(c.start)), json_str(&crate::format::iso_utc(end)));
-    j += &format!("  \"length_s\": {:.2},\n", c.length_s());
+    // without a length from the receiver it is that of the sound, which the writer knows
+    j += &c.duration_s.map_or("  \"length_s\": 0,\n".into(), |s| format!("  \"length_s\": {s:.2},\n"));
     if let Some(e) = c.errors_pct {
         j += &format!("  \"errors_pct\": {e:.1},\n");
     }
