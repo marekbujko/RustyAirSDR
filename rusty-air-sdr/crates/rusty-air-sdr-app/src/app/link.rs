@@ -94,7 +94,13 @@ impl RustyAirSdrApp {
         if custom {
             saved.insert("width".into(), "custom".into());
         }
-        self.extras.edges.sent(self.s.mode, &key, &value);
+        // A preset supersedes the pending custom width on both the slider and the marker.
+        if self.s.mode.0 == "nfm" && key == "width" {
+            self.extras.edges.forget_width();
+            self.params.forget("bandwidth_khz");
+        } else {
+            self.extras.edges.sent(self.s.mode, &key, &value);
+        }
         if self.sent.mode.is_some_and(|m| m != self.s.mode) {
             // the engine has another mode still: `sync` sends this one with its saved settings
             return;
@@ -424,6 +430,9 @@ impl RustyAirSdrApp {
             // the engine failed just now: show it as stopped
             self.snap = Arc::new(Snapshot::default());
             self.sent.begun = None;
+        }
+        if self.snap.mode == Some(self.s.mode) {
+            self.extras.edges.follow(self.s.mode, &self.snap.params);
         }
     }
 

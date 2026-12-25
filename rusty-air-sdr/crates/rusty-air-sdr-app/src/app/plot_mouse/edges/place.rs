@@ -48,7 +48,7 @@ fn finger_place(edge: f32) -> (f32, f32) {
 
 /// The handles of a channel with its line at `line` and its edges at `lo` and `hi`: for each edge the place of the
 /// finger, and the middle of the handle.
-pub(super) fn finger_places(rect: Rect, line: f32, (lo, hi): (f32, f32)) -> [(Side, Rect, Pos2); 2] {
+pub(super) fn finger_places(rect: Rect, line: f32, (lo, hi): (f32, f32)) -> [Option<(Side, Rect, Pos2)>; 2] {
     let y = rect.center().y;
     let (a, b) = (finger_place(line - lo), finger_place(hi - line));
     let mut low = (line - a.1, line - a.0);
@@ -62,11 +62,16 @@ pub(super) fn finger_places(rect: Rect, line: f32, (lo, hi): (f32, f32)) -> [(Si
         }
     }
     let one = |side, (x0, x1): (f32, f32), edge: f32| {
-        let place = Rect::from_min_max(pos2(x0, y - TOUCH / 2.0), pos2(x1, y + TOUCH / 2.0));
-        // beside the edge, where the finger's place is
+        // Fit the handle inside the part a finger can reach. Clamping the drawing alone can
+        // put it on the channel line, where a drag would tune instead of changing the filter.
+        let place = Rect::from_min_max(pos2(x0, y - TOUCH / 2.0), pos2(x1, y + TOUCH / 2.0)).intersect(rect);
+        if place.width() < TOUCH / 2.0 {
+            return None;
+        }
         let out = if side == Side::Low { edge - HANDLE.x } else { edge + HANDLE.x };
-        let x = out.clamp(x0 + HANDLE.x / 2.0, (x1 - HANDLE.x / 2.0).max(x0 + HANDLE.x / 2.0));
-        (side, place, pos2(x.clamp(rect.left() + HANDLE.x, rect.right() - HANDLE.x), y))
+        let inset = HANDLE.x * HELD / 2.0;
+        let x = out.clamp(place.left() + inset, place.right() - inset);
+        Some((side, place, pos2(x, y)))
     };
     [one(Side::Low, low, lo), one(Side::High, high, hi)]
 }
@@ -179,7 +184,7 @@ mod tests {
     fn the_places_of_a_finger_leave_the_marker_free_and_do_not_overlap() {
         let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 165.0));
         for (lo, hi) in [(200.0, 200.5), (199.0, 200.0), (201.0, 201.5), (260.0, 261.0), (139.0, 140.0), (195.0, 205.0), (150.0, 250.0), (80.0, 320.0), (203.0, 230.0), (170.0, 197.0), (260.0, 380.0), (20.0, 140.0), (240.0, 260.0), (140.0, 160.0)] {
-            let [(_, a, ca), (_, b, cb)] = finger_places(rect, 200.0, (lo, hi));
+            let [(_, a, ca), (_, b, cb)] = finger_places(rect, 200.0, (lo, hi)).map(Option::unwrap);
             let marker = Rect::from_x_y_ranges(200.0 - GRAB_X..=200.0 + GRAB_X, rect.y_range());
             let over = |r: Rect, s: Rect| r.intersect(s).width() > 0.01;
             assert!(!over(a, marker) && !over(b, marker) && !over(a, b), "{lo} {hi}: {a:?} {b:?}");

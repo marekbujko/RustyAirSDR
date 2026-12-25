@@ -53,6 +53,54 @@ fn value(r: &Rig, key: &str) -> f64 {
     r.app.s.params[r.app.s.mode.0][key].parse().unwrap()
 }
 
+/// At the side of the plot, moving a handle onto the channel line would make a touch there tune instead.
+#[test]
+fn a_handle_at_the_side_is_still_a_place_to_take_the_filter() {
+    for side in [Side::Low, Side::High] {
+        for distance in [20.0, 50.0] {
+            let mut r = rig("nfm", &[("bandwidth_khz", "8")], 16.0);
+            let (left, right) = r.app.geom.x;
+            let x = if side == Side::High { right - distance } else { left + distance };
+            r.app.s.offset = hz(&r, x - (left + right) / 2.0);
+            r.run(vec![]);
+            let all = handles(&r);
+            let target = all.iter().find(|h| h.0 == side);
+            if distance < GRAB_X {
+                assert!(target.is_none(), "{side:?}: no room beside the channel {target:?}");
+                continue;
+            }
+            let &(_, place, c) = target.expect("enough room beside the channel");
+            assert!(place.contains(c) && r.app.geom.spectrum.unwrap().contains_rect(place));
+            r.finger(TouchPhase::Start, c);
+            assert_eq!((r.app.mobile.grab, r.app.extras.edges.held()), (Grab::Edge, Some(side)));
+        }
+    }
+}
+
+/// On Results the receiver can answer before the Spectrum tab draws the next marker.
+#[test]
+fn changing_or_resetting_the_width_on_results_supersedes_the_old_marker() {
+    for (preset, answered) in [(true, false), (true, true), (false, false), (false, true)] {
+        let mut r = rig("nfm", &[], 16.0);
+        r.app.mobile.tab = PhoneTab::Results;
+        r.app.set_param("bandwidth_khz".into(), "8.3".into());
+        if answered {
+            answer(&mut r);
+            r.run(vec![]);
+        }
+        if preset {
+            r.app.set_param("width".into(), "25 kHz".into());
+        } else {
+            r.app.reset_mode();
+        }
+        answer(&mut r);
+        r.app.mobile.tab = PhoneTab::Spectrum;
+        r.run(vec![]);
+        let (lo, hi) = r.app.channel_band();
+        assert_eq!(hi - lo, if preset { 25_000.0 } else { 12_500.0 });
+    }
+}
+
 #[test]
 fn a_finger_on_a_handle_moves_the_edge_and_nothing_else() {
     for (mode, side, dx, key, was, unit) in [

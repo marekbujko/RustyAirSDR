@@ -33,6 +33,11 @@ pub struct ParamsPanel {
 }
 
 impl ParamsPanel {
+    /// A preset changed this value before the receiver reported the last slider edit.
+    pub(crate) fn forget(&mut self, key: &str) {
+        self.edits.remove(key);
+    }
+
     /// Draw the settings of `mode`. Returns the settings the user changed
     /// this frame, as (key, value).
     /// `known`: the engine runs this mode, so an empty list means none.

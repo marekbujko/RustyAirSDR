@@ -58,6 +58,7 @@ impl RustyAirSdrApp {
         );
         self.sent.mode = None; // sync sends SetMode again: a new receiver
         self.params = Default::default();
+        self.extras.edges = Default::default();
         self.text.clear();
     }
 

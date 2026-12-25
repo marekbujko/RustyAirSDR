@@ -70,6 +70,19 @@ impl Edges {
         }
     }
 
+    pub(in crate::app) fn forget_width(&mut self) {
+        self.sent = None;
+    }
+
+    /// The engine can answer while the phone shows Results and no plot is drawn.
+    pub(in crate::app) fn follow(&mut self, mode: ModeId, params: &[Param]) {
+        if self.sent.as_ref().is_some_and(|w| {
+            w.mode != mode || Instant::now() >= w.until || params.iter().any(|p| p.key == w.key && same(&p.value, &w.value))
+        }) {
+            self.sent = None;
+        }
+    }
+
     /// The setting of the edge that is dragged now.
     pub(in crate::app) fn dragged(&self) -> Option<&str> {
         self.held.as_ref().filter(|h| h.moved && !h.dropped).map(|h| h.before.0.as_str())
@@ -122,7 +135,8 @@ impl RustyAirSdrApp {
         }
         let can = self.edges_can();
         let seen = |s: Side| (axis.x0..=axis.x1).contains(&if s == Side::Low { edges.0 } else { edges.1 });
-        finger_places(rect, line, edges).into_iter().filter(|(s, ..)| can[*s as usize] && seen(*s)).collect()
+        let plot = rect.intersect(Rect::from_x_y_ranges(axis.x0..=axis.x1, rect.y_range()));
+        finger_places(plot, line, edges).into_iter().flatten().filter(|(s, ..)| can[*s as usize] && seen(*s)).collect()
     }
 
     /// The edge that the mouse takes at `p` on the plot `plot`. The cursor and the mark follow it too.
@@ -268,11 +282,6 @@ impl RustyAirSdrApp {
         let painter = ui.painter_at(rect);
         if spectrum {
             self.extras.edges.spectrum = Some(plot);
-            // the receiver has the value: from here on its own report counts
-            let there = |w: &OnTheWay| self.snap.params.iter().any(|p| p.key == w.key && same(&p.value, &w.value));
-            if self.extras.edges.sent.as_ref().is_some_and(there) {
-                self.extras.edges.sent = None;
-            }
         }
         let any = self.extras.edges.held.as_ref();
         let held = any.filter(|h| !h.dropped && h.mode == self.s.mode);
