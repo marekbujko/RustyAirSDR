@@ -300,6 +300,9 @@ impl Receiver for NfmReceiver {
         *self = NfmReceiver::with_config(self.cfg.clone());
     }
 
+    /// Nothing here is of one signal: the sound goes on.
+    fn moved(&mut self) {}
+
     fn params(&self) -> Vec<Param> {
         let c = &self.cfg;
         let p = |key: &str, label: &str, value: String, kind: ParamKind| Param {

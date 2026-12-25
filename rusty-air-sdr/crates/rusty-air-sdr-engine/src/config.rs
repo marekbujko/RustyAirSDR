@@ -39,7 +39,7 @@ impl Default for EngineConfig {
 }
 
 /// Where the radio was when a spectrum frame was made.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct SpectrumAt {
     /// The centre frequency of the frame.
     pub center: Hz,

@@ -218,6 +218,8 @@ impl Worker {
             },
             beside: dc::Beside::default(),
             hand: Default::default(),
+            moves: Default::default(),
+            bridge: Default::default(),
             new_input: false,
             cfg,
             f,
@@ -306,6 +308,7 @@ impl Worker {
     /// taps about a new tuning or a start or stop (tell.rs).
     fn service(&mut self) -> Flow {
         self.hand_tune();
+        self.rest_channel();
         while let Ok(m) = self.q.tap_rx.try_recv() {
             match m {
                 TapMsg::Add(id, tap) => {
@@ -419,7 +422,7 @@ impl Worker {
     /// A receiver's `RxOutput::retune`. The receiver is not reset (it asked
     /// for the change and keeps its state, for example a Doppler loop).
     fn apply_retune(&mut self, r: RetuneRequest) {
-        if self.hand.moves() {
+        if self.hand.moves() || (self.hand.by_hand && self.moves.moving()) {
             return; // it is about the samples of a frequency that the user leaves
         }
         self.dirty = true;
@@ -454,6 +457,7 @@ impl Worker {
             return;
         }
         let old = std::mem::replace(&mut self.offset, o);
+        self.moves.fresh(self.tuned_center() + o);
         if let Some(p) = self.pipeline.as_mut() {
             p.channel.set_shift(-o);
             // a move to another channel starts clean; a tracking step keeps the phase
@@ -483,5 +487,6 @@ impl Worker {
             }
         }
         self.tune_receiver();
+        self.moves.fresh(self.tuned_center() + self.offset);
     }
 }

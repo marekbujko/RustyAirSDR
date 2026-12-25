@@ -232,7 +232,7 @@ fn a_fast_radio_makes_rows_at_the_frame_rate() {
 }
 
 /// Compares the frequency of the samples with the tuning they are given with.
-struct LabelTap(Arc<Mutex<Vec<(Tuning, f64)>>>);
+pub(super) struct LabelTap(pub Arc<Mutex<Vec<(Tuning, f64)>>>);
 
 impl Tap for LabelTap {
     fn name(&self) -> &str {

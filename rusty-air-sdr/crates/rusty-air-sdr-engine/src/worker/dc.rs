@@ -135,7 +135,7 @@ impl Worker {
     /// Retune the radio when the shift must change (each block; cheap when
     /// nothing changes).
     pub(super) fn plan_dc(&mut self) {
-        if self.source.is_some() && self.hand.holds_dc() {
+        if self.source.is_some() && (self.hand.holds_dc() || (self.hand.by_hand && self.moves.moving())) {
             return; // the user still tunes (tune.rs)
         }
         let want = if self.source.is_some() {

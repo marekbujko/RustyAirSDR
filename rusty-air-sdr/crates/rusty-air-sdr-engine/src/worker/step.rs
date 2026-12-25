@@ -151,6 +151,7 @@ impl Worker {
             self.spec_tuning = Some(self.tuning());
             self.hand.frame();
             let (base, shift) = (self.spectrum.size(), self.beside.shift);
+            self.detail.at = SpectrumAt { center: self.tuned_center(), dc_shift: shift };
             self.detail
                 .frame(base, self.rate, shift, self.spec_seq, SPECTRUM_AVERAGING);
             self.dirty = true;
@@ -342,6 +343,7 @@ impl Worker {
             running: self.running && (self.opened || !starting),
             source: self.source_name.clone(),
             center,
+            center_done: self.hand.done(),
             sample_rate: self.rate,
             mode: Some(self.mode),
             offset: self.offset,
@@ -479,10 +481,11 @@ pub(super) fn coalesce(batch: Vec<Command>) -> Vec<Command> {
             Command::SetCenter(_) => Some(1),
             Command::SetOffset(_) => Some(2),
             Command::SetVolume(_) => Some(3),
+            Command::SetTuning { .. } => Some(4),
             _ => None,
         }
     }
-    let mut last = [None; 4];
+    let mut last = [None; 5];
     for (i, c) in batch.iter().enumerate() {
         if let Some(k) = kind(c) {
             last[k as usize] = Some(i);

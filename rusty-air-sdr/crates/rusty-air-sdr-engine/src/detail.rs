@@ -18,6 +18,7 @@
 //! slower samples gives the same bins as an FFT of the whole band of
 //! `fft_size` would, for a fraction of the work.
 
+use crate::SpectrumAt;
 use crate::deps::{FirDecimator, Mixer, WINDOW_ENBW_BINS, ZoomSpectrum};
 use rusty_air_sdr_core::{Complex32, Hz};
 use std::ops::Range;
@@ -61,6 +62,9 @@ pub struct SpectrumDetail {
     pub rbw_hz: f64,
     /// `Snapshot::spectrum_seq` of the frame made at the same time.
     pub seq: u64,
+    /// Where the radio was. After a retune the detail of before stays until there is a new one: `span` is a part of
+    /// the band around this centre.
+    pub at: SpectrumAt,
 }
 
 /// The largest FFT of the detail at `rate`.
@@ -164,6 +168,8 @@ pub(crate) struct Detail {
     /// The bins published last, and the FFT size they are of.
     window: Option<(usize, Range<usize>)>,
     out: Option<Arc<SpectrumDetail>>,
+    /// Where the radio is: for the next detail.
+    pub at: SpectrumAt,
 }
 
 /// True when the bins `w` of an FFT of `fft` bins are inside the part of
@@ -198,6 +204,12 @@ impl Detail {
 
     /// The samples changed their frequency (a retune): start again.
     pub fn reset(&mut self) {
+        self.retuned();
+        self.out = None;
+    }
+
+    /// As [`Self::reset`] for a retune by hand: the detail of before stays until there is a new one.
+    pub fn retuned(&mut self) {
         if let Some(z) = self.zoom.as_mut() {
             z.reset();
         }
@@ -205,7 +217,6 @@ impl Detail {
         self.narrow = None;
         self.plan = None;
         self.zoom = None;
-        self.out = None;
     }
 
     /// Make the detail that goes with the spectrum frame `seq` of `base`
@@ -282,6 +293,7 @@ impl Detail {
             fft_size: n,
             rbw_hz: rate / n as f64 * WINDOW_ENBW_BINS,
             seq,
+            at: self.at,
         }));
         self.window = Some((n, bins));
         true
@@ -404,7 +416,20 @@ mod tests {
         assert!(d.frame(8192, rate, 0.0, 5, 0.5), "the detail goes away");
         assert!(d.out().is_none());
         d.set_view(Some((0.4, 0.6)));
+        d.at.center = 100e6;
+        assert!(!d.frame(8192, rate, 0.0, 5, 0.5));
+        d.push(&x);
+        assert!(d.frame(8192, rate, 0.0, 5, 0.5));
+        // a retune by hand: the detail stays, with its own centre, until the next one
+        d.retuned();
+        d.at.center = 101e6;
+        assert!(!d.frame(8192, rate, 0.0, 6, 0.5));
+        assert_eq!(d.out().map(|o| (o.at.center, o.seq)), Some((100e6, 5)));
+        d.push(&x);
+        assert!(d.frame(8192, rate, 0.0, 7, 0.5));
+        assert_eq!(d.out().map(|o| (o.at.center, o.seq)), Some((101e6, 7)));
         d.reset();
+        assert!(d.out().is_none());
         assert!(!d.frame(8192, rate, 0.0, 6, 0.5));
         d.set_view(Some((f64::NAN, 0.5)));
         assert!(d.view.is_none() && d.zoom.is_none());

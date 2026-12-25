@@ -26,7 +26,7 @@ use super::rds_demod::RdsDemod;
 use super::wfm_blend::StereoBlend;
 use rusty_air_sdr_core::{
     AudioBlock, Complex32, Decode, Error, Hz, ModeId, Param, ParamKind, Receiver, Result,
-    RetuneRequest, RxOutput, RxStatus,
+    RxOutput, RxStatus,
 };
 use rusty_air_sdr_dsp::demod::TAU_50US;
 use rusty_air_sdr_dsp::fir::lowpass_taps;
@@ -34,19 +34,15 @@ use rusty_air_sdr_dsp::util::{mean_power, power_to_db};
 use rusty_air_sdr_dsp::{Biquad, ComplexFir, Deemphasis, FirDecimator, FmDemod, Pll, Resampler};
 use std::f64::consts::TAU;
 
+mod afc;
+use afc::AFC_HOLD;
+
 const FS: f32 = 240_000.0;
 const AUDIO_RATE: u32 = 48_000;
 const DECIM: usize = 5;
 const RDS_RATE: f64 = 19_000.0;
 /// Least pilot amplitude (MPX units, 1.0 = 75 kHz) for a lock.
 const PILOT_MIN: f32 = 0.02;
-/// The fine tuning moves the channel when the carrier is this far off (Hz),
-/// up to `AFC_MAX` Hz.
-const AFC_MIN: f32 = 3_000.0;
-const AFC_MAX: f32 = 120_000.0;
-/// Samples between two moves of the fine tuning (the mean of the
-/// discriminator needs about a second to settle).
-const AFC_HOLD: u32 = 240_000;
 /// An FM carrier has a nearly constant envelope; noise alone has a Rayleigh
 /// envelope (standard deviation over mean 0.52).
 const CARRIER_CV: f32 = 0.4;
@@ -165,23 +161,6 @@ impl WfmReceiver {
     /// envelope) or a locked pilot.
     pub fn carrier(&self) -> bool {
         self.pilot_locked || self.env_cv < CARRIER_CV
-    }
-
-    /// The fine tuning: a move of the channel onto the carrier, when it is
-    /// off by more than `AFC_MIN`.
-    fn afc_step(&mut self, n: usize) -> Option<RetuneRequest> {
-        self.afc_hold = self.afc_hold.saturating_sub(n as u32);
-        if !self.afc || self.afc_hold > 0 || !self.carrier() {
-            return None;
-        }
-        let cfo = self.carrier_offset_hz();
-        if !(AFC_MIN..=AFC_MAX).contains(&cfo.abs()) {
-            return None;
-        }
-        self.afc_hold = AFC_HOLD;
-        // the mean starts again from the new tuning
-        self.dc = 0.0;
-        Some(RetuneRequest::Offset(self.offset + f64::from(cfo)))
     }
 
     /// Set the de-emphasis time constant in microseconds (50 or 75; 0 = off).
@@ -447,7 +426,14 @@ impl Receiver for WfmReceiver {
         self.offset = offset;
     }
 
+    fn moved(&mut self) {
+        // the station of before: its name and text. The sound goes on
+        self.rds = RdsDecoder::default();
+        self.rds_demod = RdsDemod::new();
+    }
+
     fn set_tuning(&mut self, _center: Hz, offset: Hz) {
+        self.afc_tuned(offset);
         self.offset = offset;
     }
 

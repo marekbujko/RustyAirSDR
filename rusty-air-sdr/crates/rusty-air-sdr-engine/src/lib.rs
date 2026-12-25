@@ -89,6 +89,9 @@ pub enum Command {
     SetCenter(Hz),
     /// Offset of the wanted channel from the centre, in Hz.
     SetOffset(Hz),
+    /// The centre and the offset together: no sample is received with one of them only. An offset that takes back the
+    /// move of the centre leaves the channel where it is, and the receiver goes on.
+    SetTuning { center: Hz, offset: Hz },
     /// Gain in dB, or None for automatic gain.
     SetGain(Option<f32>),
     /// One gain stage of the radio (`Snapshot::gain_stages`), kept and applied again when the radio
@@ -183,6 +186,9 @@ pub struct Snapshot {
     pub running: bool,
     pub source: String,
     pub center: Hz,
+    /// The centre that the user asked for last (`SetCenter`, `SetTuning`), as asked, once the radio is there or refused
+    /// it; None while the radio still goes to it.
+    pub center_done: Option<Hz>,
     pub sample_rate: f64,
     pub mode: Option<ModeId>,
     pub offset: Hz,

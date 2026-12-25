@@ -246,6 +246,12 @@ pub trait Receiver: Send {
     }
     /// Forget the state (after a retune).
     fn reset(&mut self);
+    /// The channel was dragged, in small steps, to another signal and rests there; the samples of the way were given
+    /// without a gap. Forget what belongs to the signal of before. A receiver that only makes sound of what it gets
+    /// keeps the rest, so that the sound goes on.
+    fn moved(&mut self) {
+        self.reset();
+    }
     /// The mode's own settings, with their current values. The engine reads
     /// them after building the receiver and after each `set_param`.
     fn params(&self) -> Vec<Param> {

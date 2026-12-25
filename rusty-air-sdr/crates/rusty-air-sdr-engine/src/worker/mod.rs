@@ -27,6 +27,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub(crate) mod band;
+mod bridge;
 mod cleanup;
 mod commands;
 mod params;
@@ -37,6 +38,7 @@ mod finder;
 mod flush;
 mod input;
 mod mix;
+mod moves;
 mod pipeline;
 mod playback;
 mod radio;
@@ -280,6 +282,9 @@ pub(crate) struct Worker {
     beside: dc::Beside,
     /// The tuning by hand that waits or runs (tune.rs).
     hand: tune::HandTune,
+    /// The channel under the user's hand (moves.rs), and the sound over his tunes (bridge.rs).
+    moves: moves::Moves,
+    bridge: bridge::Bridge,
     /// `Command::SetSource` came: the next open starts the receivers again
     /// even at the same rate (`Worker::forget_input`).
     new_input: bool,
