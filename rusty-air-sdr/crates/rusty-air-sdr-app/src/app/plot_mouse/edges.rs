@@ -344,8 +344,8 @@ impl RustyAirSdrApp {
         let fits = |l: f32| l >= rect.left() && l + size.x <= rect.right();
         let first = if h.side == Side::Low { [left, right] } else { [right, left] };
         let l = first.into_iter().find(|l| fits(*l)).unwrap_or(first[0]).clamp(rect.left(), (rect.right() - size.x).max(rect.left()));
-        // the name of the mode is at the top of the plot
-        let top = if h.finger { rect.top() + 24.0 } else { at.y + 14.0 };
+        // at the top it hides the name of the mode, and little of the signal
+        let top = if h.finger { rect.top() + 2.0 } else { at.y + 14.0 };
         let top = top.clamp(rect.top(), (rect.bottom() - size.y).max(rect.top()));
         let plate = Align2::LEFT_TOP.anchor_size(pos2(l, top), size);
         painter.rect(plate, 4.0, Color32::from_black_alpha(215), Stroke::new(1.0, COLOR), StrokeKind::Inside);
