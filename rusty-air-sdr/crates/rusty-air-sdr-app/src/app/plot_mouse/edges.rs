@@ -5,36 +5,24 @@
 //! or narrower while one listens. Which setting an edge moves is in `channel_edges`; the value goes the way of the
 //! slider in the Settings tab (`set_param`). The channel and the view stay where they are.
 //!
-//! The mouse takes an edge itself, on both plots. A finger takes the handle beside it, on the spectrum only (the
-//! phone layout). A click or a tap there still tunes: only a drag moves the edge.
+//! The mouse takes an edge itself, on both plots, but never on the line of the channel. A finger takes the handle beside
+//! it, on the spectrum only (the phone layout); the mouse takes a handle too. A click or a tap there still tunes: only a drag moves the edge.
 
 use super::super::RustyAirSdrApp;
 use super::super::central::{Axis, hz_text};
-use super::super::plot_touch::marker::{GRAB_X, Grab};
-use crate::channel_edges::{Side, setting, value_at};
+use super::super::plot_touch::marker::Grab;
+use crate::channel_edges::{Side, reach, setting, value_at};
 use crate::channel_width::is_live;
 use crate::widgets::param_edit::{ANSWER_TIME, same};
 use crate::widgets::spectrum::Band;
-use egui::{Align2, Color32, CursorIcon, FontId, Id, Key, Modifiers, Painter, PointerButton, Pos2, Rect, Response, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{Align2, Color32, CursorIcon, FontId, Id, Key, Modifiers, Painter, PointerButton, Pos2, Rect, Response, Stroke, StrokeKind, Ui, vec2};
 use rusty_air_sdr_core::{ModeId, Param};
 use std::borrow::Cow;
 use std::time::{Duration, Instant};
 
-/// The mouse takes an edge this far from it, points.
-const NEAR: f32 = 5.0;
-/// This far from the middle of the channel the mouse has the channel, also when the filter is narrower.
-const MIDDLE: f32 = 4.0;
-/// A filter that is narrower on the screen has no edges to take: one point would be a large part of its width.
-const MIN_W: f32 = 4.0;
-/// The same for the handles of a finger.
-const MIN_W_TOUCH: f32 = 10.0;
-/// The place that a finger can take: this wide and high, and it begins this far inside the edge.
-const TOUCH: f32 = 44.0;
-const INSIDE: f32 = 12.0;
-/// The handle that is drawn in it.
-const HANDLE: egui::Vec2 = vec2(12.0, 26.0);
-/// A spectrum that is lower than this has no handles: they would take the room to move the view.
-const MIN_H: f32 = 60.0;
+mod place;
+use place::{HANDLE, HELD, MIN_H, REACH, draw_handle, finger_places, mouse_edge, mouse_handle, note_left};
+
 const COLOR: Color32 = Color32::from_rgb(120, 170, 255);
 
 /// An edge that a pointer has.
@@ -69,6 +57,9 @@ pub(in crate::app) struct Edges {
     sent: Option<OnTheWay>,
     /// The spectrum: the handles are there.
     spectrum: Option<Id>,
+    /// Where the note with the width was drawn last.
+    #[cfg(test)]
+    pub(in crate::app) note: std::cell::Cell<Option<Rect>>,
 }
 
 impl Edges {
@@ -77,6 +68,11 @@ impl Edges {
         if is_live(mode, key) {
             self.sent = Some(OnTheWay { mode, key: key.into(), value: value.into(), until: Instant::now() + Duration::from_secs_f64(ANSWER_TIME) });
         }
+    }
+
+    /// The setting of the edge that is dragged now.
+    pub(in crate::app) fn dragged(&self) -> Option<&str> {
+        self.held.as_ref().filter(|h| h.moved && !h.dropped).map(|h| h.before.0.as_str())
     }
 
     #[cfg(test)]
@@ -88,53 +84,6 @@ impl Edges {
     pub(in crate::app) fn hovered(&self) -> Option<Side> {
         self.hover.map(|h| h.1)
     }
-}
-
-/// The part of a plot, in points from the channel line away from the middle of the channel, where a finger takes an
-/// edge that is at `edge`. The finger's place of the marker ([`GRAB_X`]) stays free.
-fn finger_place(edge: f32) -> (f32, f32) {
-    if edge < 0.0 {
-        // the inner cut of a sideband: between the line and the edge, when a finger fits there
-        let end = (edge - INSIDE + TOUCH).min(-GRAB_X);
-        if end - (edge - INSIDE) >= TOUCH / 2.0 {
-            return (edge - INSIDE, end);
-        }
-    }
-    let from = (edge - INSIDE).max(GRAB_X);
-    (from, from + TOUCH)
-}
-
-/// The handles of a channel with its line at `line` and its edges at `lo` and `hi`: for each edge the place of the
-/// finger, and the middle of the handle.
-fn finger_places(rect: Rect, line: f32, (lo, hi): (f32, f32)) -> [(Side, Rect, Pos2); 2] {
-    let y = rect.center().y;
-    let (a, b) = (finger_place(line - lo), finger_place(hi - line));
-    let mut low = (line - a.1, line - a.0);
-    let mut high = (line + b.0, line + b.1);
-    if low.1 > high.0 {
-        // a narrow sideband: both are on one side of the line, and the inner cut has the room next to it
-        if lo > line {
-            high = (low.1, low.1.max(high.1));
-        } else {
-            low = (low.0.min(high.0), high.0);
-        }
-    }
-    let one = |side, (x0, x1): (f32, f32), edge: f32| {
-        let place = Rect::from_min_max(pos2(x0, y - TOUCH / 2.0), pos2(x1, y + TOUCH / 2.0));
-        // beside the edge, where the finger's place is
-        let out = if side == Side::Low { edge - HANDLE.x } else { edge + HANDLE.x };
-        let x = out.clamp(x0 + HANDLE.x / 2.0, (x1 - HANDLE.x / 2.0).max(x0 + HANDLE.x / 2.0));
-        (side, place, pos2(x.clamp(rect.left() + HANDLE.x, rect.right() - HANDLE.x), y))
-    };
-    [one(Side::Low, low, lo), one(Side::High, high, hi)]
-}
-
-/// The edge that the mouse at `x` is on: the nearest one, and none in the middle of the channel.
-fn mouse_edge(x: f32, (lo, hi): (f32, f32), can: [bool; 2]) -> Option<Side> {
-    let (mid, half) = ((lo + hi) / 2.0, (hi - lo) / 2.0);
-    let side = if x < mid { Side::Low } else { Side::High };
-    let far = (x - mid).abs();
-    (2.0 * half >= MIN_W && far <= half + NEAR && far >= MIDDLE.max(half - NEAR) && can[side as usize]).then_some(side)
 }
 
 impl RustyAirSdrApp {
@@ -164,16 +113,26 @@ impl RustyAirSdrApp {
         [Side::Low, Side::High].map(|s| !self.identify_tool && setting(self.s.mode, &params, s).is_some())
     }
 
-    /// The handles for a finger on the spectrum in `rect`.
+    /// The handles on the spectrum in `rect`: the place of the finger, and the middle of what is drawn.
     pub(in crate::app) fn edge_handles(&self, rect: Rect, band: Band, axis: Axis) -> Vec<(Side, Rect, Pos2)> {
         let (line, edges) = self.edges_x(band, axis);
-        let held = self.extras.edges.held.as_ref().is_some_and(|h| h.finger);
-        if !self.mobile.on || rect.height() < MIN_H || (edges.1 - edges.0 < MIN_W_TOUCH && !held) {
+        let far = reach(self.s.mode, &self.channel_params()).unwrap_or(0.0);
+        if !self.mobile.on || rect.height() < MIN_H || far < f64::from(REACH) * axis.hz_per_px() {
             return Vec::new();
         }
         let can = self.edges_can();
         let seen = |s: Side| (axis.x0..=axis.x1).contains(&if s == Side::Low { edges.0 } else { edges.1 });
         finger_places(rect, line, edges).into_iter().filter(|(s, ..)| can[*s as usize] && seen(*s)).collect()
+    }
+
+    /// The edge that the mouse takes at `p` on the plot `plot`. The cursor and the mark follow it too.
+    fn mouse_takes(&self, p: Pos2, plot: &Response, band: Band, axis: Axis) -> Option<Side> {
+        let (line, edges) = self.edges_x(band, axis);
+        let side = mouse_edge(p.x, line, edges, self.edges_can());
+        if side.is_some() || self.extras.edges.spectrum != Some(plot.id) {
+            return side;
+        }
+        self.edge_handles(plot.rect, band, axis).into_iter().find(|(_, _, c)| mouse_handle(*c).contains(p)).map(|h| h.0)
     }
 
     fn take_edge(&mut self, side: Side, plot: Id, x: f32, finger: bool, band: Band, axis: Axis) {
@@ -224,6 +183,9 @@ impl RustyAirSdrApp {
                 self.set_param(key, value);
             }
         }
+        if h.dropped {
+            self.extras.edges.hover = None;
+        }
         if !stopped {
             if drag && !h.dropped && !h.finger {
                 ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
@@ -246,16 +208,17 @@ impl RustyAirSdrApp {
         if self.extras.edges.held.is_some() {
             return self.drag_edge(ui, resp, band, axis);
         }
-        let (edges, can) = (self.edges_x(band, axis).1, self.edges_can());
-        let at = |p: Option<Pos2>| p.and_then(|p| mouse_edge(p.x, edges, can));
         if pressed && resp.is_pointer_button_down_on() {
             let from = ui.input(|i| i.pointer.press_origin());
-            if let (Some(side), Some(p)) = (at(from), from) {
+            if let (Some(side), Some(p)) = (from.and_then(|p| self.mouse_takes(p, resp, band, axis)), from) {
                 self.take_edge(side, resp.id, p.x, false, band, axis);
             }
         }
         let held = self.extras.edges.held.is_some();
-        let hover = if held || resp.hovered() { at(resp.hover_pos().or(resp.interact_pointer_pos())) } else { None };
+        // a button that is down without an edge does something else
+        let free = held || (resp.hovered() && !ui.input(|i| i.pointer.any_down()));
+        let at = if free { resp.hover_pos().or(resp.interact_pointer_pos()) } else { None };
+        let hover = at.and_then(|p| self.mouse_takes(p, resp, band, axis));
         if hover.is_some() {
             ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
         }
@@ -305,101 +268,70 @@ impl RustyAirSdrApp {
         let painter = ui.painter_at(rect);
         if spectrum {
             self.extras.edges.spectrum = Some(plot);
+            // the receiver has the value: from here on its own report counts
+            let there = |w: &OnTheWay| self.snap.params.iter().any(|p| p.key == w.key && same(&p.value, &w.value));
+            if self.extras.edges.sent.as_ref().is_some_and(there) {
+                self.extras.edges.sent = None;
+            }
         }
-        let held = self.extras.edges.held.as_ref().filter(|h| !h.dropped);
-        let hot = held.filter(|h| h.moved || h.finger).map(|h| h.side).or(self.extras.edges.hover.map(|h| h.1));
+        let any = self.extras.edges.held.as_ref();
+        let held = any.filter(|h| !h.dropped && h.mode == self.s.mode);
+        // after an edge was let go with the button still down, no edge is marked until it is up
+        let hover = if any.is_some() && held.is_none() { None } else { self.extras.edges.hover };
+        let hot = held.filter(|h| h.moved || h.finger).map(|h| h.side).or(hover.map(|h| h.1));
         let (_, (lo, hi)) = self.edges_x(band, axis);
         let x_of = |s: Side| if s == Side::Low { lo } else { hi };
         if let Some(side) = hot {
             painter.vline(x_of(side), rect.y_range(), Stroke::new(2.0, COLOR));
         }
+        let mut keep = None;
         if spectrum {
             for (side, _, c) in self.edge_handles(rect, band, axis) {
-                handle(&painter, c, x_of(side), held.is_some_and(|h| h.side == side));
+                let on = held.is_some_and(|h| h.side == side);
+                draw_handle(&painter, c, x_of(side), on);
+                if on {
+                    keep = Some(Rect::from_center_size(c, HANDLE * HELD));
+                }
             }
         }
         if let Some(h) = held.filter(|h| h.plot == plot && (h.moved || h.finger)) {
             let at = ui.input(|i| i.pointer.interact_pos()).unwrap_or(rect.center());
-            self.width_note(&painter, rect, h, x_of(h.side), at);
+            self.width_note(&painter, rect, h, x_of(h.side), at, keep);
         }
     }
 
-    /// The width by the held edge: outside the channel, below the mouse; over a finger at the top of the plot.
-    fn width_note(&self, painter: &Painter, rect: Rect, h: &Held, x: f32, at: Pos2) {
+    /// The width by the held edge: outside the channel, below the mouse; over a handle at the top of the plot, and not
+    /// on it. In a small plot it is shorter.
+    fn width_note(&self, painter: &Painter, rect: Rect, h: &Held, x: f32, at: Pos2, keep: Option<Rect>) {
         let (lo, hi) = self.channel_band();
-        let value = setting(h.mode, &self.channel_params(), h.side).map_or_else(String::new, |p| p.value.clone());
+        let value = setting(h.mode, &self.channel_params(), h.side).map_or_else(String::new, |p| format!("{} Hz", p.value));
         let width = format!("Width {}", hz_text(hi - lo));
-        let text = match h.before.0.as_str() {
-            "low_cut_hz" => format!("Low cut {value} Hz\n{width}"),
-            "high_cut_hz" => format!("High cut {value} Hz\n{width}"),
-            _ => width,
+        let big = if h.finger { 16.0 } else { 14.0 };
+        let texts = match h.before.0.as_str() {
+            "low_cut_hz" => vec![(format!("Low cut {value}\n{width}"), big), (format!("Low cut {value}"), 13.0), (value, 13.0)],
+            "high_cut_hz" => vec![(format!("High cut {value}\n{width}"), big), (format!("High cut {value}"), 13.0), (value, 13.0)],
+            _ => vec![(width, big), (hz_text(hi - lo), 13.0)],
         };
         let ink = Color32::WHITE;
-        let galley = painter.layout_no_wrap(text, FontId::proportional(if h.finger { 16.0 } else { 14.0 }), ink);
-        let size = galley.size() + vec2(12.0, 8.0);
-        let gap = if h.finger { 30.0 } else { 12.0 };
-        let (left, right) = (x - gap - size.x, x + gap);
-        // outside the channel, and on its other side where the plot ends
-        let fits = |l: f32| l >= rect.left() && l + size.x <= rect.right();
-        let first = if h.side == Side::Low { [left, right] } else { [right, left] };
-        let l = first.into_iter().find(|l| fits(*l)).unwrap_or(first[0]).clamp(rect.left(), (rect.right() - size.x).max(rect.left()));
-        // at the top it hides the name of the mode, and little of the signal
-        let top = if h.finger { rect.top() + 2.0 } else { at.y + 14.0 };
-        let top = top.clamp(rect.top(), (rect.bottom() - size.y).max(rect.top()));
-        let plate = Align2::LEFT_TOP.anchor_size(pos2(l, top), size);
-        painter.rect(plate, 4.0, Color32::from_black_alpha(215), Stroke::new(1.0, COLOR), StrokeKind::Inside);
-        painter.galley(plate.min + vec2(6.0, 4.0), galley, ink);
-    }
-}
-
-/// A handle at `c` for the edge at `x`.
-fn handle(painter: &Painter, c: Pos2, x: f32, held: bool) {
-    painter.hline(egui::Rangef::new(x.min(c.x), x.max(c.x)), c.y, Stroke::new(1.0, COLOR));
-    let r = Rect::from_center_size(c, if held { HANDLE * 1.25 } else { HANDLE });
-    let (fill, ink) = if held { (COLOR, Color32::BLACK) } else { (Color32::from_black_alpha(170), Color32::from_gray(235)) };
-    painter.rect(r, HANDLE.x / 2.0, fill, Stroke::new(1.0, if held { Color32::WHITE } else { COLOR }), StrokeKind::Inside);
-    for dx in [-2.0, 2.0] {
-        painter.vline(c.x + dx, egui::Rangef::new(c.y - 5.0, c.y + 5.0), Stroke::new(1.0, ink));
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_mouse_takes_the_nearest_edge_and_not_the_middle() {
-        let can = [true, true];
-        for (x, edges, want) in [
-            (100.0, (100.0, 200.0), Some(Side::Low)),
-            (95.5, (100.0, 200.0), Some(Side::Low)),
-            (104.5, (100.0, 200.0), Some(Side::Low)),
-            (94.0, (100.0, 200.0), None),
-            (106.0, (100.0, 200.0), None),
-            (203.0, (100.0, 200.0), Some(Side::High)),
-            // 6 points wide: 4 points to each side of the middle stay the channel's
-            (100.0, (97.0, 103.0), None),
-            (103.0, (97.0, 103.0), None),
-            (104.5, (97.0, 103.0), Some(Side::High)),
-            (95.0, (97.0, 103.0), Some(Side::Low)),
-            // narrower: only the channel
-            (103.0, (99.0, 101.0), None),
-        ] {
-            assert_eq!(mouse_edge(x, edges, can), want, "{x} {edges:?}");
-        }
-        assert_eq!(mouse_edge(100.0, (100.0, 200.0), [false, true]), None);
-    }
-
-    #[test]
-    fn the_places_of_a_finger_leave_the_marker_free_and_do_not_overlap() {
-        let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 165.0));
-        for (lo, hi) in [(195.0, 205.0), (150.0, 250.0), (80.0, 320.0), (203.0, 230.0), (170.0, 197.0), (260.0, 380.0), (20.0, 140.0), (240.0, 260.0), (140.0, 160.0)] {
-            let [(_, a, ca), (_, b, cb)] = finger_places(rect, 200.0, (lo, hi));
-            let marker = Rect::from_x_y_ranges(200.0 - GRAB_X..=200.0 + GRAB_X, rect.y_range());
-            let over = |r: Rect, s: Rect| r.intersect(s).width() > 0.01;
-            assert!(!over(a, marker) && !over(b, marker) && !over(a, b), "{lo} {hi}: {a:?} {b:?}");
-            assert!(a.width() >= 22.0 && b.width() >= 22.0 && a.height() == TOUCH, "{lo} {hi}: {a:?} {b:?}");
-            assert!(a.contains(ca) && b.contains(cb) && ca.x < cb.x, "{lo} {hi}: {ca:?} {cb:?}");
+        let gap = if keep.is_some() { 30.0 } else { 12.0 };
+        let last = texts.len() - 1;
+        for (i, (text, font)) in texts.into_iter().enumerate() {
+            let galley = painter.layout_no_wrap(text, FontId::proportional(font), ink);
+            let size = galley.size() + vec2(12.0, 8.0);
+            // at the top it hides the name of the mode, and little of the signal
+            let top = if keep.is_some() { rect.top() + 2.0 } else { at.y + 14.0 };
+            let top = top.clamp(rect.top(), (rect.bottom() - size.y).max(rect.top()));
+            let left = match note_left(rect, size, (h.side, x, gap), top, keep) {
+                Some(l) => l,
+                None if i < last => continue,
+                None => (x + gap).clamp(rect.left(), (rect.right() - size.x).max(rect.left())),
+            };
+            let plate = Align2::LEFT_TOP.anchor_size(egui::pos2(left, top), size);
+            #[cfg(test)]
+            self.extras.edges.note.set(Some(plate));
+            painter.rect(plate, 4.0, Color32::from_black_alpha(215), Stroke::new(1.0, COLOR), StrokeKind::Inside);
+            painter.galley(plate.min + vec2(6.0, 4.0), galley, ink);
+            break;
         }
     }
 }

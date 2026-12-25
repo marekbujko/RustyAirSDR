@@ -131,3 +131,53 @@ fn a_finger_on_the_width_changes_it_at_once() {
     h.step();
     assert_eq!(value(&h), last);
 }
+
+/// Where there is room for one cut, it is the one that a handle moves; and the note with the value is beside the handle.
+#[test]
+fn the_row_shows_the_cut_whose_handle_is_dragged() {
+    use crate::app::central::Axis;
+    use crate::channel_edges::Side;
+    for size in SIZES {
+        for zoom in [64.0, 128.0] {
+            let mut h = phone("usb", &[], size);
+            h.state_mut().0.s.zoom = zoom;
+            h.run();
+            for (side, name, dx) in [(Side::Low, "Low cut (Hz)", 12.0), (Side::High, "High cut (Hz)", -8.0)] {
+                let app = &h.state().0;
+                let g = app.geom;
+                let axis = Axis { view: g.view.unwrap(), x0: g.x.0, x1: g.x.1 };
+                let all = app.edge_handles(g.spectrum.unwrap(), app.band(), axis);
+                let c = all.iter().find(|x| x.0 == side).unwrap_or_else(|| panic!("{size:?} {zoom} {side:?}: no handle")).2;
+                h.event(Event::PointerMoved(c));
+                h.event(Event::PointerButton { pos: c, button: PointerButton::Primary, pressed: true, modifiers: Default::default() });
+                h.step();
+                h.event(Event::PointerMoved(c + vec2(dx, 0.0)));
+                h.step();
+                h.step();
+                assert!(slider(&h, name).is_some(), "{size:?}: {name} is not in the row");
+                let app = &h.state().0;
+                let c = app.edge_handles(app.geom.spectrum.unwrap(), app.band(), axis).into_iter().find(|x| x.0 == side).unwrap().2;
+                let held = egui::Rect::from_center_size(c, vec2(15.0, 32.0));
+                let note = app.extras.edges.note.get().unwrap();
+                assert!(!note.intersects(held), "{size:?} {zoom} {side:?}: the note {note:?} is over {held:?}");
+                assert!(app.geom.spectrum.unwrap().expand(0.5).contains_rect(note), "{size:?}: {note:?}");
+                h.event(Event::PointerButton { pos: c, button: PointerButton::Primary, pressed: false, modifiers: Default::default() });
+                h.step();
+                h.step();
+                // it stays after the drag
+                assert!(slider(&h, name).is_some(), "{size:?}: {name}");
+            }
+        }
+    }
+}
+
+/// On its side: the name of the setting and the slider are at the same height.
+#[test]
+fn the_name_is_level_with_its_slider() {
+    let h = phone("am", &[], vec2(844.0, 390.0));
+    let name = h.get_by(|n| n.role() == Role::Label && n.value().is_some_and(|l| l == "Bandwidth (kHz)")).rect();
+    let y = slider(&h, "Bandwidth (kHz)").unwrap().center().y;
+    assert!((name.center().y - y).abs() < 1.5, "{name:?} beside {y}");
+    let all = h.get_by_label("All").rect();
+    assert!((all.center().y - y).abs() < 1.5, "{all:?} beside {y}");
+}

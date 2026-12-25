@@ -150,6 +150,45 @@ fn a_narrow_filter_has_handles_away_from_the_line_and_a_line_has_none() {
     assert!(handles(&r).is_empty());
 }
 
+/// The narrowest voice filter is 5 points wide here: after the drag that made it so, its handles are still there.
+#[test]
+fn the_handles_stay_after_a_drag_that_makes_the_filter_narrow() {
+    for (mode, side, key) in [("usb", Side::High, "high_cut_hz"), ("lsb", Side::Low, "high_cut_hz"), ("am", Side::High, "bandwidth_khz")] {
+        let mut r = rig(mode, &[], 64.0);
+        let a = handle(&r, side);
+        let far = -200.0 * side.sign() as f32;
+        r.drag(a, a + vec2(far, 0.0));
+        answer(&mut r);
+        r.run(vec![]);
+        let (lo, hi) = r.app.channel_band();
+        let narrow = (hi - lo) / hz(&r, 1.0);
+        assert!(narrow < if mode == "am" { 1.0 } else { 14.0 }, "{mode}: {narrow}");
+        assert_eq!(handles(&r).len(), 2, "{mode}");
+        // and the next drag there makes it wider again
+        let (view, was) = (r.view(), value(&r, key));
+        let a = handle(&r, side);
+        r.drag(a, a + vec2(30.0 * side.sign() as f32, 0.0));
+        assert!(value(&r, key) > was, "{mode}: {} after {was}", value(&r, key));
+        assert_eq!((r.app.s.offset, r.view()), (20_000.0, view), "{mode}");
+    }
+}
+
+/// A finger on the line of a sideband has the channel, and not the low cut that is beside it.
+#[test]
+fn the_line_of_a_sideband_is_the_fingers_marker() {
+    for mode in ["usb", "lsb"] {
+        for dx in [-15.0, 0.0, 4.0, 15.0] {
+            let mut r = rig(mode, &[], 32.0);
+            let a = pos2(r.x(100.02e6) + dx, handle(&r, Side::High).y);
+            r.finger(TouchPhase::Start, a);
+            assert!(matches!(r.app.mobile.grab, Grab::Marker(_)), "{mode} {dx}");
+            r.finger(TouchPhase::Move, a + vec2(40.0, 0.0));
+            r.finger(TouchPhase::End, a + vec2(40.0, 0.0));
+            assert!(r.app.s.params.is_empty() && r.app.s.offset > 20_000.0, "{mode} {dx}");
+        }
+    }
+}
+
 #[test]
 fn a_second_finger_lets_the_edge_go() {
     let mut r = rig("am", &[], 64.0);

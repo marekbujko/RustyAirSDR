@@ -220,7 +220,10 @@ second one, so the word must not name the first.
   controls of the filter width (`app/plot_mouse/edges.rs`), for the modes in the table of `channel_edges.rs`: those
   that take a new width without a click. They go the way of the slider, so the slider, the number, the marker and
   the sound agree. The width is written beside the held edge. The channel and the view do not move, a click still tunes,
-  and the middle of a narrow filter stays free for the channel. A width that cannot be dragged shows no sign of it.
+  and the middle of a narrow filter stays free for the channel. The line of the channel is always for tuning: within 5
+  points of it the mouse has the channel, also when an edge is there (the low cut of a sideband; zoom in, or use its
+  handle or its slider). The cursor and the mark show what a press takes. A handle that is drawn works for the mouse too.
+  A width that cannot be dragged shows no sign of it.
 
 ### Greyed or hidden
 
@@ -401,8 +404,10 @@ one tab inside it.
   it a pinch. The held channel stays under the finger: in a view so narrow that the tuning step is wider than 20
   points it moves in a tenth or a hundredth of the step. On a low waterfall (a phone on its side) the handle is
   smaller. The edges of the filter have handles on the spectrum, beside the channel and not over the 22 points of
-  its line (`app/plot_mouse/edges.rs`); none when the filter is under 10 points wide, or the spectrum under 60
-  points high. Anything else on the plot that a finger can drag needs a handle that shows, too. The mouse drags with
+  its line (`app/plot_mouse/edges/place.rs`), also when the filter is narrow. There are none when the setting cannot
+  bring an edge 16 points from the line at this zoom, or when the spectrum is under 60 points high: neither depends on
+  the width of now, so a drag does not take its own handle away. The note with the width is beside the held handle,
+  and the width row shows the cut that is dragged. Anything else on the plot that a finger can drag needs a handle that shows, too. The mouse drags with
   the right or the middle button in the same way, and the frequency scale moves the radio at once.
 - **P9.** A picture that is dragged moves in the frame of the pointer and does not wait for the radio: what is
   not received yet is blank, what was received stays at its frequencies, and a level or a scale does not jump for

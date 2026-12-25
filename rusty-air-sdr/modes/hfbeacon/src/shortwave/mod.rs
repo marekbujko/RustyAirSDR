@@ -64,16 +64,18 @@ impl Demod {
 }
 
 const CW_PITCH: f64 = 700.0;
+/// The narrowest filter, Hz.
+const MIN_BW: f64 = 100.0;
 
 /// The filter of AM. All widths have the same transition, so the same delay.
 fn am_filter(bw: f64) -> ComplexFir {
-    let (bw, fs) = (bw.clamp(100.0, 20_000.0), AUDIO_RATE as f32);
+    let (bw, fs) = (bw.clamp(MIN_BW, 20_000.0), AUDIO_RATE as f32);
     ComplexFir::new(lowpass_taps((bw / 2.0) as f32 / fs, 500.0 / fs))
 }
 
 /// The filter and the demodulator of a sideband or of CW (not used in AM).
 fn ssb_filter(demod: Demod, bw: f64) -> SsbDemod {
-    let (bw, fs) = (bw.clamp(100.0, 20_000.0), AUDIO_RATE as f32);
+    let (bw, fs) = (bw.clamp(MIN_BW, 20_000.0), AUDIO_RATE as f32);
     let (sideband, low, high) = match demod {
         Demod::Am => (Sideband::Upper, 300.0, 3000.0),
         Demod::Usb => (Sideband::Upper, 200.0, 200.0 + bw),

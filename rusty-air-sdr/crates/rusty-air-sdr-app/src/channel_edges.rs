@@ -6,7 +6,7 @@
 //! not in [`rule`] has no edges to drag: its width is fixed, describes the signal (a TV channel), or starts the
 //! receiver again (the link of STL loses its pilot). No egui here.
 
-use crate::channel_width::{is_live, text};
+use crate::channel_width::{is_live, listens_at, text};
 use rusty_air_sdr_core::{Hz, ModeId, Param, ParamKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,6 +74,7 @@ pub fn setting(mode: ModeId, params: &[Param], side: Side) -> Option<&Param> {
 pub fn value_at(mode: ModeId, params: &[Param], side: Side, at: Hz) -> Option<(String, String)> {
     let r = rule(mode, params, side)?;
     let p = params.iter().find(|p| p.key == r.key)?;
+    let at = at - listens_at(mode, params);
     // the distance from the line on the side of the filter; past the line it is 0
     let away = match r.how {
         How::Both => (at * side.sign()).max(0.0) * 2.0,
@@ -95,6 +96,21 @@ pub fn value_at(mode: ModeId, params: &[Param], side: Side, at: Hz) -> Option<(S
         _ => return None,
     };
     Some((r.key.to_owned(), value))
+}
+
+/// The farthest place from the middle of the receiver's channel that the settings can give an edge, Hz. It is the same
+/// for each value of them. None when no edge can be dragged.
+pub fn reach(mode: ModeId, params: &[Param]) -> Option<Hz> {
+    let far = |side: Side| {
+        let r = rule(mode, params, side)?;
+        let (_, most) = value_at(mode, params, side, side.sign() * 1e9)?;
+        let hz = most.parse::<f64>().ok()? * r.unit;
+        Some(match r.how {
+            How::Both => hz / 2.0,
+            How::Alone(base) => hz + base,
+        })
+    };
+    [Side::Low, Side::High].into_iter().filter_map(far).reduce(f64::max)
 }
 
 /// The limits of some settings come from 32 bits: 0.04 is 0.03999999910593033 there.
@@ -149,6 +165,10 @@ mod tests {
             (SW, &[("demod", "lsb")], Low, -2_600.0, "bandwidth", "2400"),
             (SW, &[("demod", "cw")], High, 200.0, "bandwidth", "400"),
             (SW, &[("demod", "cw")], Low, -900.0, "bandwidth", "1300"),
+            // the channel of the receiver beside the line
+            (SW, &[("demod", "am"), ("channel", "2000")], High, 4_500.0, "bandwidth", "5000"),
+            (SW, &[("demod", "am"), ("channel", "2000")], Low, -500.0, "bandwidth", "5000"),
+            (SW, &[("demod", "lsb"), ("channel", "-3000")], Low, -5_600.0, "bandwidth", "2400"),
         ] {
             let p = params(mode, sets);
             assert_eq!(value_at(ModeId(mode), &p, side, at), Some((key.into(), value.into())), "{mode} {sets:?} {side:?} {at}");
@@ -169,6 +189,8 @@ mod tests {
             ("shortwave", &[("demod", "usb")], High, 3_000.0),
             ("shortwave", &[("demod", "lsb")], Low, -3_000.0),
             ("shortwave", &[("demod", "cw")], Low, -400.0),
+            ("shortwave", &[("demod", "usb"), ("channel", "2000")], High, 5_000.0),
+            ("shortwave", &[("demod", "am"), ("channel", "-9000")], High, -6_000.0),
         ] {
             let mut rx = rusty_air_sdr_modes::registry::receiver(ModeId(mode)).unwrap();
             for (k, v) in sets {
@@ -183,6 +205,21 @@ mod tests {
             let alone = matches!(rule(ModeId(mode), &rx.params(), side).unwrap().how, How::Alone(_));
             assert_eq!(other.0 == other.1, alone, "{mode} {side:?}: the other edge {other:?}");
         }
+    }
+
+    #[test]
+    fn the_reach_does_not_depend_on_the_width() {
+        for (mode, narrow, want) in [
+            ("am", &[("bandwidth_khz", "0.1")][..], 10e3),
+            ("nfm", &[("bandwidth_khz", "1")], 20e3),
+            ("usb", &[("low_cut_hz", "1000"), ("high_cut_hz", "1500")], 6e3),
+            ("lsb", &[("high_cut_hz", "1500")], 6e3),
+            ("usb", &[("detector", "CW"), ("cw_width_hz", "100")], 500.0),
+            ("shortwave", &[("bandwidth", "100"), ("channel", "9000")], 10e3),
+        ] {
+            assert_eq!(reach(ModeId(mode), &params(mode, narrow)), Some(want), "{mode}");
+        }
+        assert_eq!(reach(ModeId("fm"), &params("fm", &[])), None);
     }
 
     #[test]

@@ -4,7 +4,8 @@
 //! Which settings of a mode are the width of its channel: for the marker on the spectrum, and for the control that
 //! works while it is moved. No egui here.
 
-use rusty_air_sdr_core::{Hz, ModeId, Param};
+use rusty_air_sdr_core::{Hz, ModeId, Param, ParamKind};
+use std::borrow::Cow;
 
 /// The settings that move the edges of the receiver's filter and nothing else. The receiver goes over to the new
 /// filter without a click (`live.rs` in the dsp crate), so a control of one of them sends while it is held.
@@ -26,16 +27,42 @@ pub fn in_use(mode: ModeId, params: &[Param]) -> Vec<Param> {
         "cw_width_hz" => cw,
         _ => true,
     };
-    let mut all: Vec<Param> = params.iter().filter(|p| is_live(mode, &p.key) && used(&p.key)).cloned().collect();
-    // a short name beside the slider, and the width in use in place of 0 (the default of the demodulator)
-    if let ("shortwave", Some(p), Some((lo, hi))) = (mode.0, all.first_mut(), of_mode(mode, params, (0.0, 0.0))) {
-        p.label = "Filter (Hz)".into();
-        if p.value.trim().parse() == Ok(0.0) {
-            // the low side of CW can end before the high one
-            p.value = if lo < 0.0 && hi > 0.0 { 2.0 * hi } else { hi - lo }.to_string();
+    shown(mode, params).iter().filter(|p| is_live(mode, &p.key) && used(&p.key)).cloned().collect()
+}
+
+/// The settings as their controls show them. Shortwave says 0 for "the default of the demodulator": here it is the
+/// width that the receiver uses, and the control begins at its smallest one.
+pub fn shown(mode: ModeId, params: &[Param]) -> Cow<'_, [Param]> {
+    let mut all = Cow::Borrowed(params);
+    if mode.0 == "shortwave"
+        && let (Some(width), Some(i)) = (shortwave_width(params), params.iter().position(|p| p.key == "bandwidth"))
+    {
+        let p = &mut all.to_mut()[i];
+        p.value = width.to_string();
+        if let ParamKind::Float { min, .. } = &mut p.kind {
+            *min = SHORTWAVE_MIN;
         }
     }
     all
+}
+
+/// The filters of shortwave are 100 Hz wide or more.
+const SHORTWAVE_MIN: f64 = 100.0;
+
+/// The filter that shortwave uses, Hz.
+fn shortwave_width(params: &[Param]) -> Option<Hz> {
+    let default = match text(params, "demod")? {
+        "am" => 9_000.0,
+        "usb" | "lsb" => 2_700.0,
+        "cw" => 500.0,
+        _ => return None,
+    };
+    Some(number(params, "bandwidth").filter(|v| *v > 0.0).unwrap_or(default).clamp(SHORTWAVE_MIN, 20_000.0))
+}
+
+/// Where the receiver listens, Hz from the tuned frequency: shortwave has a setting for it.
+pub fn listens_at(mode: ModeId, params: &[Param]) -> Hz {
+    if mode.0 == "shortwave" { number(params, "channel").unwrap_or(0.0) } else { 0.0 }
 }
 
 pub(crate) fn text<'a>(params: &'a [Param], key: &str) -> Option<&'a str> {
@@ -58,16 +85,16 @@ pub fn of_mode(mode: ModeId, params: &[Param], band: (Hz, Hz)) -> Option<(Hz, Hz
         "usb" | "lsb" if text(params, "detector") == Some("CW") => num("cw_width_hz").map(around),
         "simplex_fm" => num("width").map(|khz| around(khz * 1e3)),
         "shortwave" => {
-            let set = num("bandwidth");
-            let width = |default: f64| set.unwrap_or(default).clamp(100.0, 20_000.0);
+            let width = shortwave_width(params)?;
+            let at = listens_at(mode, params);
             // the voice band of a sideband begins at 200 Hz, and the CW filter ends 650 Hz below its note
-            match text(params, "demod")? {
-                "am" => Some(around(width(9_000.0))),
-                "usb" => Some((200.0, 200.0 + width(2_700.0))),
-                "lsb" => Some((-200.0 - width(2_700.0), -200.0)),
-                "cw" => Some(around(width(500.0))).map(|(lo, hi)| (lo.max(-650.0), hi)),
-                _ => None,
-            }
+            let (lo, hi) = match text(params, "demod")? {
+                "usb" => (200.0, 200.0 + width),
+                "lsb" => (-200.0 - width, -200.0),
+                "cw" => ((-width / 2.0).max(-650.0), width / 2.0),
+                _ => around(width),
+            };
+            Some((at + lo, at + hi))
         }
         // the width is of use only when it does not follow the signal
         "stl" if text(params, "auto_width") == Some("false") => num("channel_khz").map(|khz| around(khz * 1e3)),
@@ -110,6 +137,9 @@ mod tests {
             ("shortwave", &[("demod", "usb")], (200.0, 2_900.0)),
             ("shortwave", &[("demod", "lsb"), ("bandwidth", "2000")], (-2_200.0, -200.0)),
             ("shortwave", &[("demod", "cw"), ("bandwidth", "2000")], (-650.0, 1_000.0)),
+            // the receiver listens beside the tuned frequency
+            ("shortwave", &[("demod", "am"), ("channel", "3000")], (-1_500.0, 7_500.0)),
+            ("shortwave", &[("demod", "lsb"), ("channel", "-1000")], (-3_900.0, -1_200.0)),
             ("stl", &[("auto_width", "false"), ("channel_khz", "200")], (-100e3, 100e3)),
             ("meteor_scatter", &[("bandwidth_hz", "24000")], (-12e3, 12e3)),
             ("dvb", &[("bandwidth", "6 MHz")], (-2_853_750.0, 2_853_750.0)),
@@ -148,6 +178,14 @@ mod tests {
         assert_eq!(keys("lsb", &[("detector", "CW")]), ["cw_width_hz"]);
         let sw = in_use(ModeId("shortwave"), &params("shortwave", &[("demod", "usb")]));
         assert_eq!((sw[0].key.as_str(), sw[0].value.as_str()), ("bandwidth", "2700"));
+        // the same name and number in the Settings tab, and a width that is too small is the one in use
+        for (sets, want) in [(&[("demod", "cw")][..], "500"), (&[("bandwidth", "50")], "100"), (&[("channel", "5000")], "9000")] {
+            let p = params("shortwave", sets);
+            let all = shown(ModeId("shortwave"), &p);
+            let row = all.iter().find(|p| p.key == "bandwidth").unwrap();
+            assert_eq!((row.label.as_str(), row.value.as_str()), ("Filter (Hz)", want));
+            assert_eq!((&in_use(ModeId("shortwave"), &p)[0].label, &in_use(ModeId("shortwave"), &p)[0].value), (&row.label, &row.value));
+        }
         assert!(keys("fm", &[]).is_empty() && keys("dvb", &[]).is_empty());
     }
 }

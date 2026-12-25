@@ -56,6 +56,11 @@ impl RustyAirSdrApp {
         ui.shrink_clip_rect(ui.available_rect_before_wrap());
     }
 
+    /// The control goes into the header's first row, which then has its height.
+    pub(super) fn phone_width_in_header(&self, ui: &Ui) -> bool {
+        ui.max_rect().width() >= WIDE && !self.widths().is_empty()
+    }
+
     /// In the header's first row (a phone on its side). True when it took the room of the text of `text_w` at the end
     /// of the row.
     pub(super) fn phone_width_beside(&mut self, ui: &mut Ui, text_w: f32) -> bool {
@@ -88,6 +93,10 @@ impl RustyAirSdrApp {
         let mut i = ui.data(|d| d.get_temp::<usize>(id)).unwrap_or(last).min(last);
         if last == 0 {
             return self.width_control(ui, &widths[0], w, None);
+        }
+        // the cut that a handle on the spectrum moves now
+        if let Some(k) = self.extras.edges.dragged().and_then(|key| widths.iter().position(|p| p.key == key)) {
+            i = k;
         }
         let from = ui.cursor().left();
         let list = ComboBox::from_id_salt("phone-width-list").width(0.0).selected_text(&widths[i].label).show_ui(ui, |ui| {

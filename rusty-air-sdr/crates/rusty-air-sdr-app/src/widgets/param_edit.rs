@@ -6,8 +6,29 @@
 //! A control of a filter width sends while it is held (`channel_width::is_live`). The engine answers some
 //! milliseconds later, so its answers are older than the control: they must not pull it back.
 
-/// The engine has this long to report a value that was sent, seconds. Then its own value counts (it refused).
-pub(crate) const ANSWER_TIME: f64 = 0.6;
+/// The engine has this long to report a value that was sent, seconds. Then its own value counts (it refused). Longer
+/// than a busy computer takes: a control that goes back and then forth is worse than a refusal that shows late.
+pub(crate) const ANSWER_TIME: f64 = 3.0;
+
+/// A typed number for a setting with the name `name`: also with a decimal comma, and with "Hz" or "kHz" after it. The
+/// result is in the unit of the name ("Bandwidth (kHz)").
+pub(super) fn typed_number(name: &str, text: &str) -> Option<f64> {
+    let text: String = text.chars().filter(|c| !c.is_whitespace()).map(|c| if c == '\u{2212}' { '-' } else { c.to_ascii_lowercase() }).collect();
+    let (number, unit) = match text.strip_suffix("hz") {
+        Some(t) => t.strip_suffix('k').map_or((t, Some(1.0)), |t| (t, Some(1e3))),
+        None => (text.as_str(), None),
+    };
+    let own = [("(kHz)", 1e3), ("(Hz)", 1.0)].into_iter().find(|u| name.contains(u.0)).map(|u| u.1);
+    let k = match (unit, own) {
+        (Some(unit), Some(own)) => unit / own,
+        (Some(_), None) => return None,
+        (None, _) => 1.0,
+    };
+    // "2,400" Hz has a comma between the thousands: nobody wants 2.4 Hz. "2.4,5" stays wrong
+    let thousands = unit.or(own) == Some(1.0) && number.split_once(',').is_some_and(|(_, t)| t.len() == 3);
+    let number = if number.contains('.') { number.to_owned() } else { number.replacen(',', if thousands { "" } else { "." }, 1) };
+    number.parse::<f64>().ok().filter(|v| v.is_finite()).map(|v| v * k)
+}
 
 /// One setting.
 #[derive(Default)]
@@ -94,18 +115,42 @@ mod tests {
     }
 
     #[test]
+    fn a_typed_number_can_have_a_comma_and_a_unit() {
+        for (name, text, want) in [
+            ("Bandwidth (kHz)", "6,5", Some(6.5)),
+            ("Bandwidth (kHz)", "7.5kHz", Some(7.5)),
+            ("Bandwidth (kHz)", " 7,5 KHZ ", Some(7.5)),
+            ("Bandwidth (kHz)", "7500 Hz", Some(7.5)),
+            ("High cut (Hz)", "2,4 kHz", Some(2_400.0)),
+            ("High cut (Hz)", "2400hz", Some(2_400.0)),
+            ("High cut (Hz)", "2 400", Some(2_400.0)),
+            ("High cut (Hz)", "2,400", Some(2_400.0)),
+            ("High cut (Hz)", "2,400 kHz", Some(2_400.0)),
+            ("Level (dB)", "\u{2212}3,5", Some(-3.5)),
+            ("Level (dB)", "3 Hz", None),
+            ("Bandwidth (kHz)", "1,2,3", None),
+            ("Bandwidth (kHz)", "1.2,3", None),
+            ("Bandwidth (kHz)", "kHz", None),
+            ("Bandwidth (kHz)", "inf", None),
+        ] {
+            assert_eq!(typed_number(name, text), want, "{name} {text}");
+        }
+    }
+
+    #[test]
     fn a_refused_value_goes_back_after_a_while() {
         let mut e = ParamEdit::new("10");
         e.value = "11".into();
         assert!(e.send_live(0.0));
-        e.follow("10", 0.1);
+        // a slow answer is no refusal
+        e.follow("10", 2.0);
         assert_eq!(e.value, "11");
-        e.follow("10", 1.0);
+        e.follow("10", 4.0);
         assert_eq!(e.value, "10");
         // the engine has another value meanwhile
         e.value = "12".into();
-        assert!(e.send_live(2.0));
-        e.follow("9", 3.0);
+        assert!(e.send_live(5.0));
+        e.follow("9", 9.0);
         assert_eq!(e.value, "9");
     }
 }

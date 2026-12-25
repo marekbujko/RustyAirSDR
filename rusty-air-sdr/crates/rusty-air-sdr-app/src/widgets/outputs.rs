@@ -7,7 +7,7 @@
 
 use crate::channel_width;
 use crate::widgets::empty::Empty;
-use crate::widgets::param_edit::ParamEdit;
+use crate::widgets::param_edit::{ParamEdit, typed_number};
 use egui::{RichText, Ui};
 use rusty_air_sdr_core::{ModeId, Param, ParamKind, TableOut, TextOut};
 use std::collections::HashMap;
@@ -212,9 +212,11 @@ fn param_widget(ui: &mut Ui, id: impl Hash + Copy + std::fmt::Debug, (name, lbl)
                     if slider_span(*min, *max) {
                         // a range over 100:1 (AM width 0.04 to 20 kHz) needs a log slider to reach its low end
                         let log = *min > 0.0 && *max / *min >= 100.0;
-                        ui.add(egui::Slider::new(&mut v, *min..=*max).logarithmic(log).update_while_editing(!live)).labelled_by(lbl)
+                        let s = egui::Slider::new(&mut v, *min..=*max).logarithmic(log).update_while_editing(!live);
+                        ui.add(s.custom_parser(|t| typed_number(name, t))).labelled_by(lbl)
                     } else {
-                        ui.add(egui::DragValue::new(&mut v).range(*min..=*max).speed(speed).update_while_editing(!live)).labelled_by(lbl)
+                        let d = egui::DragValue::new(&mut v).range(*min..=*max).speed(speed).update_while_editing(!live);
+                        ui.add(d.custom_parser(|t| typed_number(name, t))).labelled_by(lbl)
                     }
                 })
                 .inner;

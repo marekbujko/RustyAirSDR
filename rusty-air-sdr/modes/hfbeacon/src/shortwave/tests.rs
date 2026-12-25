@@ -273,6 +273,17 @@ fn survives_abuse() {
     assert!(rx.set_param("channel", "NaN").is_err() || rx.listener().channel().is_finite());
 }
 
+/// The setting says the width that the filter has; 0 stays the default of the demodulator.
+#[test]
+fn a_width_below_the_narrowest_filter_is_the_narrowest() {
+    let mut rx = ShortwaveReceiver::new();
+    for (set, want) in [("50", "100"), ("0", "0"), ("100", "100"), ("99.9", "100"), ("2400", "2400")] {
+        rx.set_param("bandwidth", set).unwrap();
+        let now = rx.params().into_iter().find(|p| p.key == "bandwidth").unwrap();
+        assert_eq!(now.value, want, "{set}");
+    }
+}
+
 /// The filter width moves while one listens (the slider, or an edge of the channel on the spectrum): no click and no
 /// gap, and after it the sound of a receiver that had the width from its start.
 #[test]

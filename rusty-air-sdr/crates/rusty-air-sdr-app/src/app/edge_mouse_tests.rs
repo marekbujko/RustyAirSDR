@@ -55,6 +55,22 @@ impl Bench {
         self.r.in_spectrum(100.02e6 + if side == Side::Low { lo } else { hi })
     }
 
+    /// The phone layout, in this window.
+    fn phone(&mut self) {
+        self.r.app.s.prefs.phone = crate::prefs::PhoneLayout::On;
+        for _ in 0..3 {
+            self.r.run(vec![]);
+        }
+        assert!(self.r.app.mobile.on);
+    }
+
+    /// The middle of a handle.
+    fn handle(&self, side: Side) -> Pos2 {
+        let g = &self.r.app.geom;
+        let axis = crate::app::central::Axis { view: g.view.unwrap(), x0: g.x.0, x1: g.x.1 };
+        self.r.app.edge_handles(g.spectrum.unwrap(), self.r.app.band(), axis).into_iter().find(|h| h.0 == side).unwrap().2
+    }
+
     fn hz(&self, points: f32) -> f64 {
         let g = &self.r.app.geom;
         f64::from(points) * g.view.unwrap().rate / f64::from(g.x.1 - g.x.0)
@@ -257,9 +273,14 @@ fn escape_a_lost_window_and_another_mode_let_the_edge_go() {
     let (mut b, a) = grab();
     b.r.app.s.mode = ModeId("nfm");
     b.r.app.snap = Arc::new(Snapshot { mode: Some(ModeId("nfm")), params: rusty_air_sdr_modes::registry::receiver(ModeId("nfm")).unwrap().params(), ..(*b.r.app.snap).clone() });
-    b.r.move_to(a + vec2(60.0, 0.0));
+    for dx in [60.0, 0.0, 100.0] {
+        // no edge of the new mode is marked while the button is down
+        b.r.move_to(a + vec2(dx, 0.0));
+        assert_eq!(b.r.app.extras.edges.hovered(), None, "{dx}");
+    }
     b.r.button(a + vec2(60.0, 0.0), PointerButton::Primary, false);
     b.r.run(vec![]);
+    assert_eq!(b.r.app.s.offset, 20_000.0);
     assert!(!b.r.app.s.params.contains_key("nfm") && b.r.app.extras.edges.held().is_none());
     assert_eq!(b.r.app.s.offset, 20_000.0);
 }
@@ -303,4 +324,114 @@ fn a_dragged_width_is_kept_over_one_of_the_list() {
     }
     let (lo, hi) = channel_band(ModeId("nfm"), &rx.params());
     assert!((hi - lo - 1e3 * width).abs() < 1.0, "{lo} {hi}");
+}
+
+/// The low cut of a sideband is 1 or 2 points from the line in a usual view: the line is for tuning.
+#[test]
+fn the_line_of_the_channel_tunes_also_with_an_edge_beside_it() {
+    for (mode, sets, zoom) in [
+        ("usb", &[][..], 32.0),
+        ("lsb", &[], 32.0),
+        ("usb", &[("low_cut_hz", "0")], 256.0),
+        ("usb", &[("detector", "CW")], 128.0),
+        ("am", &[("bandwidth_khz", "1")], 64.0),
+        ("nfm", &[("bandwidth_khz", "4")], 32.0),
+        ("shortwave", &[("demod", "usb")], 32.0),
+    ] {
+        for (dx, on_waterfall) in [(-4.0, false), (0.0, false), (1.5, true), (4.0, false), (4.0, true)] {
+            let mut b = Bench::new(mode, sets, zoom);
+            let mut a = b.r.in_spectrum(100.02e6) + vec2(dx, 0.0);
+            if on_waterfall {
+                a.y = b.r.app.geom.waterfall.unwrap().center().y;
+            }
+            b.to(a);
+            assert_eq!(b.r.app.extras.edges.hovered(), None, "{mode} {dx}: the mark says what a press does");
+            let want = 20_000.0 + b.hz(40.0 + dx);
+            b.press(a);
+            assert_eq!(b.r.app.extras.edges.held(), None, "{mode} {dx}");
+            b.to(a + vec2(20.0, 0.0));
+            b.to(a + vec2(40.0, 0.0));
+            b.release(a + vec2(40.0, 0.0));
+            assert!(b.r.app.s.params.is_empty(), "{mode} {dx}");
+            assert!((b.r.app.s.offset - want).abs() <= 100.0, "{mode} {dx}: {} for {want}", b.r.app.s.offset);
+        }
+    }
+}
+
+/// The mark and the press agree at each place near the channel.
+#[test]
+fn what_is_marked_is_what_a_press_takes() {
+    for (mode, sets, zoom, phone) in [("usb", &[][..], 32.0, false), ("usb", &[], 64.0, true), ("lsb", &[], 128.0, false), ("am", &[], 8.0, false), ("am", &[], 64.0, true)] {
+        let mut b = Bench::new(mode, sets, zoom);
+        if phone {
+            b.phone();
+        }
+        let line = b.r.in_spectrum(100.02e6);
+        let mut seen = [false; 2];
+        for k in -110..=110 {
+            let p = line + vec2(2.0 * k as f32, 0.0);
+            b.to(p);
+            let marked = b.r.app.extras.edges.hovered();
+            b.press(p);
+            assert_eq!(b.r.app.extras.edges.held(), marked, "{mode} {phone} {k}");
+            b.release(p);
+            b.r.app.s.offset = 20_000.0;
+            b.r.run(vec![]);
+            if let Some(s) = marked {
+                seen[s as usize] = true;
+            }
+        }
+        assert!(seen[0] || mode == "usb" && !phone, "{mode} {phone}");
+        assert!(seen[1], "{mode} {phone}");
+    }
+}
+
+/// The phone layout in a window of a computer: the handles are for the mouse too, and the line still tunes.
+#[test]
+fn the_mouse_takes_a_handle_where_one_is_drawn() {
+    for (mode, side, dx) in [("am", Side::High, 40.0), ("am", Side::Low, -40.0), ("usb", Side::High, 40.0), ("usb", Side::Low, 40.0)] {
+        let mut b = Bench::new(mode, &[], 128.0);
+        b.phone();
+        let place = b.place();
+        let c = b.handle(side);
+        assert!((c.x - b.edge(side).x).abs() > 6.0, "{mode}: beside the edge");
+        for off in [vec2(0.0, 0.0), vec2(5.0, 10.0), vec2(-5.0, -10.0)] {
+            b.to(c + off);
+            assert_eq!(b.r.app.extras.edges.hovered(), Some(side), "{mode} {off:?}");
+        }
+        let before = b.band();
+        b.press(c);
+        assert_eq!(b.r.app.extras.edges.held(), Some(side), "{mode}");
+        b.to(c + vec2(dx, 0.0));
+        b.release(c + vec2(dx, 0.0));
+        let (now, was) = if side == Side::Low { (b.band().0, before.0) } else { (b.band().1, before.1) };
+        assert!((now - was - b.hz(dx)).abs() <= 51.0, "{mode} {side:?}: {was} to {now}");
+        assert_eq!(b.place(), place, "{mode}: it does not tune");
+        // the line
+        let line = b.r.in_spectrum(100.02e6);
+        b.press(line);
+        assert_eq!(b.r.app.extras.edges.held(), None);
+        b.to(line + vec2(50.0, 0.0));
+        b.release(line + vec2(50.0, 0.0));
+        assert!(b.r.app.s.offset > 20_000.0, "{mode}");
+    }
+}
+
+/// The receiver of shortwave can listen beside the tuned frequency: the edges are there.
+#[test]
+fn an_edge_of_a_channel_beside_the_line() {
+    let mut b = Bench::new("shortwave", &[("demod", "am"), ("channel", "6000")], 64.0);
+    assert_eq!(b.r.app.channel_band(), (1_500.0, 10_500.0));
+    for (k, v) in [("demod", "am"), ("channel", "6000")] {
+        b.r.app.set_param(k.into(), v.into());
+    }
+    let a = b.edge(Side::High);
+    b.press(a);
+    assert_eq!(b.r.app.extras.edges.held(), Some(Side::High));
+    b.to(a + vec2(20.0, 0.0));
+    b.release(a + vec2(20.0, 0.0));
+    let want = 9_000.0 + 2.0 * b.hz(20.0);
+    assert!((b.value("bandwidth") - want).abs() <= 51.0, "{} for {want}", b.value("bandwidth"));
+    let (lo, hi) = b.r.app.channel_band();
+    assert!((lo + hi - 12_000.0).abs() < 1.0);
 }

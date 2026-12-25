@@ -4,6 +4,7 @@
 //! The right panel: what the mode is, then a tab for each kind of result it gives (`right_tabs`), its reception and
 //! its settings. The mode's main tab opens when the mode is picked.
 
+use crate::channel_width;
 use crate::widgets::rx_state::RxState;
 use super::RustyAirSdrApp;
 use crate::widgets::band_scan::{self, Action, Input, UiAction};
@@ -290,7 +291,7 @@ impl RustyAirSdrApp {
                 } else if empty.rx == RxState::Error {
                     empty.show_why(ui);
                 }
-                for (k, v) in self.params.ui(ui, mode, params, known, limit) {
+                for (k, v) in self.params.ui(ui, mode, &channel_width::shown(mode, params), known, limit) {
                     self.set_param(k, v);
                 }
             }

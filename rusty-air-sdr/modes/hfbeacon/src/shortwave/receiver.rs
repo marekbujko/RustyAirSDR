@@ -300,7 +300,7 @@ impl Receiver for ShortwaveReceiver {
             ),
             Param::float(
                 "bandwidth",
-                "Filter Hz (0: the demodulator's default)",
+                "Filter (Hz)",
                 self.bw,
                 0.0,
                 20_000.0,
@@ -354,7 +354,8 @@ impl Receiver for ShortwaveReceiver {
             "demod" => self.set_demod(Demod::parse(value).unwrap_or(Demod::Am)),
             "channel" => self.set_channel(f()),
             "bandwidth" => {
-                self.bw = f();
+                // 0: the default of the demodulator; else what the filter can do
+                self.bw = if f() > 0.0 { f().max(MIN_BW) } else { 0.0 };
                 self.listen.set_width(self.width());
             }
             "decoder_sideband" | "decoder_pitch" => {

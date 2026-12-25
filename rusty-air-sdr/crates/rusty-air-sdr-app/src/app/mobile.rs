@@ -437,7 +437,9 @@ impl RustyAirSdrApp {
 
     /// The first row of the phone header.
     fn phone_header_steps(&mut self, ui: &mut Ui, band: Band, vis: Band) {
-        ui.horizontal(|ui| {
+        // egui puts each part in the middle of the height that the row has so far: the full one from the start
+        let h = if self.phone_width_in_header(ui) { TOUCH_H } else { ui.spacing().interact_size.y };
+        ui.allocate_ui_with_layout(vec2(ui.available_width(), h), egui::Layout::left_to_right(egui::Align::Center), |ui| {
             let b = |ui: &mut Ui, text: &str, tip: &str| ui.add(egui::Button::new(text).min_size(vec2(40.0, 34.0))).on_hover_text(tip).clicked();
             if b(ui, "<", "One tuning step down") {
                 self.tune_steps(-1);

@@ -115,6 +115,26 @@ fn another_setting_is_sent_when_it_is_let_go() {
     assert_eq!(h.state().sent[0].1.parse::<f64>().ok(), seen.last().copied());
 }
 
+/// A decimal comma and a unit are read in the field itself.
+#[test]
+fn a_typed_width_can_have_a_comma_and_a_unit() {
+    for (typed, want) in [("6,5", "6.5"), ("7.5kHz", "7.5"), ("8200 Hz", "8.2")] {
+        let mut h = rig(vec![Param::float("bandwidth_khz", "Bandwidth (kHz)", 10.0, 1.0, 40.0)]);
+        let field = h.get_by_role(Role::SpinButton).rect().center();
+        h.event(egui::Event::PointerMoved(field));
+        button(&mut h, field, true);
+        button(&mut h, field, false);
+        h.step();
+        h.event(egui::Event::Text(typed.into()));
+        h.step();
+        h.key_press(Key::Enter);
+        for _ in 0..2 * LATE {
+            h.step();
+        }
+        assert_eq!(h.state().sent, [("bandwidth_khz".to_owned(), want.to_owned())], "{typed}");
+    }
+}
+
 #[test]
 fn a_typed_width_counts_when_it_is_complete() {
     let mut h = rig(vec![Param::float("bandwidth_khz", "Bandwidth (kHz)", 10.0, 1.0, 40.0)]);
