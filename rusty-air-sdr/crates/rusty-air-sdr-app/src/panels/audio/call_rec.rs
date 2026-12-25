@@ -50,6 +50,8 @@ enum Msg {
     Sync(SyncSender<()>),
 }
 
+type SaveResult = Result<(PathBuf, f64), String>;
+
 #[derive(Default)]
 struct Shared {
     files: AtomicU64,
@@ -62,7 +64,7 @@ struct Shared {
     /// When sound last came for each call.
     heard: Mutex<HashMap<u64, Instant>>,
     /// What saving each call gave.
-    results: Mutex<HashMap<u64, Result<PathBuf, String>>>,
+    results: Mutex<HashMap<u64, SaveResult>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -116,12 +118,12 @@ fn work(rx: &Receiver<Msg>, s: &Shared) {
                 Msg::Route(r) => t.set_route(r),
                 Msg::Save { id, path, json, mp3 } => {
                     let r = match t.save(id, &path, &json, mp3) {
-                        Ok(Done::Saved(p, _)) => {
+                        Ok(Done::Saved(p, secs)) => {
                             s.files.fetch_add(1, Ordering::Relaxed);
                             // a save went through: an error of before is over
                             lock(&s.error).clear();
                             *lock(&s.last_file) = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                            Ok(p)
+                            Ok((p, secs))
                         }
                         Ok(Done::Silent) => Err("no sound".to_owned()),
                         Err(e) => {

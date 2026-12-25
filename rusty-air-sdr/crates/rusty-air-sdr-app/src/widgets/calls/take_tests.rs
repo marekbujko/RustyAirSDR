@@ -83,6 +83,17 @@ fn a_later_grant_of_the_group_after_a_retune_is_another_call() {
     // the same channel number on another frequency is another site
     assert_eq!(calls(grant(0, "7", "", "851000000"), grant(8, "7", "", "852000000")), 2);
     assert_eq!(calls(grant(0, "7", "", "851000000"), grant(8, "7", "", "")), 1);
+
+    // The receiver followed a grant before its idle timeout. A later update must still
+    // check the original channel and use the whole 10 s window, including after idle.
+    for (seconds, hz, want) in [(8, "851000000", 1), (2, "852000000", 2), (11, "851000000", 2)] {
+        let mut p = CallsPanel::default();
+        p.take(&[grant(0, "7", "", "851000000")], true, mode, 850e6);
+        p.take(&[], true, mode, 850.1e6);
+        p.tick(std::time::UNIX_EPOCH + Duration::from_secs(1_800_000_000 + seconds));
+        p.take(&[grant(seconds, "7", "", hz)], true, mode, 850.1e6);
+        assert_eq!(p.len(), want, "{seconds} s, {hz} Hz");
+    }
 }
 
 /// Without an end the length was the time until the list gave up, or went back to 0:00: a silence, a stop and a retune

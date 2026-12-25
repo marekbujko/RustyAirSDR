@@ -275,8 +275,7 @@ impl CallsPanel {
         }
     }
 
-    /// What the receiver listens to now. A stop, another mode or another frequency ends the calls of before: the
-    /// decodes that come after are never tied to them, whatever call identifier or addresses they carry.
+    /// A stop, another mode or a retune ends local calls. Grants elsewhere can still be followed.
     pub fn scope(&mut self, running: bool, mode: Option<ModeId>, tuned_hz: f64) {
         let now = running.then_some((mode, tuned_hz));
         let same = match (self.tuned, now) {
@@ -288,11 +287,8 @@ impl CallsPanel {
             self.tuned = now;
             self.session += 1;
             for c in self.calls.iter_mut() {
-                // a call that was granted another channel goes on when the receiver went there (Follow calls):
-                // its voice, heard now, belongs to its row
-                if mode_kept && c.active && c.elsewhere() {
-                    c.session = self.session;
-                } else {
+                // Keep the old session until the next grant or the voice confirms the match.
+                if !mode_kept || !c.elsewhere() {
                     c.active = false;
                 }
             }
@@ -338,8 +334,9 @@ impl CallsPanel {
         let found = self.calls.iter().rposition(|c| {
             if c.mode != d.mode || !same(&c.network, network) {
                 false
-            } else if c.session != session {
-                // a call on another channel goes on there while this receiver is stopped or tuned
+            } else if c.session != session && (grant || !c.active || !c.elsewhere()) {
+                // Recheck the grant even if we retuned before idle. An active grant's
+                // first voice decode still matches by call ID or endpoints below.
                 grant && !(setup && c.setup) && goes_on(c, d, from_v, to_v, call_id, gap(c))
             } else if !call_id.is_empty() && known(&c.call_id) {
                 // the call identifier ties the events, on whatever slot

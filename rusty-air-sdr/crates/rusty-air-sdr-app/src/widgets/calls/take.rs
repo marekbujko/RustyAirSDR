@@ -42,8 +42,10 @@ impl CallsPanel {
         if let Some(d) = &self.desk {
             let d = d.lock();
             for c in self.calls.iter_mut().filter(|c| c.duration_s.is_none()) {
-                // the recorder lets go of old sound: the length stays
-                c.sound_s = d.tapes.get(&c.id).map_or(c.sound_s, |t| t.secs.max(c.sound_s));
+                // The final file may be shorter than the buffer. Keep its duration after eviction.
+                if let Some(t) = d.tapes.get(&c.id) {
+                    c.sound_s = t.saved.as_ref().map_or(t.secs.max(c.sound_s), |(_, secs)| *secs);
+                }
             }
         }
         for c in self.calls.iter_mut().filter(|c| c.active) {

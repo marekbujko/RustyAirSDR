@@ -107,7 +107,7 @@ impl RxState {
     pub fn phone_label(self, ui: &mut Ui, recording: bool) {
         let rec = |ui: &mut Ui| {
             if recording {
-                ui.colored_label(Color32::from_rgb(220, 60, 50), RichText::new("REC").strong());
+                ui.label(RichText::new("REC").strong().color(Color32::WHITE).background_color(crate::colors::RECORDING));
             }
         };
         if self == RxState::Elsewhere {

@@ -119,6 +119,28 @@ impl crate::panels::Panel for Records {
     fn ui(&mut self, _ui: &mut egui::Ui, _cx: &mut crate::panels::PanelCtx<'_>) {}
 }
 
+#[test]
+fn phone_rec_uses_the_recording_colours_in_both_themes() {
+    fn recorded(s: &egui::Shape) -> bool {
+        match s {
+            egui::Shape::Text(t) if t.galley.text() == "REC" => t.galley.job.sections.iter().any(|section| {
+                section.format.color == egui::Color32::WHITE && section.format.background == crate::colors::RECORDING
+            }),
+            egui::Shape::Vec(v) => v.iter().any(recorded),
+            _ => false,
+        }
+    }
+    for visuals in [egui::Visuals::dark(), egui::Visuals::light()] {
+        let mut app = new_app();
+        app.panels.push(Box::new(Records));
+        let mut h = harness(app, PHONE);
+        h.ctx.set_visuals(visuals);
+        h.run();
+        h.get_by_label("REC");
+        assert!(h.output().shapes.iter().any(|s| recorded(&s.shape)));
+    }
+}
+
 /// The speaker button covered "REC" on a narrow phone.
 #[test]
 fn the_top_bar_of_a_narrow_phone_has_nothing_over_rec() {

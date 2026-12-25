@@ -297,15 +297,23 @@ fn a_call_on_the_air_when_the_app_closes_is_saved() {
 fn a_call_without_an_end_has_the_length_of_its_sound() {
     let mut r = Rig::new("no-end");
     r.frame(true, &[ago(dmr(1, 2620001, 9).field("voice", "on"), Duration::from_secs(1))]);
-    r.rec.feed("1", &sound(1.0));
+    // Four seconds held, but only one second of speech plus the 0.2 s lead and 0.3 s tail are saved.
+    let mut block = sound(4.0);
+    block.samples.fill(0.0);
+    block.samples[8000..16000].fill(0.4);
+    r.rec.feed("1", &block);
     r.frame(true, &[]);
     r.calls.scope(false, None, 0.0);
     std::thread::sleep(Duration::from_millis(2100));
     r.frame(true, &[]);
     r.wait_end(true);
+    r.frame(true, &[]); // the list reads the writer's result from the desk
     let w = wavs(&r.dir);
     let j = std::fs::read_to_string(w[0].with_extension("json")).unwrap();
-    assert!(j.contains("\"length_s\": 1.0"), "{j}");
+    assert!(j.contains("\"length_s\": 1.50"), "{j}");
+    assert_eq!(secs_of(&w[0]), 1.5);
+    assert_eq!(r.calls.calls().next().unwrap().length_s(), Some(1.5));
+    assert_eq!(r.calls.csv().lines().nth(1).unwrap().split(',').nth(5), Some("1.50"));
 }
 
 /// Each receiver of the window has its own desk: a call of RX 2 does not show or save on RX 1's call of the same id.
