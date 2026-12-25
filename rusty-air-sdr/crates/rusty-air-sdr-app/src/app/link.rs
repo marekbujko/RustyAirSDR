@@ -94,6 +94,7 @@ impl RustyAirSdrApp {
         if custom {
             saved.insert("width".into(), "custom".into());
         }
+        self.extras.edges.sent(self.s.mode, &key, &value);
         if self.sent.mode.is_some_and(|m| m != self.s.mode) {
             // the engine has another mode still: `sync` sends this one with its saved settings
             return;

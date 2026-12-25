@@ -9,10 +9,12 @@
 //! mixed, and that extra delay comes and goes in small steps. After the change nothing of it is left: the output is
 //! that of a receiver that had the new filter from its start.
 
-use super::voice::FS;
+use crate::{ComplexFir, SsbDemod};
 use rusty_air_sdr_core::Complex32;
 use std::f32::consts::{PI, TAU};
 
+/// The rate of the channel, samples a second.
+const FS: f32 = 48_000.0;
 /// The mix of the old and the new filter takes this many samples (10 ms).
 const FADE: usize = 480;
 /// The same for filters whose delays are too far apart to be lined up.
@@ -28,11 +30,12 @@ const TURN_STEP: f32 = TAU * 2.0 / FS;
 const SPARE: usize = 4;
 
 /// A filter from the 48 kHz input to the 48 kHz channel.
-pub(super) trait ChannelFilter {
+pub trait ChannelFilter {
     /// The input that is kept to start a new filter, samples: the longest `settle` and [`MAX_SHIFT`].
     const HISTORY: usize;
     /// Filter a block into `out` (cleared first). Output `n` belongs to input `n`, `delay` samples before.
     fn run(&mut self, iq: &[Complex32], out: &mut Vec<Complex32>);
+    /// The delay, samples.
     fn delay(&self) -> f32;
     /// After this many samples the output does not depend on what was before them.
     fn settle(&self) -> usize;
@@ -43,6 +46,39 @@ pub(super) trait ChannelFilter {
     /// The phase that the filter adds at every frequency, radians.
     fn turn(&self) -> f32 {
         0.0
+    }
+}
+
+impl ChannelFilter for ComplexFir {
+    const HISTORY: usize = 4_096;
+    fn run(&mut self, iq: &[Complex32], out: &mut Vec<Complex32>) {
+        self.process(iq, out);
+    }
+    fn delay(&self) -> f32 {
+        ComplexFir::delay(self)
+    }
+    fn settle(&self) -> usize {
+        self.taps().len()
+    }
+}
+
+/// The Weaver demodulator is a filter whose output is the analytic signal of the sound. All widths have the same
+/// delay, but each centre turns the phase by another angle.
+impl ChannelFilter for SsbDemod {
+    const HISTORY: usize = 4_096;
+    fn run(&mut self, iq: &[Complex32], out: &mut Vec<Complex32>) {
+        out.clear();
+        out.extend(iq.iter().map(|&x| self.analytic_sample(x)));
+    }
+    fn delay(&self) -> f32 {
+        self.centre_and_delay().1
+    }
+    fn settle(&self) -> usize {
+        2 * self.centre_and_delay().1 as usize + 1
+    }
+    fn turn(&self) -> f32 {
+        let (centre, delay) = self.centre_and_delay();
+        (std::f64::consts::TAU * (centre * f64::from(delay) / f64::from(FS)).fract()) as f32
     }
 }
 
@@ -123,7 +159,7 @@ impl<F> Change<F> {
 }
 
 /// The filter of the channel, and the change to another one.
-pub(super) struct LiveFilter<F> {
+pub struct LiveFilter<F> {
     now: F,
     change: Option<Change<F>>,
     /// The filter to go to after the change that is on its way.
@@ -139,7 +175,8 @@ pub(super) struct LiveFilter<F> {
 }
 
 impl<F: ChannelFilter> LiveFilter<F> {
-    pub(super) fn new(filter: F) -> Self {
+    /// A channel with `filter` from its first sample.
+    pub fn new(filter: F) -> Self {
         LiveFilter {
             now: filter,
             change: None,
@@ -155,7 +192,7 @@ impl<F: ChannelFilter> LiveFilter<F> {
 
     /// Go over to `filter`: at once before the first sample, else from the next block on. A change that is on its way
     /// ends first; of the filters set meanwhile only the last one is used.
-    pub(super) fn set(&mut self, filter: F) {
+    pub fn set(&mut self, filter: F) {
         if self.inputs == 0 {
             self.now = filter;
         } else {
@@ -165,7 +202,7 @@ impl<F: ChannelFilter> LiveFilter<F> {
 
     /// The filter in use, and in the blocks of a change the one it goes to: what is after the filter and depends on
     /// it can go over with it, by the `mix` of [`LiveFilter::process`].
-    pub(super) fn pair(&mut self) -> (&mut F, Option<&mut F>) {
+    pub fn pair(&mut self) -> (&mut F, Option<&mut F>) {
         (&mut self.now, self.change.as_mut().map(|c| &mut c.next))
     }
 
@@ -205,7 +242,7 @@ impl<F: ChannelFilter> LiveFilter<F> {
     }
 
     /// Filter a block into `out`. `mix` is empty, or it has for each sample the part of the new filter (0 to 1).
-    pub(super) fn process(
+    pub fn process(
         &mut self,
         iq: &[Complex32],
         out: &mut Vec<Complex32>,

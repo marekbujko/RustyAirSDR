@@ -70,13 +70,16 @@ impl ShortwaveReceiver {
     }
     pub fn set_demod(&mut self, d: Demod) {
         self.demod = d;
-        let bw = if self.bw > 0.0 {
+        self.listen.set_demod(d, self.width());
+        self.push_channel();
+    }
+    /// The width of the filter: the user's, or the default of the demodulator.
+    fn width(&self) -> f64 {
+        if self.bw > 0.0 {
             self.bw
         } else {
-            d.default_bw()
-        };
-        self.listen.set_demod(d, bw);
-        self.push_channel();
+            self.demod.default_bw()
+        }
     }
     /// The listening channel: the marker plus the running decoder's audio shift.
     pub(super) fn push_channel(&mut self) {
@@ -186,11 +189,7 @@ impl ShortwaveReceiver {
                 "{} {:.1} kHz, {:.0} Hz wide, {:.0} dBFS",
                 self.demod.name().to_uppercase(),
                 khz,
-                if self.bw > 0.0 {
-                    self.bw
-                } else {
-                    self.demod.default_bw()
-                },
+                self.width(),
                 self.listen.level_db
             ),
         ]];
@@ -356,7 +355,7 @@ impl Receiver for ShortwaveReceiver {
             "channel" => self.set_channel(f()),
             "bandwidth" => {
                 self.bw = f();
-                self.set_demod(self.demod);
+                self.listen.set_width(self.width());
             }
             "decoder_sideband" | "decoder_pitch" => {
                 let mut o = self.router.opts(Dec::Rtty);

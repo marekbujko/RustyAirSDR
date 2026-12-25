@@ -33,6 +33,8 @@ pub(in crate::app) enum Grab {
     View,
     /// The channel: its offset when the finger came down.
     Marker(Hz),
+    /// An edge of the channel (`plot_mouse::edges`).
+    Edge,
 }
 
 /// The offset for a finger that has the marker at `raw`: on the tuning step, inside `lo..hi`.

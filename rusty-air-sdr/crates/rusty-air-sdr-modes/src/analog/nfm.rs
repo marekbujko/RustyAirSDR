@@ -7,14 +7,13 @@
 //! The defaults give the receiver that the port had before the settings:
 //! 12.5 kHz, noise squelch, 300 Hz high-pass (CTCSS), 3 kHz low-pass.
 
-use super::live::{ChannelFilter, LiveFilter};
 use super::voice::{FS, Meter, clean, number, push_audio};
 use rusty_air_sdr_core::{
     Complex32, Error, ModeId, Param, ParamKind, Receiver, Result, RxOutput, RxStatus,
 };
 use rusty_air_sdr_dsp::fir::lowpass_taps;
 use rusty_air_sdr_dsp::util::{db_to_power, mean_power, power_to_db};
-use rusty_air_sdr_dsp::{Biquad, ComplexFir, Deemphasis, FmDemod};
+use rusty_air_sdr_dsp::{Biquad, ChannelFilter, ComplexFir, Deemphasis, FmDemod, LiveFilter};
 
 /// Butterworth 4th order as two biquads.
 const Q1: f32 = 0.541_196;

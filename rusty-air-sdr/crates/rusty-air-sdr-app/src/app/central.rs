@@ -9,6 +9,7 @@
 //! * the wheel: the offset moves by the tuning step, a notch a step;
 //! * Ctrl + wheel (or a pinch): zoom around the pointer;
 //! * Shift + wheel, or a drag with the right or the middle button: pan;
+//! * a drag of an edge of the channel: the filter gets wider or narrower;
 //! * a drag of the frequency scale: the radio's centre frequency moves;
 //! * a drag of the divider: more spectrum or more waterfall.
 
@@ -374,6 +375,7 @@ impl RustyAirSdrApp {
                 }
                 self.scale_drag(ui, &out, axis);
                 self.plot_mouse(ui, &out.response, band, axis, max_zoom);
+                self.edge_marks(ui, &out.response, band, axis, true);
                 self.divider(ui, plot_w, full_h);
                 self.waterfall_area(ui, &snap, band, axis, max_zoom, &out);
             });
@@ -445,6 +447,7 @@ impl RustyAirSdrApp {
             let x = axis.x(f);
             painter.line_segment([pos2(x, rect.top()), pos2(x, rect.bottom())], Stroke::new(1.0, marker));
         }
+        self.edge_marks(ui, &resp, band, axis, false);
         paint_center_arrow(&painter, rect, axis.x(band.center));
         self.marker_handle(&painter, rect, axis.x(channel));
         paint_scales(&painter, rect, self.s.colormap, out.wf_levels, rows_per_sec(look.row_rate, fps), ui.ctx().pixels_per_point(), self.waterfall.rows_since_speed_change());

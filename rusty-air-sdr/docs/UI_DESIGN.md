@@ -216,6 +216,11 @@ second one, so the word must not name the first.
 - **C9. Every number has a unit**, and a time says its zone.
 - **C10. Every control has a name for screen readers and tests**, also when it is drawn without text
   (`named_checkbox`, `widget_info`).
+- **C11. What the picture shows can be moved in the picture.** The edges of the channel on the spectrum and the waterfall are
+  controls of the filter width (`app/plot_mouse/edges.rs`), for the modes in the table of `channel_edges.rs`: those
+  that take a new width without a click. They go the way of the slider, so the slider, the number, the marker and
+  the sound agree. The width is written beside the held edge. The channel and the view do not move, a click still tunes,
+  and the middle of a narrow filter stays free for the channel. A width that cannot be dragged shows no sign of it.
 
 ### Greyed or hidden
 
@@ -394,7 +399,9 @@ one tab inside it.
   channel line, where the handle on the waterfall is, moves the channel (`app/plot_touch/marker.rs`). The start of
   the touch decides it, until the finger is up; a second finger makes it a pinch. The held channel stays under the
   finger: in a view so narrow that the tuning step is wider than 20 points it moves in a tenth or a hundredth of the
-  step. On a low waterfall (a phone on its side) the handle is smaller. Anything else on the plot that a
+  step. On a low waterfall (a phone on its side) the handle is smaller. The edges of the filter
+  have handles on the spectrum, beside the channel and not over the 22 points of its line (`app/plot_mouse/edges.rs`);
+  none when the filter is under 10 points wide, or the spectrum under 60 points high. Anything else on the plot that a
   finger can drag needs a handle that shows, too.
 
 A feature that makes no sense on a phone (docking) is left out on purpose, and the pull request says so.

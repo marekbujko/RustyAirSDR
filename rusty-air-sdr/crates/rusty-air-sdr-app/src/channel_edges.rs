@@ -1,0 +1,202 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
+//! The edges of the channel marker as controls: which setting of a mode an edge belongs to, and the value for a place
+//! of it. Only for the settings that the receiver takes while one listens (`channel_width::is_live`). A mode that is
+//! not in [`rule`] has no edges to drag: its width is fixed, describes the signal (a TV channel), or starts the
+//! receiver again (the link of STL loses its pilot). No egui here.
+
+use crate::channel_width::{is_live, text};
+use rusty_air_sdr_core::{Hz, ModeId, Param, ParamKind};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Low,
+    High,
+}
+
+impl Side {
+    /// -1 or 1.
+    pub fn sign(self) -> f64 {
+        if self == Side::Low { -1.0 } else { 1.0 }
+    }
+}
+
+/// How an edge makes a value: from its distance to the channel line.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum How {
+    /// The width of a filter on both sides of the line: both edges move.
+    Both,
+    /// This edge alone, from a base (Hz).
+    Alone(Hz),
+}
+
+struct Rule {
+    key: &'static str,
+    /// Hz of one unit of the setting.
+    unit: f64,
+    how: How,
+    /// Limits of the receiver that its setting does not tell, Hz.
+    limits: (Hz, Hz),
+}
+
+/// The table of the edges.
+fn rule(mode: ModeId, params: &[Param], side: Side) -> Option<Rule> {
+    let rule = |key, unit, how, limits| Some(Rule { key, unit, how, limits });
+    let any = (0.0, f64::INFINITY);
+    // the edge of a sideband that is away from the line
+    let outer = |lower: bool| (side == Side::Low) == lower;
+    match mode.0 {
+        "am" | "nfm" => rule("bandwidth_khz", 1e3, How::Both, any),
+        "usb" | "lsb" if text(params, "detector") == Some("CW") => rule("cw_width_hz", 1.0, How::Both, any),
+        "usb" | "lsb" => rule(if outer(mode.0 == "lsb") { "high_cut_hz" } else { "low_cut_hz" }, 1.0, How::Alone(0.0), any),
+        // 0 is "the default" there, and the filters are 100 Hz wide or more (`channel_width::of_mode`)
+        "shortwave" => match text(params, "demod")? {
+            "am" => rule("bandwidth", 1.0, How::Both, (100.0, 20e3)),
+            // the low side of CW ends at 650 Hz
+            "cw" => rule("bandwidth", 1.0, How::Both, (100.0, if side == Side::Low { 1_300.0 } else { 20e3 })),
+            d @ ("usb" | "lsb") if outer(d == "lsb") => rule("bandwidth", 1.0, How::Alone(200.0), (100.0, 20e3)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The setting of an edge, None when it cannot be dragged.
+pub fn setting<'a>(mode: ModeId, params: &'a [Param], side: Side) -> Option<&'a Param> {
+    let r = rule(mode, params, side)?;
+    debug_assert!(is_live(mode, r.key));
+    params.iter().find(|p| p.key == r.key)
+}
+
+/// The value of the setting (its key first) that brings the edge to `at`, Hz from the channel line: inside the limits
+/// of the setting, and a round number (10 Hz, or 100 Hz from a width of 5 kHz on).
+pub fn value_at(mode: ModeId, params: &[Param], side: Side, at: Hz) -> Option<(String, String)> {
+    let r = rule(mode, params, side)?;
+    let p = params.iter().find(|p| p.key == r.key)?;
+    // the distance from the line on the side of the filter; past the line it is 0
+    let away = match r.how {
+        How::Both => (at * side.sign()).max(0.0) * 2.0,
+        How::Alone(base) => {
+            let lower = mode.0 == "lsb" || text(params, "demod") == Some("lsb");
+            (at * if lower { -1.0 } else { 1.0 }).max(0.0) - base
+        }
+    };
+    let hz = away.clamp(r.limits.0, r.limits.1);
+    let step = if hz < 5e3 { 10.0 } else { 100.0 };
+    let hz = (hz / step).round() * step;
+    let value = match &p.kind {
+        ParamKind::Float { min, max } => tidy((hz / r.unit).clamp(*min, *max)).to_string(),
+        // a list of widths: the nearest one
+        ParamKind::Choice(all) => {
+            let far = |c: &&String| c.trim().parse::<f64>().map_or(f64::INFINITY, |c| (c * r.unit - away).abs());
+            all.iter().min_by(|a, b| far(a).total_cmp(&far(b)))?.clone()
+        }
+        _ => return None,
+    };
+    Some((r.key.to_owned(), value))
+}
+
+/// The limits of some settings come from 32 bits: 0.04 is 0.03999999910593033 there.
+fn tidy(v: f64) -> f64 {
+    (v * 1e6).round() / 1e6
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::format::channel_band;
+    use Side::{High, Low};
+
+    fn params(mode: &'static str, sets: &[(&str, &str)]) -> Vec<Param> {
+        let mut rx = rusty_air_sdr_modes::registry::receiver(ModeId(mode)).unwrap();
+        for (k, v) in sets {
+            rx.set_param(k, v).unwrap();
+        }
+        rx.params()
+    }
+
+    #[test]
+    fn a_place_of_an_edge_is_a_value_of_its_setting() {
+        const SW: &str = "shortwave";
+        for (mode, sets, side, at, key, value) in [
+            ("am", &[][..], High, 3_000.0, "bandwidth_khz", "6"),
+            ("am", &[], Low, -3_000.0, "bandwidth_khz", "6"),
+            // rounding: 100 Hz of width, 10 Hz for a narrow one
+            ("am", &[], High, 4_621.0, "bandwidth_khz", "9.2"),
+            ("am", &[], High, 1_113.0, "bandwidth_khz", "2.23"),
+            // the limits, and past the line
+            ("am", &[], High, 90e3, "bandwidth_khz", "20"),
+            ("am", &[], High, -4e3, "bandwidth_khz", "0.04"),
+            ("nfm", &[], Low, -8_000.0, "bandwidth_khz", "16"),
+            ("nfm", &[], Low, 100.0, "bandwidth_khz", "1"),
+            ("nfm", &[], High, 21e3, "bandwidth_khz", "40"),
+            // a sideband: each edge is a cut of its own, and LSB is the mirror
+            ("usb", &[], High, 2_404.0, "high_cut_hz", "2400"),
+            ("usb", &[], Low, 316.0, "low_cut_hz", "320"),
+            ("lsb", &[], Low, -2_404.0, "high_cut_hz", "2400"),
+            ("lsb", &[], High, -316.0, "low_cut_hz", "320"),
+            // they cannot cross: 1000 Hz is the last low cut and 1500 Hz the first high one
+            ("usb", &[], Low, 2_900.0, "low_cut_hz", "1000"),
+            ("usb", &[], High, 100.0, "high_cut_hz", "1500"),
+            ("lsb", &[], High, 500.0, "low_cut_hz", "0"),
+            ("lsb", &[], Low, -9e3, "high_cut_hz", "6000"),
+            ("usb", &[("detector", "CW")], High, 170.0, "cw_width_hz", "250"),
+            ("lsb", &[("detector", "CW")], Low, -400.0, "cw_width_hz", "1000"),
+            (SW, &[("demod", "am")], High, 2_500.0, "bandwidth", "5000"),
+            (SW, &[("demod", "am")], High, 0.0, "bandwidth", "100"),
+            (SW, &[("demod", "usb")], High, 2_600.0, "bandwidth", "2400"),
+            (SW, &[("demod", "lsb")], Low, -2_600.0, "bandwidth", "2400"),
+            (SW, &[("demod", "cw")], High, 200.0, "bandwidth", "400"),
+            (SW, &[("demod", "cw")], Low, -900.0, "bandwidth", "1300"),
+        ] {
+            let p = params(mode, sets);
+            assert_eq!(value_at(ModeId(mode), &p, side, at), Some((key.into(), value.into())), "{mode} {sets:?} {side:?} {at}");
+        }
+    }
+
+    /// The receiver takes the value, and the marker then has its edge at the place.
+    #[test]
+    fn the_marker_goes_where_the_edge_was_put() {
+        for (mode, sets, side, at) in [
+            ("am", &[][..], Low, -2_000.0),
+            ("nfm", &[("width", "25 kHz")], High, 5_000.0),
+            ("usb", &[], High, 2_000.0),
+            ("usb", &[], Low, 500.0),
+            ("lsb", &[], High, -500.0),
+            ("lsb", &[], Low, -2_000.0),
+            ("shortwave", &[("demod", "am")], High, 3_000.0),
+            ("shortwave", &[("demod", "usb")], High, 3_000.0),
+            ("shortwave", &[("demod", "lsb")], Low, -3_000.0),
+            ("shortwave", &[("demod", "cw")], Low, -400.0),
+        ] {
+            let mut rx = rusty_air_sdr_modes::registry::receiver(ModeId(mode)).unwrap();
+            for (k, v) in sets {
+                rx.set_param(k, v).unwrap();
+            }
+            let before = channel_band(ModeId(mode), &rx.params());
+            let (k, v) = value_at(ModeId(mode), &rx.params(), side, at).unwrap();
+            rx.set_param(&k, &v).unwrap();
+            let (lo, hi) = channel_band(ModeId(mode), &rx.params());
+            let (moved, other) = if side == Low { (lo, (hi, before.1)) } else { (hi, (lo, before.0)) };
+            assert!((moved - at).abs() < 0.5, "{mode} {side:?}: {lo} {hi}");
+            let alone = matches!(rule(ModeId(mode), &rx.params(), side).unwrap().how, How::Alone(_));
+            assert_eq!(other.0 == other.1, alone, "{mode} {side:?}: the other edge {other:?}");
+        }
+    }
+
+    #[test]
+    fn only_a_live_width_can_be_dragged() {
+        let both = |mode, sets: &[(&str, &str)]| [Low, High].map(|s| setting(ModeId(mode), &params(mode, sets), s).is_some());
+        assert_eq!(both("shortwave", &[("demod", "usb")]), [false, true]);
+        assert_eq!(both("shortwave", &[("demod", "lsb")]), [true, false]);
+        for d in rusty_air_sdr_modes::registry::all() {
+            let m = d.info.id.0;
+            let can = matches!(m, "am" | "nfm" | "usb" | "lsb" | "shortwave");
+            assert_eq!(both(m, &[]), [can; 2], "{m}");
+        }
+        assert_eq!(both("stl", &[("auto_width", "false")]), [false; 2]);
+        // before the receiver is there
+        assert_eq!(value_at(ModeId("am"), &[], High, 1e3), None);
+    }
+}

@@ -7,23 +7,38 @@
 use rusty_air_sdr_core::{Hz, ModeId, Param};
 
 /// The settings that move the edges of the receiver's filter and nothing else. The receiver goes over to the new
-/// filter without a click (`analog/live.rs` in the modes crate), so a control of one of them sends while it is held.
+/// filter without a click (`live.rs` in the dsp crate), so a control of one of them sends while it is held.
 /// Any other setting can start a receiver again, and is sent when the control is let go.
-pub fn is_live(key: &str) -> bool {
-    matches!(key, "bandwidth_khz" | "low_cut_hz" | "high_cut_hz" | "cw_width_hz")
+pub fn is_live(mode: ModeId, key: &str) -> bool {
+    match mode.0 {
+        "am" | "nfm" => key == "bandwidth_khz",
+        "usb" | "lsb" => matches!(key, "low_cut_hz" | "high_cut_hz" | "cw_width_hz"),
+        "shortwave" => key == "bandwidth",
+        _ => false,
+    }
 }
 
 /// The live settings that the receiver uses now: a sideband receiver has two cuts for voice and one width for CW.
-pub fn in_use(params: &[Param]) -> impl Iterator<Item = &Param> {
+pub fn in_use(mode: ModeId, params: &[Param]) -> Vec<Param> {
     let cw = text(params, "detector") == Some("CW");
-    params.iter().filter(move |p| match p.key.as_str() {
+    let used = |key: &str| match key {
         "low_cut_hz" | "high_cut_hz" => !cw,
         "cw_width_hz" => cw,
-        key => is_live(key),
-    })
+        _ => true,
+    };
+    let mut all: Vec<Param> = params.iter().filter(|p| is_live(mode, &p.key) && used(&p.key)).cloned().collect();
+    // a short name beside the slider, and the width in use in place of 0 (the default of the demodulator)
+    if let ("shortwave", Some(p), Some((lo, hi))) = (mode.0, all.first_mut(), of_mode(mode, params, (0.0, 0.0))) {
+        p.label = "Filter (Hz)".into();
+        if p.value.trim().parse() == Ok(0.0) {
+            // the low side of CW can end before the high one
+            p.value = if lo < 0.0 && hi > 0.0 { 2.0 * hi } else { hi - lo }.to_string();
+        }
+    }
+    all
 }
 
-fn text<'a>(params: &'a [Param], key: &str) -> Option<&'a str> {
+pub(crate) fn text<'a>(params: &'a [Param], key: &str) -> Option<&'a str> {
     params.iter().find(|p| p.key == key).map(|p| p.value.trim())
 }
 
@@ -126,11 +141,13 @@ mod tests {
 
     #[test]
     fn the_widths_in_use() {
-        let keys = |mode, sets: &[(&str, &str)]| in_use(&params(mode, sets)).map(|p| p.key.clone()).collect::<Vec<_>>();
+        let keys = |mode, sets: &[(&str, &str)]| in_use(ModeId(mode), &params(mode, sets)).into_iter().map(|p| p.key).collect::<Vec<_>>();
         assert_eq!(keys("am", &[]), ["bandwidth_khz"]);
         assert_eq!(keys("nfm", &[]), ["bandwidth_khz"]);
         assert_eq!(keys("usb", &[]), ["low_cut_hz", "high_cut_hz"]);
         assert_eq!(keys("lsb", &[("detector", "CW")]), ["cw_width_hz"]);
+        let sw = in_use(ModeId("shortwave"), &params("shortwave", &[("demod", "usb")]));
+        assert_eq!((sw[0].key.as_str(), sw[0].value.as_str()), ("bandwidth", "2700"));
         assert!(keys("fm", &[]).is_empty() && keys("dvb", &[]).is_empty());
     }
 }

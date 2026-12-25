@@ -1,0 +1,198 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
+//! A finger on the handles beside the channel: the filter gets wider or narrower.
+
+use super::*;
+use crate::app::central::Axis;
+use crate::app::plot_touch::marker::{GRAB_X, Grab};
+use crate::channel_edges::Side;
+use crate::format::channel_band;
+
+/// `mode` on 100.02 MHz with the settings of its receiver, the view 2.4 MHz / `zoom` wide.
+fn rig(mode: &'static str, sets: &[(&str, &str)], zoom: f32) -> Rig {
+    let mut r = Rig::new();
+    r.app.s.mode = ModeId(mode);
+    let mut rx = registry::receiver(ModeId(mode)).unwrap();
+    for (k, v) in sets {
+        rx.set_param(k, v).unwrap();
+    }
+    let snap = Arc::make_mut(&mut r.app.snap);
+    (snap.mode, snap.params) = (Some(ModeId(mode)), rx.params());
+    (r.app.s.zoom, r.app.s.offset, r.app.s.tune_step) = (zoom, 20_000.0, 100.0);
+    r.run(vec![]);
+    r.run(vec![]);
+    r
+}
+
+/// The engine has the settings of the app now.
+fn answer(r: &mut Rig) {
+    let mode = r.app.s.mode;
+    let mut rx = registry::receiver(mode).unwrap();
+    for (k, v) in r.app.s.params.get(mode.0).into_iter().flatten() {
+        rx.set_param(k, v).unwrap();
+    }
+    Arc::make_mut(&mut r.app.snap).params = rx.params();
+}
+
+fn handles(r: &Rig) -> Vec<(Side, egui::Rect, Pos2)> {
+    let (view, x) = (r.view(), r.app.geom.x);
+    r.app.edge_handles(r.app.geom.spectrum.unwrap(), r.app.band(), Axis { view, x0: x.0, x1: x.1 })
+}
+
+fn handle(r: &Rig, side: Side) -> Pos2 {
+    handles(r).into_iter().find(|h| h.0 == side).unwrap_or_else(|| panic!("no handle {side:?}")).1.center()
+}
+
+fn hz(r: &Rig, points: f32) -> f64 {
+    let (v, x) = (r.view(), r.app.geom.x);
+    f64::from(points) * v.rate / f64::from(x.1 - x.0)
+}
+
+fn value(r: &Rig, key: &str) -> f64 {
+    r.app.s.params[r.app.s.mode.0][key].parse().unwrap()
+}
+
+#[test]
+fn a_finger_on_a_handle_moves_the_edge_and_nothing_else() {
+    for (mode, side, dx, key, was, unit) in [
+        ("am", Side::High, 25.0, "bandwidth_khz", 10_000.0, 1e3),
+        ("am", Side::Low, 25.0, "bandwidth_khz", 10_000.0, 1e3),
+        ("nfm", Side::Low, -20.0, "bandwidth_khz", 12_500.0, 1e3),
+        ("usb", Side::High, 20.0, "high_cut_hz", 3_000.0, 1.0),
+        ("lsb", Side::Low, -20.0, "high_cut_hz", 3_000.0, 1.0),
+    ] {
+        let mut r = rig(mode, &[], 64.0);
+        let (view, a) = (r.view(), handle(&r, side));
+        r.finger(TouchPhase::Start, a);
+        assert_eq!((r.app.mobile.grab, r.app.extras.edges.held()), (Grab::Edge, Some(side)), "{mode}: held at once");
+        let mut last = None;
+        for k in 1..=5 {
+            r.finger(TouchPhase::Move, a + vec2(dx * k as f32 / 5.0, 5.0));
+            if k >= 2 {
+                let now = value(&r, key);
+                assert!(last != Some(now), "{mode}: live");
+                last = Some(now);
+                // the marker goes with the finger before the engine answers
+                let (lo, hi) = r.app.channel_band();
+                assert!((hi - lo - (channel_width(mode, key, now * unit))).abs() < 1.0, "{mode}: {lo} {hi} for {now}");
+            }
+        }
+        r.finger(TouchPhase::End, a + vec2(dx, 5.0));
+        answer(&mut r);
+        r.run(vec![]);
+        let k = if key == "bandwidth_khz" { 2.0 } else { 1.0 };
+        let want = was + k * hz(&r, dx) * side.sign();
+        assert!((value(&r, key) * unit - want).abs() <= 51.0, "{mode}: {} for {want}", value(&r, key));
+        assert_eq!((r.app.s.offset, r.app.s.center, r.view()), (20_000.0, 100e6, view), "{mode}");
+        assert_eq!((r.app.mobile.grab, r.app.extras.edges.held()), (Grab::None, None), "{mode}: let go");
+    }
+}
+
+/// The width of the marker for a value of `key` in Hz, with the other cut as it is at the start.
+fn channel_width(mode: &str, key: &str, hz: f64) -> f64 {
+    assert!(mode.ends_with("sb") == (key == "high_cut_hz"));
+    if key == "high_cut_hz" { hz - 200.0 } else { hz }
+}
+
+#[test]
+fn the_handles_leave_the_marker_and_the_view_free() {
+    let mut r = rig("am", &[], 64.0);
+    // 2 points inside the marker's place it is the marker, on the spectrum too
+    let line = pos2(r.x(100.02e6), handle(&r, Side::High).y);
+    r.finger(TouchPhase::Start, line + vec2(GRAB_X - 2.0, 0.0));
+    assert!(matches!(r.app.mobile.grab, Grab::Marker(_)));
+    r.finger(TouchPhase::End, line);
+    r.run(vec![]);
+    r.app.s.offset = 20_000.0;
+    r.run(vec![]);
+    // above and below a handle, and on the waterfall, the finger moves the view
+    let h = handles(&r)[1].1;
+    for p in [pos2(h.center().x, h.top() - 3.0), pos2(h.center().x, h.bottom() + 3.0), pos2(h.center().x, r.app.geom.waterfall.unwrap().center().y)] {
+        let before = r.view().center;
+        r.drag(p, p + vec2(-30.0, 0.0));
+        // the first points do not count: they could be a tap
+        assert!((r.view().center - before - hz(&r, 30.0)).abs() < hz(&r, 8.0), "{p:?}");
+        r.drag(p, p + vec2(30.0, 0.0));
+    }
+    assert!(r.app.s.params.is_empty() && r.app.s.offset == 20_000.0);
+    // a tap on a handle tunes there
+    let p = handle(&r, Side::High);
+    let f = 20_000.0 + hz(&r, p.x - r.x(100.02e6));
+    r.tap(p);
+    assert!((r.app.s.offset - f).abs() < 200.0, "{} for {f}", r.app.s.offset);
+}
+
+#[test]
+fn a_narrow_filter_has_handles_away_from_the_line_and_a_line_has_none() {
+    let mut r = rig("am", &[("bandwidth_khz", "2")], 64.0);
+    let (line, w) = (r.x(100.02e6), 2_000.0 / hz(&r, 1.0));
+    assert!((10.0..20.0).contains(&w), "{w}");
+    let all = handles(&r);
+    assert_eq!(all.len(), 2);
+    assert!(all[0].1.right() <= line - GRAB_X && all[1].1.left() >= line + GRAB_X);
+    // the edge goes with the finger, from where it was
+    let a = handle(&r, Side::High);
+    r.drag(a, a + vec2(40.0, 0.0));
+    let want = 2_000.0 + 2.0 * hz(&r, 40.0);
+    assert!((1e3 * value(&r, "bandwidth_khz") - want).abs() <= 51.0, "{}", value(&r, "bandwidth_khz"));
+    // the whole band: the filter is a line, and a finger beside it moves the view
+    let r = rig("am", &[], 2.0);
+    assert!(handles(&r).is_empty());
+    // no width to change, the identify tool, and an edge that is not on the screen
+    assert!(handles(&rig("fm", &[], 4.0)).is_empty());
+    let mut r = rig("usb", &[], 64.0);
+    r.app.identify_tool = true;
+    assert!(handles(&r).is_empty());
+    let mut r = rig("am", &[], 64.0);
+    r.app.view_pan = 60_000.0;
+    r.run(vec![]);
+    assert!(handles(&r).is_empty());
+}
+
+#[test]
+fn a_second_finger_lets_the_edge_go() {
+    let mut r = rig("am", &[], 64.0);
+    let a = handle(&r, Side::High);
+    r.finger(TouchPhase::Start, a);
+    r.finger(TouchPhase::Move, a + vec2(20.0, 0.0));
+    let had = value(&r, "bandwidth_khz");
+    r.run(vec![Rig::touch(2, TouchPhase::Start, a + vec2(-100.0, 0.0))]);
+    for k in 1..=4 {
+        r.run(vec![Rig::touch(2, TouchPhase::Move, a + vec2(-100.0 - 10.0 * k as f32, 0.0))]);
+    }
+    assert!(r.app.s.zoom > 66.0, "a pinch: {}", r.app.s.zoom);
+    assert_eq!((r.app.mobile.grab, r.app.extras.edges.held()), (Grab::View, None));
+    r.run(vec![Rig::touch(2, TouchPhase::End, a + vec2(-140.0, 0.0))]);
+    r.finger(TouchPhase::Move, a + vec2(60.0, 0.0));
+    r.finger(TouchPhase::End, a + vec2(60.0, 0.0));
+    assert_eq!((value(&r, "bandwidth_khz"), r.app.s.offset), (had, 20_000.0));
+}
+
+/// The system takes the touch away (a call comes in): no end of it, only the pointer goes.
+#[test]
+fn a_touch_that_is_taken_away_lets_the_edge_go() {
+    let mut r = rig("am", &[], 64.0);
+    let a = handle(&r, Side::High);
+    r.finger(TouchPhase::Start, a);
+    r.finger(TouchPhase::Move, a + vec2(20.0, 0.0));
+    let had = value(&r, "bandwidth_khz");
+    r.run(vec![Rig::touch(1, TouchPhase::Cancel, a), Event::PointerGone]);
+    r.run(vec![]);
+    assert_eq!((r.app.mobile.grab, r.app.extras.edges.held(), value(&r, "bandwidth_khz")), (Grab::None, None, had));
+}
+
+/// Fingers in the desktop layout have no handles, as they have none for the marker: a drag there moves the view.
+#[test]
+fn the_desktop_layout_has_no_handles() {
+    let mut r = rig("am", &[], 64.0);
+    r.app.s.prefs.phone = crate::prefs::PhoneLayout::Off;
+    r.run(vec![]);
+    r.run(vec![]);
+    assert!(!r.app.mobile.on && handles(&r).is_empty());
+    let (lo, hi) = channel_band(ModeId("am"), &r.app.snap.params);
+    assert_eq!((lo, hi), (-5_000.0, 5_000.0));
+    let a = pos2(r.x(100.02e6 + hi), r.app.geom.spectrum.unwrap().center().y);
+    r.drag(a, a + vec2(-15.0, 0.0));
+    assert!(r.app.s.params.is_empty() && r.app.s.offset == 20_000.0);
+}

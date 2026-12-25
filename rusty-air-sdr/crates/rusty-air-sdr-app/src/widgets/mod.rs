@@ -29,7 +29,7 @@ pub mod margin;
 pub mod mode_picker;
 pub mod images;
 pub mod outputs;
-mod param_edit;
+pub(crate) mod param_edit;
 pub mod sound_output;
 pub mod radio_settings;
 pub mod region;

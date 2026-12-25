@@ -7,7 +7,7 @@
 //! milliseconds later, so its answers are older than the control: they must not pull it back.
 
 /// The engine has this long to report a value that was sent, seconds. Then its own value counts (it refused).
-const ANSWER_TIME: f64 = 0.6;
+pub(crate) const ANSWER_TIME: f64 = 0.6;
 
 /// One setting.
 #[derive(Default)]
@@ -23,7 +23,7 @@ pub(super) struct ParamEdit {
 }
 
 /// The same number (the receiver keeps fewer digits), or the same text.
-fn same(a: &str, b: &str) -> bool {
+pub(crate) fn same(a: &str, b: &str) -> bool {
     match (a.trim().parse::<f64>(), b.trim().parse::<f64>()) {
         (Ok(a), Ok(b)) => (a - b).abs() <= 1e-5 * a.abs().max(b.abs()),
         _ => a == b,
@@ -41,10 +41,14 @@ impl ParamEdit {
             return;
         }
         if let Some((v, until)) = &self.sent {
-            if !same(v, engine) && now < *until {
+            let taken = same(v, engine);
+            if !taken && now < *until {
                 return;
             }
             self.sent = None;
+            if !taken {
+                self.value = engine.to_owned(); // refused
+            }
         }
         if self.seen != engine {
             self.seen = engine.to_owned();
@@ -94,9 +98,14 @@ mod tests {
         let mut e = ParamEdit::new("10");
         e.value = "11".into();
         assert!(e.send_live(0.0));
-        e.follow("9", 0.1);
+        e.follow("10", 0.1);
         assert_eq!(e.value, "11");
-        e.follow("9", 1.0);
+        e.follow("10", 1.0);
+        assert_eq!(e.value, "10");
+        // the engine has another value meanwhile
+        e.value = "12".into();
+        assert!(e.send_live(2.0));
+        e.follow("9", 3.0);
         assert_eq!(e.value, "9");
     }
 }

@@ -272,3 +272,83 @@ fn survives_abuse() {
     abuse(&mut rx);
     assert!(rx.set_param("channel", "NaN").is_err() || rx.listener().channel().is_finite());
 }
+
+/// The filter width moves while one listens (the slider, or an edge of the channel on the spectrum): no click and no
+/// gap, and after it the sound of a receiver that had the width from its start.
+#[test]
+fn the_width_changes_without_a_click() {
+    const BLOCK: usize = 2_048;
+    let step = |a: &[f32]| a.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
+    // of 5 ms: five periods of the tone
+    let level = |a: &[f32]| {
+        let rms = |c: &[f32]| (c.iter().map(|v| v * v).sum::<f32>() / c.len() as f32).sqrt();
+        a.chunks_exact(240).map(rms).fold((f32::MAX, 0.0f32), |(l, h), v| (l.min(v), h.max(v)))
+    };
+    for (demod, from, to) in [
+        ("am", 9_000.0, 4_000.0),
+        ("am", 3_000.0, 16_000.0),
+        ("usb", 2_700.0, 1_500.0),
+        ("usb", 1_500.0, 4_000.0),
+        ("lsb", 2_700.0, 1_500.0),
+        ("cw", 800.0, 2_400.0),
+    ] {
+        // AM with 50 % of 1 kHz, or a carrier that gives a note of 1 kHz
+        let hz = match demod {
+            "lsb" => -1_000.0,
+            "cw" => 300.0,
+            _ => 1_000.0,
+        };
+        let mut n = 0u64;
+        let mut iq = || -> Vec<Complex32> {
+            (0..BLOCK)
+                .map(|_| {
+                    n += 1;
+                    let p = std::f64::consts::TAU * (hz * n as f64 / RATE).fract();
+                    if demod == "am" {
+                        Complex32::new(0.1 * (1.0 + 0.5 * p.sin()) as f32, 0.0)
+                    } else {
+                        Complex32::from_polar(0.1, p as f32)
+                    }
+                })
+                .collect()
+        };
+        let new = |bw: f64| {
+            let mut rx = ShortwaveReceiver::new();
+            rx.set_param("demod", demod).unwrap();
+            rx.set_param("bandwidth", &bw.to_string()).unwrap();
+            rx
+        };
+        let (mut rx, mut fresh) = (new(from), new(to));
+        let mut run = |sets: &mut dyn FnMut(usize, &mut ShortwaveReceiver), blocks: usize| {
+            let (mut a, mut b) = (Vec::new(), Vec::new());
+            for i in 0..blocks {
+                sets(i, &mut rx);
+                let x = iq();
+                for (rx, to) in [(&mut rx, &mut a), (&mut fresh, &mut b)] {
+                    let mut out = RxOutput::default();
+                    rx.process(&x, &mut out);
+                    to.extend(out.audio.into_iter().flat_map(|a| a.samples));
+                }
+            }
+            (a, b)
+        };
+        let (steady, _) = run(&mut |_, _| (), 150);
+        let steady = &steady[steady.len() - 24_000..];
+        let (moving, _) = run(
+            &mut |i, rx| {
+                if i < 25 {
+                    let v = from + (to - from) * (i + 1) as f64 / 25.0;
+                    rx.set_param("bandwidth", &v.to_string()).unwrap();
+                }
+            },
+            35,
+        );
+        let ((s, l), (s2, l2)) = ((step(steady), level(steady)), (step(&moving), level(&moving)));
+        println!("{demod} {from} to {to}: steady step {s:.4} level {l:.4?}, moving step {s2:.4} level {l2:.4?}");
+        assert!(s2 < 1.35 * s, "{demod}: a step of {s2} against {s}");
+        assert!(l2.0 > 0.8 * l.0 && l2.1 < 1.2 * l.1, "{demod}: {l2:?} against {l:?}");
+        let (a, b) = run(&mut |_, _| (), 150);
+        let worst = a[a.len() - 4_800..].iter().zip(&b[b.len() - 4_800..]).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+        assert!(worst < 2e-3, "{demod}: {worst} from a new receiver");
+    }
+}

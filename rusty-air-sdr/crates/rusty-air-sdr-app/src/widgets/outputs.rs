@@ -58,13 +58,13 @@ impl ParamsPanel {
                     let salt = ("param", mode.0, p.key.as_str());
                     if narrow {
                         let lbl = ui.add(egui::Label::new(&p.label).wrap()).on_hover_text(&p.key).id;
-                        if ui.horizontal_wrapped(|ui| param_control(ui, salt, lbl, p, edit)).inner {
+                        if ui.horizontal_wrapped(|ui| param_control(ui, salt, lbl, (mode, p), edit)).inner {
                             changed.push((p.key.clone(), edit.value.clone()));
                         }
                         ui.add_space(4.0);
                     } else {
                         let lbl = ui.label(&p.label).on_hover_text(&p.key).id;
-                        if param_control(ui, salt, lbl, p, edit) {
+                        if param_control(ui, salt, lbl, (mode, p), edit) {
                             changed.push((p.key.clone(), edit.value.clone()));
                         }
                         ui.end_row();
@@ -107,7 +107,7 @@ impl ParamsPanel {
         let lbl = named.unwrap_or_else(|| ui.label(&p.label).id);
         // the slider takes what the name and the number leave
         ui.spacing_mut().slider_width = (width - (ui.cursor().left() - from) - VALUE_W).max(60.0);
-        param_control(ui, ("width", mode.0, p.key.as_str()), lbl, p, edit).then(|| edit.value.clone())
+        param_control(ui, ("width", mode.0, p.key.as_str()), lbl, (mode, p), edit).then(|| edit.value.clone())
     }
 }
 
@@ -116,9 +116,9 @@ const VALUE_W: f32 = 62.0;
 
 /// The control of a setting. Returns true when the value is to be sent: while a live setting (`channel_width::is_live`)
 /// is held too, else when the control is let go.
-fn param_control(ui: &mut Ui, id: impl Hash + Copy + std::fmt::Debug, lbl: egui::Id, p: &Param, edit: &mut ParamEdit) -> bool {
+fn param_control(ui: &mut Ui, id: impl Hash + Copy + std::fmt::Debug, lbl: egui::Id, (mode, p): (ModeId, &Param), edit: &mut ParamEdit) -> bool {
     let now = ui.input(|i| i.time);
-    let live = channel_width::is_live(&p.key) && matches!(p.kind, ParamKind::Float { .. } | ParamKind::Int { .. });
+    let live = channel_width::is_live(mode, &p.key) && matches!(p.kind, ParamKind::Float { .. } | ParamKind::Int { .. });
     edit.follow(&p.value, now);
     let hand = param_widget(ui, id, (&p.label, lbl), &p.kind, &mut edit.value, live);
     if !live {

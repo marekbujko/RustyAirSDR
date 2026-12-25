@@ -29,7 +29,7 @@ impl RustyAirSdrApp {
         if self.snap.mode != Some(self.s.mode) {
             return Vec::new();
         }
-        channel_width::in_use(&self.snap.params).cloned().collect()
+        channel_width::in_use(self.s.mode, &self.snap.params)
     }
 
     /// Under the waterfall (portrait). Nothing for a mode without such a setting.

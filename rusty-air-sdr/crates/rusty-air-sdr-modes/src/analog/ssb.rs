@@ -7,12 +7,11 @@
 //! pitch. In the LSB mode the signal is mirrored first (CW-L), so the note
 //! falls as the signal rises.
 
-use super::live::{ChannelFilter, LiveFilter};
 use super::voice::{FS, Meter, clean, float_param, number, push_audio};
 use rusty_air_sdr_core::{Complex32, Error, ModeId, Param, Receiver, Result, RxOutput, RxStatus};
 use rusty_air_sdr_dsp::fir::lowpass_taps;
 use rusty_air_sdr_dsp::util::mean_power;
-use rusty_air_sdr_dsp::{Agc, ComplexFir, Nco, Sideband, SsbDemod};
+use rusty_air_sdr_dsp::{Agc, ComplexFir, LiveFilter, Nco, Sideband, SsbDemod};
 
 const SSB_LOW: f32 = 200.0;
 const SSB_HIGH: f32 = 3_000.0;
@@ -58,39 +57,6 @@ impl Config {
         } else {
             self.high_hz - self.low_hz
         }
-    }
-}
-
-impl ChannelFilter for ComplexFir {
-    const HISTORY: usize = 4_096;
-    fn run(&mut self, iq: &[Complex32], out: &mut Vec<Complex32>) {
-        self.process(iq, out);
-    }
-    fn delay(&self) -> f32 {
-        ComplexFir::delay(self)
-    }
-    fn settle(&self) -> usize {
-        self.taps().len()
-    }
-}
-
-/// The Weaver demodulator is a filter whose output is the analytic signal of the sound. All widths have the same
-/// delay, but each centre turns the phase by another angle.
-impl ChannelFilter for SsbDemod {
-    const HISTORY: usize = 4_096;
-    fn run(&mut self, iq: &[Complex32], out: &mut Vec<Complex32>) {
-        out.clear();
-        out.extend(iq.iter().map(|&x| self.analytic_sample(x)));
-    }
-    fn delay(&self) -> f32 {
-        self.centre_and_delay().1
-    }
-    fn settle(&self) -> usize {
-        2 * self.centre_and_delay().1 as usize + 1
-    }
-    fn turn(&self) -> f32 {
-        let (centre, delay) = self.centre_and_delay();
-        (std::f64::consts::TAU * (centre * f64::from(delay) / f64::from(FS)).fract()) as f32
     }
 }
 
