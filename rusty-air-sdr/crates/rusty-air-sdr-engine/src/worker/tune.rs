@@ -198,7 +198,8 @@ impl Worker {
             }
             (Some(Going::Center(w)), Err(e)) => {
                 self.error = Some(format!("tune: {e}"));
-                // the centre is the one of before: a pair still goes to its frequency, or the channel stays
+                // Keep the actual centre for a reopen too: the offset below is relative to it.
+                self.center = Some(self.tuned_center());
                 match w.offset.and_then(|o| self.pair_offset(w.center, o)) {
                     Some(o) => self.hand_offset(o),
                     // a move that it asked for meanwhile was not made (`apply_retune`)
@@ -252,19 +253,14 @@ impl Worker {
         }
     }
 
-    /// A tap or a receiver tunes: it comes after what the user asked for. `center`: it gives a new centre, so the one
-    /// that waits is not tuned any more.
+    /// A tap or a receiver takes over. Finish the tune already in the radio, but discard any queued pan:
+    /// a scanner's offset alone refers to the current band. A centre alone keeps the user's last offset.
     pub(super) fn end_hand_tune(&mut self, center: bool) {
         self.finish_tune();
         self.hand.tuned = None;
-        if center {
-            if let Some(o) = self.hand.waits.take().and_then(|w| w.offset) {
-                self.set_offset(o);
-            }
-        } else if self.hand.waits.is_some() {
-            self.hand_tune();
-            self.finish_tune();
-            self.hand.tuned = None;
+        let offset = self.hand.waits.take().and_then(|w| w.offset);
+        if center && let Some(o) = offset {
+            self.set_offset(o);
         }
         self.hand.by_hand = false;
         self.hand.settle = 0;

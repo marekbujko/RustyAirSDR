@@ -104,7 +104,8 @@ impl RustyAirSdrApp {
         let mut view = FreqView { zoom: self.s.zoom, pan: self.view_pan };
         if resp.dragged_by(PointerButton::Secondary) || resp.dragged_by(PointerButton::Middle) {
             // at the edge of the band the rest of the drag is for the radio, as with a finger
-            let (v, rest) = drag_view(view, band, -f64::from(resp.drag_delta().x) * k, max_zoom);
+            let travel = self.kept.travel(self.s.center, self.s.offset);
+            let (v, rest) = drag_view(view, band, -f64::from(resp.drag_delta().x) * k, max_zoom, travel);
             view = v;
             self.move_radio(rest, k);
             ui.ctx().set_cursor_icon(CursorIcon::Grabbing);

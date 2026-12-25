@@ -31,8 +31,11 @@ const TOUCH_MEMORY: f64 = 0.6;
 /// The view after a drag of `dx_hz` (the picture moves with the finger),
 /// and the part of the drag that the view could not make (Hz): the centre
 /// of a radio moves by that part.
-pub(super) fn drag_view(view: FreqView, band: Band, dx_hz: f64, max_zoom: f32) -> (FreqView, f64) {
-    let moved = view.panned(band, dx_hz, max_zoom);
+pub(super) fn drag_view(view: FreqView, band: Band, dx_hz: f64, max_zoom: f32, travel: f64) -> (FreqView, f64) {
+    // Reverse the part that moved the radio first. Otherwise a zoomed view can
+    // return to its starting position with the station still outside the band.
+    let back = (-travel).clamp(dx_hz.min(0.0), dx_hz.max(0.0));
+    let moved = view.panned(band, dx_hz - back, max_zoom);
     let done = moved.pan - view.clamped(band, max_zoom).pan;
     (moved, dx_hz - done)
 }
@@ -71,7 +74,8 @@ impl RustyAirSdrApp {
             return true;
         }
         if touching && resp.dragged_by(PointerButton::Primary) && !self.identify_tool {
-            let (v, rest) = drag_view(view, band, -f64::from(resp.drag_delta().x) * k, max_zoom);
+            let travel = self.kept.travel(self.s.center, self.s.offset);
+            let (v, rest) = drag_view(view, band, -f64::from(resp.drag_delta().x) * k, max_zoom, travel);
             self.set_view(v);
             self.move_radio(rest, k);
             return true;
@@ -95,14 +99,14 @@ mod tests {
         let band = Band { center: 100e6, rate: 2.0e6 };
         // zoom 4: the view is 500 kHz wide and can move 750 kHz to each side
         let v = FreqView { zoom: 4.0, pan: 0.0 };
-        let (moved, rest) = drag_view(v, band, 100e3, 64.0);
+        let (moved, rest) = drag_view(v, band, 100e3, 64.0, 0.0);
         assert!((moved.pan - 100e3).abs() < 1.0 && rest.abs() < 1.0);
         // a long drag: the view stops at the edge, the rest is for the radio
-        let (moved, rest) = drag_view(v, band, 1.0e6, 64.0);
+        let (moved, rest) = drag_view(v, band, 1.0e6, 64.0, 0.0);
         assert!((moved.pan - 750e3).abs() < 1.0, "{}", moved.pan);
         assert!((rest - 250e3).abs() < 1.0, "{rest}");
         // the whole band on the screen: all of the drag is for the radio
-        let (moved, rest) = drag_view(FreqView { zoom: 1.0, pan: 0.0 }, band, -300e3, 64.0);
+        let (moved, rest) = drag_view(FreqView { zoom: 1.0, pan: 0.0 }, band, -300e3, 64.0, 0.0);
         assert!(moved.pan.abs() < 1.0 && (rest + 300e3).abs() < 1.0);
     }
 }

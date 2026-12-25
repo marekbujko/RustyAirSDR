@@ -111,6 +111,26 @@ fn out_and_back_in_one_drag_is_the_same_station() {
 }
 
 #[test]
+fn a_zoomed_drag_back_from_either_edge_recovers_the_station() {
+    for sign in [-1.0, 1.0] {
+        let mut r = radio("nfm", 1.25, sign * 900e3);
+        let station = listens(&r);
+        let start = r.in_waterfall(r.view().center);
+        r.finger(TouchPhase::Start, start);
+        for k in 1..=20 {
+            r.finger(TouchPhase::Move, start + vec2(sign as f32 * k as f32 * 5.0, 0.0));
+        }
+        assert!(r.app.kept.edge);
+        for k in (0..20).rev() {
+            r.finger(TouchPhase::Move, start + vec2(sign as f32 * k as f32 * 5.0, 0.0));
+        }
+        assert_eq!(listens(&r), station);
+        assert!(!r.app.kept.edge);
+        r.finger(TouchPhase::End, start);
+    }
+}
+
+#[test]
 fn a_wide_channel_stays_whole_in_the_band() {
     for (mode, most) in [("fm", 980e3), ("adsb", 200e3)] {
         let mut r = radio(mode, 1.0, 0.0);

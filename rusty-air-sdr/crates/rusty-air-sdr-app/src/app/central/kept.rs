@@ -44,6 +44,11 @@ struct Held {
 }
 
 impl Kept {
+    /// Centre movement since this drag first reached a band edge.
+    pub(in crate::app) fn travel(&self, center: Hz, offset: Hz) -> Hz {
+        self.held.filter(|h| h.last == (center, offset)).map_or(0.0, |h| center - (h.freq - h.offset))
+    }
+
     /// The radio went to another centre than the asked one: `from` (centre, offset) is `to` now. That is no other way
     /// to tune: the frequency of this touch is still remembered.
     pub(super) fn follow(&mut self, from: (Hz, Hz), to: (Hz, Hz)) {
