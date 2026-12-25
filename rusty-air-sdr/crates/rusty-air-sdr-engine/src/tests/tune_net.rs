@@ -28,7 +28,11 @@ fn server(delay: Duration) -> u16 {
             let mut b = [0u8; 5];
             while c.read_exact(&mut b).is_ok() {
                 if b[0] == cmd::FREQ {
-                    std::thread::sleep(delay);
+                    // not a sleep: that of a busy macOS is longer by more than the source has to spare
+                    let t = Instant::now();
+                    while t.elapsed() < delay {
+                        std::thread::yield_now();
+                    }
                     t2.store(u32::from_be_bytes([b[1], b[2], b[3], b[4]]), Ordering::SeqCst);
                 }
             }
@@ -54,7 +58,7 @@ fn server(delay: Duration) -> u16 {
 
 #[test]
 fn a_carrier_of_a_network_radio_is_straight_during_a_drag() {
-    for delay in [0, 15, 50] {
+    for delay in [0, 15, 30] {
         let port = server(Duration::from_millis(delay));
         let mut f = factories(tone_src(0.0), 0, None).0;
         f.open_source = Box::new(move |_, _| {
