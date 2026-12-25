@@ -8,7 +8,9 @@
 //!   retune by a tap does (`Worker::restart_at`);
 //! * a smaller move keeps both, and the phase goes on;
 //! * when the small moves add up to another signal, the receiver forgets the one of before (`Receiver::moved`): at once
-//!   for a single step, at rest for a drag. A digital receiver then does not join two half messages;
+//!   for a single step and for the start of a drag, and at rest for the rest of it. A digital receiver then does not
+//!   join two half messages. How far the same signal reaches is much less than the width where the filters go on: the
+//!   next FM station is 100 kHz away, half the width of a channel ([`same_signal`]);
 //! * a new centre with an offset that takes back its move leaves the channel where it is: nothing starts again.
 
 use super::*;
@@ -17,6 +19,17 @@ use super::*;
 pub(super) const REST: Duration = Duration::from_millis(250);
 /// A smaller move is a rounding of the radio's frequency.
 const SAME_HZ: f64 = 1.5;
+/// Part of the channel's width in which the channel is on the same signal, to each side: under half of the smallest
+/// distance of two stations (50 kHz of 200 for FM broadcast, 5 of 10 for AM, 6.25 of 12.5 for voice radio).
+const SAME_FRAC: f64 = 0.2;
+
+/// How far the channel can move, Hz, while the state of the receiver is still of the same signal. Voice only: a name, a
+/// call. All others start again with each real move, as after any retune: they collect a slot, a picture or a mean over
+/// a time, and many tell the frequency of a signal from the tuning at the end of it.
+fn same_signal(info: &rusty_air_sdr_core::ModeInfo) -> Hz {
+    let voice = matches!(info.id.0, "fm" | "nfm" | "am" | "usb" | "lsb") || rusty_air_sdr_modes::outputs::of(info.id).calls;
+    if voice { info.bandwidth * SAME_FRAC } else { SAME_HZ }
+}
 
 /// Where the receiver listens, and since when.
 #[derive(Default)]
@@ -44,6 +57,16 @@ impl Moves {
 }
 
 impl Worker {
+    /// The offset of a pair (`Command::SetTuning`) from the centre in use, which can be another than the asked `center`:
+    /// a radio refuses one, or takes the nearest that it has. None: that frequency is not in the band.
+    pub(super) fn pair_offset(&self, center: Hz, offset: Hz) -> Option<Hz> {
+        let off = center - self.tuned_center();
+        if off.abs() <= 0.5 {
+            return Some(offset);
+        }
+        Some(offset + off).filter(|o| band::in_band(*o, self.rate))
+    }
+
     /// The user's offset `o`, from the centre that is in use.
     pub(super) fn hand_offset(&mut self, o: Hz) {
         self.end_calls_before(self.tuned_center() + o);
@@ -52,16 +75,23 @@ impl Worker {
 
     /// The width in which the channel is on the same signal, to each side.
     fn same_signal(&self) -> Hz {
-        self.mode_info().map_or(0.0, |i| i.bandwidth) / 2.0
+        self.mode_info().map_or(SAME_HZ, same_signal)
     }
 
     /// The channel goes to the frequency `to`. When that is another signal the calls on the air end, while the engine
     /// still knows their frequency. A channel that keeps its frequency while the radio moves keeps its calls.
+    /// During a drag that left the signal the calls end at rest ([`Self::forget_signal`]), or before a jump.
     pub(super) fn end_calls_before(&mut self, to: Hz) {
-        let m = &self.moves;
-        if !m.due && m.state_of.or(m.told).is_none_or(|f| (to - f).abs() > self.same_signal()) {
+        let (m, far) = (&self.moves, |f: Hz, most: Hz| (to - f).abs() > most);
+        let jump = self.jump_hz().zip(m.told).is_some_and(|(most, f)| far(f, most));
+        if jump || !m.due && m.state_of.or(m.told).is_none_or(|f| far(f, self.same_signal())) {
             self.end_calls();
         }
+    }
+
+    /// A move over this is to another channel: the filters start again.
+    fn jump_hz(&self) -> Option<Hz> {
+        self.pipeline.as_ref().map(|p| p.channel.out_rate() / 2.0)
     }
 
     /// The channel at `o` from the centre, which can be a new one too.
@@ -69,9 +99,10 @@ impl Worker {
         let was_moving = self.moves.moving();
         self.moves.at = Some(Instant::now());
         let now = self.tuned_center() + o;
+        let jump = self.jump_hz().unwrap_or(0.0);
         let (Some(told), Some(p)) = (self.moves.told, self.pipeline.as_mut()) else { return self.restart_at(o) };
         let step = (now - told).abs();
-        if step > p.channel.out_rate() / 2.0 {
+        if step > jump {
             return self.restart_at(o);
         }
         self.offset = o;
@@ -97,11 +128,32 @@ impl Worker {
     }
 
     fn forget_signal(&mut self) {
+        // a call that began on the way
+        self.end_calls();
         self.moves.fresh(self.tuned_center() + self.offset);
         if let Some(p) = self.pipeline.as_mut() {
             let rx = &mut p.rx;
             let _ = catch_unwind(AssertUnwindSafe(|| rx.moved()));
             self.status_stale = true;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_next_station_is_another_signal() {
+        let same = |id| same_signal(registry::info(ModeId(id)).unwrap());
+        for (id, raster) in [("fm", 50e3), ("nfm", 6_250.0), ("am", 5e3), ("dmr", 6_250.0)] {
+            assert!((1e3..0.9 * raster).contains(&same(id)), "{id}: {}", same(id));
+        }
+        // a slot, a mean over a time: any real move is another signal
+        for id in ["ft8", "wspr", "js8", "ndb"] {
+            if let Some(i) = registry::info(ModeId(id)) {
+                assert!(same_signal(i) < 2.0, "{id}");
+            }
         }
     }
 }

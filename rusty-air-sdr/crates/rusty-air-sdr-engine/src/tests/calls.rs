@@ -40,6 +40,11 @@ impl Receiver for CallRx {
 
 /// The decodes of an engine with a call on the air, after `act` and the next call.
 fn after(act: impl FnOnce(&Engine, &std::sync::atomic::AtomicBool)) -> Vec<String> {
+    first(3, act)
+}
+
+/// The first `n` decodes.
+fn first(n: usize, act: impl FnOnce(&Engine, &std::sync::atomic::AtomicBool)) -> Vec<String> {
     let mut src = tone_src(10e3);
     src.realtime = true;
     let (mut f, _) = factories(src.clone(), 0, None);
@@ -56,7 +61,7 @@ fn after(act: impl FnOnce(&Engine, &std::sync::atomic::AtomicBool)) -> Vec<Strin
     let mut got: Vec<String> = Vec::new();
     let mut act = Some(act);
     let t0 = Instant::now();
-    while got.len() < 3 && t0.elapsed() < Duration::from_secs(4) {
+    while got.len() < n && t0.elapsed() < Duration::from_secs(4) {
         got.extend(e.take_decodes(100).into_iter().map(|d| d.summary));
         if !got.is_empty()
             && let Some(act) = act.take()
@@ -124,4 +129,19 @@ fn a_call_ends_when_its_signal_goes_away() {
     assert_eq!(after(drag), ["start"], "a drag of the picture");
     let other = SourceKind::RtlTcp { host: "other".into(), port: 2 };
     assert_eq!(after(|e, _| assert!(e.send(Command::SetSource(other)))), want, "another source");
+}
+
+#[test]
+fn a_call_that_began_in_a_drag_ends_at_a_jump_and_at_rest() {
+    let drag = |e: &Engine, to: Option<Hz>| {
+        for o in [Some(5e3), Some(10e3), to].into_iter().flatten() {
+            assert!(e.send(Command::SetOffset(o)));
+            std::thread::sleep(Duration::from_millis(40));
+        }
+    };
+    // the call of before, the one after the first step, and the one on the way: each has its end
+    let want = ["start", "end", "start", "end", "start, plan known", "end", "start"];
+    for to in [Some(60e3), None] {
+        assert_eq!(first(7, |e, _| drag(e, to)), want, "{to:?}");
+    }
 }

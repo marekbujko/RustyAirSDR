@@ -188,7 +188,8 @@ impl Worker {
         match (self.hand.going.take(), r) {
             (Some(Going::Center(w)), Ok(used)) => {
                 self.hand.next = self.hand.began.map(|t| t + period(t.elapsed()));
-                let (center, offset) = (self.radio.converter.if_to_rf(used) + self.beside.shift, w.offset.unwrap_or(self.offset));
+                let center = self.radio.converter.if_to_rf(used) + self.beside.shift;
+                let offset = w.offset.map_or(self.offset, |o| self.pair_offset(w.center, o).unwrap_or(o));
                 self.end_calls_before(center + offset);
                 self.center = Some(center);
                 self.picture_retuned();
@@ -197,7 +198,8 @@ impl Worker {
             }
             (Some(Going::Center(w)), Err(e)) => {
                 self.error = Some(format!("tune: {e}"));
-                match w.offset {
+                // the centre is the one of before: a pair still goes to its frequency, or the channel stays
+                match w.offset.and_then(|o| self.pair_offset(w.center, o)) {
                     Some(o) => self.hand_offset(o),
                     // a move that it asked for meanwhile was not made (`apply_retune`)
                     None => self.tune_receiver(),

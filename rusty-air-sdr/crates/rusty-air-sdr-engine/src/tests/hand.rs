@@ -5,7 +5,7 @@
 //! receiver again and what does not. The tests count, they do not compare with the clock.
 
 use std::sync::atomic::AtomicU64;
-use super::tune::{HOME, LabelTap, WAIT, Way, live, live_with};
+use super::tune::{HOME, LabelTap, TOP, WAIT, Way, live, live_with};
 use super::*;
 
 /// What the engine told the receiver.
@@ -104,6 +104,56 @@ fn the_receiver_goes_on_when_the_centre_moves_and_the_channel_stays() {
         // the channel goes with the radio: another signal
         e.send(Command::SetTuning { center: HOME, offset: 0.0 });
         wait_for(&e, WAIT, |_| counts(&told).0 == 1);
+    }
+}
+
+#[test]
+fn a_pair_keeps_its_frequency_when_the_radio_refuses_or_takes_another_centre() {
+    for way in [Way::Blocks, Way::ReadsOn] {
+        let (e, _, told) = hand(way, 10, way == Way::ReadsOn);
+        if way == Way::ReadsOn {
+            // refused, 20 times: the centre stays, and so does the station
+            for k in 1..=20 {
+                let d = 1000.0 * f64::from(k);
+                e.send(Command::SetTuning { center: HOME + d, offset: 60e3 - d });
+                let s = wait_for(&e, WAIT, |s| s.center_done == Some(HOME + d));
+                assert_eq!((s.center, s.offset), (HOME, 60e3));
+            }
+            assert_eq!(counts(&told), (0, 0));
+            // another station of the band, and one that is not in it: the channel stays
+            e.send(Command::SetTuning { center: HOME + 50e3, offset: -100e3 });
+            let s = wait_for(&e, WAIT, |s| s.center_done == Some(HOME + 50e3));
+            assert_eq!((s.center, s.offset), (HOME, -50e3));
+            e.send(Command::SetTuning { center: HOME + 1e6, offset: 0.0 });
+            let s = wait_for(&e, WAIT, |s| s.center_done == Some(HOME + 1e6));
+            assert_eq!((s.center, s.offset), (HOME, -50e3));
+        } else {
+            e.send(Command::SetTuning { center: TOP + 40e3, offset: 20e3 });
+            let s = wait_for(&e, WAIT, |s| s.center_done == Some(TOP + 40e3));
+            assert_eq!((s.center, s.offset), (TOP, 60e3), "the nearest centre that it has");
+        }
+    }
+}
+
+#[test]
+fn the_next_station_is_another_signal_and_a_slot_is_of_one_frequency() {
+    // (mode, a move on the same signal, a move to another one)
+    for (mode, same, other) in [("fm", Some(20e3), 100e3), ("am", Some(1e3), 5e3), ("nfm", Some(1e3), 6_250.0), ("ais", None, 10.0)] {
+        let (e, _, told) = hand(Way::Blocks, 0, false);
+        e.send(Command::SetMode(ModeId(mode)));
+        e.send(Command::SetOffset(50e3));
+        let s = wait_for(&e, WAIT, |s| s.mode == Some(ModeId(mode)) && s.offset == 50e3);
+        wait_for(&e, WAIT, |n| n.spectrum_seq > s.spectrum_seq + 15);
+        let had = counts(&told);
+        if let Some(d) = same {
+            e.send(Command::SetOffset(50e3 - d));
+            e.send(Command::SetOffset(50e3));
+            let s = wait_for(&e, WAIT, |s| s.offset == 50e3);
+            wait_for(&e, WAIT, |n| n.spectrum_seq > s.spectrum_seq + 15);
+            assert_eq!(counts(&told), had, "{mode}");
+        }
+        e.send(Command::SetOffset(50e3 - other));
+        wait_for(&e, WAIT, |_| counts(&told) == (had.0, had.1 + 1));
     }
 }
 
