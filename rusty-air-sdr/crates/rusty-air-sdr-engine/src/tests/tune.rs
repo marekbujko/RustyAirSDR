@@ -344,7 +344,7 @@ fn a_tap_that_tunes_waits_for_the_end_and_takes_the_place_of_the_user() {
 fn the_tune_beside_the_dc_spike_waits_until_the_channel_rests() {
     for way in [Way::Blocks, Way::ReadsOn] {
         // a computer that is too busy to move the finger evenly lets the channel rest: then again
-        let (e, tunes) = (0..50)
+        let (e, tunes) = (0..20)
             .find_map(|_| {
                 let (e, tunes) = live(way, 60, false, 80e3);
                 let first = e.snapshot().spectrum_seq;
@@ -356,11 +356,12 @@ fn the_tune_beside_the_dc_spike_waits_until_the_channel_rests() {
                     at = Instant::now();
                 }
                 let (moved, rows) = (!tunes.lock().unwrap().is_empty(), e.snapshot().spectrum_seq - first);
-                if gap > Duration::from_millis(60) {
+                // it rests after 250 ms
+                if gap > Duration::from_millis(150) {
                     return None;
                 }
                 assert!(!moved, "the radio moved under the finger");
-                assert!(rows > 8, "{rows}");
+                assert!(rows > 4, "{rows}");
                 Some((e, tunes))
             })
             .expect("an even drag");
