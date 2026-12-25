@@ -192,7 +192,7 @@ fn the_texts_that_follow_the_sound_move_nothing() {
             let mut s = bank.get(profile);
             (s.master, s.nr, s.neural, s.auto_notch, s.gate, s.voice, s.deess) = (true, true, true, true, true, true, true);
             bank.set(profile, s);
-            let mut stats = CleanupStats { active: !stopped, gate_open: !shut, neural_ok: !shut, ..Default::default() };
+            let mut stats = CleanupStats { active: !stopped, gate_open: !shut, neural_ok: true, ..Default::default() };
             if shut {
                 stats.nr_gain_db = -12.0;
                 stats.notch_hz[0] = 1000.0;
@@ -203,7 +203,7 @@ fn the_texts_that_follow_the_sound_move_nothing() {
                 },
                 (bank, true),
             );
-            for t in ["muted", "-12 dB", "cutting 1000 Hz", "not at this sound rate"] {
+            for t in ["muted", "-12 dB", "cutting 1000 Hz"] {
                 assert_eq!(h.query_by_label(t).is_some(), shut, "{t}");
                 // below 300 points the sliders are too wide too
                 if let Some(n) = h.query_by_label(t).filter(|_| width >= 300) {

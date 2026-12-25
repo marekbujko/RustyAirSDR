@@ -257,10 +257,9 @@ fn advanced_ui(ui: &mut Ui, s: &mut CleanupSettings, stats: &CleanupStats) -> bo
             let name = ui.checkbox(&mut s.neural, "Voice noise remover (neural)").on_hover_text(TIP_NEURAL).id;
             if s.neural {
                 percent(ui, &mut s.neural_strength, "", name);
-                const RATE: &str = "not at this sound rate";
-                let r = live_text(ui, (live && !stats.neural_ok).then(|| RATE.to_owned()), RATE);
+                // this one stays as long as the sound rate does: kept free, its place was an empty line on most screens
                 if live && !stats.neural_ok {
-                    r.on_hover_text("The neural noise remover works at sound rates that divide 48 kHz.");
+                    ui.weak("not at this sound rate").on_hover_text("The neural noise remover works at sound rates that divide 48 kHz.");
                 }
             }
         });
