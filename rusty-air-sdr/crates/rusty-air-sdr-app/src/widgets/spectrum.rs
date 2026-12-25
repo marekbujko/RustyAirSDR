@@ -183,6 +183,12 @@ pub fn paint_center_arrow(painter: &egui::Painter, rect: Rect, x: f32) {
     painter.add(egui::Shape::convex_polygon(pts, CENTER_COLOR, Stroke::new(1.0, Color32::from_black_alpha(160))));
 }
 
+/// The middle of a label `width` points wide for the line at `x`: over the line, but all of it in `left..right`.
+fn label_x(x: f32, width: f32, left: f32, right: f32) -> f32 {
+    let half = width / 2.0 + 3.0;
+    if right - left <= 2.0 * half { (left + right) / 2.0 } else { x.clamp(left + half, right - half) }
+}
+
 impl SpectrumView {
     pub fn reset_peak(&mut self) {
         self.peak = PeakHold::default();
@@ -272,6 +278,14 @@ impl SpectrumView {
         let ch_hi = ch + b_hi / 1e6;
         let floor_y = spec_range.0;
 
+        // the label is all on the plot, also for a channel at the edge of it
+        let label = (p.labels && (lo..=hi).contains(&ch)).then(|| {
+            let text = format!("{}  {}", rusty_air_sdr_modes::registry::name(p.mode), format_freq(ch * 1e6));
+            let font = egui::TextStyle::Small.resolve(ui.style());
+            let width = ui.fonts_mut(|f| f.layout_no_wrap(text.clone(), font, Color32::WHITE).size().x);
+            (text, width)
+        });
+
         let resp = Plot::new(("spectrum-plot", 0u8))
             .height(p.height)
             .allow_zoom(false)
@@ -298,12 +312,13 @@ impl SpectrumView {
                 if p.floor_line && let Some(f) = self.levels.noise() {
                     pu.hline(HLine::new("noise floor", f64::from(f)).color(Color32::from_rgb(90, 170, 110)).width(1.0));
                 }
-                if p.labels {
+                if let Some((text, width)) = label {
                     // under the arrow at the top edge, whatever the height of the plot
-                    let top = pu.transform().value_from_position(pu.transform().frame().center_top() + egui::vec2(0.0, 8.0)).y;
-                    let text = format!("{}  {}", rusty_air_sdr_modes::registry::name(p.mode), format_freq(ch * 1e6));
+                    let (t, f) = (pu.transform(), pu.transform().frame());
+                    let x = label_x(t.position_from_point_x(ch), width, f.left(), f.right());
+                    let at = t.value_from_position(pos2(x, f.top() + 8.0));
                     pu.text(
-                        Text::new("", PlotPoint::new(ch, top), egui::RichText::new(text).small())
+                        Text::new("", PlotPoint::new(at.x, at.y), egui::RichText::new(text).small())
                             .color(Color32::from_rgb(255, 200, 120))
                             .anchor(egui::Align2::CENTER_TOP),
                     );
@@ -331,6 +346,14 @@ mod levels_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_label_of_the_channel_is_all_on_the_plot() {
+        assert_eq!(label_x(200.0, 100.0, 40.0, 340.0), 200.0);
+        assert_eq!(label_x(45.0, 100.0, 40.0, 340.0), 93.0);
+        assert_eq!(label_x(338.0, 100.0, 40.0, 340.0), 287.0);
+        assert_eq!(label_x(45.0, 400.0, 40.0, 340.0), 190.0);
+    }
 
     #[test]
     fn axis_labels_get_decimals_as_the_zoom_deepens() {

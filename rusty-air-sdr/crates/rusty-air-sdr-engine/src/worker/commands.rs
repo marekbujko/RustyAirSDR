@@ -72,7 +72,7 @@ impl Worker {
             Command::SetCenter(f) => self.set_center(f),
             Command::SetTuning { center, offset } => {
                 self.set_center(center);
-                self.set_offset(offset);
+                self.set_offset(self.pair_offset(center, offset).unwrap_or(offset));
             }
             Command::SetOffset(o) => {
                 if o.is_finite() {

@@ -413,8 +413,10 @@ one tab inside it.
   not received yet is blank, what was received stays at its frequencies, and a level or a scale does not jump for
   it.
 - **P10.** A drag that moves the radio does not change what is listened to: the channel stays on its frequency
-  (its marker moves with the picture). At the edge of the band the marker rests and the channel moves along; a line
-  on the waterfall says so while the finger or the button is down. The rule is in `app/central/kept.rs`.
+  (its marker moves with the picture). At the edge of the band the marker rests and the channel moves along, with
+  its whole width in the band; a line on the waterfall says so until a second after the finger or the button is up.
+  When the same drag comes back to the frequency that the channel had at its start, the channel is there again. The
+  rule is in `app/central/kept.rs`.
 
 A feature that makes no sense on a phone (docking) is left out on purpose, and the pull request says so.
 

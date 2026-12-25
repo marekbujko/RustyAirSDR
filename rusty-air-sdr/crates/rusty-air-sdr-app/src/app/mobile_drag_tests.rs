@@ -119,15 +119,17 @@ fn the_edge_of_the_band_takes_the_channel_along() {
     for k in 1..=30 {
         r.finger(TouchPhase::Move, a + vec2(6.7 * k as f32, 0.0));
         let (o, f) = (r.app.s.offset, r.app.s.center + r.app.s.offset);
-        assert!(o <= 1.08e6, "{o}");
+        assert!(o <= 1e6, "an FM station is 200 kHz wide: {o}");
         assert_eq!(f % 10_000.0, 0.0, "on the steps that there were before the drag: {f}");
-        assert!(r.app.at_edge || k <= 3, "move {k}: {o}");
+        assert!(r.app.kept.edge || k <= 3, "move {k}: {o}");
     }
-    assert!(r.app.s.center < 99.2e6 && r.app.s.offset > 1.06e6, "{} {}", r.app.s.center, r.app.s.offset);
-    // the line that says so goes with the finger
+    assert!(r.app.s.center < 99.2e6 && r.app.s.offset > 0.98e6, "{} {}", r.app.s.center, r.app.s.offset);
+    // the line that says so goes a second after the finger
     r.finger(TouchPhase::End, a);
-    r.run(vec![]);
-    assert!(!r.app.at_edge);
+    for _ in 0..25 {
+        r.run(vec![]);
+    }
+    assert!(!r.app.kept.edge);
 }
 
 #[test]
@@ -144,7 +146,7 @@ fn at_the_edge_the_marker_rests() {
         r.finger(TouchPhase::Start, a);
         for k in 1..=40 {
             r.finger(TouchPhase::Move, a + vec2(6.7 * k as f32, 0.0));
-            if r.app.at_edge {
+            if r.app.kept.edge {
                 let o = r.app.s.offset;
                 let points = (o - last.unwrap_or(o)).abs() / (r.view().rate / 300.0);
                 assert!(points <= 2.5 && o <= 1.08e6, "the marker jumps by {points} points: {last:?} to {o}");

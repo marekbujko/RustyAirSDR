@@ -13,6 +13,8 @@ const ON_AIR: Hz = 100.03e6;
 /// compared with the clock.
 pub(super) const WAIT: f64 = 30.0;
 pub(super) const HOME: Hz = 100e6;
+/// The radio goes no higher: asked for more it takes this.
+pub(super) const TOP: Hz = 200e6;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Way {
@@ -83,9 +85,9 @@ impl Source for Live {
         assert!(self.going.is_none(), "a tune in a tune");
         std::thread::sleep(self.takes);
         self.tunes.lock().unwrap().push(f);
-        self.center = f;
+        self.center = f.min(TOP);
         self.pos = self.now();
-        Ok(f)
+        Ok(self.center)
     }
     fn start_tune(&mut self, f: Hz) -> Result<Option<Hz>> {
         if self.way == Way::Blocks {
@@ -106,8 +108,8 @@ impl Source for Live {
             return Some(Err(Error::Device("no answer".into())));
         }
         self.tunes.lock().unwrap().push(f);
-        self.center = f;
-        Some(Ok(f))
+        self.center = f.min(TOP);
+        Some(Ok(self.center))
     }
     fn set_gain(&mut self, _db: Option<f32>) -> Result<()> {
         Ok(())

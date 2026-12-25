@@ -43,10 +43,11 @@ pub mod cmd {
 }
 
 mod client;
+mod tune;
 
 pub use client::command_bytes;
 #[cfg(test)]
-use client::{freq_u32, gain_tenths};
+use tune::freq_u32;
 
 /// The server's greeting.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -107,13 +108,24 @@ struct Shared {
     /// The socket, for commands (a clone of the reader's).
     ctrl: Mutex<Option<TcpStream>>,
     settings: Mutex<Settings>,
+    /// The round trip to the server, measured at the connect.
+    rtt: Mutex<Duration>,
     stop: AtomicBool,
+}
+
+fn gain_tenths(db: f32) -> u32 {
+    if db.is_finite() {
+        (db * 10.0).round().clamp(0.0, 1000.0) as u32
+    } else {
+        0
+    }
 }
 
 /// An rtl_tcp server as a sample source.
 pub struct RtlTcpSource {
     shared: Arc<Shared>,
     thread: Option<JoinHandle<()>>,
+    tune: Option<tune::Tune>,
 }
 
 #[cfg(test)]

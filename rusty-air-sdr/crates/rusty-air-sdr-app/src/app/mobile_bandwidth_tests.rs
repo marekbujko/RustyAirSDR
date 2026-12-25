@@ -7,7 +7,7 @@ use super::*;
 use egui::accesskit::Role;
 use rusty_air_sdr_modes::registry;
 
-#[path = "mobile_edge_tests.rs"]
+#[path = "mobile_handle_tests.rs"]
 mod edges;
 
 const SIZES: [egui::Vec2; 4] = [vec2(320.0, 568.0), PHONE, vec2(568.0, 320.0), vec2(844.0, 390.0)];

@@ -86,16 +86,17 @@ impl RustyAirSdrApp {
     }
 
     /// The handle of the marker at the bottom of the waterfall, on the line of the channel at screen `x`. The
-    /// waterfall is dark in both themes, and so is the handle.
-    pub(in crate::app) fn marker_handle(&self, painter: &Painter, rect: Rect, x: f32) {
+    /// waterfall is dark in both themes, and so is the handle. All of it stays on the picture. Returns its place.
+    pub(in crate::app) fn marker_handle(&self, painter: &Painter, rect: Rect, x: f32) -> Option<Rect> {
         if !self.mobile.on || self.identify_tool || !(rect.left()..=rect.right()).contains(&x) || rect.height() < 2.0 * HANDLE.y {
-            return;
+            return None;
         }
         let held = matches!(self.mobile.grab, Grab::Marker(_));
         let k = (rect.height() / FULL_HANDLE_FROM).clamp(0.6, 1.0);
         let up = if k < 1.0 { 2.0 } else { HANDLE_UP };
         let size = HANDLE * if held { 1.25 * k } else { k };
-        let c = pos2(x, rect.bottom() - up - size.y / 2.0);
+        let half = (size.x / 2.0 + 1.0).min(rect.width() / 2.0);
+        let c = pos2(x.clamp(rect.left() + half, rect.right() - half), rect.bottom() - up - size.y / 2.0);
         let r = Rect::from_center_size(c, size);
         // the line of the channel goes on from the spectrum while a finger has it; else it would hide the signal there
         let line = Stroke::new(if held { 2.0 } else { 1.0 }, CHANNEL_COLOR);
@@ -109,6 +110,7 @@ impl RustyAirSdrApp {
             let h = size.y * 0.2;
             painter.add(egui::Shape::convex_polygon(vec![pos2(a, c.y), pos2(b, c.y - h), pos2(b, c.y + h)], ink, Stroke::NONE));
         }
+        Some(r)
     }
 }
 

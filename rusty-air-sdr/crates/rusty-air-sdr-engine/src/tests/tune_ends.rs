@@ -67,11 +67,12 @@ fn a_receiver_hears_that_its_move_during_a_failed_tune_was_not_made() {
     let (mut f, _) = factories(tone_src(0.0), 0, None);
     let a = ask.clone();
     f.make_receiver = Box::new(move |_| Some(Box::new(MovesRx { ask: a.clone(), tuned: (0.0, 0.0) }) as Box<dyn Receiver>));
-    let (e, tunes) = live_with(Way::ReadsOn, 500, true, 60e3, f);
+    let (e, tunes) = live_with(Way::ReadsOn, 1_800, true, 60e3, f);
     wait_for(&e, WAIT, |s| s.status.text == "100000000 60000");
     e.send(Command::SetCenter(101e6));
     tunes.wait_begun(101e6);
     ask.store(true, Ordering::SeqCst);
+    // it must ask before the end of the tune (1.8 s, under the 2 s of `TUNE_MAX`)
     let s = wait_for(&e, WAIT, |s| s.error.is_some());
     assert_eq!((s.center, s.offset), (HOME, 60e3));
     assert!(!ask.load(Ordering::SeqCst), "it asked");

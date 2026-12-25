@@ -18,6 +18,8 @@ mod sheets;
 mod floor;
 #[path = "mobile_drag_tests.rs"]
 mod drag;
+#[path = "mobile_edge_tests.rs"]
+mod edge;
 #[path = "mobile_marker_tests.rs"]
 mod marker;
 #[path = "mobile_iq_format_tests.rs"]
