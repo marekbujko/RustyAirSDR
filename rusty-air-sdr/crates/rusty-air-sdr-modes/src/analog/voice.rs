@@ -9,7 +9,6 @@
 //! from a carrier PLL, and SSB uses the Weaver demodulator of `rusty-air-sdr-dsp`.
 
 use super::amss::AmssDecoder;
-use super::quiet::Quiet;
 use rusty_air_sdr_core::{
     AudioBlock, Complex32, Decode, Error, ModeId, Param, ParamKind, Receiver, Result, RxOutput,
     RxStatus,
@@ -64,16 +63,11 @@ impl Meter {
         }
     }
     pub(super) fn snr_db(&self) -> Option<f32> {
-        self.snr_over(None)
-    }
-    /// The SNR over a noise of `density` (power in 1 Hz) when it is known: with
-    /// other stations beside the pass band, what is there is not the noise.
-    pub(super) fn snr_over(&self, density: Option<f32>) -> Option<f32> {
         if self.p_all <= 0.0 {
             return None;
         }
-        let outside = (self.p_all - self.p_band).max(0.0) / (NOISE_BW - self.band_hz);
-        let noise = density.unwrap_or(outside).max(self.p_all * 1e-9 / NOISE_BW) * self.band_hz;
+        let noise = (self.p_all - self.p_band).max(self.p_all * 1e-9) * self.band_hz
+            / (NOISE_BW - self.band_hz);
         let snr = power_to_db((self.p_band - noise).max(1e-30) / noise);
         snr.is_finite().then_some(snr.max(0.0))
     }
@@ -182,7 +176,6 @@ pub struct AmReceiver {
     amss_seen: (u32, String),
     decodes: u64,
     meter: Meter,
-    quiet: Quiet,
     buf: Vec<Complex32>,
     audio: Vec<f32>,
 }
@@ -219,7 +212,6 @@ impl AmReceiver {
             amss_seen: (0, String::new()),
             decodes: 0,
             meter: Meter::new(bw),
-            quiet: Quiet::new(bw),
             buf: Vec::new(),
             audio: Vec::new(),
         }
@@ -240,7 +232,6 @@ impl Receiver for AmReceiver {
             None => self.chan.process(iq, &mut self.buf),
         }
         self.meter.update(iq, mean_power(&self.buf));
-        self.quiet.feed(iq);
         self.audio.clear();
         for &x in &self.buf {
             self.pll.process_complex(x);
@@ -285,7 +276,7 @@ impl Receiver for AmReceiver {
         RxStatus {
             locked,
             level_db: self.meter.level_db,
-            snr_db: self.meter.snr_over(self.quiet.density()),
+            snr_db: self.meter.snr_db(),
             text,
             decodes: self.decodes,
         }
