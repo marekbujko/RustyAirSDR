@@ -48,7 +48,6 @@ mod view_menu;
 mod whole_span;
 
 use crate::engine_slot::EngineSlot;
-use crate::format::snap_offset;
 use crate::panels::{Panel as PlatformPanel, storage_key};
 use crate::receivers::rx_key;
 use crate::settings::{STORAGE_KEY, Settings, SourceType, Theme, Workspace, default_frequency};
@@ -165,6 +164,7 @@ pub struct RustyAirSdrApp {
     view_pan: Hz,
     /// The offset that the view last followed (a new offset that is not on the screen moves the view).
     followed_offset: Option<Hz>,
+    grid: Option<central::Grid>,
     /// Part of a wheel step that a touch pad has made so far.
     wheel_acc: f32,
     /// To wake the window from the engine thread.
@@ -291,6 +291,7 @@ impl RustyAirSdrApp {
             last_center_send: None,
             view_pan: 0.0,
             followed_offset: None,
+            grid: None,
             wheel_acc: 0.0,
             egui_ctx: ctx.clone(),
             repaint_tap: false,
@@ -371,7 +372,7 @@ impl RustyAirSdrApp {
     fn set_offset(&mut self, offset: Hz) {
         let band = self.band();
         let half = band.rate / 2.0;
-        self.s.offset = snap_offset(offset, self.s.step()).clamp(-half, half);
+        self.s.offset = self.on_step(offset, self.s.step()).clamp(-half, half);
     }
 
     /// The mode changed (a panel, a scan, a memory): reset what belongs to

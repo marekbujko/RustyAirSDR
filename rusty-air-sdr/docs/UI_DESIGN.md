@@ -396,6 +396,9 @@ one tab inside it.
 - **P9.** A picture that is dragged moves in the frame of the pointer and does not wait for the radio: what is
   not received yet is blank, what was received stays at its frequencies, and a level or a scale does not jump for
   it.
+- **P10.** A drag that moves the radio does not change what is listened to: the channel stays on its frequency
+  (its marker moves with the picture), and only the edge of the band takes it along (`kept_offset` in
+  `app/central/tuning.rs`).
 
 A feature that makes no sense on a phone (docking) is left out on purpose, and the pull request says so.
 

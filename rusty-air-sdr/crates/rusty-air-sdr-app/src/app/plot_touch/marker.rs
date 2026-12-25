@@ -76,7 +76,8 @@ impl RustyAirSdrApp {
         // the edges of the band are not in it
         let half = (band.rate / 2.0 - 1.0).max(0.0);
         let (lo, hi) = ((axis.view.lo() - band.center).max(-half), (axis.view.hi() - band.center).min(half));
-        self.s.offset = held_offset(raw, drag_step(self.s.step(), STEP_X * axis.hz_per_px()), lo, hi);
+        let g = self.grid_shift();
+        self.s.offset = held_offset(raw + g, drag_step(self.s.step(), STEP_X * axis.hz_per_px()), lo + g, hi + g) - g;
         // the channel is under the finger: the view must not jump
         self.followed_offset = Some(self.s.offset);
         true

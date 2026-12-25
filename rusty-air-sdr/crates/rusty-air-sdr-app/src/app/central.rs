@@ -11,6 +11,8 @@
 //! * Shift + wheel, or a drag with the right or the middle button: pan; at
 //!   the edge of the band such a drag moves the radio's centre frequency;
 //! * a drag of the frequency scale: the radio's centre frequency moves;
+//! * when a drag moves the radio the channel stays on its frequency, until it
+//!   comes to the edge of the band (`tuning::kept_offset`);
 //! * a drag of the divider: more spectrum or more waterfall.
 
 use super::RustyAirSdrApp;
@@ -29,6 +31,7 @@ use std::sync::Arc;
 
 mod levels;
 mod tuning;
+pub(super) use tuning::Grid;
 
 /// Share of the height that the spectrum takes when the user did not move the divider.
 pub const DEFAULT_SPEC_FRAC: f32 = 0.42;

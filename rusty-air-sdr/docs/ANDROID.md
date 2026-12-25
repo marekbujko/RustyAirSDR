@@ -43,7 +43,8 @@ lower than 480 points. **View > Phone layout** (Automatic, On, Off) changes this
   Memory, Settings, the menus).
 - **Fingers on the spectrum and the waterfall:**
   - a tap tunes;
-  - a drag with one finger moves the view, and at the edge of the band it moves the radio's centre frequency;
+  - a drag with one finger moves the view, and at the edge of the band it moves the radio's centre frequency; the
+    channel stays on its frequency;
   - a pinch zooms, and two fingers move the view;
   - a double tap shows the whole band;
   - a long press opens the menu.

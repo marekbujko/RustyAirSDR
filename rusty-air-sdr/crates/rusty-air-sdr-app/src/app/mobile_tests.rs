@@ -279,7 +279,7 @@ fn a_drag_at_the_edge_of_the_band_moves_the_radio() {
     let (a, b) = (r.in_waterfall(100.2e6), r.in_waterfall(99.8e6));
     r.drag(a, b);
     assert!((r.app.s.center - 100.4e6).abs() < 20e3, "{}", r.app.s.center);
-    assert_eq!(r.app.s.offset, 0.0);
+    assert_eq!(r.app.s.center + r.app.s.offset, 100e6, "the channel stays on its frequency");
 }
 
 #[test]

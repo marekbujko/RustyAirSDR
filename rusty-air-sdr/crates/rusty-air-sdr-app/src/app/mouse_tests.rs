@@ -237,7 +237,7 @@ fn scale_drag_moves_the_radio() {
     r.app.s.source.kind = SourceType::RtlUsb;
     r.drag(a, b, PointerButton::Primary);
     assert!((r.app.s.center - 100.4e6).abs() < 5e3, "{}", r.app.s.center);
-    assert_eq!(r.app.s.offset, 0.0);
+    assert_eq!(r.app.s.center + r.app.s.offset, 100e6, "the channel stays on its frequency");
     // the radio did not answer yet (its samples are still from 100.0 MHz):
     // the screen shows the new centre already, so the picture moved with the
     // pointer, and the samples stay at their true frequencies
