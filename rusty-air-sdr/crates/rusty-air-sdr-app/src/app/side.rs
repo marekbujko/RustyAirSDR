@@ -171,6 +171,7 @@ impl RustyAirSdrApp {
                 crate::widgets::sound_output::find_button(ui, None);
             });
         }
+        crate::widgets::sound_output::away_line(ui, &self.s.audio_device);
         // the copy on a second output (a cable while the speakers play), under
         // the picker on the desktop and on the phone (finger sized there: the
         // Source section is `touch_sized`)

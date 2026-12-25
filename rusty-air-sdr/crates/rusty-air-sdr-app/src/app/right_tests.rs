@@ -262,3 +262,6 @@ fn the_settings_and_reception_say_the_error() {
         assert!(h.query_by_label_contains("It cannot receive now. source: the radio is in use").is_some() && has(&h, "Retry"), "{params} {tab:?}");
     }
 }
+
+#[path = "right_voice_tests.rs"]
+mod voice;

@@ -42,7 +42,7 @@ pub enum Empty {
 impl std::fmt::Display for Empty {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Empty::Zeros(IqTapPoint::Radio) => f.write_str("The radio gave only zeros."),
+            Empty::Zeros(IqTapPoint::Radio) => f.write_str("The source gave only zeros."),
             Empty::Zeros(IqTapPoint::Channel) => f.write_str("The channel gave only zeros."),
             Empty::TooWeak { format, auto } => {
                 let what = if *auto { "Use Auto." } else { "Raise the gain." };

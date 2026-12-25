@@ -20,6 +20,9 @@ pub const DEFAULT_TEXT: &str = "System default";
 /// The hover text of the list.
 const TIP: &str = "Where the receiver's sound plays: a sound card, or a virtual cable (VAC, VB-Cable) for another program";
 
+/// Said while the default plays in place of the chosen output.
+pub const AWAY_TEXT: &str = "This output is not available. The sound plays on the system default.";
+
 /// The text of the list while it is being read.
 pub const READING_TEXT: &str = "Reading the sound outputs\u{2026}";
 
@@ -143,7 +146,7 @@ pub fn chosen_text(id: &str, list: &[OutputDevice]) -> String {
     let many = many_hosts(list);
     match list.iter().find(|d| d.id == id || d.name == id) {
         Some(d) => label(d, many),
-        None => format!("{id} (not found: plays on the default)"),
+        None => format!("{id} (not found)"),
     }
 }
 
@@ -203,6 +206,26 @@ pub fn picker(ui: &mut Ui, id: &mut String, width: Option<f32>, salt: &str) -> b
         .on_hover_text(tip);
     });
     *id != before
+}
+
+fn away_id() -> Id {
+    Id::unique("sound-output-away")
+}
+
+/// The engine says that the chosen output is away, so that the default plays ([`rusty_air_sdr_engine::Snapshot::audio_fallback`]).
+pub fn set_away(ctx: &egui::Context, away: bool) {
+    ctx.data_mut(|d| d.insert_temp(away_id(), away));
+}
+
+/// Under the picker of the main sound: that the chosen output `id` is away, and what plays instead.
+pub fn away_line(ui: &mut Ui, id: &str) {
+    if id.is_empty() {
+        return;
+    }
+    let gone = devices(ui.ctx()).is_some_and(|l| !l.iter().any(|d| d.id == id || d.name == id));
+    if gone || ui.data(|d| d.get_temp::<bool>(away_id())).unwrap_or(false) {
+        ui.add(egui::Label::new(egui::RichText::new(AWAY_TEXT).color(ui.visuals().warn_fg_color)).wrap());
+    }
 }
 
 /// The "Find devices" button: reads the list again and says how many.

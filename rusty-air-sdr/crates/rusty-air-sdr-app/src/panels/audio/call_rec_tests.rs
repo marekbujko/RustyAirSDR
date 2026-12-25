@@ -287,6 +287,25 @@ fn a_call_on_the_air_when_the_app_closes_is_saved() {
     let w = wavs(&r.dir);
     assert_eq!(w.len(), 1, "{w:?}");
     assert!((secs_of(&w[0]) - 1.2).abs() < 0.05, "{} s", secs_of(&w[0]));
+    // the receiver gave no length: it is that of the sound
+    let j = std::fs::read_to_string(w[0].with_extension("json")).unwrap();
+    assert!(j.contains("\"length_s\": 1.2") && j.contains("\"audio_s\": 1.2"), "{j}");
+}
+
+/// A stop of the receiver, or an end that never comes: the file says how long its sound is.
+#[test]
+fn a_call_without_an_end_has_the_length_of_its_sound() {
+    let mut r = Rig::new("no-end");
+    r.frame(true, &[ago(dmr(1, 2620001, 9).field("voice", "on"), Duration::from_secs(1))]);
+    r.rec.feed("1", &sound(1.0));
+    r.frame(true, &[]);
+    r.calls.scope(false, None, 0.0);
+    std::thread::sleep(Duration::from_millis(2100));
+    r.frame(true, &[]);
+    r.wait_end(true);
+    let w = wavs(&r.dir);
+    let j = std::fs::read_to_string(w[0].with_extension("json")).unwrap();
+    assert!(j.contains("\"length_s\": 1.0"), "{j}");
 }
 
 /// Each receiver of the window has its own desk: a call of RX 2 does not show or save on RX 1's call of the same id.

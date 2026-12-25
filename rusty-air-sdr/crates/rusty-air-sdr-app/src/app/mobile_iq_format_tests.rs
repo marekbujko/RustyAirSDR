@@ -22,7 +22,7 @@ fn the_phone_shows_what_auto_takes_and_why_a_recording_is_empty() {
         let mut h = harness(app, size);
         h.run();
         let inside = |r: egui::Rect| r.left() >= 0.0 && r.right() <= size.x;
-        let line = h.get_by_label("The radio gave only zeros.").rect();
+        let line = h.get_by_label("The source gave only zeros.").rect();
         assert!(inside(line), "{line:?}");
         let sigmf = h.get_by_label("SigMF").rect();
         assert!(inside(sigmf), "beside the list: {sigmf:?}");

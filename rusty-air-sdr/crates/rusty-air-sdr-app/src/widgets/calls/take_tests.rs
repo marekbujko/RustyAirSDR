@@ -27,6 +27,31 @@ fn the_end_that_comes_with_a_retune_is_of_the_call_before() {
     assert_eq!(rows(&p)[1], ("2", false, End::Done));
 }
 
+/// P25 phase 2 tells the grant of a call on another channel again after each retune or start: that is one call, and
+/// its length is not known here.
+#[test]
+fn a_call_on_another_channel_goes_on_after_a_retune_or_a_start() {
+    let mode = Some(ModeId("p25_phase_2"));
+    let grant = |s: u64, src: u32| {
+        let mut d = Decode::new(ModeId("p25_phase_2"), "grant").field("type", "grant").field("group", true);
+        d.time = std::time::UNIX_EPOCH + Duration::from_secs(1_800_000_000 + s);
+        d.field("tg", 100).field("src", src).field("channel", "1-20").field("freq_hz", 851_000_000)
+    };
+    let mut p = CallsPanel::default();
+    p.take(&[grant(0, 7)], true, mode, 850e6);
+    p.tick(std::time::UNIX_EPOCH + Duration::from_secs(1_800_000_020));
+    p.take(&[grant(20, 7)], true, mode, 850.1e6);
+    p.take(&[], false, mode, 850.1e6);
+    p.take(&[grant(30, 7)], true, mode, 850.1e6);
+    assert_eq!(p.len(), 1, "{:?}", rows(&p));
+    let c = p.calls().next().unwrap();
+    assert_eq!((c.active, super::ui::length_of(c).as_str()), (true, "-"));
+    // another caller, and the same one much later, are other calls
+    p.take(&[grant(31, 8)], true, mode, 850.1e6);
+    p.take(&[grant(200, 7)], true, mode, 850.2e6);
+    assert_eq!(p.len(), 3, "{:?}", rows(&p));
+}
+
 #[test]
 fn a_call_that_comes_late_after_a_stop_is_over() {
     let mut p = CallsPanel::default();

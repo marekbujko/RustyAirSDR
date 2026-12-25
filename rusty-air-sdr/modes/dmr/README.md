@@ -6,7 +6,7 @@
 This crate holds the two-way radio modes: DMR, P25 phase 1, TETRA, and Digital voice (auto).
 
 - The signalling is decoded: calls, talkgroups, radio IDs, colour codes, encryption state, data messages and positions.
-- Voice frames are counted. The voice itself is not decoded.
+- Voice frames are counted. Clear voice goes to a codec plug-in when one is installed.
 - The protocol layers come from `rust/rusty_air_sdr_dmr`, `rust/rusty_air_sdr_p25` and `rust/rusty_air_sdr_tetra`. This crate does the physical layer, the receivers and the test signals.
 
 Based on OnAir by Kristijonas Adomaitis - https://on-air.dev

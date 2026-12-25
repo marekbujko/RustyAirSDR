@@ -245,7 +245,7 @@ pub(super) fn ready_for_test(dir: &mut String, r: &CallRecorder, def: &str) {
     ready_or(dir, &mut None, &r.shared, || def.to_owned());
 }
 
-/// The details of a call, for the JSON file (`audio_s` and `file` are filled in by the writer).
+/// The details of a call, for the JSON file (`audio_s` and `file`, and a `length_s` of 0, are filled in by the writer).
 pub(super) fn call_json(c: &Call, freq_hz: f64, end: SystemTime) -> String {
     let opt = |v: &str| if known(v) { json_str(v) } else { "null".into() };
     let mut j = String::from("{\n");
@@ -255,7 +255,8 @@ pub(super) fn call_json(c: &Call, freq_hz: f64, end: SystemTime) -> String {
     j += &format!("  \"slot\": {},\n  \"call_id\": {},\n  \"network\": {},\n", opt(&c.slot), opt(&c.call_id), opt(&c.network));
     j += &format!("  \"emergency\": {},\n", c.emergency);
     j += &format!("  \"start_utc\": {},\n  \"end_utc\": {},\n", json_str(&crate::format::iso_utc(c.start)), json_str(&crate::format::iso_utc(end)));
-    j += &format!("  \"length_s\": {:.2},\n", c.length_s());
+    // without a length from the receiver it is that of the sound, which the writer knows
+    j += &c.duration_s.map_or("  \"length_s\": 0,\n".into(), |s| format!("  \"length_s\": {s:.2},\n"));
     if let Some(e) = c.errors_pct {
         j += &format!("  \"errors_pct\": {e:.1},\n");
     }

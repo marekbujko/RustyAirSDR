@@ -35,6 +35,11 @@ pub fn length_text(secs: f64) -> String {
     if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
 }
 
+/// The length of a call; "-" for one on another channel, whose end is not heard here.
+pub(super) fn length_of(c: &Call) -> String {
+    if c.elsewhere() { "-".into() } else { length_text(c.length_s()) }
+}
+
 pub(super) fn state_color(ui: &Ui, c: &Call) -> Color32 {
     match c.state() {
         "encrypted" => Color32::from_rgb(230, 170, 60),
@@ -110,7 +115,7 @@ impl CallsPanel {
                         let on_start = ui.selectable_label(sel, RichText::new(start_text(c.start)).monospace()).clicked();
                         ui.colored_label(color, c.state());
                         let clicked = on_start | ui.selectable_label(sel, name).clicked();
-                        ui.monospace(length_text(c.length_s()));
+                        ui.monospace(length_of(c));
                         if c.playing && c.active {
                             ui.colored_label(Color32::from_rgb(110, 200, 120), "playing").on_hover_text("The receiver plays this call now");
                         } else if listenable(c, caps) {
@@ -326,8 +331,9 @@ impl CallsPanel {
                     }
                 });
             }
-            ui.label(RichText::new(format!("{}, {:.0} s", c.name(), c.length_s())).strong());
-            ui.weak(format!("{} UTC  -  {}{}", start_text(c.start), length_text(c.length_s()), if c.active { "  (on the air)" } else { "" }));
+            let secs = if c.elsewhere() { String::new() } else { format!(", {:.0} s", c.length_s()) };
+            ui.label(RichText::new(format!("{}{secs}", c.name())).strong());
+            ui.weak(format!("{} UTC  -  {}{}", start_text(c.start), length_of(c), if c.active { "  (on the air)" } else { "" }));
             ui.checkbox(&mut c.keep, "Keep (never delete)").on_hover_text("A kept call stays when the list is full and when you press Clear");
             let to = match (c.group, known(&c.to)) {
                 (true, true) => format!("TG {}", c.to),
@@ -371,7 +377,8 @@ impl CallsPanel {
                 egui::Grid::new(("call-fields", id)).num_columns(2).show(ui, |ui| {
                     for (k, v) in &c.details {
                         ui.weak(k);
-                        ui.monospace(v);
+                        // a long one (GPS, a message) is on more lines: the panel does not grow
+                        ui.add(egui::Label::new(RichText::new(v).monospace()).wrap());
                         ui.end_row();
                     }
                 });

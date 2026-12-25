@@ -235,6 +235,12 @@ fn the_audio_cleanup_list_takes_the_whole_row_and_closes_first() {
     assert!(row(&h).is_none(), "the list is closed");
     combo(&h, "Automatic (Digital voice)").click(); // the pop-up is not
     h.run();
+    // Escape closed the list and the pop-up at once
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(row(&h).is_none(), "the list is closed");
+    combo(&h, "Automatic (Digital voice)").click();
+    h.run();
     let r = row(&h).expect("the list is open");
     tap(&mut h, pos2(r.right() - 24.0, r.center().y)); // beside the scroll bar
     assert_eq!(h.state().0.s.cleanup.profile_for("dmr"), (rusty_air_sdr_engine::AudioProfile::Generic, false));
@@ -334,6 +340,40 @@ fn the_simtx_antenna_changes_on_the_phone() {
         h.run();
         assert_eq!(h.state().0.s.prefs.simtx.antenna, "LONGWIRE");
         combo(&h, "Long wire");
+    }
+}
+
+/// The picker named the chosen output while the sound played on another one.
+#[test]
+fn an_output_that_is_away_is_told_under_its_picker() {
+    let dev = |id: &str, name: &str, default| rusty_air_sdr_engine::OutputDevice { id: id.into(), name: name.into(), host: "WASAPI".into(), default };
+    let away = crate::widgets::sound_output::AWAY_TEXT;
+    let list = |h: &Harness<'static, State>, there: bool| {
+        let all = [dev("wasapi:spk", "Speakers", true), dev("wasapi:usb", "USB headset", false)];
+        crate::widgets::sound_output::set_devices(&h.ctx, all[..if there { 2 } else { 1 }].to_vec());
+    };
+    for size in [DESKTOP, PHONE, SMALL] {
+        let mut h = harness(new_app(), size);
+        list(&h, true);
+        h.state_mut().0.s.audio_device = "wasapi:usb".into();
+        h.run();
+        if size != DESKTOP {
+            h.get_by_label("Radio").click();
+            h.run();
+        }
+        assert!(h.query_by_label(away).is_none());
+        // the engine says it before the list is read again
+        crate::widgets::sound_output::set_away(&h.ctx, true);
+        h.run();
+        let r = h.get_by_label(away).rect();
+        assert!(r.left() >= 0.0 && r.right() <= size.x, "{r:?}");
+        crate::widgets::sound_output::set_away(&h.ctx, false);
+        h.run();
+        assert!(h.query_by_label(away).is_none(), "it is back");
+        // the receiver is stopped, and the output is not in the list
+        list(&h, false);
+        h.run();
+        assert!(h.query_by_label(away).is_some());
     }
 }
 
