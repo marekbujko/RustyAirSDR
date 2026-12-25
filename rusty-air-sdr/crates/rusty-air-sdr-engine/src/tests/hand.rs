@@ -136,6 +136,57 @@ fn a_pair_keeps_its_frequency_when_the_radio_refuses_or_takes_another_centre() {
 }
 
 #[test]
+fn a_refused_pan_keeps_the_station_after_reopening() {
+    // This radio refuses start_tune but accepts set_center_frequency on open.
+    let (e, _) = live(Way::ReadsOn, 10, true, 60e3);
+    e.send(Command::SetTuning { center: HOME + 20e3, offset: 40e3 });
+    let s = wait_for(&e, WAIT, |s| s.center_done == Some(HOME + 20e3));
+    assert_eq!((s.center, s.offset), (HOME, 60e3));
+    e.send(Command::Stop);
+    wait_for(&e, WAIT, |s| !s.running);
+    e.send(Command::Start);
+    let s = wait_for(&e, WAIT, |s| s.running && !s.spectrum.is_empty());
+    assert_eq!((s.center, s.offset), (HOME, 60e3));
+}
+
+#[test]
+fn an_in_band_scan_takes_over_from_a_queued_pan() {
+    struct Scan;
+    impl Tap for Scan {
+        fn name(&self) -> &str { "in-band scan" }
+        fn wants(&self) -> TapMask { TapMask::STATE }
+        fn event(&mut self, ev: &TapEvent<'_>, ctx: &mut TapCtx) {
+            if let TapEvent::Tuned(t) = ev
+                && t.center == HOME + 20e3 && t.offset == 60e3
+            {
+                assert!(ctx.send(Command::SetOffset(-30e3)));
+            }
+        }
+    }
+    let (e, tunes) = live(Way::ReadsOn, 120, false, 60e3);
+    e.add_tap(Box::new(Scan)).unwrap();
+    e.send(Command::SetCenter(HOME + 20e3));
+    e.send(Command::SetTuning { center: HOME + 40e3, offset: 40e3 });
+    let s = wait_for(&e, WAIT, |s| s.tune_seq > 0 && s.center_done.is_some());
+    assert_eq!((s.center, s.offset), (HOME + 20e3, -30e3));
+    assert_eq!(*tunes.lock().unwrap(), vec![HOME + 20e3]);
+}
+
+#[test]
+fn one_hz_steps_together_leave_the_digital_signal() {
+    let (e, _, told) = hand(Way::Blocks, 0, false);
+    e.send(Command::SetMode(ModeId("ais")));
+    wait_for(&e, WAIT, |s| s.mode == Some(ModeId("ais")));
+    let before = counts(&told);
+    for step in [1.0, 2.0] {
+        e.send(Command::SetOffset(60e3 + step));
+        wait_for(&e, WAIT, |s| s.offset == 60e3 + step);
+    }
+    wait_for(&e, WAIT, |_| counts(&told).1 > before.1);
+    assert_eq!(counts(&told), (before.0, before.1 + 1));
+}
+
+#[test]
 fn the_next_station_is_another_signal_and_a_slot_is_of_one_frequency() {
     // (mode, a move on the same signal, a move to another one)
     for (mode, same, other) in [("fm", Some(20e3), 100e3), ("am", Some(1e3), 5e3), ("nfm", Some(1e3), 6_250.0), ("ais", None, 10.0)] {

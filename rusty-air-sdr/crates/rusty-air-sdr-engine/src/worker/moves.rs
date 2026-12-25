@@ -108,9 +108,7 @@ impl Worker {
         self.offset = o;
         p.channel.set_shift(-o);
         self.retuned_by_hand();
-        if step < SAME_HZ {
-            return;
-        }
+        // Even sub-threshold steps can add up to a different signal.
         let other = self.same_signal();
         if (now - *self.moves.state_of.get_or_insert(told)).abs() > other {
             self.moves.due = true;
