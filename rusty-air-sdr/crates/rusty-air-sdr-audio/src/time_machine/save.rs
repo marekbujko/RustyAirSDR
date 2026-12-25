@@ -22,8 +22,7 @@ pub(super) fn save(
     // the clip ends before its time
     let mut early = None;
     let (mut written, mut missing, mut gap) = (0u64, 0u64, 0u64);
-    // a sample in the file that is not zero, and one that was not when it came
-    let (mut kept, mut alive) = (false, false);
+    let mut kept = Kept::default();
     let meta = |when: SystemTime, samples: u64| {
         let info = SigmfInfo {
             format: Some(format),
@@ -113,8 +112,7 @@ pub(super) fn save(
                     break;
                 }
                 let n = (blk.len() / bps) as u64;
-                kept |= blk.iter().any(|b| *b != 0);
-                alive |= r.alive.load(Ordering::Relaxed) > pos;
+                count(&mut kept, &r, pos, &blk);
                 written += n;
                 pos += n;
                 sh.save_pos.store(pos - start, Ordering::Relaxed);
@@ -154,8 +152,36 @@ pub(super) fn save(
         res.last_missing = missing;
     }
     res.error = err;
-    res.empty = (ok && !kept).then_some(if alive { Empty::TooWeak { format, auto: false } } else { Empty::Zeros(IqTapPoint::Radio) });
+    res.empty = kept.empty(written, format, format, IqTapPoint::Radio).filter(|_| ok);
     res.early = early.filter(|_| ok).map(Reason::text);
     drop(res);
     sh.busy.store(false, Ordering::Release);
+}
+
+/// Adds the samples of the ring from `pos` on, whose bytes are `blk`.
+fn count(kept: &mut Kept, r: &Ring, mut pos: u64, blk: &[u8]) {
+    let bps = r.format().bytes_per_sample();
+    // the size of the bigger one of I and Q, in steps
+    let level = |s: &[u8]| match s {
+        [i, q] => u16::from((*i as i8).unsigned_abs().max((*q as i8).unsigned_abs())),
+        [i, i2, q, q2] => i16::from_le_bytes([*i, *i2]).unsigned_abs().max(i16::from_le_bytes([*q, *q2]).unsigned_abs()),
+        _ => 0,
+    };
+    let mut rest = blk;
+    while !rest.is_empty() {
+        let n = ((PART - pos % PART) as usize * bps).min(rest.len());
+        let (part, next) = rest.split_at(n);
+        let mut zeros = 0;
+        for s in part.chunks_exact(bps) {
+            let v = level(s);
+            zeros += u64::from(v == 0);
+            kept.alive += u64::from(v > 0);
+            kept.strong += u64::from(v > 1);
+        }
+        let lost = u64::from(r.part(pos).load(Ordering::Relaxed)).min(zeros);
+        kept.lost += lost;
+        kept.alive += lost;
+        pos += (n / bps) as u64;
+        rest = next;
+    }
 }

@@ -26,7 +26,8 @@ mod auto;
 mod recorder;
 mod writer;
 
-pub use auto::{Empty, auto_format};
+pub(crate) use auto::Kept;
+pub use auto::{Empty, FLOAT_RATE, auto_format};
 
 pub use recorder::{
     data_path, expand_pattern, extension, iq_file_name, sigmf_meta, write_sigmf_beside,

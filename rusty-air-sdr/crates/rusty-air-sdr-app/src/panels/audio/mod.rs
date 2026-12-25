@@ -84,6 +84,12 @@ pub(crate) fn recorded_nothing() -> Box<dyn Panel> {
     Box::new(iq_format::recorded_nothing())
 }
 
+/// The recorder after a recording with a loss that came to its size limit.
+#[cfg(test)]
+pub(crate) fn recorded_with_loss() -> Box<dyn Panel> {
+    Box::new(iq_format::recorded_with_loss())
+}
+
 /// The folder of the user's files of this package (recordings, clips,
 /// models): `~/RustyAirSDR` on the desktop. Android gives an app no home
 /// folder (HOME is unset or `/`, which is read-only), so there it is the

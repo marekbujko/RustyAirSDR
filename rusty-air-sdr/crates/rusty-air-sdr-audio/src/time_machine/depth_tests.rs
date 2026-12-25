@@ -103,3 +103,48 @@ fn an_empty_clip_says_why() {
     }
     std::fs::remove_dir_all(d).ok();
 }
+
+/// A cu8 radio without a signal goes between its two middle values.
+#[test]
+fn the_smallest_steps_of_an_8_bit_radio_are_in_the_clip() {
+    let d = dir("steps");
+    let mut x = vec![Complex32::default(); 1000];
+    let bytes: Vec<u8> = (0..2000u32).map(|i| 127 + (i / 3 % 2) as u8).collect();
+    IqFormat::Cu8.decode(&bytes, &mut x);
+    let mut tm = TimeMachine::new();
+    let mut tap = tm.tap();
+    tm.configure(1.0, RATE, 1, 16, 8);
+    feed(&mut tap, &x);
+    tm.trigger(&d.join("a.cs8"), 1.0, 0.0, 7e6, false).unwrap();
+    tm.wait();
+    let raw = std::fs::read(tm.stats().last_path).unwrap();
+    let same = raw.iter().zip(&bytes).filter(|(r, b)| (**r as i8 > 0) == (**b == 128)).count();
+    assert_eq!((same, tm.stats().empty), (2000, None));
+    assert_eq!((q8(1.0), q8(-1.0)), (127, -128));
+    std::fs::remove_dir_all(d).ok();
+}
+
+/// The memory is not empty, but the seconds of the clip are.
+#[test]
+fn a_clip_of_zeros_says_so_also_when_samples_came_around_it() {
+    let d = dir("zeros");
+    let mut tm = TimeMachine::new();
+    let mut tap = tm.tap();
+    tm.configure(1.0, RATE, 1, 16, 8);
+    feed(&mut tap, &tone(-20.0, 10_000));
+    let mut x = vec![Complex32::default(); 100_000];
+    x.extend(tone(-60.0, 10_000));
+    feed(&mut tap, &x);
+    let r = tm.ring().unwrap();
+    let clip = |name: &str, start, end| {
+        r.cut.store(u64::MAX, Ordering::Relaxed);
+        save::save(tm.shared.clone(), r.clone(), d.join(name), start, end, 7e6, false);
+        tm.stats().empty.map(|e| e.to_string())
+    };
+    std::fs::create_dir_all(&d).unwrap();
+    assert_eq!(clip("zeros", 20_000, 100_000).as_deref(), Some("The radio gave only zeros."));
+    let weak = "This signal is too weak for cs8, so the file is almost empty. Raise the gain.";
+    assert_eq!(clip("weak", 20_000, 120_000).as_deref(), Some(weak));
+    assert_eq!(clip("good", 0, 120_000), None);
+    std::fs::remove_dir_all(d).ok();
+}

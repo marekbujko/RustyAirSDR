@@ -27,16 +27,30 @@ impl Ring {
             Data::Bits16(_) => IqFormat::CI16,
         }
     }
+    /// The entry of [`Ring::lost`] for the sample at `pos`.
+    pub(super) fn part(&self, pos: u64) -> &AtomicU32 {
+        &self.lost[(pos / PART % self.lost.len() as u64) as usize]
+    }
     fn put(&self, pos: u64, i: f32, q: f32) {
-        match &self.data {
+        let zero = match &self.data {
             Data::Bits8(d) => {
                 let v = u16::from(q8(i) as u8) | (u16::from(q8(q) as u8) << 8);
                 d[(pos % d.len() as u64) as usize].store(v, Ordering::Relaxed);
+                v == 0
             }
             Data::Bits16(d) => {
                 let v = u32::from(q16(i) as u16) | (u32::from(q16(q) as u16) << 16);
                 d[(pos % d.len() as u64) as usize].store(v, Ordering::Relaxed);
+                v == 0
             }
+        };
+        if pos.is_multiple_of(PART) {
+            self.part(pos).store(0, Ordering::Relaxed);
+        }
+        if zero && i.abs().max(q.abs()) > 0.0 {
+            // only the tap writes here
+            let p = self.part(pos);
+            p.store(p.load(Ordering::Relaxed) + 1, Ordering::Relaxed);
         }
     }
     /// Appends the bytes of the sample at `pos`, as they go to the file.
@@ -66,7 +80,7 @@ impl Ring {
 
 pub(super) fn q8(v: f32) -> i8 {
     if v.is_finite() {
-        (v * 127.0).round().clamp(-127.0, 127.0) as i8
+        (v * 128.0).round().clamp(-128.0, 127.0) as i8
     } else {
         0
     }
@@ -103,10 +117,8 @@ impl TimeMachineTap {
         let mut h = r.head.load(Ordering::Relaxed);
         r.filling.store(h + (x.len() as u64 + u64::from(self.acc_n)) / u64::from(r.decim), Ordering::Relaxed);
         fence(Ordering::Release);
-        let mut alive = false;
         if r.decim == 1 {
             for s in x {
-                alive |= s.re != 0.0 || s.im != 0.0;
                 r.put(h, s.re, s.im);
                 h += 1;
             }
@@ -118,7 +130,6 @@ impl TimeMachineTap {
                 } else {
                     Complex32::default()
                 };
-                alive |= v.re != 0.0 || v.im != 0.0;
                 self.acc += v;
                 self.acc_n += 1;
                 if self.acc_n == r.decim {
@@ -131,9 +142,6 @@ impl TimeMachineTap {
         }
         let ms = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
         r.head_ms.store(ms, Ordering::Relaxed);
-        if alive {
-            r.alive.store(h, Ordering::Relaxed);
-        }
         r.head.store(h, Ordering::Release);
     }
 
@@ -275,7 +283,8 @@ impl TimeMachine {
             filling: AtomicU64::new(0),
             head_ms: AtomicU64::new(0),
             base: AtomicU64::new(0),
-            alive: AtomicU64::new(0),
+            // one more than the ring can touch: the oldest part stays while a new one begins
+            lost: (0..cap as u64 / PART + 2).map(|_| AtomicU32::new(0)).collect(),
             cut: AtomicU64::new(u64::MAX),
             cancel: AtomicBool::new(false),
             enough: AtomicBool::new(false),

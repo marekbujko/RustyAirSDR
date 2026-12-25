@@ -152,11 +152,12 @@ impl RecorderPanel {
             }
         };
         let f = iq_format::named(&self.s.iq_format);
-        let rate = cx.snapshot.sample_rate;
+        let rate = self.iq_rate(cx.snapshot, cx.mode);
+        let center = if self.s.iq_channel { cx.center + cx.offset } else { cx.center };
         let st = cx.station;
         let p = Path::new(&self.s.dir).join(iq_file_name(
             cx.mode.0,
-            cx.center,
+            center,
             rate,
             // the recorder corrects it when the first samples show another radio
             f.or(self.auto_now(cx.snapshot, cx.mode)).unwrap_or(IqFormat::CI16),
@@ -345,17 +346,7 @@ impl Panel for RecorderPanel {
             }
             let q = self.iq.stats();
             if q.active || q.bytes > 0 {
-                ui.label(format!(
-                    "{:.1} s, {}{}{}",
-                    q.seconds,
-                    mb(q.bytes),
-                    if q.dropped > 0 {
-                        format!(", lost {}", q.dropped)
-                    } else {
-                        String::new()
-                    },
-                    if q.cap_reached { ", size limit" } else { "" }
-                ));
+                ui.label(format!("{:.1} s, {}", q.seconds, mb(q.bytes)));
             }
         });
         let q = self.iq.stats();
@@ -366,7 +357,7 @@ impl Panel for RecorderPanel {
             ui.colored_label(egui::Color32::LIGHT_RED, &self.error);
         }
         self.saved_iq(ui);
-        self.empty_line(ui);
+        self.iq_warnings(ui);
         self.pause_line(ui);
     }
     fn save(&self) -> Option<String> {

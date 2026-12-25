@@ -23,7 +23,7 @@ Platform package `audio`: see [docs/PLATFORM_PLAN.md](../../docs/PLATFORM_PLAN.m
 - `recorder`: audio recorder tap. Gate with pre-roll and hang, one file per
   transmission, new file on a rate change or at 4 GB, optional clean-up.
 - `iqrec`: IQ recorder tap (radio or channel IQ; cu8, cs8, cs16, cf32, or Auto: cs8 only
-  for the full rate of an 8-bit radio, cf32 up to 1 Msps, cs16 above), with a SigMF `.sigmf-meta` file, file name patterns and a size limit.
+  for the full rate of an 8-bit radio, cf32 up to 1 Msps (250 ksps on Android), cs16 above), with a SigMF `.sigmf-meta` file, file name patterns and a size limit.
 - `time_machine`: keeps the last N seconds of radio IQ (16-bit; 8-bit for an 8-bit radio at
   its full rate; optional decimation) in a lock-free ring; saves "before + after" to a `.cs16` or `.cs8` file
   with SigMF metadata on its own thread.

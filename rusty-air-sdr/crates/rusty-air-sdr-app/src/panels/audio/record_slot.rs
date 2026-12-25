@@ -283,7 +283,7 @@ impl RecorderPanel {
             ui.colored_label(egui::Color32::LIGHT_RED, e);
         }
         self.saved_iq(ui);
-        self.empty_line(ui);
+        self.iq_warnings(ui);
         self.saved_audio(ui);
         // a touch screen shows no hover text, so the phone app tells the folder here
         if crate::filedlg::files_dir().is_some() {

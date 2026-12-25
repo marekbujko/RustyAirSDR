@@ -38,3 +38,19 @@ fn the_phone_shows_what_auto_takes_and_why_a_recording_is_empty() {
         }
     }
 }
+
+#[test]
+fn the_phone_says_that_the_storage_is_too_slow_and_that_the_limit_came() {
+    for size in [vec2(320.0, 568.0), PHONE] {
+        let mut app = new_app();
+        app.mobile.tab = PhoneTab::Radio;
+        let at = app.panels.iter().position(|p| p.id() == "audio_recorder").expect("the recorder");
+        app.panels[at] = crate::panels::audio::recorded_with_loss();
+        let mut h = harness(app, size);
+        h.run();
+        for line in ["Lost 21.8 s of IQ: the storage is too slow. Use a smaller format or a lower sample rate.", "The IQ recording ended at its size limit of 4 GB."] {
+            let r = h.get_by_label(line).rect();
+            assert!(r.left() >= 0.0 && r.right() <= size.x, "{line}: {r:?}");
+        }
+    }
+}

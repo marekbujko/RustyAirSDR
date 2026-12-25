@@ -54,6 +54,31 @@ pub(in crate::panels::audio) fn recorded_nothing() -> RecorderPanel {
     p
 }
 
+/// A recorder after a recording that lost a block and then came to its size limit.
+pub(in crate::panels::audio) fn recorded_with_loss() -> RecorderPanel {
+    let d = dir("loss");
+    let mut p = RecorderPanel::default();
+    let mut tap = p.iq.tap();
+    p.iq.start(&d.join("a.cs16"), IqRecOptions { max_bytes: 6000, ..Default::default() }).expect("starts");
+    let some = [Complex32::new(0.1, 0.1); 500];
+    feed(&mut tap, &some, 384e3);
+    // more than the queue can hold
+    feed(&mut tap, &vec![Complex32::default(); rusty_air_sdr_audio::iqrec::QUEUE_BYTES / 8 + 1], 384e3);
+    feed(&mut tap, &some, 384e3);
+    p.iq.stop();
+    let _ = std::fs::remove_dir_all(d);
+    p
+}
+
+#[test]
+fn a_loss_and_the_size_limit_are_told_in_plain_words() {
+    let q = recorded_with_loss().iq.stats();
+    assert_eq!(lost_text(&q).as_deref(), Some("Lost 21.8 s of IQ: the storage is too slow. Use a smaller format or a lower sample rate."));
+    assert_eq!(limit_text(&q).as_deref(), Some("The IQ recording ended at its size limit of 4 GB."));
+    let good = recorded_nothing().iq.stats();
+    assert_eq!((lost_text(&good), limit_text(&good)), (None, None));
+}
+
 #[test]
 fn the_old_default_becomes_auto_and_another_choice_stays() {
     let mut p = RecorderPanel::default();
@@ -145,5 +170,27 @@ fn a_clip_of_a_weak_signal_plays_back() {
     // the ring of an 8-bit radio
     with_cx(&radio(8, 384e3), |cx| p.tick(cx));
     assert_eq!(p.stats().format, Some(IqFormat::Cs8));
+    let _ = std::fs::remove_dir_all(d);
+}
+
+/// A raw file has no other place for its rate and its frequency: a replay reads them from the name.
+#[test]
+fn the_name_of_a_channel_recording_has_the_channel() {
+    let d = dir("channel");
+    let mut p = RecorderPanel::default();
+    (p.s.dir, p.s.sigmf) = (d.to_string_lossy().into_owned(), false);
+    let snap = radio(8, 2.4e6);
+    for (channel, center, rate) in [(false, 7e6, 2.4e6), (true, 7.3e6, 48e3)] {
+        p.s.iq_channel = channel;
+        with_cx(&snap, |cx| {
+            cx.offset = 0.3e6;
+            p.start_iq(cx);
+        });
+        let path = p.iq.stats().path;
+        std::fs::write(&path, [1u8; 64]).expect("writes");
+        let info = rusty_air_sdr_source::probe(&path, &Default::default()).expect("opens");
+        assert_eq!((info.center, info.rate), (center, rate), "{path:?}");
+        p.iq.stop();
+    }
     let _ = std::fs::remove_dir_all(d);
 }

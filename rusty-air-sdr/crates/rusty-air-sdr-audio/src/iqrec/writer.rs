@@ -62,22 +62,31 @@ impl Job {
         self.w.sync()
     }
 
-    /// The first samples came: fixes the format of Auto. A raw file gets the extension of that format.
+    /// The first samples came: fixes the format of Auto. A raw file gets the extension of that format; when it cannot,
+    /// no samples may go into it.
     fn fix_format(&mut self, b: &Blk) -> std::io::Result<()> {
         if self.o.format.is_some() {
             return Ok(());
         }
-        self.format = auto_format(b.bits, b.rate, self.o.point);
-        self.w.set_format(self.format);
-        let ext = extension(self.format);
-        if self.o.sigmf || self.path.extension().is_some_and(|e| e == ext) {
-            return Ok(());
+        let format = auto_format(b.bits, b.rate, self.o.point);
+        let ext = extension(format);
+        if !self.o.sigmf && self.path.extension().is_none_or(|e| e != ext) {
+            let path = free_path(&self.path.with_extension(ext), false);
+            std::fs::rename(&self.path, &path)?;
+            self.path = path;
+            self.set(|s| s.path.clone_from(&self.path));
         }
-        let path = free_path(&self.path.with_extension(ext), false);
-        std::fs::rename(&self.path, &path)?;
-        self.path = path;
-        self.set(|s| s.path.clone_from(&self.path));
+        self.format = format;
+        self.w.set_format(format);
         Ok(())
+    }
+
+    /// Auto took 8 bits, and the samples have finer steps now: another radio at the same rate. (16 bits are enough for
+    /// each radio.)
+    fn too_coarse(&self, b: &Blk) -> bool {
+        self.o.format.is_none()
+            && self.format == IqFormat::Cs8
+            && auto_format(b.bits, b.rate, self.o.point) != IqFormat::Cs8
     }
 
     pub fn run(mut self) {
@@ -125,6 +134,9 @@ impl Job {
                 if first {
                     if let Err(e) = self.fix_format(&b) {
                         self.fail(&mut error, format!("cannot rename {}: {e}", self.path.display()));
+                        self.close(&mut info, &mut error, &mut sync, &watch);
+                        closed = true;
+                        continue;
                     }
                     watch = Watch::new(&self.path);
                     bps = self.format.bytes_per_sample() as u64;
@@ -135,6 +147,11 @@ impl Job {
                     center = b.center;
                 } else if (b.rate - info.rate).abs() > 1e-6 * info.rate {
                     self.fail(&mut error, "the sample rate changed: the recording ends here".into());
+                    self.close(&mut info, &mut error, &mut sync, &watch);
+                    closed = true;
+                    continue;
+                } else if self.too_coarse(&b) {
+                    self.fail(&mut error, "the radio gives finer samples now: the recording ends here".into());
                     self.close(&mut info, &mut error, &mut sync, &watch);
                     closed = true;
                     continue;

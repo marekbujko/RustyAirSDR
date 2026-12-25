@@ -14,7 +14,7 @@
 //! before). A retune and a radio that stops end a clip that waits for its
 //! last seconds.
 
-use crate::iqrec::{Empty, IqTapPoint, SigmfInfo, write_sigmf_beside};
+use crate::iqrec::{Empty, IqTapPoint, Kept, SigmfInfo, write_sigmf_beside};
 use crate::timefmt::iso_ms;
 use rusty_air_sdr_core::{Complex32, Hz};
 use rusty_air_sdr_engine::{Tap, TapCtx, TapEvent, TapMask};
@@ -44,6 +44,9 @@ enum Data {
     Bits16(Box<[AtomicU32]>),
 }
 
+/// The samples that one entry of [`Ring::lost`] counts.
+const PART: u64 = 1024;
+
 struct Ring {
     data: Data,
     decim: u32,
@@ -56,8 +59,8 @@ struct Ring {
     head_ms: AtomicU64,
     /// History older than this is not valid (a retune).
     base: AtomicU64,
-    /// After the last block with a sample that was not zero when it came.
-    alive: AtomicU64,
+    /// For each [`PART`] of the ring: the samples that were not zero when they came, and are in the ring.
+    lost: Box<[AtomicU32]>,
     /// A clip ends at this position, for this reason ([`Reason::at`]; `u64::MAX`: none).
     cut: AtomicU64,
     /// The save that runs ends at once, with what it wrote.

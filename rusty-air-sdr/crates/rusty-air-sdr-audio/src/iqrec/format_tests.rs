@@ -73,6 +73,10 @@ fn auto_goes_by_the_radio_the_rate_and_the_point() {
     ] {
         assert_eq!(auto_format(bits, rate, point), want, "{bits} {rate} {point:?}");
     }
+    let phone = [(0, 192e3, IqFormat::CF32), (0, 250e3, IqFormat::CF32), (0, 384e3, IqFormat::CI16), (8, 250e3, IqFormat::Cs8)];
+    for (bits, rate, want) in phone {
+        assert_eq!(auto::auto_on_a_phone(bits, rate, Radio), want, "{bits} {rate}");
+    }
 }
 
 /// The recording can start before the radio does: the first samples fix the format, and the name follows.
@@ -114,4 +118,91 @@ fn an_empty_file_says_why() {
     burst.extend(tone(-20.0, 5));
     assert_eq!(told(of(cs8, radio), &burst, 0, 384e3), None);
     std::fs::remove_dir_all(d).ok();
+}
+
+/// Noise of `rms` steps of an 8-bit file, in I and in Q.
+fn noise(rms: f32, n: usize) -> Vec<Complex32> {
+    let mut seed = 1u32;
+    let mut one = || {
+        // the sum of 12 even numbers is as good as normal here
+        let sum: f32 = (0..12)
+            .map(|_| {
+                seed ^= seed << 13;
+                seed ^= seed >> 17;
+                seed ^= seed << 5;
+                seed as f32 / u32::MAX as f32
+            })
+            .sum();
+        (sum - 6.0) * rms / 128.0
+    };
+    (0..n).map(|_| Complex32::new(one(), one())).collect()
+}
+
+#[test]
+fn noise_under_the_steps_is_told_and_that_of_a_radio_is_not() {
+    let d = tmp("noise");
+    let told = |f, x: &[Complex32], bits| record(IqRecOptions { format: Some(f), ..Default::default() }, &d, x, bits, 2.4e6).0.empty.map(|e| e.to_string());
+    let weak = noise(0.2, 50_000);
+    assert_eq!(told(IqFormat::Cs8, &weak, 0).as_deref(), Some("This signal is too weak for cs8, so the file is almost empty. Use Auto."));
+    // a cu8 file has no zero: it keeps the sign of each value
+    assert_eq!(told(IqFormat::Cu8, &weak, 0).as_deref(), Some("This signal is too weak for cu8, so the file has only a rough copy of it. Use Auto."));
+    // short bursts over such noise are in the file
+    let mut bursts = weak;
+    bursts.iter_mut().step_by(50).for_each(|s| *s = Complex32::new(0.3, 0.1));
+    assert_eq!(told(IqFormat::Cs8, &bursts, 0), None);
+    // an RTL-SDR without an antenna, at different gains
+    for rms in [0.4, 0.7, 2.0] {
+        // the values that the driver makes of the bytes
+        let byte = |v: f32| ((v * 128.0 + 127.4).round() - 127.4) / 128.0;
+        let x: Vec<Complex32> = noise(rms, 50_000).iter().map(|s| Complex32::new(byte(s.re), byte(s.im))).collect();
+        assert_eq!(told(IqFormat::Cs8, &x, 8), None, "{rms}");
+        assert_eq!(told(IqFormat::Cu8, &x, 8), None, "{rms}");
+    }
+    std::fs::remove_dir_all(d).ok();
+}
+
+/// Records a block from a radio of 8 bits, then one from another radio with `bits` at the same rate.
+fn other_radio(dir: &Path, o: IqRecOptions, bits: u8) -> IqRecStats {
+    let mut r = IqRecorder::new();
+    let mut tap = r.tap();
+    r.start(&dir.join("rec.cs8"), o).unwrap();
+    let t = Tuning { mode: ModeId("am"), center: 7e6, offset: 0.0, source_rate: 384e3, channel_rate: 12e3, dc_shift: 0.0 };
+    for bits in [8, bits] {
+        let mut ctx = TapCtx::default();
+        ctx.bits = bits;
+        tap.event(&TapEvent::Iq { samples: &tone(-20.0, 100), tuning: &t }, &mut ctx);
+        tap.event(&TapEvent::ChannelIq { samples: &tone(-20.0, 100), tuning: &t }, &mut ctx);
+    }
+    r.stop();
+    r.stats()
+}
+
+#[test]
+fn auto_ends_an_8_bit_file_when_the_radio_gets_finer() {
+    let d = tmp("finer");
+    let auto = IqRecOptions::default();
+    let s = other_radio(&d, auto.clone(), 0);
+    assert_eq!((s.error.as_str(), s.bytes), ("the radio gives finer samples now: the recording ends here", 200));
+    assert_eq!((other_radio(&d, auto.clone(), 8).error, other_radio(&d, auto.clone(), 8).bytes), (String::new(), 400));
+    // the user chose cs8; a channel is in 16 bits, which is enough for each radio
+    for o in [IqRecOptions { format: Some(IqFormat::Cs8), ..auto.clone() }, IqRecOptions { point: IqTapPoint::Channel, ..auto }] {
+        assert_eq!(other_radio(&d, o, 0).error, "");
+    }
+    std::fs::remove_dir_all(d).ok();
+}
+
+/// The samples must not go in one format into a file with the name of another.
+#[test]
+fn a_file_that_cannot_get_its_name_gets_no_samples() {
+    let d = tmp("rename");
+    let mut r = IqRecorder::new();
+    let mut tap = r.tap();
+    r.start(&d.join("rec.cs8"), IqRecOptions { sigmf: false, ..Default::default() }).unwrap();
+    std::fs::remove_dir_all(&d).unwrap();
+    let t = Tuning { mode: ModeId("am"), center: 7e6, offset: 0.0, source_rate: 384e3, channel_rate: 12e3, dc_shift: 0.0 };
+    tap.event(&TapEvent::Iq { samples: &tone(-20.0, 100), tuning: &t }, &mut TapCtx::default());
+    r.stop();
+    let s = r.stats();
+    assert!(s.error.starts_with("cannot rename") && s.path.ends_with("rec.cs8"), "{s:?}");
+    assert_eq!(s.bytes, 0);
 }

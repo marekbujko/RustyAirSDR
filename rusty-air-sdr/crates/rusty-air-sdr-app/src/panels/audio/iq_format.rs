@@ -5,7 +5,7 @@
 //! line about a recording that is empty.
 
 use super::*;
-use rusty_air_sdr_audio::iqrec::{auto_format, extension};
+use rusty_air_sdr_audio::iqrec::{FLOAT_RATE, IqRecStats, MAX_BYTES, auto_format, extension};
 use rusty_air_sdr_core::ModeId;
 use rusty_air_sdr_engine::Snapshot;
 
@@ -19,7 +19,10 @@ pub(super) const IQ_FORMATS: &[(&str, IqFormat)] = &[
     ("cf32", IqFormat::CF32),
 ];
 
-const TIP: &str = "Auto keeps weak signals: cs8 only for a radio that gives 8 bits, else cf32 up to 1 Msps and cs16 above. A channel is never saved as cs8 by Auto.";
+fn tip() -> String {
+    let rate = if FLOAT_RATE >= 1e6 { format!("{} Msps", FLOAT_RATE / 1e6) } else { format!("{} ksps", FLOAT_RATE / 1e3) };
+    format!("Auto keeps weak signals: cs8 only for a radio that gives 8 bits, else cf32 up to {rate} and cs16 above. A channel is never saved as cs8 by Auto.")
+}
 
 /// A recording that runs says that it is empty after so many seconds: a radio can begin with zeros.
 const EMPTY_AFTER_S: f64 = 3.0;
@@ -33,6 +36,18 @@ pub(super) fn named(s: &str) -> Option<IqFormat> {
 fn size_text(f: IqFormat, rate: f64) -> String {
     let mb = f.bytes_per_sample() as f64 * rate * 60.0 / 1e6;
     if mb >= 1000.0 { format!("{:.1} GB/min", mb / 1000.0) } else { format!("{mb:.0} MB/min") }
+}
+
+/// What a recording lost because the storage could not keep up.
+fn lost_text(q: &IqRecStats) -> Option<String> {
+    let seconds = q.dropped as f64 / q.rate;
+    (q.dropped > 0 && q.rate > 0.0)
+        .then(|| format!("Lost {:.1} s of IQ: the storage is too slow. Use a smaller format or a lower sample rate.", seconds.max(0.1)))
+}
+
+/// Why a recording ended that nobody stopped.
+fn limit_text(q: &IqRecStats) -> Option<String> {
+    q.cap_reached.then(|| format!("The IQ recording ended at its size limit of {} GB.", MAX_BYTES >> 30))
 }
 
 /// A line that wants attention, as wide as the panel.
@@ -52,7 +67,7 @@ impl RecSaved {
 
 impl RecorderPanel {
     /// The rate of the samples that would be recorded now (0: not known).
-    fn iq_rate(&self, snap: &Snapshot, mode: ModeId) -> f64 {
+    pub(super) fn iq_rate(&self, snap: &Snapshot, mode: ModeId) -> f64 {
         if self.s.iq_channel {
             rusty_air_sdr_modes::registry::info(mode).map_or(0.0, |i| i.sample_rate)
         } else {
@@ -87,13 +102,16 @@ impl RecorderPanel {
                 }
             })
             .response
-            .on_hover_text(TIP);
+            .on_hover_text(tip());
     }
 
-    /// Why the IQ recording that runs, or the last one, is empty.
-    pub(super) fn empty_line(&self, ui: &mut Ui) {
+    /// What is wrong with the IQ recording that runs, or with the last one: a loss, its size limit, an empty file.
+    pub(super) fn iq_warnings(&self, ui: &mut Ui) {
         let q = self.iq.stats();
         let ended = !q.active && (self.error.is_empty() || !self.error_iq);
+        for line in [lost_text(&q), limit_text(&q)].into_iter().flatten().filter(|_| q.active || ended) {
+            warn(ui, &line);
+        }
         if let Some(e) = q.empty.filter(|_| ended || (q.active && q.seconds >= EMPTY_AFTER_S)) {
             warn(ui, &e.to_string());
         }
@@ -115,4 +133,4 @@ impl RecorderPanel {
 #[path = "iq_format_tests.rs"]
 mod tests;
 #[cfg(test)]
-pub(super) use tests::recorded_nothing;
+pub(super) use tests::{recorded_nothing, recorded_with_loss};
