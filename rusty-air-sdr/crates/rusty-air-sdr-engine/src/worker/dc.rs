@@ -97,11 +97,26 @@ pub(super) fn tune(
 }
 
 impl Worker {
+    /// The first pass over the `n` samples of a block: finite samples, their peak and the DC removal. The blocks after it
+    /// (spectrum, channelizer, taps) get finite samples. Returns how many of them can be of the time before a tune: the
+    /// DC of the new frequency starts after them.
+    pub(super) fn condition(&mut self, n: usize) -> usize {
+        let before = self.hand.unsettled(n);
+        let (old, new) = self.buf[..n].split_at_mut(before);
+        let mut peak = condition(old, self.dc_remove.then_some(&mut self.dc));
+        if before > 0 {
+            self.dc.restart();
+        }
+        peak = peak.max(condition(new, self.dc_remove.then_some(&mut self.dc)));
+        self.adc_peak = Some(self.adc_peak.map_or(peak, |p| p.max(peak)));
+        before
+    }
+
     /// `Command::SetDcMode`.
     pub(super) fn set_dc_mode(&mut self, m: DcMode) {
         self.beside.mode = m;
         self.dc_remove = m != DcMode::Off;
-        self.dc = Complex32::default();
+        self.dc = DcMean::default();
         self.plan_dc();
     }
 
@@ -170,7 +185,7 @@ impl Worker {
     pub(super) fn beside_done(&mut self, shift: Hz) {
         let rate = self.rate;
         self.beside.set(shift, rate);
-        self.dc = Complex32::default();
+        self.dc.restart();
     }
 
     /// The radio refused the tune beside: back to the centre the user chose, without a shift.

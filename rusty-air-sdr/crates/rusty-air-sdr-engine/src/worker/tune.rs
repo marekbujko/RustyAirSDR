@@ -214,6 +214,7 @@ impl Worker {
 
     /// The average holds the old frequency: a new one, and its first frame soon.
     fn picture_retuned(&mut self) {
+        self.dc.restart();
         self.spectrum.retuned(self.hand.since_frame(self.rate));
         self.detail.retuned();
         self.hand.tuned = Some((self.spec_seq, Instant::now()));
@@ -303,6 +304,7 @@ impl Worker {
                     // the average holds the old frequency: start again
                     self.spectrum.reset();
                     self.detail.reset();
+                    self.dc.restart();
                     self.restart_at(self.offset);
                 }
                 Err(e) => self.error = Some(format!("tune: {e}")),

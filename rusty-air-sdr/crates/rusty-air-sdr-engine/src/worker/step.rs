@@ -85,11 +85,7 @@ impl Worker {
         if !std::mem::replace(&mut self.gave, true) {
             self.tell_state(); // before anything of the first block
         }
-        // One pass: finite samples, the peak and the DC removal. The
-        // blocks after it (spectrum, channelizer, taps) get finite samples.
-        let dc = self.dc_remove.then_some(&mut self.dc);
-        let peak = condition(&mut self.buf[..n], dc);
-        self.adc_peak = Some(self.adc_peak.map_or(peak, |p| p.max(peak)));
+        let before = self.condition(n);
         if self.radio.converter.inverts() {
             let mut b = std::mem::take(&mut self.buf);
             self.unmirror(&mut b[..n]);
@@ -106,7 +102,7 @@ impl Worker {
             .seconds
             .store(self.seconds.to_bits(), Ordering::Relaxed);
 
-        let picture = &block[self.hand.unsettled(n)..];
+        let picture = &block[before..];
         self.spectrum.push(picture);
         self.detail.push(picture);
         let mut new_frame = false;

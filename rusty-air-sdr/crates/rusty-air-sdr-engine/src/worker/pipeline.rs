@@ -170,7 +170,7 @@ impl Worker {
             status_stale: false,
             info_cache: std::cell::Cell::new((cfg.mode, registry::info(cfg.mode))),
             buf: Vec::new(),
-            dc: Complex32::default(),
+            dc: DcMean::default(),
             dc_remove: true,
             iq_correct: false,
             iq: rusty_air_sdr_dsp::IqBalance::new(),

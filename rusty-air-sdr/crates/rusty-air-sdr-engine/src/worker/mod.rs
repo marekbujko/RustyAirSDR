@@ -6,7 +6,7 @@
 //! one thread, no locks shared with the UI).
 
 use crate::audio::{AudioCtl, AudioOut};
-use crate::deps::{self, AudioResampler, Channelizer, Spectrum, condition};
+use crate::deps::{self, AudioResampler, Channelizer, DcMean, Spectrum, condition};
 use crate::tap::{Tap, TapCtx, TapEvent, TapId, TapMask, Tuning};
 use crate::{
     CleanupState, Command, DcMode, EngineConfig, MAX_IMAGES, MAX_TABLE_ROWS, MAX_TABLES, MAX_TAPS,
@@ -199,7 +199,7 @@ pub(crate) struct Worker {
     buf: Vec<Complex32>,
     /// Running mean of the input, removed from every sample (the DC spike of
     /// most radios). The C++ engine does the same in `IqCorrector`.
-    dc: Complex32,
+    dc: DcMean,
     /// Remove the DC spike (`Command::SetDcRemoval`).
     dc_remove: bool,
     /// "IQ correction" (`Command::SetIqCorrection`) and its estimate.

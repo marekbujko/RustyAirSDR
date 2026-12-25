@@ -61,7 +61,7 @@ pub use cleanup::{
     AudioProfile, CleanupBank, CleanupChain, CleanupChoice, CleanupSettings, CleanupStats,
 };
 pub use clock::ClockRecovery;
-pub use condition::condition;
+pub use condition::{DcMean, condition};
 pub use demod::{Agc, AmDemod, DcBlocker, Deemphasis, FmDemod, Sideband, Squelch, SsbDemod};
 pub use fir::{ComplexFir, ComplexTapFir, Fir, FirDecimator, RealFir, Window};
 pub use goertzel::Goertzel;
