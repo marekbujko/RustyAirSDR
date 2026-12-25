@@ -16,13 +16,16 @@ pub(super) fn save(
     sigmf: bool,
 ) {
     let mut when = r.time_of(start);
+    let format = r.format();
+    let bps = format.bytes_per_sample();
     let mut err = String::new();
     // the clip ends before its time
     let mut early = None;
     let (mut written, mut missing, mut gap) = (0u64, 0u64, 0u64);
+    let mut kept = Kept::default();
     let meta = |when: SystemTime, samples: u64| {
         let info = SigmfInfo {
-            format: Some(IqFormat::Cs8),
+            format: Some(format),
             rate: r.rate,
             center,
             datetime: iso_ms(when),
@@ -51,7 +54,7 @@ pub(super) fn save(
             let mut pos = start;
             let mut last_head = r.head.load(Ordering::Acquire);
             let mut last_move = Instant::now();
-            let mut blk = Vec::with_capacity(1 << 21);
+            let mut blk = Vec::with_capacity(bps << 20);
             while pos < end {
                 if r.cancel.load(Ordering::Relaxed) {
                     early = Some(Reason::Stopped);
@@ -86,7 +89,7 @@ pub(super) fn save(
                 let n = (upto - pos).min(1 << 20);
                 blk.clear();
                 for p in pos..pos + n {
-                    blk.extend_from_slice(&r.get(p));
+                    r.get(p, &mut blk);
                 }
                 // the first samples can be overwritten while we copied: with a full ring the oldest ones always go
                 let lost = r.oldest().saturating_sub(pos).min(n);
@@ -94,7 +97,7 @@ pub(super) fn save(
                 if written == 0 {
                     // the file starts later
                     pos += lost;
-                    blk.drain(..2 * lost as usize);
+                    blk.drain(..bps * lost as usize);
                     if blk.is_empty() {
                         continue;
                     }
@@ -102,13 +105,14 @@ pub(super) fn save(
                 } else {
                     // keep the timing of what follows
                     gap += lost;
-                    blk[..2 * lost as usize].fill(0);
+                    blk[..bps * lost as usize].fill(0);
                 }
                 if let Err(e) = f.write_all(&blk) {
                     err = format!("cannot write {} (disk full?): {e}", path.display());
                     break;
                 }
-                let n = blk.len() as u64 / 2;
+                let n = (blk.len() / bps) as u64;
+                count(&mut kept, &r, pos, &blk);
                 written += n;
                 pos += n;
                 sh.save_pos.store(pos - start, Ordering::Relaxed);
@@ -148,7 +152,36 @@ pub(super) fn save(
         res.last_missing = missing;
     }
     res.error = err;
+    res.empty = kept.empty(written, format, format, IqTapPoint::Radio).filter(|_| ok);
     res.early = early.filter(|_| ok).map(Reason::text);
     drop(res);
     sh.busy.store(false, Ordering::Release);
+}
+
+/// Adds the samples of the ring from `pos` on, whose bytes are `blk`.
+fn count(kept: &mut Kept, r: &Ring, mut pos: u64, blk: &[u8]) {
+    let bps = r.format().bytes_per_sample();
+    // the size of the bigger one of I and Q, in steps
+    let level = |s: &[u8]| match s {
+        [i, q] => u16::from((*i as i8).unsigned_abs().max((*q as i8).unsigned_abs())),
+        [i, i2, q, q2] => i16::from_le_bytes([*i, *i2]).unsigned_abs().max(i16::from_le_bytes([*q, *q2]).unsigned_abs()),
+        _ => 0,
+    };
+    let mut rest = blk;
+    while !rest.is_empty() {
+        let n = ((PART - pos % PART) as usize * bps).min(rest.len());
+        let (part, next) = rest.split_at(n);
+        let mut zeros = 0;
+        for s in part.chunks_exact(bps) {
+            let v = level(s);
+            zeros += u64::from(v == 0);
+            kept.alive += u64::from(v > 0);
+            kept.strong += u64::from(v > 1);
+        }
+        let lost = u64::from(r.part(pos).load(Ordering::Relaxed)).min(zeros);
+        kept.lost += lost;
+        kept.alive += lost;
+        pos += (n / bps) as u64;
+        rest = next;
+    }
 }

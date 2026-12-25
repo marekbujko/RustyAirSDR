@@ -124,13 +124,13 @@ impl Worker {
         // the spectrum taps get the frame after it is published (`spectrum_taps`)
         self.spectrum_due |= new_frame && self.tap_mask.contains(TapMask::SPECTRUM);
         if self.tap_mask.contains(TapMask::IQ) {
-            let t = self.tuning();
+            let (t, bits) = (self.tuning(), self.source_bits());
             let mut taps = std::mem::take(&mut self.taps);
             let ev = TapEvent::Iq {
                 samples: &self.buf[..n],
                 tuning: &t,
             };
-            let err = dispatch(&mut taps, &ev, &mut self.tap_commands);
+            let err = dispatch_iq(&mut taps, &ev, &mut self.tap_commands, bits);
             self.taps = taps;
             self.after_dispatch(err);
         }
@@ -170,12 +170,12 @@ impl Worker {
                 if self.tap_mask.contains(TapMask::CHANNEL_IQ)
                     && let Some(p) = self.pipeline.as_ref()
                 {
-                    let t = self.tuning();
+                    let (t, bits) = (self.tuning(), self.source_bits());
                     let ev = TapEvent::ChannelIq {
                         samples: &p.resampled,
                         tuning: &t,
                     };
-                    err = dispatch(&mut taps, &ev, &mut self.tap_commands).or(err);
+                    err = dispatch_iq(&mut taps, &ev, &mut self.tap_commands, bits).or(err);
                 }
                 if self.tap_mask.contains(TapMask::STATUS) {
                     self.refresh_status();

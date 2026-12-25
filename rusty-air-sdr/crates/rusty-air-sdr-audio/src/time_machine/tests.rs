@@ -39,16 +39,16 @@ fn feed(tap: &mut Box<dyn Tap>, t: &Tuning, from: usize, n: usize) {
 fn ring_bounds_and_window() {
     let mut tm = TimeMachine::new();
     // 10 s at 10 kHz is 200 kB; a 16 MB budget holds it all
-    assert_eq!(tm.configure(10.0, 10_000.0, 1, 16), 10.0);
+    assert_eq!(tm.configure(10.0, 10_000.0, 1, 16, 8), 10.0);
     // 1 hour at 10 Msps does not fit in 16 MB: cut to the budget
-    let w = tm.configure(3600.0, 10e6, 1, 16);
+    let w = tm.configure(3600.0, 10e6, 1, 16, 8);
     assert!((w - 16.0 * 1_048_576.0 / 2.0 / 10e6).abs() < 1e-9);
     assert_eq!(tm.stats().bytes, 16 * 1_048_576);
-    // decimation stretches the window
-    let w4 = tm.configure(3600.0, 10e6, 5, 16);
-    assert!((w4 - 4.0 * w).abs() < 1e-9);
+    // decimation stretches the window; what it gives has 16 bits
+    let w4 = tm.configure(3600.0, 10e6, 5, 16, 8);
+    assert!((w4 - 2.0 * w).abs() < 1e-9);
     assert_eq!(tm.stats().stored_rate, 2.5e6);
-    assert_eq!(tm.configure(0.0, 10e6, 1, 16), 0.0);
+    assert_eq!(tm.configure(0.0, 10e6, 1, 16, 8), 0.0);
     assert!(!tm.stats().enabled);
 }
 
@@ -58,7 +58,7 @@ fn saves_the_window_around_a_trigger() {
     let _ = std::fs::remove_dir_all(&d);
     let mut tm = TimeMachine::new();
     let mut tap = tm.tap();
-    tm.configure(2.0, 10_000.0, 1, 16); // 20 000 samples
+    tm.configure(2.0, 10_000.0, 1, 16, 8); // 20 000 samples
     let t = tun(100e6);
     for k in 0..5 {
         feed(&mut tap, &t, k * 10_000, 10_000); // 5 s: the ring wraps
@@ -98,7 +98,7 @@ fn saves_the_window_around_a_trigger() {
 fn retune_forgets_the_history() {
     let mut tm = TimeMachine::new();
     let mut tap = tm.tap();
-    tm.configure(2.0, 10_000.0, 1, 16);
+    tm.configure(2.0, 10_000.0, 1, 16, 8);
     feed(&mut tap, &tun(100e6), 0, 10_000);
     assert_eq!(tm.stats().filled_seconds, 1.0);
     let mut ctx = TapCtx::default();
@@ -113,7 +113,7 @@ fn retune_forgets_the_history() {
 fn decimation_averages() {
     let mut tm = TimeMachine::new();
     let mut tap = tm.tap();
-    tm.configure(1.0, 10_000.0, 2, 16);
+    tm.configure(1.0, 10_000.0, 2, 16, 8);
     let mut ctx = TapCtx::default();
     let x = [
         Complex32::new(0.5, -0.5),
@@ -129,7 +129,10 @@ fn decimation_averages() {
     );
     let tap2 = tm.ring().unwrap();
     assert_eq!(tap2.head.load(Ordering::Relaxed), 1);
-    assert_eq!(tap2.get(0), [q8(0.25) as u8, q8(-0.25) as u8]);
+    // the mean has finer steps than the radio: 16 bits also for an 8-bit radio
+    let mut b = Vec::new();
+    tap2.get(0, &mut b);
+    assert_eq!(b, [q16(0.25).to_le_bytes(), q16(-0.25).to_le_bytes()].concat());
 }
 
 /// The clip of a full memory: the radio overwrites its oldest samples before the save thread reads them.
@@ -139,7 +142,7 @@ fn a_full_memory_loses_only_what_was_overwritten() {
     let _ = std::fs::remove_dir_all(&d);
     let mut tm = TimeMachine::new();
     let mut tap = tm.tap();
-    tm.configure(30.0, 10_000.0, 1, 16); // 300 000 samples: less than one block of the save
+    tm.configure(30.0, 10_000.0, 1, 16, 8); // 300 000 samples: less than one block of the save
     let t = tun(100e6);
     for k in 0..31 {
         feed(&mut tap, &t, k * 10_000, 10_000);
@@ -193,7 +196,7 @@ fn a_clip_ends_where_the_frequency_changes() {
     let d = dir("retune");
     let mut tm = TimeMachine::new();
     let mut tap = tm.tap();
-    tm.configure(4.0, 10_000.0, 1, 16);
+    tm.configure(4.0, 10_000.0, 1, 16, 8);
     feed(&mut tap, &tun(100e6), 0, 10_000);
     let p = d.join("a.cs8");
     tm.trigger(&p, 1.0, 1.0, 100e6, true).unwrap();
@@ -221,7 +224,7 @@ fn a_clip_stays_when_the_rate_changes_or_rewind_goes_off() {
     for off in [false, true] {
         let mut tm = TimeMachine::new();
         let mut tap = tm.tap();
-        tm.configure(4.0, 10_000.0, 1, 16);
+        tm.configure(4.0, 10_000.0, 1, 16, 8);
         feed(&mut tap, &tun(100e6), 0, 10_000);
         let p = d.join(format!("{off}.cs8"));
         tm.trigger(&p, 1.0, 60.0, 100e6, true).unwrap();
@@ -231,7 +234,7 @@ fn a_clip_stays_when_the_rate_changes_or_rewind_goes_off() {
             let mut t = tun(100e6);
             t.source_rate = 20_000.0;
             feed(&mut tap, &t, 0, 10_000);
-            tm.configure(4.0, 20_000.0, 1, 16);
+            tm.configure(4.0, 20_000.0, 1, 16, 8);
             feed(&mut tap, &t, 0, 10_000);
         }
         tm.wait();
@@ -249,7 +252,7 @@ fn discard_and_the_end_of_the_app_keep_a_clip_that_runs() {
     let d = dir("discard");
     let mut tm = TimeMachine::new();
     let mut tap = tm.tap();
-    tm.configure(4.0, 10_000.0, 1, 16);
+    tm.configure(4.0, 10_000.0, 1, 16, 8);
     feed(&mut tap, &tun(100e6), 0, 10_000);
     let p = d.join("a.cs8");
     tm.trigger(&p, 1.0, 0.5, 100e6, true).unwrap();
@@ -271,7 +274,7 @@ fn discard_and_the_end_of_the_app_keep_a_clip_that_runs() {
 fn a_retune_leaves_no_half_sample() {
     let mut tm = TimeMachine::new();
     let mut tap = tm.tap();
-    tm.configure(1.0, 10_000.0, 4, 16);
+    tm.configure(1.0, 10_000.0, 4, 16, 8);
     let mut ctx = TapCtx::default();
     let mut give = |center: f64, v: f32, n: usize| {
         let x = vec![Complex32::new(v, 0.0); n];
@@ -281,7 +284,9 @@ fn a_retune_leaves_no_half_sample() {
     give(101e6, 0.25, 4);
     let r = tm.ring().unwrap();
     assert_eq!(r.head.load(Ordering::Relaxed), 1);
-    assert_eq!(r.get(0)[0], q8(0.25) as u8);
+    let mut b = Vec::new();
+    r.get(0, &mut b);
+    assert_eq!(b[..2], q16(0.25).to_le_bytes());
 }
 
 /// The library lists a pair by its meta file, and keeps notes by that name: it is there from the start.
@@ -290,7 +295,7 @@ fn a_running_clip_has_its_meta_file_and_a_failed_one_leaves_nothing() {
     let d = dir("first");
     let mut tm = TimeMachine::new();
     let mut tap = tm.tap();
-    tm.configure(4.0, 10_000.0, 1, 16);
+    tm.configure(4.0, 10_000.0, 1, 16, 8);
     feed(&mut tap, &tun(100e6), 0, 10_000);
     let p = d.join("a.cs8");
     tm.trigger(&p, 1.0, 1.0, 100e6, true).unwrap();
@@ -324,7 +329,7 @@ fn a_clip_does_not_wait_when_its_tap_is_gone() {
     let d = dir("tap");
     let mut tm = TimeMachine::new();
     let mut tap = tm.tap();
-    tm.configure(4.0, 10_000.0, 1, 16);
+    tm.configure(4.0, 10_000.0, 1, 16, 8);
     feed(&mut tap, &tun(100e6), 0, 10_000);
     let p = d.join("a.cs8");
     tm.trigger(&p, 1.0, 60.0, 100e6, true).unwrap();
@@ -342,7 +347,7 @@ fn a_clip_leaves_an_earlier_one_of_the_same_name_alone() {
     let d = dir("names");
     let mut tm = TimeMachine::new();
     let mut tap = tm.tap();
-    tm.configure(4.0, 10_000.0, 1, 16);
+    tm.configure(4.0, 10_000.0, 1, 16, 8);
     feed(&mut tap, &tun(100e6), 0, 10_000);
     let p = d.join("a.cs8");
     tm.trigger(&p, 1.0, 0.0, 100e6, true).unwrap();
@@ -373,7 +378,7 @@ fn a_clip_and_the_history_end_where_the_radio_stops() {
     for stop in [true, false] {
         let mut tm = TimeMachine::new();
         let mut tap = tm.tap();
-        tm.configure(4.0, 10_000.0, 1, 16);
+        tm.configure(4.0, 10_000.0, 1, 16, 8);
         feed(&mut tap, &tun(100e6), 0, 10_000);
         let p = d.join(format!("{stop}.cs8"));
         tm.trigger(&p, 1.0, 60.0, 100e6, true).unwrap();
@@ -394,7 +399,7 @@ fn a_clip_and_the_history_end_where_the_radio_stops() {
     // an engine that starts again: its tap goes, and another one comes
     let mut tm = TimeMachine::new();
     let mut tap = tm.tap();
-    tm.configure(4.0, 10_000.0, 1, 16);
+    tm.configure(4.0, 10_000.0, 1, 16, 8);
     feed(&mut tap, &tun(100e6), 0, 10_000);
     tm.trigger(&d.join("engine.cs8"), 1.0, 60.0, 100e6, true).unwrap();
     drop(tap);

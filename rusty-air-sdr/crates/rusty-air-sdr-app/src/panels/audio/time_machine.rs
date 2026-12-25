@@ -51,6 +51,10 @@ pub(super) struct TimeMachinePanel {
     tm: TimeMachine,
     s: TmSaved,
     rate: f64,
+    /// The radio gives 8 bits; the last one, while none is open.
+    coarse: bool,
+    /// The clips whose end was looked at (see `tell_empty`).
+    looked: u32,
     error: String,
 }
 
@@ -63,6 +67,7 @@ impl TimeMachinePanel {
                 rate,
                 self.s.decimate.max(1),
                 self.s.budget_mb,
+                if self.coarse { 8 } else { 0 },
             );
         } else {
             self.tm.off();
@@ -84,6 +89,16 @@ impl TimeMachinePanel {
         };
     }
 
+    /// A clip that holds nothing is told once: the Record section can be out of sight.
+    fn tell_empty(&mut self) {
+        let st = self.tm.stats();
+        if std::mem::replace(&mut self.looked, st.saves) != st.saves
+            && let Some(e) = st.empty
+        {
+            crate::panels::late::failed(&format!("The Rewind clip: {e}"));
+        }
+    }
+
     /// Why the history is gone, and what became of the last clip, beside the button that saves it.
     fn clip_lines(&self, ui: &mut Ui, st: &rusty_air_sdr_audio::TimeMachineStats) {
         if self.lost == Lost::Back {
@@ -95,6 +110,9 @@ impl TimeMachinePanel {
             let name = st.last_path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let line = saved_line(st.last_seconds, &name, st.early);
             ui.add(egui::Label::new(egui::RichText::new(line).weak()).wrap()).on_hover_text(st.last_path.to_string_lossy());
+            if let Some(e) = st.empty {
+                iq_format::warn(ui, &e.to_string());
+            }
         }
         for e in [&st.error, &self.error] {
             if !e.is_empty() {
@@ -103,7 +121,7 @@ impl TimeMachinePanel {
         }
     }
 
-    pub(super) fn save_clip(&mut self, cx: &PanelCtx<'_>, stored_rate: f64) {
+    pub(super) fn save_clip(&mut self, cx: &PanelCtx<'_>, st: &rusty_air_sdr_audio::TimeMachineStats) {
         let moved = match ready_dir(&mut self.s.dir, "Recordings") {
             Ok(m) => m,
             Err(e) => {
@@ -114,8 +132,8 @@ impl TimeMachinePanel {
         let name = iq_file_name(
             cx.mode.0,
             cx.center,
-            stored_rate,
-            IqFormat::Cs8,
+            st.stored_rate,
+            st.format.unwrap_or(IqFormat::CI16),
             "",
             Utc::now(),
         );
@@ -151,9 +169,13 @@ impl Panel for TimeMachinePanel {
     fn tick(&mut self, cx: &mut PanelCtx<'_>) {
         crate::filedlg::end_access_text(&mut self.error);
         let r = cx.snapshot.sample_rate;
-        if r != self.rate {
+        // after Stop no source is open: what is in memory can still be saved
+        let coarse = cx.snapshot.controls.map_or(self.coarse, |c| c.bits == 8);
+        if r != self.rate || coarse != self.coarse {
+            self.coarse = coarse;
             self.apply(r);
         }
+        self.tell_empty();
         self.watch(cx.snapshot.running, cx.snapshot.failed);
     }
     fn slot_ui(&mut self, slot: Slot, ui: &mut Ui, cx: &mut PanelCtx<'_>) -> bool {
@@ -175,7 +197,7 @@ impl Panel for TimeMachinePanel {
                 .on_disabled_hover_text("Turn Rewind on first")
                 .clicked()
             {
-                self.save_clip(cx, st.stored_rate);
+                self.save_clip(cx, &st);
             }
             if st.enabled {
                 ui.weak(format!("{:.0} s", st.filled_seconds));
@@ -219,7 +241,7 @@ impl Panel for TimeMachinePanel {
                         .range(1..=64)
                         .prefix("rate 1/"),
                 )
-                .on_hover_text("Keep only this part of the sample rate: a narrower band around the centre, for less memory")
+                .on_hover_text("Keep only this part of the sample rate: a narrower band around the centre, for less memory. An 8-bit radio needs twice the memory per sample then, because the result has finer steps")
                 .changed();
             ch |= ui
                 .add(
@@ -235,10 +257,11 @@ impl Panel for TimeMachinePanel {
         let st = self.tm.stats();
         if st.enabled {
             ui.label(format!(
-                "{:.0} of {:.0} s in memory ({}), {:.0} samples/s",
+                "{:.0} of {:.0} s in memory ({}, {}), {:.0} samples/s",
                 st.filled_seconds,
                 st.window_seconds,
                 mb(st.bytes),
+                st.format.map_or("", rusty_air_sdr_audio::iqrec::extension),
                 st.stored_rate
             ));
         }
@@ -260,7 +283,7 @@ impl Panel for TimeMachinePanel {
                 .add_enabled(st.enabled && !st.saving, egui::Button::new("Save"))
                 .clicked()
             {
-                self.save_clip(cx, st.stored_rate);
+                self.save_clip(cx, &st);
             }
             if crate::widgets::act_button(ui, "Discard", st.filled_seconds > 0.0, "Nothing kept yet").clicked() {
                 self.tm.discard();
@@ -276,6 +299,16 @@ impl Panel for TimeMachinePanel {
             self.s = s;
             self.rate = -1.0;
         }
+    }
+}
+
+#[cfg(test)]
+impl TimeMachinePanel {
+    pub(super) fn tap(&self) -> Box<dyn rusty_air_sdr_engine::Tap> {
+        self.tm.tap()
+    }
+    pub(super) fn stats(&self) -> rusty_air_sdr_audio::TimeMachineStats {
+        self.tm.stats()
     }
 }
 

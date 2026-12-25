@@ -282,6 +282,11 @@ pub struct SourceControls {
     pub fm_notch: bool,
     /// See `fm_notch`.
     pub dab_notch: bool,
+    /// 8: each I and each Q is one of 256 steps between -1 and 1, so an 8-bit file is enough. It is not
+    /// always exact: the DC and IQ correction and a tuning beside the DC spike change the samples before they are
+    /// recorded, and the file rounds the result to the steps again. That small loss is accepted.
+    /// 0: not known, or the steps are finer: only a file of 16 bits or more keeps a weak signal.
+    pub bits: u8,
 }
 
 /// The radio settings of one radio (saved per radio by the UI, and in

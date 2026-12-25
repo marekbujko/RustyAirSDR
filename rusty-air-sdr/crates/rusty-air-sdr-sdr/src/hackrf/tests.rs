@@ -195,7 +195,7 @@ fn receive_setup_stream_and_shutdown() {
             .iter()
             .all(|r| r.value == 0)
     );
-    assert!(s.controls().amp);
+    assert!(s.controls().amp && s.controls().bits == 8);
     s.set_amp(true).unwrap();
     assert_eq!(
         find(&log_of(&log), req::AMP_ENABLE).last().unwrap().value,
