@@ -271,6 +271,7 @@ pub fn rows() -> Vec<Row> {
                     crate::widgets::sound_output::picker(ui, &mut s.audio_device, Some(260.0), "settings");
                     crate::widgets::sound_output::find_button(ui, None);
                 });
+                crate::widgets::sound_output::away_line(ui, &s.audio_device);
             },
         },
         Row {

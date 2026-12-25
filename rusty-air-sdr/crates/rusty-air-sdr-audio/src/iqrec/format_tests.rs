@@ -111,7 +111,7 @@ fn an_empty_file_says_why() {
     assert_eq!(told(of(cs8, radio), &tone(-60.0, 1000), 8, 2.4e6).as_deref(), Some(gain));
     assert_eq!(told(of(cs8, radio), &tone(-30.0, 1000), 0, 384e3), None);
     let zeros = vec![Complex32::default(); 1000];
-    assert_eq!(told(of(None, radio), &zeros, 0, 384e3).as_deref(), Some("The radio gave only zeros."));
+    assert_eq!(told(of(None, radio), &zeros, 0, 384e3).as_deref(), Some("The source gave only zeros."));
     assert_eq!(told(of(None, IqTapPoint::Channel), &zeros, 0, 384e3).as_deref(), Some("The channel gave only zeros."));
     // silence, and then a signal that the format holds: nothing is lost
     let mut burst = zeros;

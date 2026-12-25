@@ -89,7 +89,7 @@ fn a_clip_stays_when_the_ring_gets_other_bits() {
 fn an_empty_clip_says_why() {
     let d = dir("empty");
     for (bits, db, want) in [
-        (0, None, Some("The radio gave only zeros.")),
+        (0, None, Some("The source gave only zeros.")),
         (8, Some(-60.0), Some("This signal is too weak for cs8, so the file is almost empty. Raise the gain.")),
         (0, Some(-60.0), None),
     ] {
@@ -142,7 +142,7 @@ fn a_clip_of_zeros_says_so_also_when_samples_came_around_it() {
         tm.stats().empty.map(|e| e.to_string())
     };
     std::fs::create_dir_all(&d).unwrap();
-    assert_eq!(clip("zeros", 20_000, 100_000).as_deref(), Some("The radio gave only zeros."));
+    assert_eq!(clip("zeros", 20_000, 100_000).as_deref(), Some("The source gave only zeros."));
     let weak = "This signal is too weak for cs8, so the file is almost empty. Raise the gain.";
     assert_eq!(clip("weak", 20_000, 120_000).as_deref(), Some(weak));
     assert_eq!(clip("good", 0, 120_000), None);

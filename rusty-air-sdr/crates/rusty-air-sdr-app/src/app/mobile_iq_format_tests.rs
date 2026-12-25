@@ -22,10 +22,11 @@ fn the_phone_shows_what_auto_takes_and_why_a_recording_is_empty() {
         let mut h = harness(app, size);
         h.run();
         let inside = |r: egui::Rect| r.left() >= 0.0 && r.right() <= size.x;
-        let line = h.get_by_label("The radio gave only zeros.").rect();
+        let line = h.get_by_label("The source gave only zeros.").rect();
         assert!(inside(line), "{line:?}");
         let sigmf = h.get_by_label("SigMF").rect();
-        assert!(inside(sigmf), "beside the list: {sigmf:?}");
+        // the scroll bar of the page takes 24 points: "SigMF" was cut there
+        assert!(sigmf.right() <= size.x - 24.0, "beside or under the list: {sigmf:?}");
         let list = h.get_by_value("Auto (cf32)");
         assert!(inside(list.rect()) && list.rect().height() >= 44.0, "{:?}", list.rect());
         list.scroll_to_me();
@@ -49,8 +50,9 @@ fn the_phone_says_that_the_storage_is_too_slow_and_that_the_limit_came() {
         let mut h = harness(app, size);
         h.run();
         for line in ["Lost 21.8 s of IQ: the storage is too slow. Use a smaller format or a lower sample rate.", "The IQ recording ended at its size limit of 4 GB."] {
-            let r = h.get_by_label(line).rect();
-            assert!(r.left() >= 0.0 && r.right() <= size.x, "{line}: {r:?}");
+            // the limit is in the notice too
+            let all: Vec<_> = h.query_all_by_label(line).map(|n| n.rect()).collect();
+            assert!(!all.is_empty() && all.iter().all(|r| r.left() >= 0.0 && r.right() <= size.x), "{line}: {all:?}");
         }
     }
 }

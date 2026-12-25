@@ -322,7 +322,8 @@ impl Worker {
             failed: self.source_failed && self.source.is_none(),
             starting,
             error: self.error.clone().or_else(|| self.audio_error.clone()),
-            audio_fallback: self.audio.as_ref().is_some_and(|(a, _)| a.fallback),
+            // the output stays open after Stop and while a source opens, but nothing plays on it
+            audio_fallback: self.running && self.source.is_some() && self.audio.as_ref().is_some_and(|(a, _)| a.fallback),
             dropped: self.shared.dropped.load(Ordering::Relaxed),
             finished: self.finished,
             params: self.params.clone(),

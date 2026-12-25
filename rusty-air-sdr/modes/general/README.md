@@ -8,8 +8,8 @@ SNR (deterministic PRNG), through the receiver.
 |---|---|---|---|
 | Simplex FM | `simplex_fm` | 48 kHz | The general receiver as the Simplex FM entry opens it: narrow FM, 12.5 / 25 kHz filter, 3 kHz speech low-pass, DC block, optional 750 us de-emphasis, squelch (automatic: channel power against the noise beside the channel, opens 6 dB over it, closes under 4 dB, 150 ms hang; or a fixed dBFS level), the CTCSS sub-tone read (50 tones) and an optional tone gate. Audio out; one decode per transmission (length, sub-tone, peak SNR). |
 | M17 | `m17` | 48 kHz | 4FSK, RRC; LSF, stream, packet and BERT frames (Golay LICH, K=5 punctured code, QPP interleaver, randomizer); the LSF rebuilt from the LICH (late entry); META text blocks, GNSS (position on the map), extended callsigns; SMS packets with CRC; encryption type shown; **Codec 2 voice (3200 and 1600) decoded** with the pure-Rust `codec2` crate, played at 48 kHz; a channel access number filter for the voice. One decode at the start of a voice call, one per transmission / packet. |
-| D-STAR | `d_star` | 48 kHz | GMSK; the header by bit sync + frame sync (FEC and CRC from `rust/rusty_air_sdr_dstar`), a damaged header repaired from callsigns heard on the channel (unique, at most 2 characters per field, never invented); late entry by two data syncs 420 ms apart; slow data: text message, GPS NMEA / D-PRS lines (position, altitude, speed, D-PRS call and comment), the header resent, squelch code, other block types as hex; end pattern. Voice frames counted (AMBE not decoded). One decode at the start of a call and one at its end. |
-| Yaesu Fusion | `yaesu_fusion` | 48 kHz | C4FM; frame sync either polarity, soft FICH and DCH decoding (Golay, K=5 Viterbi, CRC, PN9); CSD1..3 callsigns of V/D mode 1, V/D mode 2, data FR and voice FR; call mode, routing, squelch code; slow data text and the GPS block (YSFGateway layout, radio model). Voice sub-frames counted (AMBE+2 not decoded). One decode at the start of a voice call, one per transmission. |
+| D-STAR | `d_star` | 48 kHz | GMSK; the header by bit sync + frame sync (FEC and CRC from `rust/rusty_air_sdr_dstar`), a damaged header repaired from callsigns heard on the channel (unique, at most 2 characters per field, never invented); late entry by two data syncs 420 ms apart; slow data: text message, GPS NMEA / D-PRS lines (position, altitude, speed, D-PRS call and comment), the header resent, squelch code, other block types as hex; end pattern. Voice frames counted; the sound needs an AMBE codec (docs/CODECS.md). One decode at the start of a call and one at its end. |
+| Yaesu Fusion | `yaesu_fusion` | 48 kHz | C4FM; frame sync either polarity, soft FICH and DCH decoding (Golay, K=5 Viterbi, CRC, PN9); CSD1..3 callsigns of V/D mode 1, V/D mode 2, data FR and voice FR; call mode, routing, squelch code; slow data text and the GPS block (YSFGateway layout, radio model). Voice sub-frames counted; the sound needs an AMBE+2 codec (docs/CODECS.md). One decode at the start of a voice call, one per transmission. |
 | CATS | `cats` | 76.8 kHz | 2-FSK 9600 bd; the last 1.5 s searched every 0.5 s, hard decision first, then soft LDPC (TC128 .. TM8192, normalized min-sum); identification, time, GPS (position, altitude, speed, heading), comment whiskers. One decode per packet. |
 
 ## Tests (`cargo test --release -p rusty-air-sdr-mode-general`, about 13 s)
@@ -47,9 +47,9 @@ SNR is carrier power over noise in the bandwidth named (Simplex FM 12.5 kHz, M17
   the narrow FM entry; those belong to other rows.
 * M17: the BERT bit-error count against the PRBS (frames are counted), the voice monitor / call list and audio tap, save / load of
   the result lists, the transmission log and message / position tables (decodes carry the same fields).
-* D-STAR: AMBE voice (out of scope; frames counted), the MeanAfc frequency capture (offsets up to about +-1.5 kHz are handled by the
+* D-STAR: the MeanAfc frequency capture (offsets up to about +-1.5 kHz are handled by the
   level fit), the voice tap, result lists save / load.
-* Fusion: voice (AMBE+2 / IMBE; out of scope; sub-frames counted), the spectral AFC and the narrow filter that follows it, speech
+* Fusion: the spectral AFC and the narrow filter that follows it, speech
   codec plug-ins, the wide-band multi-carrier bank.
 * CATS: FELiNET upload of the raw packets, the one-second level history graph, the event list (decodes carry it).
 * All: the C++ screens (tables of calls, messages, positions): the generic decodes, status and positions carry the data.

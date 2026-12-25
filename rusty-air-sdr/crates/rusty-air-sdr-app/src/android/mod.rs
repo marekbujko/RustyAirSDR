@@ -123,13 +123,8 @@ pub(crate) fn inset_panels(ui: &mut egui::Ui) {
         bottom
     };
     let sides = insets::sides(activity, ppp, MAX_INSET);
-    insets::SafeArea::set(ui.ctx(), egui::epaint::MarginF32 { left: sides.0, right: sides.1, top, bottom });
-    if top > 0.0 {
-        egui::Panel::top("android-inset-top").exact_size(top).show_separator_line(false).show(ui, |_| {});
-    }
-    if bottom > 0.0 {
-        egui::Panel::bottom("android-inset-bottom").exact_size(bottom).show_separator_line(false).show(ui, |_| {});
-    }
+    let cover = egui::epaint::MarginF32 { left: sides.0, right: sides.1, top, bottom };
+    insets::SafeArea::set(ui.ctx(), cover);
     // the app gets no event when Android changes the insets: look again after
     // a turn, and while a bar is at the side (a turn by 180 degrees moves it
     // to the other side in a window of the same size)
@@ -149,12 +144,7 @@ pub(crate) fn inset_panels(ui: &mut egui::Ui) {
     if turned || left > 0.0 || right > 0.0 || bottom >= MAX_INSET {
         ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
     }
-    if left > 0.0 {
-        egui::Panel::left("android-inset-left").exact_size(left).resizable(false).show_separator_line(false).show(ui, |_| {});
-    }
-    if right > 0.0 {
-        egui::Panel::right("android-inset-right").exact_size(right).resizable(false).show_separator_line(false).show(ui, |_| {});
-    }
+    crate::widgets::system_bars::panels(ui, cover);
 }
 
 /// Writes one line to `logcat`.

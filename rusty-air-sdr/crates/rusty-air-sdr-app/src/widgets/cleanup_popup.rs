@@ -9,6 +9,7 @@
 //! sends the bank to the engine.
 
 use crate::widgets::inline_list::{inline_list, rows};
+use crate::widgets::popup_room;
 use egui::{Color32, Response, RichText, Sense, Stroke, Ui, WidgetInfo, pos2, vec2};
 use rusty_air_sdr_core::ModeId;
 use rusty_air_sdr_engine::{AudioProfile, CleanupBank, CleanupChoice, CleanupSettings, CleanupStats};
@@ -56,15 +57,34 @@ pub fn cleanup_button(ui: &mut Ui, bank: &mut CleanupBank, advanced: &mut bool, 
     let active = bank.settings_for(mode.0).master;
     let resp = icon_button(ui, active).on_hover_text("Audio cleanup: noise reduction, notch, leveller ...");
     let mut changed = false;
-    let width = (ui.ctx().content_rect().width() - 32.0).clamp(200.0, if *advanced { 400.0 } else { 330.0 });
+    let width = popup_room::width(ui, if *advanced { 400.0 } else { 330.0 });
     let shown = egui::Popup::from_toggle_button_response(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).width(width).show(|ui| {
-        ui.set_min_width(width);
-        changed = popup_ui(ui, bank, advanced, mode, stats);
+        let phone = crate::widgets::sheet::phone(ui);
+        ui.set_max_width(width);
+        if phone {
+            close_row(ui);
+        }
+        popup_room::scrolled(ui, "audio-cleanup", |ui, _| {
+            ui.set_min_width(ui.available_width()); // without the scroll bar
+            changed = popup_ui(ui, bank, advanced, mode, stats);
+        });
     });
     if shown.is_none() {
         ui.data_mut(|d| d.remove::<bool>(list_open())); // the pop-up opens with the list closed
     }
     changed
+}
+
+/// The title and Close. On the phone the pop-up can cover its own button; this row does not scroll.
+fn close_row(ui: &mut Ui) {
+    ui.horizontal(|ui| {
+        ui.label("Audio cleanup");
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.button("Close").clicked() {
+                ui.close();
+            }
+        });
+    });
 }
 
 /// Where the pop-up keeps that its "Settings for" list is open.
@@ -97,8 +117,10 @@ fn icon_button(ui: &mut Ui, active: bool) -> Response {
 pub fn popup_ui(ui: &mut Ui, bank: &mut CleanupBank, advanced: &mut bool, mode: ModeId, stats: &CleanupStats) -> bool {
     let before = bank.clone();
     ui.horizontal(|ui| {
-        ui.label("Audio cleanup");
-        ui.add_space(8.0);
+        if crate::widgets::sheet::area(ui.ctx()).is_none() {
+            ui.label("Audio cleanup"); // on the phone it is beside Close
+            ui.add_space(8.0);
+        }
         ui.selectable_value(advanced, false, "Basic");
         ui.selectable_value(advanced, true, "Advanced");
     });
@@ -151,8 +173,17 @@ pub fn popup_ui(ui: &mut Ui, bank: &mut CleanupBank, advanced: &mut bool, mode: 
 /// A slider with its value as text after it ("balance 50 %"). `name` is
 /// the widget that names it for screen readers.
 fn slider(ui: &mut Ui, v: &mut f32, range: std::ops::RangeInclusive<f32>, name: egui::Id, text: impl Fn(f32) -> String) -> Response {
+    let value = |v: f32| egui::Label::new(RichText::new(text(v)).weak()).extend();
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    // the widest value: a drag from 99 to 100 % must not move the slider to the next line
+    let width = |v: f32| ui.painter().layout_no_wrap(text(v), font.clone(), Color32::WHITE).size().x;
+    let w = width(*range.start()).max(width(*range.end()));
+    crate::widgets::phone_bar::keep_together(ui, ui.spacing().slider_width + ui.spacing().item_spacing.x + w);
     let r = ui.add(egui::Slider::new(v, range).show_value(false)).labelled_by(name);
-    ui.weak(text(*v));
+    let short = w - ui.add(value(*v)).rect.width();
+    if short > 0.0 {
+        ui.add_space(short); // what comes after it stays too
+    }
     r
 }
 
@@ -164,6 +195,19 @@ fn percent(ui: &mut Ui, v: &mut f32, prefix: &str, name: egui::Id) -> Response {
         *v = (p / 100.0).clamp(0.0, 1.0);
     }
     r
+}
+
+/// A weak text after a control that comes, goes and changes with the sound ("muted"). Its place is as wide as `widest` and
+/// always there: at 320 points it took a line of its own, and all below it moved, also under a finger on a slider.
+fn live_text(ui: &mut Ui, text: Option<String>, widest: &str) -> Response {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let size = ui.painter().layout_no_wrap(widest.to_owned(), font, Color32::WHITE).size();
+    let (rect, place) = ui.allocate_exact_size(size, Sense::hover());
+    let Some(text) = text else {
+        return place;
+    };
+    ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)))
+        .add(egui::Label::new(RichText::new(text).weak()).extend())
 }
 
 fn basic_ui(ui: &mut Ui, s: &mut CleanupSettings, profile: AudioProfile, stats: &CleanupStats) {
@@ -186,7 +230,7 @@ fn basic_ui(ui: &mut Ui, s: &mut CleanupSettings, profile: AudioProfile, stats: 
             if stats.active && !stats.neural_ok {
                 ui.weak("AI unavailable at this audio rate. Try 48 kHz.");
             } else {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     let name = ui.weak("AI strength").id;
                     percent(ui, &mut s.neural_strength, "", name);
                 });
@@ -202,34 +246,31 @@ fn advanced_ui(ui: &mut Ui, s: &mut CleanupSettings, stats: &CleanupStats) -> bo
     ui.checkbox(&mut s.master, "On").on_hover_text(TIP_ON);
     let live = s.master && stats.active;
     ui.add_enabled_ui(s.master, |ui| {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let name = ui.checkbox(&mut s.nr, "Noise reduction").on_hover_text(TIP_NR).id;
             if s.nr {
                 percent(ui, &mut s.nr_strength, "", name);
-                if live && stats.nr_gain_db < -0.5 {
-                    ui.weak(format!("{:.0} dB", stats.nr_gain_db));
-                }
+                live_text(ui, (live && stats.nr_gain_db < -0.5).then(|| format!("{:.0} dB", stats.nr_gain_db)), "-88 dB");
             }
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let name = ui.checkbox(&mut s.neural, "Voice noise remover (neural)").on_hover_text(TIP_NEURAL).id;
             if s.neural {
                 percent(ui, &mut s.neural_strength, "", name);
+                // this one stays as long as the sound rate does: kept free, its place was an empty line on most screens
                 if live && !stats.neural_ok {
                     ui.weak("not at this sound rate").on_hover_text("The neural noise remover works at sound rates that divide 48 kHz.");
                 }
             }
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.checkbox(&mut s.auto_notch, "Auto notch").on_hover_text(TIP_AUTO_NOTCH);
-            if s.auto_notch
-                && live
-                && let Some(hz) = stats.notch_hz.iter().find(|h| **h > 0.0)
-            {
-                ui.weak(format!("cutting {hz:.0} Hz"));
+            if s.auto_notch {
+                let hz = stats.notch_hz.iter().find(|h| live && **h > 0.0);
+                live_text(ui, hz.map(|hz| format!("cutting {hz:.0} Hz")), "cutting 88888 Hz");
             }
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let name = ui.checkbox(&mut s.notch, "Manual notch").on_hover_text(TIP_NOTCH).id;
             if s.notch {
                 ui.add(egui::DragValue::new(&mut s.notch_hz).range(20.0..=20000.0).speed(5.0).fixed_decimals(0).suffix(" Hz"))
@@ -239,7 +280,7 @@ fn advanced_ui(ui: &mut Ui, s: &mut CleanupSettings, stats: &CleanupStats) -> bo
             }
         });
         ui.checkbox(&mut s.sub_hp, "Remove CTCSS/DCS tone").on_hover_text(TIP_SUB);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let name = ui.checkbox(&mut s.level, "Leveller").on_hover_text(TIP_LEVEL).id;
             if s.level {
                 ui.spacing_mut().slider_width = 60.0;
@@ -252,22 +293,20 @@ fn advanced_ui(ui: &mut Ui, s: &mut CleanupSettings, stats: &CleanupStats) -> bo
                 ui.checkbox(&mut s.level_hold, "Do not boost the noise between transmissions");
             });
         }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let name = ui.checkbox(&mut s.gate, "Silence gate").on_hover_text(TIP_GATE).id;
             if s.gate {
                 slider(ui, &mut s.gate_offset_db, 3.0..=24.0, name, |v| format!("opens {v:.0} dB above noise"));
-                if live && !stats.gate_open {
-                    ui.label(RichText::new("muted").weak());
-                }
+                live_text(ui, (live && !stats.gate_open).then(|| "muted".to_owned()), "muted");
             }
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let name = ui.checkbox(&mut s.voice, "Voice emphasis").on_hover_text(TIP_VOICE).id;
             if s.voice {
                 percent(ui, &mut s.voice_amount, "", name);
             }
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let name = ui.checkbox(&mut s.deess, "De-esser").on_hover_text("Softens sharp S sounds.").id;
             if s.deess {
                 percent(ui, &mut s.deess_amount, "", name);
@@ -282,5 +321,5 @@ fn advanced_ui(ui: &mut Ui, s: &mut CleanupSettings, stats: &CleanupStats) -> bo
                 .on_hover_text("Nothing is recorded while the silence gate holds the sound off.");
         });
     }
-    ui.small_button("Reset to the preset").on_hover_text("The preset of this kind of mode. The On switch stays as it is.").clicked()
+    crate::widgets::phone_bar::small_button(ui, "Reset to the preset").on_hover_text("The preset of this kind of mode. The On switch stays as it is.").clicked()
 }

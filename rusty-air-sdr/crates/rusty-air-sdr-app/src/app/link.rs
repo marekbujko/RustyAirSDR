@@ -371,6 +371,7 @@ impl RustyAirSdrApp {
             }
             self.follow_radio(&snap);
             self.follow_amp(&snap);
+            crate::widgets::sound_output::set_away(&self.egui_ctx, snap.audio_fallback);
             if snap.audio_fallback != self.snap.audio_fallback {
                 // the chosen sound output went away, or is back: the picker says so from the list
                 crate::widgets::sound_output::refresh(&self.egui_ctx, false);
@@ -429,6 +430,7 @@ impl RustyAirSdrApp {
         } else if had_engine {
             // the engine failed just now: show it as stopped
             self.snap = Arc::new(Snapshot::default());
+            crate::widgets::sound_output::set_away(&self.egui_ctx, false);
             self.sent.begun = None;
         }
         if self.snap.mode == Some(self.s.mode) {

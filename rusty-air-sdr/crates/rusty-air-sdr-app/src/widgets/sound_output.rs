@@ -12,13 +12,24 @@
 
 use egui::{Id, Ui};
 use rusty_air_sdr_engine::OutputDevice;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 /// The text of the system default in the list.
 pub const DEFAULT_TEXT: &str = "System default";
 
 /// The hover text of the list.
 const TIP: &str = "Where the receiver's sound plays: a sound card, or a virtual cable (VAC, VB-Cable) for another program";
+
+/// Said while the default plays in place of the chosen output.
+pub const AWAY_TEXT: &str = "This output is not available. The sound plays on the system default.";
+
+/// Said when the chosen output is not in the list and nothing plays in its place (the receiver is stopped).
+pub const GONE_TEXT: &str = "This output is not available.";
+
+/// How often the list is read again while the chosen output is not in it and the receiver is stopped.
+const LOOK_EVERY: Duration = Duration::from_secs(4);
 
 /// The text of the list while it is being read.
 pub const READING_TEXT: &str = "Reading the sound outputs\u{2026}";
@@ -30,6 +41,16 @@ struct Read {
     reading: bool,
     /// The user asked for it ("Find devices"): the button shows it, and a note says how many there are.
     asked: bool,
+    /// The names of all outputs read in this run, by id: an output that went away keeps its name in the picker.
+    names: HashMap<String, String>,
+}
+
+impl Read {
+    fn set_list(&mut self, v: Arc<Vec<OutputDevice>>) {
+        let many = many_hosts(&v);
+        self.names.extend(v.iter().map(|d| (d.id.clone(), label(&OutputDevice { default: false, ..d.clone() }, many))));
+        self.list = Some(v);
+    }
 }
 
 type Shared = Arc<Mutex<Read>>;
@@ -94,7 +115,7 @@ pub(crate) fn read(ctx: &egui::Context, say: bool, list: fn() -> Vec<OutputDevic
                     g.asked = false;
                     // not over a list that was put there meanwhile (a test)
                     if std::mem::take(&mut g.reading) {
-                        g.list = Some(v);
+                        g.set_list(v);
                     }
                     break n;
                 };
@@ -118,7 +139,7 @@ pub(crate) fn read(ctx: &egui::Context, say: bool, list: fn() -> Vec<OutputDevic
 pub fn set_devices(ctx: &egui::Context, v: Vec<OutputDevice>) {
     let sh = shared(ctx);
     let mut g = sh.lock().unwrap_or_else(|e| e.into_inner());
-    g.list = Some(Arc::new(v));
+    g.set_list(Arc::new(v));
     g.reading = false;
     g.asked = false;
 }
@@ -143,8 +164,14 @@ pub fn chosen_text(id: &str, list: &[OutputDevice]) -> String {
     let many = many_hosts(list);
     match list.iter().find(|d| d.id == id || d.name == id) {
         Some(d) => label(d, many),
-        None => format!("{id} (not found: plays on the default)"),
+        None if is_code(id) => "Chosen output (not found)".to_owned(),
+        None => format!("{id} (not found)"),
     }
+}
+
+/// An id that tells a person nothing: "wasapi:{0.0.0.00000000}.{...}", or a number of Android ("aaudio:18").
+fn is_code(id: &str) -> bool {
+    id.contains('{') || id.split_once(':').is_some_and(|(_, n)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// True when the outputs `copy` and `main` (ids of the list, "": the system default) are one device. The main sound
@@ -164,6 +191,11 @@ fn many_hosts(list: &[OutputDevice]) -> bool {
         .is_some_and(|f| list.iter().any(|d| d.host != f.host))
 }
 
+/// The name that the output `id` had when it was last in the list, in this run.
+fn name_of(ctx: &egui::Context, id: &str) -> Option<String> {
+    shared(ctx).lock().unwrap_or_else(|e| e.into_inner()).names.get(id).cloned()
+}
+
 /// The picker: a list of the outputs and a "Find devices" button. `width`:
 /// the width of the list (None: the default). True when the choice changed.
 pub fn picker(ui: &mut Ui, id: &mut String, width: Option<f32>, salt: &str) -> bool {
@@ -171,10 +203,14 @@ pub fn picker(ui: &mut Ui, id: &mut String, width: Option<f32>, salt: &str) -> b
     let list: &[OutputDevice] = read.as_deref().map_or(&[], |v| v.as_slice());
     let many = many_hosts(list);
     let before = id.clone();
-    // while the list is read: the choice by its id, which is all there is yet
+    // while the list is read there is only the id
     let text = match &read {
-        Some(_) => chosen_text(id, list),
+        Some(_) => match name_of(ui.ctx(), id).filter(|_| !list.iter().any(|d| d.id == *id || d.name == *id)) {
+            Some(name) => format!("{name} (not found)"),
+            None => chosen_text(id, list),
+        },
         None if id.is_empty() => DEFAULT_TEXT.to_owned(),
+        None if is_code(id) => READING_TEXT.to_owned(),
         None => id.clone(),
     };
     // a long name: the phone has no hover text, so it shows the whole name on more lines; the desktop cuts it and
@@ -203,6 +239,48 @@ pub fn picker(ui: &mut Ui, id: &mut String, width: Option<f32>, salt: &str) -> b
         .on_hover_text(tip);
     });
     *id != before
+}
+
+fn away_id() -> Id {
+    Id::unique("sound-output-away")
+}
+
+/// The engine says that the chosen output is away, so that the default plays ([`rusty_air_sdr_engine::Snapshot::audio_fallback`]).
+pub fn set_away(ctx: &egui::Context, away: bool) {
+    ctx.data_mut(|d| d.insert_temp(away_id(), away));
+}
+
+/// Under the picker of the main sound: that the chosen output `id` is away, and the default when that plays instead.
+pub fn away_line(ui: &mut Ui, id: &str) {
+    if id.is_empty() {
+        return;
+    }
+    let gone = devices(ui.ctx()).is_some_and(|l| !l.iter().any(|d| d.id == id || d.name == id));
+    let fallback = ui.data(|d| d.get_temp::<bool>(away_id())).unwrap_or(false);
+    if gone || fallback {
+        let text = if fallback { AWAY_TEXT } else { GONE_TEXT };
+        ui.add(egui::Label::new(egui::RichText::new(text).color(ui.visuals().warn_fg_color)).wrap());
+    }
+    if gone && !fallback {
+        look_again(ui.ctx());
+    }
+}
+
+/// Reads the list again every [`LOOK_EVERY`] while the line of a stopped receiver is on the screen: nothing else tells
+/// that the output is back.
+fn look_again(ctx: &egui::Context) {
+    let id = Id::unique("sound-output-looked");
+    let now = ctx.input(|i| i.time);
+    let every = LOOK_EVERY.as_secs_f64();
+    // after a pause of the line, the wait begins anew
+    let at = ctx.data(|d| d.get_temp::<f64>(id)).filter(|t| (0.0..2.0 * every).contains(&(now - t)));
+    if at.is_some_and(|t| now - t >= every) {
+        refresh(ctx, false);
+    }
+    if at.is_none_or(|t| now - t >= every) {
+        ctx.data_mut(|d| d.insert_temp(id, now));
+    }
+    ctx.request_repaint_after(LOOK_EVERY);
 }
 
 /// The "Find devices" button: reads the list again and says how many.
@@ -253,7 +331,10 @@ mod tests {
             "Line 1 (Virtual Audio Cable)"
         );
         assert_eq!(chosen_text("wasapi:a", &one), "Speakers \u{2014} default");
-        assert!(chosen_text("wasapi:gone", &one).contains("not found"));
+        assert_eq!(chosen_text("wasapi:gone", &one), "wasapi:gone (not found)");
+        // the app started without the output: its name is not known
+        assert_eq!(chosen_text("wasapi:{0.0.0.00000000}.{1f}", &one), "Chosen output (not found)");
+        assert_eq!(chosen_text("aaudio:18", &one), "Chosen output (not found)");
         let two = vec![
             dev("alsa:x", "Card", "ALSA", true),
             dev("jack:y", "Card", "JACK", false),
@@ -321,6 +402,34 @@ mod tests {
         h.get_by_label("Finding\u{2026}");
         finish(&mut h);
         h.get_by_label("Find devices");
+    }
+
+    /// An output that is away showed its id, "wasapi:{0.0.0...}", and with the receiver stopped nothing told that it was back.
+    #[test]
+    fn an_output_that_is_away_keeps_its_name_and_is_looked_for() {
+        use egui_kittest::kittest::Queryable;
+        let mut h = egui_kittest::Harness::new_ui(|ui| {
+            picker(ui, &mut "wasapi:usb".to_owned(), None, "test");
+            away_line(ui, "wasapi:usb");
+        });
+        let spk = || dev("wasapi:spk", "Speakers", "WASAPI", true);
+        let shown = |h: &egui_kittest::Harness<'_>| h.get_by(|n| n.role() == egui::accesskit::Role::ComboBox).value().unwrap_or_default();
+        set_devices(&h.ctx, vec![spk(), dev("wasapi:usb", "USB headset", "WASAPI", false)]);
+        h.run_steps(2);
+        assert_eq!(shown(&h), "USB headset");
+        set_devices(&h.ctx, vec![spk()]);
+        let before = devices(&h.ctx).expect("a list");
+        h.run_steps(2);
+        assert_eq!(shown(&h), "USB headset (not found)");
+        h.get_by_label(GONE_TEXT);
+        let again = |h: &egui_kittest::Harness<'_>| reading(&h.ctx) || !Arc::ptr_eq(&before, &devices(&h.ctx).expect("a list"));
+        assert!(!again(&h), "not with every frame");
+        let now = |h: &egui_kittest::Harness<'_>| h.ctx.input(|i| i.time);
+        let t0 = now(&h);
+        while now(&h) - t0 <= LOOK_EVERY.as_secs_f64() {
+            h.run_steps(1);
+        }
+        assert!(again(&h));
     }
 
     /// A long name made the button two or three lines high in the left panel.
