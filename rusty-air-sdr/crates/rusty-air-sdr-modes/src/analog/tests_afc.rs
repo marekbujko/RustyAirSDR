@@ -284,3 +284,35 @@ fn afc_starts_again_when_the_user_tunes() {
     b.run(3.0, true, |_| 8_000.0);
     assert_eq!(b.moves.len(), 2);
 }
+
+/// A drag of the picture: the radio's centre moves many times a second and the channel stays on its station.
+#[test]
+fn afc_goes_on_while_the_radio_moves_under_the_channel() {
+    // a tuner with steps: the channel is up to 20 Hz beside its place
+    let mut b = Bench::new(200e3, 212_000.0);
+    let drag = |b: &mut Bench, secs: f64| {
+        for k in 1..=(secs * 10.0) as i32 {
+            let d = 5_000.0 * f64::from(k % 20);
+            b.afc.tuned(100e6 + d, b.offset - d + f64::from(k % 5) * 5.0);
+            // (`Bench::run` counts from 100 MHz: only the error matters here)
+            b.run(0.1, true, |e| e);
+        }
+        b.afc.tuned(100e6, b.offset);
+    };
+    b.obey = false;
+    drag(&mut b, 1.5);
+    // the move was asked for in the drag, and the engine did not make it: it is asked for again after the drag
+    assert!(!b.moves.is_empty(), "the measurement goes on in the drag");
+    b.obey = true;
+    b.moves.clear();
+    b.run(2.0, true, |e| e);
+    assert_eq!(b.moves.len(), 1, "{:?}", b.moves);
+    assert!((b.offset - 212e3).abs() < 200.0, "{}", b.offset);
+    // on the station: a drag does not start the search again, and the user's frequency is still the one chosen
+    b.moves.clear();
+    drag(&mut b, 3.0);
+    assert!(b.moves.is_empty(), "{:?}", b.moves);
+    b.run(1.0, true, |e| e);
+    b.run(4.9, true, |_| 12_000.0);
+    assert!(b.moves.is_empty(), "a station in tune is held, not looked for again: {:?}", b.moves);
+}

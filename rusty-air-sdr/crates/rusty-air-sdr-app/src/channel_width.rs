@@ -133,7 +133,7 @@ mod tests {
             assert_eq!(channel_band(ModeId(mode), &params(mode, sets)), mode_band(ModeId(mode)), "{mode}");
         }
         // with its first settings a mode has its own band (the sideband modes begin at 200 Hz)
-        for d in rusty_air_sdr_modes::registry::all().into_iter().filter(|d| !matches!(d.info.id.0, "usb" | "lsb")) {
+        for d in rusty_air_sdr_modes::registry::all().iter().filter(|d| !matches!(d.info.id.0, "usb" | "lsb")) {
             let m = d.info.id.0;
             assert_eq!(channel_band(d.info.id, &params(m, &[])), mode_band(d.info.id), "{m}");
         }

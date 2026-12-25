@@ -4,6 +4,9 @@ use super::{Chip, Range, XtalCap, FREQ_RANGES};
 use crate::rtl::RtlSdr;
 use crate::transfer::UsbTransfer;
 
+/// RF_MUX,Polymux and TF BAND of the path around the tracking filter.
+const AROUND: (u8, u8) = (0x40, 0x00);
+
 /// The proper frequency range for `freq` Hz.
 fn range_of(freq: u32) -> &'static Range {
     let mhz = freq / 1_000_000;
@@ -19,25 +22,20 @@ impl<T: UsbTransfer> RtlSdr<T> {
 
     /// The tracking filter and the input multiplexer for `freq`. `notch`: false for an RTL-SDR Blog V4, whose notch filters
     /// hang on the open drain: `r82_set_freq` sets it once the PLL is there (`r82_set_open_drain` when it is not), as the
-    /// samples until then are still used.
-    pub(super) fn r82_set_mux(&mut self, freq: u32, notch: bool) -> i32 {
+    /// samples until then are still used. `around`: for the HF input of a V4, whose path goes around the filter: the filter is
+    /// set to that at once and stays through a tune on this input (`r82_set_filter` when the PLL is not there).
+    pub(super) fn r82_set_mux(&mut self, freq: u32, notch: bool, around: bool) -> i32 {
         let range = range_of(freq);
         let mut rc = if notch { self.r82_set_open_drain(freq) } else { 0 };
         if rc < 0 {
             return rc;
         }
-        // another input filter (and always on the HF input of a V4, which goes around it): the level is wrong from here
-        let filter = (self.r82_read_cache_reg(0x1a) & 0xc3, self.r82_read_cache_reg(0x1b));
-        if filter != (i32::from(range.2 & 0xc3), i32::from(range.3)) {
+        let filter = if around { AROUND } else { (range.2, range.3) };
+        // another input filter: the level is wrong from here
+        if (self.r82_read_cache_reg(0x1a) & 0xc3, self.r82_read_cache_reg(0x1b)) != (i32::from(filter.0), i32::from(filter.1)) {
             self.usb.frequency_moves();
         }
-        // RF_MUX,Polymux
-        rc = self.r82_write_reg_mask(0x1a, range.2, 0xc3);
-        if rc < 0 {
-            return rc;
-        }
-        // TF BAND
-        rc = self.r82_write_reg(0x1b, range.3);
+        rc = self.r82_write_filter(filter);
         if rc < 0 {
             return rc;
         }
@@ -57,6 +55,22 @@ impl<T: UsbTransfer> RtlSdr<T> {
             return rc;
         }
         self.r82_write_reg_mask(0x09, 0x00, 0x3f)
+    }
+
+    fn r82_write_filter(&mut self, filter: (u8, u8)) -> i32 {
+        // RF_MUX,Polymux
+        let rc = self.r82_write_reg_mask(0x1a, filter.0, 0xc3);
+        if rc < 0 {
+            return rc;
+        }
+        // TF BAND
+        self.r82_write_reg(0x1b, filter.1)
+    }
+
+    /// The tracking filter for `freq`.
+    pub(super) fn r82_set_filter(&mut self, freq: u32) -> i32 {
+        let range = range_of(freq);
+        self.r82_write_filter((range.2, range.3))
     }
 
     pub(super) fn r82_set_pll(&mut self, freq: u32) -> i32 {

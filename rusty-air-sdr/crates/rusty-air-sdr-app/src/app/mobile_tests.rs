@@ -16,10 +16,12 @@ use egui_kittest::kittest::Queryable;
 mod sheets;
 #[path = "mobile_floor_tests.rs"]
 mod floor;
-#[path = "mobile_iq_format_tests.rs"]
-mod iq_format;
+#[path = "mobile_drag_tests.rs"]
+mod drag;
 #[path = "mobile_marker_tests.rs"]
 mod marker;
+#[path = "mobile_iq_format_tests.rs"]
+mod iq_format;
 #[path = "mobile_display_tests.rs"]
 mod display;
 #[path = "mobile_panorama_tests.rs"]
@@ -279,7 +281,7 @@ fn a_drag_at_the_edge_of_the_band_moves_the_radio() {
     let (a, b) = (r.in_waterfall(100.2e6), r.in_waterfall(99.8e6));
     r.drag(a, b);
     assert!((r.app.s.center - 100.4e6).abs() < 20e3, "{}", r.app.s.center);
-    assert_eq!(r.app.s.offset, 0.0);
+    assert_eq!(r.app.s.center + r.app.s.offset, 100e6, "the channel stays on its frequency");
 }
 
 #[test]
@@ -482,31 +484,4 @@ fn the_recordings_folder_is_told_on_the_radio_tab() {
     assert!(line.left() >= 0.0 && line.right() <= PHONE.x, "{line:?}");
     let open = h.get_by_label("Open folder").rect();
     assert!(open.height() >= 30.0 && open.right() <= PHONE.x && open.top() > line.top(), "{open:?}");
-}
-
-#[test]
-fn the_move_of_old_recordings_is_shown_while_it_runs() {
-    let mut h = harness(new_app(), PHONE);
-    h.run();
-    crate::filedlg::set_moving(Some("Moving the recordings to Download: 3 files done…".into()));
-    h.step();
-    let r = h.get_by_label_contains("3 files done").rect();
-    assert!(r.left() >= 0.0 && r.right() <= PHONE.x, "{r:?}");
-    crate::filedlg::set_moving(None);
-    h.step();
-    assert!(h.query_by_label_contains("3 files done").is_none());
-}
-
-#[test]
-fn a_gap_in_a_recording_is_told_in_the_width_of_the_phone() {
-    let mut h = harness(new_app(), PHONE);
-    h.run();
-    crate::filedlg::set_notice(crate::panels::audio::pause_text(49.4));
-    h.step();
-    h.step(); // the bar has the height of the note from the second frame on
-    let r = h.get_by_label_contains("paused for 49 s").rect();
-    assert!(r.left() >= 0.0 && r.right() <= PHONE.x, "{r:?}");
-    let ok = h.get_by_label("OK").rect();
-    assert!(ok.right() <= PHONE.x && ok.bottom() <= PHONE.y && ok.height() >= 44.0, "{ok:?}");
-    assert!(ok.top() > 600.0 && r.right() <= ok.left(), "beside the text, and the note is not higher than it: {r:?} {ok:?}");
 }

@@ -32,7 +32,7 @@ pub(super) const LESSONS: &[Lesson] = &[
             "A click on the spectrum or the waterfall tunes to that frequency. The red line is the tuned frequency; the blue band is the channel.",
             "The mouse wheel on the spectrum tunes by one step. \"step\" below the frequency sets the size of the step.",
             "Put the pointer on a digit of the large frequency and turn the wheel: only that digit changes.",
-            "Ctrl + wheel zooms. Shift + wheel, or a drag with the right button, moves the view. View > Reset view shows the whole band again.",
+            "Ctrl + wheel zooms. Shift + wheel, or a drag with the right button, moves the view; at the edge of the band the drag moves the radio. View > Reset view shows the whole band again.",
             "The star beside the frequency keeps the frequency and the mode in the Memory window. Push it again to remove them.",
         ],
     },

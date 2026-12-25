@@ -36,8 +36,13 @@ fn the_frequency_moves_late_in_a_small_tune() {
         let (before, _) = split(&mut d, 446_000_000, 100_000_000);
         assert!(before <= 4, "{chip:?} {v4}: {before}");
     }
-    // the HF input of a V4 goes around the filter, which each tune puts back for a moment
-    let (before, _) = split(&mut dongle(FakeChip::R828D, true), 7_000_000, 7_100_000);
+    // the HF input of a V4 goes around the filter, over the whole tune; from the other input it is early
+    let mut d = dongle(FakeChip::R828D, true);
+    for (a, b) in [(7_000_000, 7_100_000), (3_000_000, 27_000_000), (28_800_000, 1_000_000)] {
+        let (before, after) = split(&mut d, a, b);
+        assert!(before >= 12 && after <= 12, "{a} to {b}: {before} transfers, then {after}");
+    }
+    let (before, _) = split(&mut d, 30_000_000, 28_000_000);
     assert!(before <= 4, "{before}");
 }
 
@@ -83,7 +88,8 @@ fn end_state(chip: FakeChip, product: &'static str, lock: bool) -> u64 {
     h
 }
 
-/// The notch of a V4 is written once a tune, after the PLL (the C writes it before the PLL too, for the tracking filter).
+/// The notch of a V4 is written once a tune, after the PLL (the C writes it before the PLL too, for the tracking filter),
+/// and on its HF input the tracking filter not at all, unless the PLL does not lock.
 /// The registers at the end are those of the C.
 #[test]
 fn the_registers_at_the_end_of_a_tune_are_those_of_the_c() {

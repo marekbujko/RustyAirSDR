@@ -8,31 +8,35 @@
 //! * click or drag with the left button: the mode listens there (the offset);
 //! * the wheel: the offset moves by the tuning step, a notch a step;
 //! * Ctrl + wheel (or a pinch): zoom around the pointer;
-//! * Shift + wheel, or a drag with the right or the middle button: pan;
+//! * Shift + wheel, or a drag with the right or the middle button: pan; at
+//!   the edge of the band such a drag moves the radio's centre frequency;
 //! * a drag of an edge of the channel: the filter gets wider or narrower;
 //! * a drag of the frequency scale: the radio's centre frequency moves;
+//! * when a drag moves the radio the channel stays on its frequency, until it
+//!   comes to the edge of the band (`kept.rs`);
 //! * a drag of the divider: more spectrum or more waterfall.
 
 use super::RustyAirSdrApp;
-use crate::format::{format_rate, snap_offset};
-use crate::settings::SourceType;
+use crate::format::format_rate;
 use crate::widgets::rx_state::RxState;
-use crate::widgets::spectrum::{Band, CENTER_COLOR, SpectrumOut, SpectrumParams, Trace, TunePlan, paint_center_arrow, tune_plan};
+use crate::widgets::spectrum::{Band, CENTER_COLOR, SpectrumOut, SpectrumParams, Trace, paint_center_arrow};
+use crate::widgets::spectrum_trace::detail_moved;
 use crate::widgets::waterfall::DetailRow;
 use super::no_signal::{no_signal_blank, shade_no_signal, signal_part, usable_part};
 use crate::widgets::{view::{FreqView, bin_range, zoom_limit}, waterfall_rate::{frames_per_row, rows_per_sec}, waterfall_scale::paint_scales};
-use egui::{Color32, CursorIcon, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
+use super::plot_input::Drawn;
+use egui::{Color32, CursorIcon, Id, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
 use rusty_air_sdr_core::Hz;
 use rusty_air_sdr_engine::{Snapshot, Tap, TapCtx, TapEvent, TapMask};
 use std::sync::Arc;
 
+mod kept;
 mod levels;
+mod tuning;
+pub(super) use tuning::Grid;
 
 /// Share of the height that the spectrum takes when the user did not move the divider.
 pub const DEFAULT_SPEC_FRAC: f32 = 0.42;
-/// After a centre went to the radio, the screen shows that centre for this
-/// long; then it shows the centre that the radio reports.
-const RETUNE_TIME: std::time::Duration = std::time::Duration::from_millis(700);
 /// Height of the divider between the spectrum and the waterfall.
 const DIVIDER_H: f32 = 7.0;
 /// Touch pad movement (points) that makes one tuning step.
@@ -143,94 +147,6 @@ impl RustyAirSdrApp {
         self.view_pan = v.pan;
     }
 
-    /// True when the source is a radio (its centre frequency can move).
-    pub(super) fn can_retune(&self) -> bool {
-        !matches!(self.s.source.kind, SourceType::File | SourceType::TestSignal)
-    }
-
-    /// Move the channel by `steps` tuning steps. At the edge of the band a
-    /// radio moves its centre, so the wheel can tune on without an end.
-    pub(super) fn tune_steps(&mut self, steps: i32) {
-        if steps == 0 {
-            return;
-        }
-        let step = self.s.step().max(1.0);
-        let half = self.band().rate / 2.0;
-        let want = snap_offset(self.s.offset + f64::from(steps) * step, step);
-        let kept = want.clamp(-half, half);
-        if want != kept && self.can_retune() {
-            self.s.center = (self.s.center + want - kept).max(0.0).round();
-        }
-        self.s.offset = kept;
-    }
-
-    /// Tune to `target` (Hz, absolute), as the frequency readout of the C++
-    /// app: inside the band only the channel moves, else the radio centre
-    /// goes there. `snap`: round to the tuning step.
-    pub(super) fn tune_to(&mut self, target: Hz, snap: bool) {
-        if !target.is_finite() {
-            return;
-        }
-        let band = self.band();
-        let center = if self.can_retune() && self.s.center.is_finite() && self.s.center > 0.0 { self.s.center } else { band.center };
-        let step = if snap { self.s.step() } else { 0.0 };
-        match tune_plan(target, center, band.rate, self.can_retune()) {
-            TunePlan::Offset(o) => {
-                let half = band.rate / 2.0;
-                self.s.offset = snap_offset(o, step).clamp(-half, half);
-            }
-            TunePlan::Center(c) => {
-                self.s.center = snap_offset(c, step).max(1.0);
-                self.s.offset = 0.0;
-            }
-        }
-    }
-
-    /// The centre that the screen shows: the centre the user asked for while
-    /// the radio goes there, else the centre of the samples.
-    fn display_center(&self, data: Band) -> Hz {
-        let want = self.s.center;
-        let going = self.sent.center != Some(want) || self.last_center_send.is_some_and(|t| t.elapsed() < RETUNE_TIME);
-        if self.can_retune() && self.snap.running && going && want.is_finite() && want > 0.0 { want } else { data.center }
-    }
-
-    /// The tuned frequency as the screen shows it, also while the radio still goes to its centre.
-    pub(super) fn shown_channel(&self) -> Hz {
-        self.display_center(self.band()) + self.s.offset
-    }
-
-    /// The band that the spectrum on the screen was made in, and its DC shift: the band of before, between a retune
-    /// and the first frame after it.
-    pub(super) fn picture(&self) -> (Band, Hz) {
-        let (band, at) = (self.band(), self.snap.picture());
-        let center = if band.center == self.snap.center { at.center } else { band.center };
-        (Band { center, rate: band.rate }, at.dc_shift)
-    }
-
-    /// Keep the waterfall history at its frequencies when the radio's centre
-    /// moves: shift it by whole columns.
-    fn follow_waterfall(&mut self, band: Band) {
-        let cols = self.waterfall.width();
-        if let Some((old, last)) = self.waterfall_center
-            && cols > 1
-            && band.rate > 0.0
-        {
-            if last != band.center {
-                // also for a move of less than a column
-                self.waterfall.retuned((band.center - last) / band.rate);
-                self.waterfall_center = Some((old, band.center));
-            }
-            let col_hz = band.rate / cols as f64;
-            let k = ((band.center - old) / col_hz).round();
-            if k != 0.0 && k.is_finite() {
-                self.waterfall.shift(-(k.clamp(-1e9, 1e9) as isize));
-                self.waterfall_center = Some((old + k * col_hz, band.center));
-            }
-        } else {
-            self.waterfall_center = Some((band.center, band.center));
-        }
-    }
-
     /// The line above the spectrum: the state of the receiver.
     fn state_line(&self, ui: &mut Ui) {
         let snap = &self.snap;
@@ -288,11 +204,13 @@ impl RustyAirSdrApp {
     }
 
     pub(super) fn central(&mut self, ui: &mut Ui) {
+        // the mouse and the fingers first: the picture of this frame has their move
+        self.plot_input(ui);
         // `data` is the band of the samples; `band` is the band that the radio
         // is going to (the same, but for the time of a retune). The picture
         // is drawn at its true frequencies, so it moves with a drag at once.
         let data = self.band();
-        let band = Band { center: self.display_center(data), rate: data.rate };
+        let band = self.display_band();
         let (pic, dc_shift) = self.picture();
         let snap = Arc::clone(&self.snap);
         if !self.mobile.on {
@@ -315,8 +233,7 @@ impl RustyAirSdrApp {
         }
         self.set_view(view);
         let vis = view.visible(band);
-        // the engine makes a finer spectrum of the part on the screen
-        self.spectrum_view = (data.rate > 0.0).then(|| ((vis.lo() - data.lo()) / data.rate, (vis.hi() - data.lo()) / data.rate));
+        self.spectrum_view = finer_part(vis, data);
 
         let slider_w = 48.0;
         let plot_w = (ui.available_width() - slider_w - 8.0).max(100.0);
@@ -332,8 +249,8 @@ impl RustyAirSdrApp {
                     &SpectrumParams {
                         spectrum: &snap.spectrum,
                         seq: snap.spectrum_seq,
-                        valid: signal_part(data.rate, snap.dc_shift),
-                        usable: usable_part(data.rate, snap.usable),
+                        valid: signal_part(pic.rate, dc_shift),
+                        usable: usable_part(pic.rate, snap.usable),
                         detail: snap.detail.as_deref(),
                         band: pic,
                         tuned: band.center,
@@ -373,11 +290,11 @@ impl RustyAirSdrApp {
                 if n > 0 && !live && !snap.starting {
                     super::no_signal::shade_old(ui, out.response.rect, self.rx_state());
                 }
-                self.scale_drag(ui, &out, axis);
-                self.plot_mouse(ui, &out.response, band, axis, max_zoom);
-                self.edge_marks(ui, &out.response, band, axis, true);
+                let scale = self.freq_scale(ui, &out, axis);
+                self.edge_marks(ui, (out.response.id, out.response.rect), band, axis, true);
                 self.divider(ui, plot_w, full_h);
-                self.waterfall_area(ui, &snap, band, axis, max_zoom, &out);
+                let waterfall = self.waterfall_area(ui, &snap, band, axis, &out);
+                self.drawn = Some(Drawn { axis, max_zoom, scale, plots: [out.response.id, waterfall] });
             });
             ui.allocate_ui_with_layout(vec2(slider_w, full_h), egui::Layout::top_down(egui::Align::Center), |ui| {
                 self.level_sliders(ui, full_h)
@@ -410,20 +327,23 @@ impl RustyAirSdrApp {
     }
 
     /// The waterfall, lined up with the plot's frequency axis.
-    #[allow(clippy::too_many_arguments)]
-    fn waterfall_area(&mut self, ui: &mut Ui, snap: &Snapshot, band: Band, axis: Axis, max_zoom: f32, out: &SpectrumOut) {
+    fn waterfall_area(&mut self, ui: &mut Ui, snap: &Snapshot, band: Band, axis: Axis, out: &SpectrumOut) -> Id {
         let avail = ui.available_rect_before_wrap();
         let rect = Rect::from_min_max(pos2(axis.x0.max(avail.left()), avail.top()), pos2(axis.x1.min(avail.right()), avail.bottom()));
         ui.allocate_rect(avail, Sense::hover());
         // the rows are at the frequencies that they were made at
         let (data, dc_shift) = self.picture();
-        self.follow_waterfall(data);
+        self.waterfall.follow(data.center, data.rate);
         // the edge without signal (tune beside) goes into the history as no
         // data: a row keeps it when the radio later goes to the other side
         let spectrum = no_signal_blank(&snap.spectrum, (0.0, 1.0), data.rate, dc_shift);
-        let detail_db = snap.detail.as_deref().map(|d| no_signal_blank(&d.spectrum, d.span, data.rate, dc_shift));
-        let detail = snap.detail.as_deref().zip(detail_db.as_deref()).map(|(d, db)| DetailRow { db, span: d.span, fft: d.fft_size, fresh: d.seq == snap.spectrum_seq });
+        let detail_db = snap.detail.as_deref().map(|d| no_signal_blank(&d.spectrum, d.span, data.rate, d.at.dc_shift));
+        let detail = snap.detail.as_deref().zip(detail_db.as_deref()).map(|(d, db)| {
+            let moved = detail_moved(d, data);
+            DetailRow { db, span: d.span, fft: d.fft_size, fresh: d.seq == snap.spectrum_seq && moved == 0.0, moved }
+        });
         let (look, fps) = (self.s.waterfall, super::SPECTRUM_FPS);
+        self.waterfall.set_clock(ui.input(|i| i.time), rows_per_sec(look.row_rate, fps));
         self.waterfall.set_row_rate(frames_per_row(look.row_rate, fps), look.combine);
         self.waterfall.set_inner(out.inner);
         self.waterfall.feed_smoothed(&spectrum, snap.spectrum_seq, detail, look.smooth_s, fps);
@@ -431,12 +351,11 @@ impl RustyAirSdrApp {
         let view = (part(axis.view.lo()), part(axis.view.hi()));
         self.waterfall.paint(ui, rect, view, self.s.colormap, out.wf_levels);
 
-        let resp = ui.interact(rect, ui.make_persistent_id("waterfall"), Sense::click_and_drag());
+        let id = ui.interact(rect, ui.make_persistent_id("waterfall"), Sense::click_and_drag()).id;
         #[cfg(test)]
         {
             self.geom.waterfall = Some(rect);
         }
-        self.plot_mouse(ui, &resp, band, axis, max_zoom);
 
         // the channel and the radio's centre on the waterfall
         let painter = ui.painter_at(rect);
@@ -447,10 +366,11 @@ impl RustyAirSdrApp {
             let x = axis.x(f);
             painter.line_segment([pos2(x, rect.top()), pos2(x, rect.bottom())], Stroke::new(1.0, marker));
         }
-        self.edge_marks(ui, &resp, band, axis, false);
+        self.edge_marks(ui, (id, rect), band, axis, false);
         paint_center_arrow(&painter, rect, axis.x(band.center));
         self.marker_handle(&painter, rect, axis.x(channel));
-        paint_scales(&painter, rect, self.s.colormap, out.wf_levels, rows_per_sec(look.row_rate, fps), ui.ctx().pixels_per_point(), self.waterfall.rows_since_speed_change());
+        self.edge_hint(&painter, rect, axis.x(channel));
+        paint_scales(&painter, rect, self.s.colormap, out.wf_levels, rows_per_sec(look.row_rate, fps), ui.ctx().pixels_per_point(), &self.waterfall);
         if !snap.running || snap.starting || snap.failed {
             let msg = match self.rx_state() {
                 RxState::Starting => "Starting…",
@@ -461,7 +381,21 @@ impl RustyAirSdrApp {
             };
             super::no_signal::plate(ui, &painter, rect.center(), msg);
         }
+        id
     }
+}
+
+/// The part of the band `data` (fractions) that the engine makes a finer spectrum of, for a screen that shows `vis`.
+/// While the radio goes to a new centre the screen reaches over an edge of the samples: the part keeps its width, and
+/// for the whole band there is no part.
+fn finer_part(vis: Band, data: Band) -> Option<(f64, f64)> {
+    let w = vis.rate / data.rate;
+    // also false for a rate that is not known
+    if !(w > 0.0 && w < 0.999) {
+        return None;
+    }
+    let lo = ((vis.lo() - data.lo()) / data.rate).clamp(0.0, 1.0 - w);
+    Some((lo, lo + w))
 }
 
 #[cfg(test)]

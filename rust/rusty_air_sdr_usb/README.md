@@ -34,6 +34,7 @@ is therefore translated from the C original, not from the C++.
 (0 / count on success, negative on failure); control flow and integer conversions follow the C so the transfers are identical. Deliberate differences: no
 `fprintf`; scratch buffers are zeroed (the C reads uninitialised stack in a few failure paths); an unreadable EEPROM leaves the "force bias-T" hack off;
 an RTL-SDR Blog V4 gets its notch register (0x17) once a tune, after the PLL (the C writes another value before it), as the samples until then are used;
+on its HF input the way around the tracking filter (0x1a, 0x1b) is set once, before the PLL (the C sets the filter before it and the way around it after it);
 enumeration / open / claim / kernel-driver detach / the async transfer ring are libusb things and stay in the platform layer (`read_sync` is the data path).
 
 C ABI: `src/ffi.rs`, header `core/include/dect2/rs/usb.h`, C++ wrapper `core/include/dect2/rs/usb_rtl.hpp`. No allocation: the caller provides

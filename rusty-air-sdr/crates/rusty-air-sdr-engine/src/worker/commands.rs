@@ -70,6 +70,10 @@ impl Worker {
                 }
             }
             Command::SetCenter(f) => self.set_center(f),
+            Command::SetTuning { center, offset } => {
+                self.set_center(center);
+                self.set_offset(offset);
+            }
             Command::SetOffset(o) => {
                 if o.is_finite() {
                     self.search.hand_tune();
@@ -285,6 +289,8 @@ impl Worker {
                         self.error = None;
                     }
                     self.source = Some(s);
+                    self.moves.told = Some(center + self.offset);
+                    self.moves.fresh(center + self.offset);
                     self.gave = false;
                     self.source_failed = false;
                     self.opened = true;
@@ -378,6 +384,7 @@ impl Worker {
             self.dirty = true;
             return;
         };
+        self.moves.fresh(self.tuned_center() + self.offset);
         self.pipeline = self
             .new_receiver()
             .map(|rx| Pipeline::new(rx, info, self.rate, self.offset));
@@ -416,6 +423,7 @@ impl Worker {
     /// Tell the receiver the centre and the offset (after a retune).
     pub(super) fn tune_receiver(&mut self) {
         let (center, offset) = (self.tuned_center(), self.offset);
+        self.moves.told = Some(center + offset);
         if let Some(p) = self.pipeline.as_mut() {
             let rx = &mut p.rx;
             let _ = catch_unwind(AssertUnwindSafe(|| rx.set_tuning(center, offset)));

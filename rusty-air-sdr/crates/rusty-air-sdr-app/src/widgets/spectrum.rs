@@ -9,9 +9,10 @@
 use super::auto_levels::{AutoLevels, auto_ranges};
 use super::band_edges::{BandEdges, floor_and_peak};
 use super::spectrum_avg::TraceAverager;
+use super::spectrum_trace::{PeakHold, detail_wanted};
+pub use super::spectrum_trace::Trace;
 use super::view::{bin_range, bins_band};
 use super::waterfall::{WfLevels, reduce_max};
-use super::waterfall_detail::{covers, noise_gain_db, remap};
 use super::waterfall_look::WfLook;
 use crate::format::format_freq;
 use egui::{Color32, Rect, Stroke, Ui, pos2};
@@ -39,49 +40,6 @@ impl Band {
     }
 }
 
-/// Peak hold: keep the larger value of each bin. Resets when the size changes.
-pub fn update_peak(peak: &mut Vec<f32>, spec: &[f32]) {
-    if peak.len() != spec.len() {
-        peak.clear();
-        peak.extend_from_slice(spec);
-        return;
-    }
-    for (p, &s) in peak.iter_mut().zip(spec) {
-        if s.is_finite() && (s > *p || !p.is_finite()) {
-            *p = s;
-        }
-    }
-}
-
-/// What the trace is drawn from: the spectrum of the whole band, or the
-/// finer one of a part of it (`Snapshot::detail`).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Trace<'a> {
-    pub db: &'a [f32],
-    /// The part of the band that `db` covers (fractions; 0..1 = all).
-    pub span: (f64, f64),
-    /// Size of the FFT (bins over the whole band).
-    pub fft: usize,
-}
-
-impl<'a> Trace<'a> {
-    /// The finer spectrum when it covers `view` (Hz) of `band`, else the
-    /// spectrum of the whole band.
-    pub fn pick(spectrum: &'a [f32], detail: Option<&'a SpectrumDetail>, band: Band, view: Band) -> Trace<'a> {
-        let part = |f: Hz| if band.rate > 0.0 { (f - band.lo()) / band.rate } else { 0.0 };
-        match detail {
-            Some(d) if !d.spectrum.is_empty() && covers(d.span, (part(view.lo()), part(view.hi()))) => Trace { db: &d.spectrum, span: d.span, fft: d.fft_size },
-            _ => Trace { db: spectrum, span: (0.0, 1.0), fft: spectrum.len() },
-        }
-    }
-
-    /// The band that `db` covers.
-    pub fn band(&self, band: Band) -> Band {
-        let (lo, hi) = (band.lo() + self.span.0 * band.rate, band.lo() + self.span.1 * band.rate);
-        Band { center: (lo + hi) / 2.0, rate: hi - lo }
-    }
-}
-
 /// Decimals of the MHz labels of the frequency axis for marks `step` MHz
 /// apart: 3 (kHz) down to 7 (0.1 Hz), so a deep zoom has labels that differ.
 pub fn axis_decimals(step: f64) -> usize {
@@ -89,20 +47,6 @@ pub fn axis_decimals(step: f64) -> usize {
         return 3;
     }
     (-step.log10() - 1e-9).ceil().clamp(3.0, 7.0) as usize
-}
-
-/// Peak hold when the trace changes its part of the band or its FFT size
-/// (`old` to `new`): the peaks that the old part has stay at their
-/// frequencies, the rest starts from the trace.
-pub fn carry_peak(peak: &mut Vec<f32>, old: (usize, (f64, f64)), new: &Trace<'_>) {
-    let mut next = new.db.to_vec();
-    remap(peak, old.1, new.span, noise_gain_db(old.0, new.fft), &mut next);
-    for (p, &v) in next.iter_mut().zip(new.db) {
-        if !p.is_finite() || v > *p {
-            *p = v;
-        }
-    }
-    *peak = next;
 }
 
 /// Part of the band on each side of the centre where a click only moves the
@@ -130,22 +74,26 @@ pub fn tune_plan(target: Hz, center: Hz, rate: f64, can_retune: bool) -> TunePla
 
 #[derive(Default)]
 pub struct SpectrumView {
-    pub peak: Vec<f32>,
-    /// FFT size and part of the band that `peak` is of.
-    peak_of: (usize, (f64, f64)),
+    peak: PeakHold,
     last_seq: Option<u64>,
     /// The source was changed after that frame.
     other_source: bool,
-    /// Centre, rate and FFT size of the trace: when one changes the levels
-    /// are of another band.
-    levels_of: (f64, f64, usize),
+    /// Centre, rate and FFT size of the trace of the levels.
+    levels_of: (Hz, f64, usize),
     levels: AutoLevels,
     edges: BandEdges,
     /// The part of the band between the filter edges.
     inner: (f64, f64),
     shown: Option<(f32, f32)>,
     avg: TraceAverager,
+    /// Frames for which the automatic levels wait for the finer spectrum.
+    waited: u32,
 }
+
+/// The automatic levels wait at most this long for the finer spectrum, seconds: a deep zoom takes 2 s of samples.
+const WAIT_S: f32 = 3.0;
+/// The radio's centre moved by more than this part of the trace: another picture, with levels of its own.
+const SAME_PICTURE: f64 = 0.4;
 
 /// What the spectrum reports back to the app.
 pub struct SpectrumOut {
@@ -237,7 +185,7 @@ pub fn paint_center_arrow(painter: &egui::Painter, rect: Rect, x: f32) {
 
 impl SpectrumView {
     pub fn reset_peak(&mut self) {
-        self.peak.clear();
+        self.peak = PeakHold::default();
     }
 
     /// Another source: the next new frame has other filter edges and levels.
@@ -264,30 +212,36 @@ impl SpectrumView {
         self.last_seq = Some(p.seq);
         // the finer spectrum when it covers the view
         let trace = Trace::pick(p.spectrum, p.detail, p.band, p.view);
-        let src = self.avg.trace(trace.db, trace.span, p.band.center, steps, p.avg_s, p.fps);
-        if p.peak_hold && !self.peak.is_empty() && self.peak_of != (trace.fft, trace.span) {
-            carry_peak(&mut self.peak, self.peak_of, &trace);
+        let src = self.avg.trace(trace.db, trace.own.1, trace.own.0, steps, p.avg_s, p.fps);
+        if p.peak_hold {
+            self.peak.follow(&trace, p.band, new);
+        } else {
+            self.peak.db.clear();
         }
-        self.peak_of = (trace.fft, trace.span);
-        if new && p.peak_hold {
-            update_peak(&mut self.peak, trace.db);
-        }
-        if !p.peak_hold && !self.peak.is_empty() {
-            self.peak.clear();
-        }
+        let trace = Trace::pick(p.spectrum, p.detail, p.band, p.view);
         if new_source {
             self.edges.reset();
         }
         if new {
             self.inner = self.edges.inner(p.usable, p.spectrum, p.valid, p.band.rate, p.band.center, steps);
         }
-        let levels_of = (p.band.center, p.band.rate, trace.fft);
-        if new_source || self.levels_of != levels_of {
-            self.levels_of = levels_of;
-            self.levels.new_band();
-        }
-        if new && let Some((f, pk)) = floor_and_peak(src, trace.span, self.inner) {
-            self.levels.update(f, pk, steps);
+        // the floor of the whole band's wide bins is some 10 dB higher: the levels do not jump there and back while the
+        // finer spectrum is on its way
+        let waits = trace.span == (0.0, 1.0) && detail_wanted(p.spectrum.len(), p.band, p.view);
+        self.waited = if waits { self.waited.saturating_add(steps) } else { 0 };
+        let same_source = !new_source && self.levels_of.1 == p.band.rate;
+        let holds = waits && same_source && self.waited as f32 <= WAIT_S * p.fps && self.levels.shown().is_some();
+        if !holds {
+            let (moved, fft) = ((p.band.center - self.levels_of.0).abs(), self.levels_of.2);
+            if !same_source || fft != trace.fft || moved > trace.band(p.band).rate * SAME_PICTURE {
+                self.levels.new_band();
+            } else if moved > 0.0 {
+                self.levels.dragged();
+            }
+            self.levels_of = (p.band.center, p.band.rate, trace.fft);
+            if new && let Some((f, pk)) = floor_and_peak(src, trace.span, self.inner) {
+                self.levels.update(f, pk, steps);
+            }
         }
         let (spec_range, wf_range) = match self.levels.shown() {
             Some((f, pk)) if p.auto_range => auto_ranges(f, pk, &p.wf_look),
@@ -307,7 +261,7 @@ impl SpectrumView {
             r.iter().enumerate().filter(|(_, v)| v.is_finite()).map(|(i, &v)| [part.bin_freq(i, n) / 1e6, f64::from(v)]).collect()
         };
         let trace = to_points(src);
-        let peak = (p.peak_hold && self.peak.len() == n && n > 0).then(|| to_points(&self.peak));
+        let peak = (p.peak_hold && self.peak.db.len() == n && n > 0).then(|| to_points(&self.peak.db));
         let dark = ui.visuals().dark_mode;
         let line_color = if dark { Color32::from_rgb(235, 235, 225) } else { Color32::from_rgb(30, 60, 120) };
         let peak_color = Color32::from_rgb(230, 150, 60);
@@ -371,6 +325,10 @@ impl SpectrumView {
 }
 
 #[cfg(test)]
+#[path = "spectrum_levels_tests.rs"]
+mod levels_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -398,48 +356,5 @@ mod tests {
         assert_eq!(center_arrow(50.0, 10.0, 90.0), (50.0, 0));
         assert_eq!(center_arrow(-500.0, 10.0, 90.0), (10.0, -1));
         assert_eq!(center_arrow(500.0, 10.0, 90.0), (90.0, 1));
-    }
-
-    #[test]
-    fn the_trace_is_the_detail_when_it_covers_the_view() {
-        let band = Band { center: 100e6, rate: 2e6 };
-        let whole = vec![-90.0f32; 1024];
-        let d = SpectrumDetail { spectrum: vec![-102.0; 4096], span: (0.5, 0.75), fft_size: 16384, rbw_hz: 244.7, seq: 1 };
-        let inside = Band { center: 100.2e6, rate: 2e5 };
-        let t = Trace::pick(&whole, Some(&d), band, inside);
-        assert_eq!((t.db.len(), t.span, t.fft), (4096, (0.5, 0.75), 16384));
-        assert_eq!(t.band(band), Band { center: 100.25e6, rate: 5e5 });
-        // a view that leaves the detail, no detail, an empty one: the whole band
-        let out = Band { center: 99.9e6, rate: 4e5 };
-        for t in [Trace::pick(&whole, Some(&d), band, out), Trace::pick(&whole, None, band, inside), Trace::pick(&whole, Some(&SpectrumDetail::default()), band, inside)] {
-            assert_eq!((t.db.len(), t.span, t.fft), (1024, (0.0, 1.0), 1024));
-            assert_eq!(t.band(band), band);
-        }
-    }
-
-    #[test]
-    fn peak_hold_follows_the_trace() {
-        // the whole band, 8 bins, a peak in bin 5; then a detail of 0.5..1 with 8 bins (FFT 16)
-        let mut peak = vec![-90.0, -90.0, -90.0, -90.0, -90.0, -20.0, -90.0, -90.0];
-        let db = [-93.0f32; 8];
-        carry_peak(&mut peak, (8, (0.0, 1.0)), &Trace { db: &db, span: (0.5, 1.0), fft: 16 });
-        // bin 5 of 8 is bins 2 and 3 of the detail, 3 dB down; the trace is never above its peak
-        assert!((peak[2] + 23.01).abs() < 0.01 && (peak[3] + 23.01).abs() < 0.01, "{peak:?}");
-        assert!(peak.iter().zip(&db).all(|(p, v)| p >= v));
-        // back to the whole band: the part that the detail had keeps its peak
-        let whole = [-90.0f32; 8];
-        carry_peak(&mut peak, (16, (0.5, 1.0)), &Trace { db: &whole, span: (0.0, 1.0), fft: 8 });
-        assert_eq!(peak.len(), 8);
-        assert!((peak[5] + 20.0).abs() < 0.01 && peak[0] == -90.0, "{peak:?}");
-    }
-
-    #[test]
-    fn peak_hold() {
-        let mut p = Vec::new();
-        update_peak(&mut p, &[1.0, 2.0]);
-        update_peak(&mut p, &[3.0, f32::NAN]);
-        assert_eq!(p, vec![3.0, 2.0]);
-        update_peak(&mut p, &[0.0]);
-        assert_eq!(p, vec![0.0]);
     }
 }

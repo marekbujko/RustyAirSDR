@@ -26,6 +26,7 @@ mod detail;
 mod eof;
 mod failures;
 mod gain_stages;
+mod hand;
 mod mix;
 mod new_input;
 mod old_run;

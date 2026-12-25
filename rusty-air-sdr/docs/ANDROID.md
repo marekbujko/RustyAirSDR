@@ -44,7 +44,8 @@ lower than 480 points. **View > Phone layout** (Automatic, On, Off) changes this
 - **Favourite modes:** on the Modes tab, tap the star before a mode. The mode is then at the top of the lists of modes.
 - **Fingers on the spectrum and the waterfall:**
   - a tap tunes;
-  - a drag with one finger moves the view, and at the edge of the band it moves the radio's centre frequency;
+  - a drag with one finger moves the view, and at the edge of the band it moves the radio's centre frequency; the
+    channel stays on its frequency;
   - a pinch zooms, and two fingers move the view;
   - a double tap shows the whole band;
   - a long press opens the menu.

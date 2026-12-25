@@ -189,6 +189,9 @@ impl Receiver for SsbReceiver {
         *self = SsbReceiver::build(self.mode, self.cfg);
     }
 
+    /// Nothing here is of one signal: the sound goes on.
+    fn moved(&mut self) {}
+
     fn params(&self) -> Vec<Param> {
         let c = &self.cfg;
         vec![

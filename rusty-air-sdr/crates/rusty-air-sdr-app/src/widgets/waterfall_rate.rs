@@ -242,7 +242,7 @@ mod tests {
     #[test]
     fn the_detail_row_is_of_the_same_frames() {
         let mut g = RowGroup::default();
-        let d = |db: &'static [f32], fresh| DetailRow { db, span: (0.4, 0.6), fft: 64, fresh };
+        let d = |db: &'static [f32], fresh| DetailRow { db, span: (0.4, 0.6), fft: 64, fresh, moved: 0.0 };
         g.add(&[-90.0; 2], 0, Some(d(&[-90.0, -50.0, -90.0], true)), 3, RowCombine::Peak);
         g.add(&[-90.0; 2], 1, Some(d(&[-90.0, -90.0, -60.0], false)), 3, RowCombine::Peak);
         let (_, det) = g.add(&[-90.0; 2], 2, Some(d(&[-95.0, -90.0, -70.0], true)), 3, RowCombine::Peak).unwrap();

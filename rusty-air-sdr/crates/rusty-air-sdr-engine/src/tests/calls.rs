@@ -107,12 +107,21 @@ impl Source for Pulled {
 #[test]
 fn a_call_ends_when_its_signal_goes_away() {
     let want = ["start", "end", "start"];
-    assert_eq!(after(|e, _| assert!(e.send(Command::SetOffset(500.0)))), want, "offset");
+    assert_eq!(after(|e, _| assert!(e.send(Command::SetOffset(25e3)))), want, "offset");
     assert_eq!(after(|e, _| assert!(e.send(Command::SetCenter(101e6)))), want, "centre");
     // the same radio on the same frequency goes on with what it knows of the network
     let kept = ["start", "end", "start, plan known"];
     assert_eq!(after(|_, p| p.store(true, Ordering::Relaxed)), kept, "lost source");
-    assert_eq!(after(|e, _| assert!(e.send(Command::SetCenter(NOT_TUNED)))), kept, "a frequency the radio refuses");
+    // the signal does not go away: a frequency that the radio refuses, a small step on the same signal
+    assert_eq!(after(|e, _| assert!(e.send(Command::SetCenter(NOT_TUNED)))), ["start"], "a frequency the radio refuses");
+    assert_eq!(after(|e, _| assert!(e.send(Command::SetOffset(500.0)))), ["start"], "the same signal");
+    // the user drags the picture: the radio moves and the channel stays
+    let drag = |e: &Engine, _: &std::sync::atomic::AtomicBool| {
+        for d in [5e3, 10e3, 15e3] {
+            assert!(e.send(Command::SetTuning { center: 100e6 + d, offset: -d }));
+        }
+    };
+    assert_eq!(after(drag), ["start"], "a drag of the picture");
     let other = SourceKind::RtlTcp { host: "other".into(), port: 2 };
     assert_eq!(after(|e, _| assert!(e.send(Command::SetSource(other)))), want, "another source");
 }

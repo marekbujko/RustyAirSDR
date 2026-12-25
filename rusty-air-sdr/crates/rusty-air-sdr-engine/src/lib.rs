@@ -89,6 +89,9 @@ pub enum Command {
     SetCenter(Hz),
     /// Offset of the wanted channel from the centre, in Hz.
     SetOffset(Hz),
+    /// The centre and the offset together: no sample is received with one of them only. An offset that takes back the
+    /// move of the centre leaves the channel where it is, and the receiver goes on.
+    SetTuning { center: Hz, offset: Hz },
     /// Gain in dB, or None for automatic gain.
     SetGain(Option<f32>),
     /// One gain stage of the radio (`Snapshot::gain_stages`), kept and applied again when the radio
@@ -183,6 +186,9 @@ pub struct Snapshot {
     pub running: bool,
     pub source: String,
     pub center: Hz,
+    /// The centre that the user asked for last (`SetCenter`, `SetTuning`), as asked, once the radio is there or refused
+    /// it; None while the radio still goes to it.
+    pub center_done: Option<Hz>,
     pub sample_rate: f64,
     pub mode: Option<ModeId>,
     pub offset: Hz,
@@ -195,13 +201,13 @@ pub struct Snapshot {
     pub fft_auto: bool,
     /// Increments each time `spectrum` is new (the waterfall adds a row then).
     pub spectrum_seq: u64,
-    /// The part of `spectrum` between the filter edges of the radio, Hz from `center` (`SourceControls::usable_hz`).
-    pub usable: Option<(Hz, Hz)>,
     /// Where the radio was for `spectrum` and `detail` (read it with [`Snapshot::picture`]): a retune
     /// can be done before the first frame of the new centre.
     pub spectrum_at: Option<SpectrumAt>,
-    /// A finer spectrum of the part that the plot shows, when the plot is
-    /// zoomed in far enough to need it (`Command::SetSpectrumView`).
+    /// The part of `spectrum` between the filter edges of the radio, Hz from the centre of [`Snapshot::picture`]
+    /// (`SourceControls::usable_hz`).
+    pub usable: Option<(Hz, Hz)>,
+    /// A finer spectrum of the part a zoomed-in plot shows (`Command::SetSpectrumView`).
     pub detail: Option<Arc<SpectrumDetail>>,
     /// Signals that the long average of the spectrum shows, also those too
     /// faint to see (None: not searched yet since the last retune).

@@ -301,11 +301,10 @@ impl RustyAirSdrApp {
     }
 
     /// The edge under the pointer, the handles for a finger, and the width while an edge is held.
-    pub(in crate::app) fn edge_marks(&mut self, ui: &Ui, resp: &Response, band: Band, axis: Axis, spectrum: bool) {
-        let rect = resp.rect;
+    pub(in crate::app) fn edge_marks(&mut self, ui: &Ui, (plot, rect): (Id, Rect), band: Band, axis: Axis, spectrum: bool) {
         let painter = ui.painter_at(rect);
         if spectrum {
-            self.extras.edges.spectrum = Some(resp.id);
+            self.extras.edges.spectrum = Some(plot);
         }
         let held = self.extras.edges.held.as_ref().filter(|h| !h.dropped);
         let hot = held.filter(|h| h.moved || h.finger).map(|h| h.side).or(self.extras.edges.hover.map(|h| h.1));
@@ -319,7 +318,7 @@ impl RustyAirSdrApp {
                 handle(&painter, c, x_of(side), held.is_some_and(|h| h.side == side));
             }
         }
-        if let Some(h) = held.filter(|h| h.plot == resp.id && (h.moved || h.finger)) {
+        if let Some(h) = held.filter(|h| h.plot == plot && (h.moved || h.finger)) {
             let at = ui.input(|i| i.pointer.interact_pos()).unwrap_or(rect.center());
             self.width_note(&painter, rect, h, x_of(h.side), at);
         }

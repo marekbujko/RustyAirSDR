@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
+//! The automatic levels of the plot while the radio goes to other frequencies.
+
+use super::*;
+
+const RATE: f64 = 2.4e6;
+
+struct Shown {
+    ctx: egui::Context,
+    view: SpectrumView,
+    seq: u64,
+}
+
+impl Shown {
+    fn new() -> Shown {
+        Shown { ctx: egui::Context::default(), view: SpectrumView::default(), seq: 0 }
+    }
+
+    /// A frame of noise at `floor` with the radio at `center`, and at a zoom of 8 the detail with its own noise. The
+    /// bottom of the waterfall's range.
+    fn frame(&mut self, center: Hz, floor: f32, zoom: f64, detail: Option<f32>) -> f32 {
+        self.seq += 1;
+        let spectrum = vec![floor; 2048];
+        let at = rusty_air_sdr_engine::SpectrumAt { center, dc_shift: 0.0 };
+        let d = detail.map(|db| SpectrumDetail { spectrum: vec![db; 4096], span: (0.4, 0.6), fft_size: 20480, seq: self.seq, at, ..Default::default() });
+        let p = SpectrumParams {
+            spectrum: &spectrum,
+            seq: self.seq,
+            valid: (0.0, 1.0),
+            usable: None,
+            detail: d.as_ref(),
+            band: Band { center, rate: RATE },
+            tuned: center,
+            view: Band { center, rate: RATE / zoom },
+            mode: ModeId("nfm"),
+            channel_band: (-6e3, 6e3),
+            offset: 0.0,
+            peak_hold: false,
+            auto_range: true,
+            spec_range: (-120.0, 0.0),
+            wf_range: (-120.0, 0.0),
+            wf_look: WfLook { per_row: false, ..WfLook::default() },
+            avg_s: 0.0,
+            fps: 30.0,
+            height: 200.0,
+            labels: false,
+            grid: false,
+            floor_line: false,
+        };
+        let mut lo = 0.0;
+        let view = &mut self.view;
+        let mut out = self.ctx.run_ui(egui::RawInput::default(), |ui| {
+            if let WfLevels::Fixed(a, _) = view.ui(ui, &p).wf_levels {
+                lo = a;
+            }
+        });
+        out.textures_delta.clear();
+        lo
+    }
+}
+
+#[test]
+fn a_drag_of_the_radio_keeps_the_brightness() {
+    let mut p = Shown::new();
+    let was = (0..300).map(|_| p.frame(100e6, -90.0, 1.0, None)).last().unwrap();
+    // the first frames of each centre are averages of less: their floor is lower
+    for k in 1..=60 {
+        assert_eq!(p.frame(100e6 + 4e3 * f64::from(k), -92.4, 1.0, None), was, "retune {k}");
+    }
+    // a jump to another band is followed at once
+    let now = p.frame(145e6, -94.0, 1.0, None);
+    assert!((now - was + 4.0).abs() < 0.1, "{was} {now}");
+}
+
+#[test]
+fn the_levels_wait_for_the_finer_spectrum() {
+    let mut p = Shown::new();
+    let was = (0..300).map(|_| p.frame(100e6, -90.0, 8.0, Some(-100.0))).last().unwrap();
+    assert!((was + 103.0).abs() < 0.1, "{was}");
+    // a drag over some seconds with little of it
+    for k in 1..=200 {
+        let d = (k % 40 == 0).then_some(-100.0);
+        assert_eq!(p.frame(100e6 + 1e3 * f64::from(k), -90.0, 8.0, d), was, "frame {k}");
+    }
+    // it does not come at all: the levels of what is drawn, after three seconds
+    let n = (1..200).find(|_| p.frame(100.2e6, -90.0, 8.0, None) != was).unwrap();
+    assert!((50..=95).contains(&n), "{n}");
+}

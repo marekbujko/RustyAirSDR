@@ -85,11 +85,7 @@ impl Worker {
         if !std::mem::replace(&mut self.gave, true) {
             self.tell_state(); // before anything of the first block
         }
-        // One pass: finite samples, the peak and the DC removal. The
-        // blocks after it (spectrum, channelizer, taps) get finite samples.
-        let dc = self.dc_remove.then_some(&mut self.dc);
-        let peak = condition(&mut self.buf[..n], dc);
-        self.adc_peak = Some(self.adc_peak.map_or(peak, |p| p.max(peak)));
+        let before = self.condition(n);
         if self.radio.converter.inverts() {
             let mut b = std::mem::take(&mut self.buf);
             self.unmirror(&mut b[..n]);
@@ -106,7 +102,7 @@ impl Worker {
             .seconds
             .store(self.seconds.to_bits(), Ordering::Relaxed);
 
-        let picture = &block[self.hand.unsettled(n)..];
+        let picture = &block[before..];
         self.spectrum.push(picture);
         self.detail.push(picture);
         let mut new_frame = false;
@@ -118,6 +114,7 @@ impl Worker {
             self.spec_tuning = Some(self.tuning());
             self.hand.frame();
             let (base, shift) = (self.spectrum.size(), self.beside.shift);
+            self.detail.at = SpectrumAt { center: self.tuned_center(), dc_shift: shift };
             self.detail
                 .frame(base, self.rate, shift, self.spec_seq, SPECTRUM_AVERAGING);
             self.dirty = true;
@@ -309,13 +306,14 @@ impl Worker {
             running: self.running && (self.opened || !starting),
             source: self.source_name.clone(),
             center,
+            center_done: self.hand.done(),
             sample_rate: self.rate,
             mode: Some(self.mode),
             offset: self.offset,
             spectrum: self.spec_out.clone(),
             spectrum_seq: self.spec_seq,
-            usable: self.usable.filter(|_| !self.spec_out.is_empty()),
             spectrum_at: self.spec_tuning.map(|t| SpectrumAt { center: t.center, dc_shift: t.dc_shift }),
+            usable: self.usable.filter(|_| !self.spec_out.is_empty()),
             detail: self.detail.out(),
             faint: self.faint.out(),
             status: self.status.clone(),
@@ -448,10 +446,11 @@ pub(super) fn coalesce(batch: Vec<Command>) -> Vec<Command> {
             Command::SetCenter(_) => Some(1),
             Command::SetOffset(_) => Some(2),
             Command::SetVolume(_) => Some(3),
+            Command::SetTuning { .. } => Some(4),
             _ => None,
         }
     }
-    let mut last = [None; 4];
+    let mut last = [None; 5];
     for (i, c) in batch.iter().enumerate() {
         if let Some(k) = kind(c) {
             last[k as usize] = Some(i);

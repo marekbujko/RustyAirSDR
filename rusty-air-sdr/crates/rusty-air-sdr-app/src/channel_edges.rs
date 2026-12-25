@@ -63,7 +63,7 @@ fn rule(mode: ModeId, params: &[Param], side: Side) -> Option<Rule> {
 }
 
 /// The setting of an edge, None when it cannot be dragged.
-pub fn setting<'a>(mode: ModeId, params: &'a [Param], side: Side) -> Option<&'a Param> {
+pub fn setting(mode: ModeId, params: &[Param], side: Side) -> Option<&Param> {
     let r = rule(mode, params, side)?;
     debug_assert!(is_live(mode, r.key));
     params.iter().find(|p| p.key == r.key)

@@ -186,15 +186,15 @@ struct Dragged {
 fn drag(way: Way, ms: u64) -> Dragged {
     let (e, tunes) = live(way, ms, false, 60e3);
     let (first, t0) = (e.snapshot().spectrum_seq, Instant::now());
-    let (mut seq, mut last) = (first, HOME);
+    let (mut seq, mut last) = (first, HOME + 250.0);
     let check = |s: &Snapshot| {
         let f = peak_hz(s);
         assert!((f - ON_AIR).abs() < 600.0, "a carrier of {ON_AIR} is shown at {f} ({:?})", s.spectrum_at);
     };
     while t0.elapsed() < Duration::from_millis(1500) || seq < first + 12 {
         assert!(t0.elapsed().as_secs_f64() < WAIT, "the picture stands still during a drag: {} rows", seq - first);
-        // up and down: the carrier stays in the band however long it takes
-        last = HOME + if last < HOME + 40e3 { last - HOME + 500.0 } else { 0.0 };
+        // up and down: the carrier stays in the band however long it takes. It is never at the centre: there it is DC
+        last = HOME + if last < HOME + 40e3 { last - HOME + 500.0 } else { 250.0 };
         assert!(e.send(Command::SetCenter(last)));
         std::thread::sleep(Duration::from_millis(16));
         let s = e.snapshot();
@@ -232,7 +232,7 @@ fn a_fast_radio_makes_rows_at_the_frame_rate() {
 }
 
 /// Compares the frequency of the samples with the tuning they are given with.
-struct LabelTap(Arc<Mutex<Vec<(Tuning, f64)>>>);
+pub(super) struct LabelTap(pub Arc<Mutex<Vec<(Tuning, f64)>>>);
 
 impl Tap for LabelTap {
     fn name(&self) -> &str {

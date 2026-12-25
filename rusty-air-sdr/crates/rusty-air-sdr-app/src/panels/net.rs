@@ -64,7 +64,7 @@ impl NetPanel {
             for cmd in self.bridge.commands_for(&c) {
                 match cmd {
                     Command::SetMode(m) => cx.set_mode(m),
-                    Command::SetCenter(_) | Command::SetOffset(_) => {}
+                    Command::SetCenter(_) | Command::SetOffset(_) | Command::SetTuning { .. } => {}
                     // The app chooses its source itself.
                     Command::SetSource(_) => {}
                     other => {

@@ -45,7 +45,7 @@ impl Worker {
         self.spectrum.reset();
         self.detail.reset();
         self.meter.reset();
-        self.dc = Complex32::default();
+        self.dc = DcMean::default();
         self.iq.reset();
         // built again for the new input at the next block
         self.second = None;

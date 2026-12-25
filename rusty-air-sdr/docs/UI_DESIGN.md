@@ -395,14 +395,21 @@ one tab inside it.
 - **P5.** A table that needs more than three columns shows each row as two lines: the main thing, then the details.
 - **P6.** The reason why something is greyed is visible as text.
 - **P7.** A picked item leads to its result: after picking a mode or a file, the Spectrum tab opens.
-- **P8.** A finger on the spectrum or the waterfall moves the view. Only a drag that starts within 22 points of the
-  channel line, where the handle on the waterfall is, moves the channel (`app/plot_touch/marker.rs`). The start of
-  the touch decides it, until the finger is up; a second finger makes it a pinch. The held channel stays under the
-  finger: in a view so narrow that the tuning step is wider than 20 points it moves in a tenth or a hundredth of the
-  step. On a low waterfall (a phone on its side) the handle is smaller. The edges of the filter
-  have handles on the spectrum, beside the channel and not over the 22 points of its line (`app/plot_mouse/edges.rs`);
-  none when the filter is under 10 points wide, or the spectrum under 60 points high. Anything else on the plot that a
-  finger can drag needs a handle that shows, too.
+- **P8.** A finger on the spectrum or the waterfall moves the view, and at the edge of the band the radio. Only a
+  drag that starts within 22 points of the channel line, where the handle on the waterfall is, moves the channel
+  (`app/plot_touch/marker.rs`). The start of the touch decides it, until the finger is up; a second finger makes
+  it a pinch. The held channel stays under the finger: in a view so narrow that the tuning step is wider than 20
+  points it moves in a tenth or a hundredth of the step. On a low waterfall (a phone on its side) the handle is
+  smaller. The edges of the filter have handles on the spectrum, beside the channel and not over the 22 points of
+  its line (`app/plot_mouse/edges.rs`); none when the filter is under 10 points wide, or the spectrum under 60
+  points high. Anything else on the plot that a finger can drag needs a handle that shows, too. The mouse drags with
+  the right or the middle button in the same way, and the frequency scale moves the radio at once.
+- **P9.** A picture that is dragged moves in the frame of the pointer and does not wait for the radio: what is
+  not received yet is blank, what was received stays at its frequencies, and a level or a scale does not jump for
+  it.
+- **P10.** A drag that moves the radio does not change what is listened to: the channel stays on its frequency
+  (its marker moves with the picture). At the edge of the band the marker rests and the channel moves along; a line
+  on the waterfall says so while the finger or the button is down. The rule is in `app/central/kept.rs`.
 
 A feature that makes no sense on a phone (docking) is left out on purpose, and the pull request says so.
 

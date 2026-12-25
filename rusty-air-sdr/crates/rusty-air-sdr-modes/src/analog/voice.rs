@@ -358,6 +358,12 @@ impl Receiver for AmReceiver {
         *self = AmReceiver::with_bandwidth(self.bandwidth_hz);
     }
 
+    fn moved(&mut self) {
+        // the station of before: its name. The sound goes on
+        self.amss = AmssDecoder::new(f64::from(FS));
+        self.amss_seen = Default::default();
+    }
+
     fn params(&self) -> Vec<Param> {
         vec![float_param(
             "bandwidth_khz",

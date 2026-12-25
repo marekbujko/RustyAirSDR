@@ -5,7 +5,7 @@
 //! the left ("seconds ago") and the colour bar with its dB range at the
 //! right. They are painted over the picture; they take no input.
 
-use super::waterfall::WfLevels;
+use super::waterfall::{Waterfall, WfLevels};
 use crate::colormap::ColorMap;
 use egui::{Align2, Color32, FontId, Painter, Rect, Stroke, pos2, vec2};
 
@@ -15,13 +15,14 @@ const STEPS: [f32; 13] = [1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 6
 
 /// The time labels of a waterfall `height` points high whose rows go down
 /// by `pt_per_sec` points each second: (distance from the top in points,
-/// seconds ago). The newest row (0 s) has no label.
-pub fn time_ticks(height: f32, pt_per_sec: f32) -> Vec<(f32, f32)> {
+/// seconds ago). The newest row (0 s) has no label. `depth_of`: the distance
+/// of the row of so many seconds ago (rows are late while the radio tunes).
+pub fn time_ticks(height: f32, pt_per_sec: f32, depth_of: impl Fn(f32) -> f32) -> Vec<(f32, f32)> {
     if !(height > 0.0 && pt_per_sec > 0.0 && pt_per_sec.is_finite()) {
         return Vec::new();
     }
     let step = STEPS.iter().copied().find(|s| s * pt_per_sec >= TICK_GAP).unwrap_or(7200.0);
-    (1..).map(|i| i as f32 * step).map(|s| (s * pt_per_sec, s)).take_while(|t| t.0 < height - 6.0).take(64).collect()
+    (1..).map(|i| i as f32 * step).map(|s| (depth_of(s), s)).take_while(|t| t.0 < height - 6.0).take(64).collect()
 }
 
 /// "5", "90", "2 min", "2 h" (a slow waterfall holds hours).
@@ -39,9 +40,9 @@ pub fn age_text(seconds: f32) -> String {
 /// rows the engine makes each second; a row is one physical pixel high.
 /// `levels`: the dB range of the colours, or with levels per row the dB
 /// over the floor of each row (the bar then reads "dB over floor").
-/// `speed_change`: rows made since the speed changed, when older rows of
-/// the old speed are below them: the ages stop there, at a marked line.
-pub fn paint_scales(painter: &Painter, rect: Rect, map: ColorMap, levels: WfLevels, rows_per_sec: f32, pixels_per_point: f32, speed_change: Option<u64>) {
+/// `wf`: when its rows came. Below the rows made since the speed changed are
+/// older ones of the old speed: the ages stop there, at a marked line.
+pub fn paint_scales(painter: &Painter, rect: Rect, map: ColorMap, levels: WfLevels, rows_per_sec: f32, pixels_per_point: f32, wf: &Waterfall) {
     if rect.height() < 60.0 || rect.width() < 160.0 {
         return;
     }
@@ -58,13 +59,13 @@ pub fn paint_scales(painter: &Painter, rect: Rect, map: ColorMap, levels: WfLeve
     let x = rect.left() + 4.0;
     label(pos2(x, rect.top() + 3.0), Align2::LEFT_TOP, "seconds ago".to_owned());
     let ppp = pixels_per_point.max(0.1);
-    let depth = speed_change.map_or(rect.height(), |rows| (rows as f32 / ppp).min(rect.height()));
+    let depth = wf.rows_since_speed_change().map_or(rect.height(), |rows| (rows as f32 / ppp).min(rect.height()));
     if depth < rect.height() {
         let y = rect.top() + depth;
         painter.line_segment([pos2(rect.left(), y), pos2(rect.left() + 40.0, y)], Stroke::new(1.0, text));
         label(pos2(x, y + 2.0), Align2::LEFT_TOP, "speed changed".to_owned());
     }
-    for (dy, s) in time_ticks(depth, rows_per_sec / ppp) {
+    for (dy, s) in time_ticks(depth, rows_per_sec / ppp, |s| wf.rows_in(s) / ppp) {
         let y = rect.top() + dy;
         painter.line_segment([pos2(rect.left(), y), pos2(rect.left() + 5.0, y)], Stroke::new(1.0, text));
         label(pos2(x + 4.0, y), Align2::LEFT_CENTER, age_text(s));
@@ -101,18 +102,20 @@ mod tests {
     #[test]
     fn ticks_are_far_enough_apart_and_inside() {
         // 30 rows per second at one pixel per point: 5 s is 150 points
-        let t = time_ticks(400.0, 30.0);
+        let t = time_ticks(400.0, 30.0, |s| s * 30.0);
         assert_eq!(t.iter().map(|x| x.1).collect::<Vec<_>>(), [2.0, 4.0, 6.0, 8.0, 10.0, 12.0]);
         assert!(t.windows(2).all(|w| w[1].0 - w[0].0 >= TICK_GAP));
         assert!(t.iter().all(|x| x.0 < 400.0));
+        // fewer rows came: the marks are nearer to the top
+        assert_eq!(time_ticks(400.0, 30.0, |s| s * 15.0)[0], (30.0, 2.0));
         // a slow waterfall gets wider steps
-        assert_eq!(time_ticks(400.0, 2.0).first().map(|x| x.1), Some(30.0));
-        assert!(time_ticks(0.0, 30.0).is_empty() && time_ticks(400.0, 0.0).is_empty() && time_ticks(400.0, f32::NAN).is_empty());
+        assert_eq!(time_ticks(400.0, 2.0, |s| s * 2.0).first().map(|x| x.1), Some(30.0));
+        assert!([(0.0, 30.0), (400.0, 0.0), (400.0, f32::NAN)].iter().all(|&(h, v)| time_ticks(h, v, |s| s * v).is_empty()));
         assert_eq!(age_text(5.0), "5");
         assert_eq!(age_text(180.0), "3 min");
         assert_eq!(age_text(7200.0), "2 h");
         // one row in 30 s at one pixel per point: half an hour a step
-        assert_eq!(time_ticks(400.0, 1.0 / 30.0).first().map(|x| x.1), Some(1800.0));
+        assert_eq!(time_ticks(400.0, 1.0 / 30.0, |s| s / 30.0).first().map(|x| x.1), Some(1800.0));
     }
 
     #[test]
