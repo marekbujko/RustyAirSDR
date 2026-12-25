@@ -5,6 +5,7 @@
 pub mod amss;
 mod generator;
 mod nfm;
+mod quiet;
 pub mod rds;
 mod rds_demod;
 mod ssb;
