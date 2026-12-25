@@ -2,7 +2,8 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 //! Which sound output is open: it opens when the receiver plays, and again when it is gone (a headset or a USB output
-//! pulled out; Android closes the stream of the default output when the sound moves to another device).
+//! pulled out; Android closes the stream of the default output when the sound moves to another device). While the default
+//! output plays in the place of the chosen one, the chosen one opens beside it: it can be there and still not open.
 
 use super::*;
 
@@ -13,8 +14,11 @@ const REOPEN_MAX: Duration = Duration::from_secs(30);
 /// How long the receiver waits for an output that the user asked for. A lost one opens while the receiver goes on.
 const OPEN_WAIT: Duration = Duration::from_secs(5);
 
-/// An output that opens on a thread of its own: which one, and where its result comes.
-pub(super) type Opening = (String, ChanRx<std::result::Result<AudioOut, String>>);
+/// An output that opens on a thread of its own: since when, and where its result comes. Without a reader of the result
+/// (another output was chosen meanwhile) the output closes again.
+pub(super) type Opening = (Instant, ChanRx<std::result::Result<AudioOut, String>>);
+
+const TOO_LONG: &str = "the audio device did not open";
 
 /// The time to the next try after `fails` failed ones: 2, 4, 8 ... 30 s.
 fn reopen_wait(fails: u32) -> Duration {
@@ -32,11 +36,16 @@ impl Worker {
             self.clear_mix();
             self.audio_gone = true;
         }
-        // one open at a time, also when the driver takes minutes
+        // one open of an output at a time, also when the driver takes minutes
         if !self.opened_audio(Duration::ZERO) {
+            let late = self.audio_opening.as_ref().is_some_and(|(t, _)| t.elapsed() >= OPEN_WAIT);
+            if late && self.audio.is_none() && self.audio_error.is_none() {
+                self.audio_failed(TOO_LONG);
+            }
             return;
         }
-        let again = self.audio_gone && self.audio_at.is_none_or(|t| t.elapsed() >= reopen_wait(self.audio_fails));
+        let back = self.audio.as_ref().is_some_and(|(a, _)| a.fallback && a.back.load(Ordering::Relaxed));
+        let again = (self.audio_gone || back) && self.audio_at.is_none_or(|t| t.elapsed() >= reopen_wait(self.audio_fails));
         if self.audio_tried && !again {
             return;
         }
@@ -44,11 +53,11 @@ impl Worker {
             // the user asked for it (a start, another mode or output)
             self.audio_fails = 0;
         }
-        self.audio_tried = true;
+        let asked = !std::mem::replace(&mut self.audio_tried, true);
         self.open_audio();
-        if !self.audio_gone && !self.opened_audio(OPEN_WAIT) {
+        if asked && !self.audio_gone && !self.opened_audio(OPEN_WAIT) {
             // it can still open: then it plays
-            self.audio_failed("the audio device did not open");
+            self.audio_failed(TOO_LONG);
         }
     }
 
@@ -63,7 +72,7 @@ impl Worker {
         if let Err(e) = spawned {
             let _ = failed.send(Err(format!("cannot start the audio thread: {e}")));
         }
-        self.audio_opening = Some((self.audio_device.clone(), rx));
+        self.audio_opening = Some((Instant::now(), rx));
     }
 
     /// Takes the result of the open that runs, waiting `wait` for it; false while it still runs.
@@ -76,9 +85,7 @@ impl Worker {
             Err(RecvTimeoutError::Timeout) => return false,
             Err(RecvTimeoutError::Disconnected) => Err("the audio thread stopped".into()),
         };
-        if self.audio_opening.take().is_some_and(|(dev, _)| dev != self.audio_device) {
-            return true; // the user chose another one meanwhile
-        }
+        self.audio_opening = None;
         self.audio_at = Some(Instant::now());
         match res {
             Ok(a) => {
@@ -104,6 +111,10 @@ impl Worker {
 
     fn audio_failed(&mut self, e: &str) {
         let e = format!("audio: {e}");
+        if self.audio.is_some() {
+            log::warn!("{e}; the output of before plays on");
+            return;
+        }
         if self.audio_error.as_ref() != Some(&e) {
             log::warn!("{e}");
         }
@@ -115,6 +126,8 @@ impl Worker {
     pub(super) fn set_audio_device(&mut self, d: String) {
         if d != self.audio_device {
             self.audio_device = d;
+            // one that hangs in its driver does not keep this one waiting
+            self.audio_opening = None;
             // close the old output first: some drivers open one stream at a time
             self.audio = None;
             self.clear_mix();

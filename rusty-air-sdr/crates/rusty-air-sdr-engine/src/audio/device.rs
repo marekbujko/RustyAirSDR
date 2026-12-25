@@ -32,17 +32,17 @@ impl Device {
     /// Open the output `want` (an id of [`output_devices`], or a device
     /// name; "" or a device that is gone: the default output); gives the
     /// device and what is open. `gone` becomes true when the device is not
-    /// there any more, or when `want` is there again. Waits as long as the
-    /// driver takes.
-    pub(crate) fn open(want: &str, ctl: Arc<AudioCtl>, gone: Arc<AtomicBool>) -> Result<(Device, Opened), String> {
+    /// there any more, `back` when `want` is there again while the default
+    /// output plays in its place. Waits as long as the driver takes.
+    pub(crate) fn open(want: &str, ctl: Arc<AudioCtl>, gone: Arc<AtomicBool>, back: Arc<AtomicBool>) -> Result<(Device, Opened), String> {
         let want = want.to_owned();
         let (ready_tx, ready_rx) = bounded::<Result<Opened, String>>(1);
         let (stop_tx, stop_rx) = bounded::<()>(1);
         let thread = std::thread::Builder::new()
             .name("rusty-air-sdr-audio".into())
-            .spawn(move || match build(&want, ctl, gone.clone()) {
+            .spawn(move || match build(&want, ctl, gone) {
                 Ok((stream, opened)) => {
-                    let _watch = opened.fallback.then(|| look_for(want, gone));
+                    let _watch = opened.fallback.then(|| look_for(want, back));
                     let _ = ready_tx.send(Ok(opened));
                     let _ = stop_rx.recv(); // until the engine drops the Device
                     drop(stream);

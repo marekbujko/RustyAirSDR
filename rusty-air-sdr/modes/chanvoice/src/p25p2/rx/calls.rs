@@ -193,6 +193,9 @@ impl P25p2Rx {
     }
 
     pub(super) fn user_msg(&mut self, ci: usize, svc: i32, dst: i64, src: i64, group: bool) {
+        // 0 is no name: the network does not say who it is
+        let id = |v: i64| if v > 0 { v } else { -1 };
+        let (src, dst) = (id(src), id(dst));
         self.last_act[ci] = self.now();
         if !self.calls[ci].active {
             self.start_call(ci, src, dst, group, None, svc, true);
@@ -313,6 +316,20 @@ mod tests {
         rx.voice_frame(0, &[0; 72]);
         assert_eq!(calls(&mut rx), [row("1234", "9", "on")]);
         assert!(rx.calls[0].group);
+    }
+
+    /// A call joined late whose caller the network does not name at first (0) is one call.
+    #[test]
+    fn a_caller_that_is_named_later_is_the_same_call() {
+        let mut rx = P25p2Rx::new();
+        rx.mac_pdu(0, &mac_active(LEN, 0, 9, 0));
+        rx.keyed(0, ALG_CLEAR, 0);
+        for _ in 0..START_WAIT {
+            rx.voice_frame(0, &[0; 72]);
+        }
+        rx.mac_pdu(0, &mac_active(LEN, 0, 9, 1234));
+        rx.end_call(0, "end");
+        assert_eq!(calls(&mut rx), [row("-1", "9", "on"), row("1234", "9", "")]);
     }
 
     /// The end of a call and the start of the next one are lost: the user messages name another caller.

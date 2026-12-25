@@ -31,18 +31,23 @@ impl Worker {
     }
     /// The user stops the receiver, or its signal goes away: the decodes, the text and the pictures it holds back come out (a picture half
     /// received stayed "receiving" and was lost). No sound: the user wants it quiet.
-    pub(super) fn finish_receiver(&mut self) {
+    /// `reset`: the receiver also forgets what it knows of the signal (Start may go on with it).
+    pub(super) fn finish_receiver(&mut self, reset: bool) {
         if !self.running || self.source.is_none() {
             return;
         }
         let Some(p) = self.pipeline.as_mut() else {
             return;
         };
-        let (rx, channel) = (&mut p.rx, &mut p.channel);
-        channel.reset();
+        let rx = &mut p.rx;
+        if reset {
+            p.channel.reset();
+        }
         let got = catch_unwind(AssertUnwindSafe(|| {
             let out = rx.flush();
-            rx.reset(); // Start may go on with this receiver
+            if reset {
+                rx.reset();
+            }
             out
         }));
         match got {
@@ -61,10 +66,11 @@ impl Worker {
     }
     /// The signal goes away (a retune, a lost or another source): the calls on the air end, while their receiver and their
     /// frequency are still known. Only for the modes with calls (and the plugins, which are not measured): others hold
-    /// long pictures and messages, and a drag of the dial comes here many times a second.
+    /// long pictures and messages, and a drag of the dial comes here many times a second. The receiver keeps what it knows
+    /// of the network (a P25 channel plan): a radio that comes back, or that refuses the new frequency, goes on with it.
     pub(super) fn end_calls(&mut self) {
         if rusty_air_sdr_modes::outputs::measured(self.mode).is_none_or(|o| o.calls) {
-            self.finish_receiver();
+            self.finish_receiver(false);
         }
     }
     fn flush_receiver(&mut self) -> Flow {

@@ -5,9 +5,12 @@
 
 use super::*;
 
-/// A receiver with a call from the first block on; `flush` ends it.
+/// A receiver with a call from the first block on; `flush` ends it. It learns the channel plan of the network, and
+/// forgets it at a reset.
+#[derive(Default)]
 struct CallRx {
     on: bool,
+    plan: bool,
 }
 
 impl Receiver for CallRx {
@@ -16,14 +19,15 @@ impl Receiver for CallRx {
     }
     fn process(&mut self, _iq: &[Complex32], out: &mut RxOutput) {
         if !std::mem::replace(&mut self.on, true) {
-            out.decodes.push(Decode::new(self.mode(), "start"));
+            let plan = std::mem::replace(&mut self.plan, true);
+            out.decodes.push(Decode::new(self.mode(), if plan { "start, plan known" } else { "start" }));
         }
     }
     fn status(&self) -> RxStatus {
         RxStatus::default()
     }
     fn reset(&mut self) {
-        self.on = false;
+        *self = CallRx::default();
     }
     fn flush(&mut self) -> RxOutput {
         let mut o = RxOutput::default();
@@ -39,7 +43,7 @@ fn after(act: impl FnOnce(&Engine, &std::sync::atomic::AtomicBool)) -> Vec<Strin
     let mut src = tone_src(10e3);
     src.realtime = true;
     let (mut f, _) = factories(src.clone(), 0, None);
-    f.make_receiver = Box::new(|_| Some(Box::new(CallRx { on: false }) as Box<dyn Receiver>));
+    f.make_receiver = Box::new(|_| Some(Box::new(CallRx::default()) as Box<dyn Receiver>));
     let pulled = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let p2 = pulled.clone();
     f.open_source = Box::new(move |_, _| {
@@ -64,6 +68,9 @@ fn after(act: impl FnOnce(&Engine, &std::sync::atomic::AtomicBool)) -> Vec<Strin
     got
 }
 
+/// A frequency that the source refuses (the engine tunes a little beside it).
+const NOT_TUNED: Hz = 9e9;
+
 /// A source whose cable can be pulled for one read.
 struct Pulled(FakeSource, Arc<std::sync::atomic::AtomicBool>);
 
@@ -75,6 +82,9 @@ impl Source for Pulled {
         self.0.center_frequency()
     }
     fn set_center_frequency(&mut self, f: Hz) -> Result<Hz> {
+        if f > NOT_TUNED - 1e6 {
+            return Err(Error::Device("no such frequency".into()));
+        }
         self.0.set_center_frequency(f)
     }
     fn set_gain(&mut self, db: Option<f32>) -> Result<()> {
@@ -99,7 +109,10 @@ fn a_call_ends_when_its_signal_goes_away() {
     let want = ["start", "end", "start"];
     assert_eq!(after(|e, _| assert!(e.send(Command::SetOffset(500.0)))), want, "offset");
     assert_eq!(after(|e, _| assert!(e.send(Command::SetCenter(101e6)))), want, "centre");
-    assert_eq!(after(|_, p| p.store(true, Ordering::Relaxed)), want, "lost source");
+    // the same radio on the same frequency goes on with what it knows of the network
+    let kept = ["start", "end", "start, plan known"];
+    assert_eq!(after(|_, p| p.store(true, Ordering::Relaxed)), kept, "lost source");
+    assert_eq!(after(|e, _| assert!(e.send(Command::SetCenter(NOT_TUNED)))), kept, "a frequency the radio refuses");
     let other = SourceKind::RtlTcp { host: "other".into(), port: 2 };
     assert_eq!(after(|e, _| assert!(e.send(Command::SetSource(other)))), want, "another source");
 }

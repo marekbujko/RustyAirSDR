@@ -135,7 +135,7 @@ impl Worker {
                 }
             }
             Command::Stop => {
-                self.finish_receiver();
+                self.finish_receiver(true);
                 self.running = false;
                 self.close_source();
             }

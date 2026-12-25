@@ -89,8 +89,9 @@ pub struct AudioOut {
     rate: u32,
     /// The device is gone: this output plays nothing any more.
     pub(crate) lost: Arc<AtomicBool>,
-    /// The default output plays, because the chosen one is not there (`lost` tells when it is back).
+    /// The default output plays, because the chosen one is not there; `back` becomes true when it is there again.
     pub(crate) fallback: bool,
+    pub(crate) back: Arc<AtomicBool>,
     /// None in the tests (a ring with no device).
     #[cfg(feature = "audio")]
     _device: Option<device::Device>,
@@ -102,12 +103,14 @@ impl AudioOut {
     /// device that is gone: the default output).
     pub fn open(device: &str, ctl: Arc<AudioCtl>) -> Result<AudioOut, String> {
         let lost = Arc::new(AtomicBool::new(false));
-        let (dev, o) = device::Device::open(device, ctl, lost.clone())?;
+        let back = Arc::new(AtomicBool::new(false));
+        let (dev, o) = device::Device::open(device, ctl, lost.clone(), back.clone())?;
         Ok(AudioOut {
             feed: Feed::new(o.ring, o.rate),
             rate: o.rate,
             lost,
             fallback: o.fallback,
+            back,
             _device: Some(dev),
         })
     }
@@ -122,6 +125,7 @@ impl AudioOut {
             rate,
             lost: Arc::default(),
             fallback: false,
+            back: Arc::default(),
             #[cfg(feature = "audio")]
             _device: None,
         };

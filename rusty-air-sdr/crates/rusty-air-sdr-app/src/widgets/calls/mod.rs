@@ -29,6 +29,7 @@
 pub mod desk;
 mod listen;
 mod phone;
+mod take;
 mod ui;
 mod view;
 
@@ -269,20 +270,6 @@ impl CallsPanel {
                 self.mark_playing(d, a == "start");
             }
         }
-    }
-
-    /// The decodes of a frame, and what the receiver listens to at its end. What came at a stop, and the ends of calls
-    /// that came with a new frequency (the receiver gives them before it leaves), are of the calls of before.
-    pub fn take(&mut self, d: &[Decode], running: bool, mode: Option<ModeId>, tuned_hz: f64) {
-        let left = |t: (Option<ModeId>, f64)| t.0 == mode && (t.1 - tuned_hz).abs() > RETUNE_HZ;
-        let before = match running {
-            false => d.len(),
-            true if self.tuned.is_some_and(left) => d.iter().rposition(|d| get(d, "duration_s").is_some()).map_or(0, |i| i + 1),
-            true => 0,
-        };
-        self.push(&d[..before]);
-        self.scope(running, mode, tuned_hz);
-        self.push(&d[before..]);
     }
 
     /// What the receiver listens to now. A stop, another mode or another frequency ends the calls of before: the
