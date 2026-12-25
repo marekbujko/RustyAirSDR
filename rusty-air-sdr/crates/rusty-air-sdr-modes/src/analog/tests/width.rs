@@ -205,3 +205,24 @@ fn am_to_40_hz_and_back_makes_no_click() {
         assert!(live.0 < 0.01, "{from} to {to}: {live:?} against {steady:?}");
     }
 }
+
+/// Opening the high cut admits a much louder tone. Check the actual samples
+/// during the transition as well as the settled audio after it.
+#[test]
+fn a_loud_sideband_entering_the_filter_keeps_headroom() {
+    for mode in [USB, LSB] {
+        let mut rx = receiver(mode);
+        rx.set_param("high_cut_hz", "1500").unwrap();
+        let mut x = tone(mode, 2600.0, 1.0);
+        for (v, quiet) in x.iter_mut().zip(tone(mode, 800.0, 1.0)) {
+            *v += quiet * 0.025;
+        }
+        run(&mut *rx, &x[..24_000], BLOCK);
+        rx.set_param("high_cut_hz", "3600").unwrap();
+        let a = run(&mut *rx, &x[24_000..], BLOCK).audio;
+        let peak = a.iter().map(|v| v.abs()).fold(0.0, f32::max);
+        assert!(peak < 0.96, "{mode} peak {peak}");
+        let level = measure(&a[18_000..], 2600.0).1;
+        assert!((0.28..0.45).contains(&level), "{mode} level {level}");
+    }
+}

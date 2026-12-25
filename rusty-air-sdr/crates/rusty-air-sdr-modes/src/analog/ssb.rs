@@ -67,6 +67,7 @@ pub struct SsbReceiver {
     ssb: LiveFilter<SsbDemod>,
     cw: Option<CwPath>,
     agc: Agc,
+    peaks: Agc,
     meter: Meter,
     buf: Vec<Complex32>,
     mix: Vec<f32>,
@@ -130,6 +131,10 @@ impl SsbReceiver {
             } else {
                 Agc::new(FS, 0.5, 0.01, 1.0, 1000.0)
             },
+            // A newly admitted voice can outrun the 10 ms attack. Catch the
+            // peaks immediately, then release in 25 ms so one transient
+            // cannot turn down the entire next syllable.
+            peaks: Agc::new(FS, 0.9, 0.0, 0.025, 1000.0),
             meter: Meter::new(cfg.band_hz()),
             buf: Vec::new(),
             mix: Vec::new(),
@@ -164,7 +169,14 @@ impl Receiver for SsbReceiver {
             self.meter.update(iq, 2.0 * mean_power(&self.audio));
         }
         for v in self.audio.iter_mut() {
-            *v = clean(self.agc.process_sample(*v));
+            let normal = self.agc.process_sample(*v);
+            if self.cfg.cw {
+                *v = clean(normal);
+            } else {
+                // Run both detectors on the original sample, before clipping.
+                let limited = self.peaks.process_sample(*v);
+                *v = clean(if limited.abs() < normal.abs() { limited } else { normal });
+            }
         }
         push_audio(out, &self.audio);
     }
