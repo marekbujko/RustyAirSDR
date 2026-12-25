@@ -221,6 +221,8 @@ pub struct CallsPanel {
     /// Counts the runs of the receiver; the mode and the frequency of this one.
     session: u64,
     tuned: Option<(Option<ModeId>, f64)>,
+    /// The fine tuning, which cuts a call in two.
+    fine: take::Fine,
     pub search: String,
     pub only_active: bool,
     pub only_kept: bool,
@@ -357,8 +359,7 @@ impl CallsPanel {
             } else {
                 (c.active || covers(c))
                     && c.slot == slot
-                    && same(&c.to, to_v)
-                    && same(&c.from, from_v)
+                    && (self.fine.carried == Some(c.id) || (same(&c.to, to_v) && same(&c.from, from_v)))
                     && (covers(c) || gap(c) <= c.idle_after().max(IDLE * 2))
             }
         });
@@ -370,6 +371,11 @@ impl CallsPanel {
             Some(i) => i,
             None => {
                 self.next_id += 1;
+                let nameless = !known(from_v) && !known(to_v) && call_id.is_empty();
+                let (from, to, group) = self.cut_by_fine_tuning(d, &slot).filter(|_| nameless).unwrap_or_default();
+                if nameless && known(&format!("{from}{to}")) {
+                    self.fine.carried = Some(self.next_id);
+                }
                 self.calls.push_back(Call {
                     id: self.next_id,
                     mode: d.mode,
@@ -378,9 +384,9 @@ impl CallsPanel {
                     last: d.time,
                     duration_s: None,
                     live_s: 0.0,
-                    from: String::new(),
-                    to: String::new(),
-                    group: false,
+                    from,
+                    to,
+                    group,
                     slot: String::new(),
                     call_id: String::new(),
                     network: String::new(),
@@ -407,6 +413,9 @@ impl CallsPanel {
             }
         };
         let c = &mut self.calls[i];
+        if self.fine.carried == Some(c.id) && (known(from_v) || known(to_v)) {
+            self.fine.carried = None; // it has its own names now
+        }
         c.events += 1;
         c.active = true;
         c.session = session;

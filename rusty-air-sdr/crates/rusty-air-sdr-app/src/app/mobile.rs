@@ -250,6 +250,7 @@ impl RustyAirSdrApp {
     fn phone_status(&mut self, ui: &mut Ui) {
         let lines = self.phone_status_line();
         if lines.is_empty() {
+            ui.skip_ahead_auto_ids(1); // an open pop-up of the page stays when the panel comes: tx_guard.rs
             return;
         }
         let (mut again, mut radio) = (false, false);

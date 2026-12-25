@@ -9,6 +9,7 @@
 //! sends the bank to the engine.
 
 use crate::widgets::inline_list::{inline_list, rows};
+use crate::widgets::popup_room;
 use egui::{Color32, Response, RichText, Sense, Stroke, Ui, WidgetInfo, pos2, vec2};
 use rusty_air_sdr_core::ModeId;
 use rusty_air_sdr_engine::{AudioProfile, CleanupBank, CleanupChoice, CleanupSettings, CleanupStats};
@@ -56,10 +57,14 @@ pub fn cleanup_button(ui: &mut Ui, bank: &mut CleanupBank, advanced: &mut bool, 
     let active = bank.settings_for(mode.0).master;
     let resp = icon_button(ui, active).on_hover_text("Audio cleanup: noise reduction, notch, leveller ...");
     let mut changed = false;
-    let width = (ui.ctx().content_rect().width() - 32.0).clamp(200.0, if *advanced { 400.0 } else { 330.0 });
+    let width = popup_room::width(ui, if *advanced { 400.0 } else { 330.0 });
     let shown = egui::Popup::from_toggle_button_response(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).width(width).show(|ui| {
-        ui.set_min_width(width);
-        changed = popup_ui(ui, bank, advanced, mode, stats);
+        crate::widgets::sheet::phone(ui);
+        ui.set_max_width(width);
+        popup_room::scrolled(ui, "audio-cleanup", |ui, _| {
+            ui.set_min_width(ui.available_width()); // without the scroll bar
+            changed = popup_ui(ui, bank, advanced, mode, stats);
+        });
     });
     if shown.is_none() {
         ui.data_mut(|d| d.remove::<bool>(list_open())); // the pop-up opens with the list closed
@@ -151,8 +156,12 @@ pub fn popup_ui(ui: &mut Ui, bank: &mut CleanupBank, advanced: &mut bool, mode: 
 /// A slider with its value as text after it ("balance 50 %"). `name` is
 /// the widget that names it for screen readers.
 fn slider(ui: &mut Ui, v: &mut f32, range: std::ops::RangeInclusive<f32>, name: egui::Id, text: impl Fn(f32) -> String) -> Response {
+    let value = |v: f32| egui::Label::new(RichText::new(text(v)).weak()).extend();
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let w = ui.painter().layout_no_wrap(text(*v), font, Color32::WHITE).size().x;
+    crate::widgets::phone_bar::keep_together(ui, ui.spacing().slider_width + ui.spacing().item_spacing.x + w);
     let r = ui.add(egui::Slider::new(v, range).show_value(false)).labelled_by(name);
-    ui.weak(text(*v));
+    ui.add(value(*v));
     r
 }
 
@@ -186,7 +195,7 @@ fn basic_ui(ui: &mut Ui, s: &mut CleanupSettings, profile: AudioProfile, stats: 
             if stats.active && !stats.neural_ok {
                 ui.weak("AI unavailable at this audio rate. Try 48 kHz.");
             } else {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     let name = ui.weak("AI strength").id;
                     percent(ui, &mut s.neural_strength, "", name);
                 });
@@ -202,7 +211,7 @@ fn advanced_ui(ui: &mut Ui, s: &mut CleanupSettings, stats: &CleanupStats) -> bo
     ui.checkbox(&mut s.master, "On").on_hover_text(TIP_ON);
     let live = s.master && stats.active;
     ui.add_enabled_ui(s.master, |ui| {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let name = ui.checkbox(&mut s.nr, "Noise reduction").on_hover_text(TIP_NR).id;
             if s.nr {
                 percent(ui, &mut s.nr_strength, "", name);
@@ -211,7 +220,7 @@ fn advanced_ui(ui: &mut Ui, s: &mut CleanupSettings, stats: &CleanupStats) -> bo
                 }
             }
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let name = ui.checkbox(&mut s.neural, "Voice noise remover (neural)").on_hover_text(TIP_NEURAL).id;
             if s.neural {
                 percent(ui, &mut s.neural_strength, "", name);
@@ -220,7 +229,7 @@ fn advanced_ui(ui: &mut Ui, s: &mut CleanupSettings, stats: &CleanupStats) -> bo
                 }
             }
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.checkbox(&mut s.auto_notch, "Auto notch").on_hover_text(TIP_AUTO_NOTCH);
             if s.auto_notch
                 && live
@@ -229,7 +238,7 @@ fn advanced_ui(ui: &mut Ui, s: &mut CleanupSettings, stats: &CleanupStats) -> bo
                 ui.weak(format!("cutting {hz:.0} Hz"));
             }
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let name = ui.checkbox(&mut s.notch, "Manual notch").on_hover_text(TIP_NOTCH).id;
             if s.notch {
                 ui.add(egui::DragValue::new(&mut s.notch_hz).range(20.0..=20000.0).speed(5.0).fixed_decimals(0).suffix(" Hz"))
@@ -239,7 +248,7 @@ fn advanced_ui(ui: &mut Ui, s: &mut CleanupSettings, stats: &CleanupStats) -> bo
             }
         });
         ui.checkbox(&mut s.sub_hp, "Remove CTCSS/DCS tone").on_hover_text(TIP_SUB);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let name = ui.checkbox(&mut s.level, "Leveller").on_hover_text(TIP_LEVEL).id;
             if s.level {
                 ui.spacing_mut().slider_width = 60.0;
@@ -252,7 +261,7 @@ fn advanced_ui(ui: &mut Ui, s: &mut CleanupSettings, stats: &CleanupStats) -> bo
                 ui.checkbox(&mut s.level_hold, "Do not boost the noise between transmissions");
             });
         }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let name = ui.checkbox(&mut s.gate, "Silence gate").on_hover_text(TIP_GATE).id;
             if s.gate {
                 slider(ui, &mut s.gate_offset_db, 3.0..=24.0, name, |v| format!("opens {v:.0} dB above noise"));
@@ -261,13 +270,13 @@ fn advanced_ui(ui: &mut Ui, s: &mut CleanupSettings, stats: &CleanupStats) -> bo
                 }
             }
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let name = ui.checkbox(&mut s.voice, "Voice emphasis").on_hover_text(TIP_VOICE).id;
             if s.voice {
                 percent(ui, &mut s.voice_amount, "", name);
             }
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let name = ui.checkbox(&mut s.deess, "De-esser").on_hover_text("Softens sharp S sounds.").id;
             if s.deess {
                 percent(ui, &mut s.deess_amount, "", name);
@@ -282,5 +291,5 @@ fn advanced_ui(ui: &mut Ui, s: &mut CleanupSettings, stats: &CleanupStats) -> bo
                 .on_hover_text("Nothing is recorded while the silence gate holds the sound off.");
         });
     }
-    ui.small_button("Reset to the preset").on_hover_text("The preset of this kind of mode. The On switch stays as it is.").clicked()
+    crate::widgets::phone_bar::small_button(ui, "Reset to the preset").on_hover_text("The preset of this kind of mode. The On switch stays as it is.").clicked()
 }

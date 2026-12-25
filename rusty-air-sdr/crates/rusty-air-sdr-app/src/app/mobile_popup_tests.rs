@@ -8,6 +8,9 @@ use super::*;
 use egui::accesskit::Role;
 use rusty_air_sdr_core::ModeId;
 
+#[path = "mobile_popup_room_tests.rs"]
+mod room;
+
 const DESKTOP: egui::Vec2 = vec2(1400.0, 860.0);
 const SMALL: egui::Vec2 = vec2(320.0, 568.0);
 
@@ -86,9 +89,7 @@ fn barred(app: RustyAirSdrApp, size: egui::Vec2, bars: egui::epaint::MarginF32) 
     let mut h = Harness::builder().with_size(size).with_max_steps(60).with_accessibility_check(false).build_ui_state(
         |ui, (app, frame): &mut State| {
             let b = ui.input(|i| i.safe_area_insets()).0;
-            egui::Panel::top("bar-top").exact_size(b.top).show_separator_line(false).show(ui, |_| {});
-            egui::Panel::bottom("bar-bottom").exact_size(b.bottom).show_separator_line(false).show(ui, |_| {});
-            egui::Panel::right("bar-right").exact_size(b.right).resizable(false).show_separator_line(false).show(ui, |_| {});
+            crate::widgets::system_bars::panels(ui, b);
             app.ui(ui, frame);
         },
         (app, eframe::Frame::_new_kittest()),

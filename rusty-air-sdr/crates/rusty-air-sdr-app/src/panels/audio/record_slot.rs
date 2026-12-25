@@ -201,7 +201,7 @@ impl RecorderPanel {
     pub(super) fn record_slot(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
         let red = egui::Color32::from_rgb(220, 60, 50);
         let running = cx.snapshot.running;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let on = self.iq.active();
             let label = if on { egui::RichText::new("Stop IQ").color(red) } else { egui::RichText::new("Record IQ") };
             if ui.add_enabled(on || running, egui::Button::new(label).selected(on)).on_disabled_hover_text(STOPPED).on_hover_text("Record the radio's IQ samples to a file").clicked() {

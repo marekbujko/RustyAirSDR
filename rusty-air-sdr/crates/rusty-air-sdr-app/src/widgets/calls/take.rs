@@ -4,11 +4,50 @@
 //! Which decodes of a frame are of the calls before a stop or a retune, and which of the calls after it; the time that
 //! passes for a call on the air; and which grants are of one call.
 
-use super::{CHANNEL_KEYS, Call, CallsPanel, RETUNE_HZ, SLOT_KEYS, field, get};
+use super::{CHANNEL_KEYS, Call, CallsPanel, IDLE, RETUNE_HZ, SLOT_KEYS, field, get};
 use rusty_air_sdr_core::{Decode, ModeId};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
+
+/// A step of the dial inside the channel ends the call for the receiver, which then joins the rest of it late, mostly
+/// without the names that came at its start.
+#[derive(Default)]
+pub(super) struct Fine {
+    dial: Option<f64>,
+    /// The first and the last step of the fine tuning that goes on.
+    steps: Option<(SystemTime, SystemTime)>,
+    /// The call that got its names from the one before it. When its own come, they take their place.
+    pub(super) carried: Option<u64>,
+}
+
+/// The end of the call that a step cut comes this close to the step.
+const CUT: Duration = Duration::from_millis(500);
+
+impl Fine {
+    fn moved(&mut self, tuned_hz: Option<f64>, now: SystemTime) {
+        let old = std::mem::replace(&mut self.dial, tuned_hz);
+        let step = match (old, tuned_hz) {
+            (Some(a), Some(b)) => (a - b).abs(),
+            _ => f64::MAX, // a start or a stop
+        };
+        if step > RETUNE_HZ {
+            self.steps = None;
+        } else if step > 1.0 {
+            let first = self.steps.filter(|s| now.duration_since(s.1).is_ok_and(|t| t <= IDLE)).map_or(now, |s| s.0);
+            self.steps = Some((first, now));
+        }
+    }
+}
 
 impl CallsPanel {
+    /// The two ends (from, to, a talkgroup) of the call that the fine tuning cut, when `d` is the rest of it.
+    pub(super) fn cut_by_fine_tuning(&self, d: &Decode, slot: &str) -> Option<(String, String, bool)> {
+        let (first, last) = self.fine.steps?;
+        d.time.duration_since(last).map_or(Some(()), |t| (t <= IDLE).then_some(()))?;
+        let cut = |c: &&Call| c.last + CUT >= first && c.last <= last + CUT;
+        let c = self.calls.iter().rev().find(|c| c.session == self.session && c.mode == d.mode && c.slot == slot).filter(cut)?;
+        Some((c.from.clone(), c.to.clone(), c.group))
+    }
+
     /// The decodes of a frame, and what the receiver listens to at its end. What came at a stop, and the ends of calls
     /// that came with a new frequency (the receiver gives them before it leaves), are of the calls of before.
     pub fn take(&mut self, d: &[Decode], running: bool, mode: Option<ModeId>, tuned_hz: f64) {
@@ -19,6 +58,7 @@ impl CallsPanel {
             true => 0,
         };
         self.push(&d[..before]);
+        self.fine.moved(running.then_some(tuned_hz), SystemTime::now());
         self.scope(running, mode, tuned_hz);
         self.push(&d[before..]);
     }

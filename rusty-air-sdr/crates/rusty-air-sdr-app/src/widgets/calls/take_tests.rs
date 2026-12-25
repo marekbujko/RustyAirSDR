@@ -75,3 +75,33 @@ fn a_short_call_after_a_retune_leaves_the_others_on_the_air() {
     p.take(&[on(4), ended(4, "1.00"), other(3).field("duration_s", "2.00"), on(5)], true, MODE, 432e6);
     assert_eq!(rows(&p)[2..], [("3", false, End::Done), ("4", false, End::Done), ("5", true, End::Open)]);
 }
+
+/// A step of 100 Hz ends a D-STAR call and joins the rest of it late, without the header that has the names.
+#[test]
+fn a_call_that_the_fine_tuning_cuts_keeps_its_names() {
+    let mode = Some(ModeId("d_star"));
+    let late = || Decode::new(ModeId("d_star"), "starts").field("my", "?").field("ur", "?").field("voice", "on").field("late_entry", "true");
+    let call = |my: &str| Decode::new(ModeId("d_star"), "call").field("my", my).field("ur", "CQCQCQ");
+    let end = |d: Decode| d.field("voice_frames", 50).field("duration_s", "1.00");
+    let names = |p: &CallsPanel| p.calls().map(|c| c.from.clone()).collect::<Vec<_>>();
+    let cut = |step: f64| {
+        let mut p = CallsPanel::default();
+        p.take(&[call("LY1TST").field("voice", "on")], true, mode, 145.6e6);
+        p.take(&[end(call("LY1TST"))], true, mode, 145.6e6 + step);
+        p.take(&[late()], true, mode, 145.6e6 + step);
+        p
+    };
+    let mut p = cut(100.0);
+    assert_eq!(names(&p), ["LY1TST", "LY1TST"]);
+    assert_eq!(p.calls().last().unwrap().to, "CQCQCQ");
+    // its end has no names either, and the next call that is joined late is another one
+    p.take(&[end(Decode::new(ModeId("d_star"), "?"))], true, mode, 145.6e6 + 100.0);
+    assert_eq!((p.len(), p.calls().last().unwrap().end), (2, End::Done));
+    // names that come later are right
+    let mut p = cut(100.0);
+    p.take(&[end(call("N0CALL"))], true, mode, 145.6e6 + 100.0);
+    assert_eq!(names(&p), ["LY1TST", "N0CALL"]);
+    // the next channel, and a call without a step of the dial
+    assert_eq!(names(&cut(12_500.0)), ["LY1TST", ""]);
+    assert_eq!(names(&cut(0.0)), ["LY1TST", ""]);
+}

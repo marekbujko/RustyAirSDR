@@ -136,21 +136,31 @@ fn tune_row(ui: &mut Ui, st: &ToolbarState<'_>, out: &mut PhoneBarOut) {
     }
 }
 
+/// The least width of the clean-up button, the volume and Mute with the gaps between them, and of the mode, points.
+const SOUND_W: f32 = 26.0 + VOLUME_W + 40.0 + 2.0 * 8.0;
+const VOLUME_W: f32 = 32.0;
+const MODE_W: f32 = 44.0;
+
 /// The mode, the state and the volume.
 fn mode_row(ui: &mut Ui, s: &mut Settings, st: &ToolbarState<'_>, out: &mut PhoneBarOut) {
     let name = RichText::new(registry::name(s.mode)).strong();
-    if ui.add(egui::Button::new(name).min_size(vec2(0.0, 34.0))).on_hover_text("Choose the mode").clicked() {
+    // on a narrow phone a long name of a mode is cut: what is beside it must stay whole
+    let rest = SOUND_W + st.state.phone_width(ui, st.recording) + 2.0 * ui.spacing().item_spacing.x;
+    let name_w = (ui.available_width() - rest).max(MODE_W);
+    let button = egui::Button::new(name).truncate().min_size(vec2(0.0, 34.0));
+    let picked = ui.scope(|ui| {
+        ui.set_max_width(name_w);
+        ui.add(button)
+    });
+    if picked.inner.on_hover_text("Choose the mode").clicked() {
         out.open_modes = true;
     }
-    st.state.phone_label(ui);
-    if st.recording {
-        ui.colored_label(Color32::from_rgb(220, 60, 50), RichText::new("REC").strong());
-    }
+    st.state.phone_label(ui, st.recording);
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         cleanup_button(ui, &mut s.cleanup, &mut s.cleanup_advanced, s.mode, st.cleanup);
         let icon = if s.muted { Icon::SpeakerOff } else { Icon::Speaker };
         // right to left: the slider first, then the mute button on its left
-        ui.spacing_mut().slider_width = (ui.available_width() - 48.0).clamp(40.0, 160.0);
+        ui.spacing_mut().slider_width = (ui.available_width() - 48.0).clamp(VOLUME_W, 160.0);
         ui.add_enabled(!s.muted, egui::Slider::new(&mut s.volume, 0.0..=1.0).show_value(false)).on_hover_text(format!("Volume {:.0} %", s.volume * 100.0));
         if icon_button(ui, icon, "Mute", false, s.muted, vec2(40.0, 34.0), None).clicked() {
             s.muted = !s.muted;

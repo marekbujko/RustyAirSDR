@@ -79,6 +79,22 @@ fn a_loss_and_the_size_limit_are_told_in_plain_words() {
     assert_eq!((lost_text(&good), limit_text(&good)), (None, None));
 }
 
+/// The recording ended while the user was on another tab, and only the Record section said so.
+#[test]
+fn the_size_limit_is_told_once() {
+    let mut p = recorded_with_loss();
+    assert!(!p.limit_told);
+    p.tell_end();
+    assert!(p.limit_told);
+    // the next recording can come to it too
+    let d = dir("limit-again");
+    p.iq.start(&d.join("b.cs16"), IqRecOptions::default()).expect("starts");
+    p.tell_end();
+    assert!(!p.limit_told);
+    p.iq.stop();
+    let _ = std::fs::remove_dir_all(d);
+}
+
 #[test]
 fn the_old_default_becomes_auto_and_another_choice_stays() {
     let mut p = RecorderPanel::default();
@@ -124,12 +140,12 @@ fn an_empty_recording_is_told_once() {
     let mut p = recorded_nothing();
     let want = rusty_air_sdr_audio::Empty::Zeros(IqTapPoint::Radio);
     assert_eq!((p.iq.stats().empty, p.empty_told), (Some(want), None));
-    p.tell_empty();
+    p.tell_end();
     assert_eq!(p.empty_told, Some(want));
     // the next recording can be empty too
     let d = dir("again");
     p.iq.start(&d.join("b.cs16"), IqRecOptions::default()).expect("starts");
-    p.tell_empty();
+    p.tell_end();
     assert_eq!(p.empty_told, None);
     p.iq.stop();
     let _ = std::fs::remove_dir_all(d);
