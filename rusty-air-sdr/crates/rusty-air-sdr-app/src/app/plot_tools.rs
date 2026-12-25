@@ -86,7 +86,7 @@ impl RustyAirSdrApp {
     pub(super) fn readout_hz(&self) -> f64 {
         match self.extras.sweep {
             Some(sw) => sw.back_center + sw.back_offset,
-            None => self.band().center + self.s.offset,
+            None => self.shown_channel(),
         }
     }
 

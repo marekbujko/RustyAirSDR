@@ -81,6 +81,23 @@ impl Acc {
         self.n += 1;
     }
 
+    /// The centre went up by `part` of the row: what is there moves to its frequencies.
+    fn shift(&mut self, part: f64, how: RowCombine) {
+        let (len, k) = (self.v.len(), (part * self.v.len() as f64).round());
+        let empty = match how {
+            RowCombine::Peak => f32::NEG_INFINITY,
+            RowCombine::Mean => 0.0,
+        };
+        let by = k.abs().min(len as f64) as usize;
+        if k > 0.0 {
+            self.v.rotate_left(by);
+            self.v[len - by..].fill(empty);
+        } else {
+            self.v.rotate_right(by);
+            self.v[..by].fill(empty);
+        }
+    }
+
     /// The row of the frames added since the last one (in dB).
     fn take(&mut self, how: RowCombine) -> &[f32] {
         let n = self.n.max(1) as f32;
@@ -116,7 +133,13 @@ pub struct RowGroup {
 }
 
 impl RowGroup {
-    /// Forget the running row (a new source, a retune).
+    /// The radio's centre went up by `part` of the band: the running row goes on at its frequencies.
+    pub fn shift(&mut self, part: f64) {
+        self.band.shift(part, self.how.unwrap_or_default());
+        self.fine.n = 0;
+    }
+
+    /// Forget the running row (a new source).
     pub fn reset(&mut self) {
         self.first = None;
         self.band.n = 0;

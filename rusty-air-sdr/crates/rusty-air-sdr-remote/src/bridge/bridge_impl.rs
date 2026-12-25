@@ -394,7 +394,7 @@ impl Bridge {
         format!(
             "{{\"running\":true,\"seq\":{},\"centerHz\":{},\"sampleRateHz\":{},\"peak\":{},\"bins\":{},\"dbfs\":[{}]}}",
             sn.spectrum_seq,
-            json_num(sn.center.round()),
+            json_num(sn.picture().center.round()),
             json_num(sn.sample_rate.round()),
             json_num((f64::from(peak) * 10.0).round() / 10.0),
             v.len(),
@@ -416,7 +416,7 @@ impl Bridge {
             &sn.spectrum,
             bins,
             sn.spectrum_seq,
-            sn.center,
+            sn.picture().center,
             sn.sample_rate,
         ))
     }

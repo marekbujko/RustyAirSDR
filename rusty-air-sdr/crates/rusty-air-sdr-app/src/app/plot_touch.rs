@@ -3,14 +3,19 @@
 
 //! Fingers on the spectrum and the waterfall (a touch screen):
 //! * a tap: the mode listens there (the same as a click);
-//! * a drag with one finger: the view moves; at the edge of the band a
-//!   radio moves its centre frequency, so a drag goes through the bands;
+//! * a drag of the channel marker (the phone layout): the channel moves
+//!   (`marker`);
+//! * a drag with one finger elsewhere: the view moves; at the edge of the
+//!   band a radio moves its centre frequency, so a drag goes through the
+//!   bands;
 //! * two fingers: a pinch zooms around the point between the fingers, and
 //!   a move of the two fingers moves the view;
 //! * a double tap: the whole band;
 //! * a long press: the menu (egui makes it a right-click).
 //!
 //! A mouse does not come here: `plot_mouse` keeps its own rules.
+
+pub(super) mod marker;
 
 use super::RustyAirSdrApp;
 use super::central::Axis;
@@ -41,6 +46,9 @@ impl RustyAirSdrApp {
         let k = axis.hz_per_px();
         if k <= 0.0 {
             return touching;
+        }
+        if self.marker_touch(ui, resp, band, axis) {
+            return true;
         }
         let view = FreqView { zoom: self.s.zoom, pan: self.view_pan };
         if let Some(mt) = multi {

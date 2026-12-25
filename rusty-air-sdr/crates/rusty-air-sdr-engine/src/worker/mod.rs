@@ -10,7 +10,7 @@ use crate::deps::{self, AudioResampler, Channelizer, Spectrum, condition};
 use crate::tap::{Tap, TapCtx, TapEvent, TapId, TapMask, Tuning};
 use crate::{
     CleanupState, Command, DcMode, EngineConfig, MAX_IMAGES, MAX_TABLE_ROWS, MAX_TABLES, MAX_TAPS,
-    MAX_TEXT_PIECE, Snapshot,
+    MAX_TEXT_PIECE, Snapshot, SpectrumAt,
 };
 use crossbeam_channel::{
     Receiver as ChanRx, RecvTimeoutError, Sender as ChanTx, TryRecvError, TrySendError,
@@ -45,6 +45,7 @@ pub(crate) mod listen;
 pub(crate) mod second;
 mod step;
 mod tell;
+mod tune;
 
 use pipeline::{dispatch, dispatch_iq};
 #[cfg(test)]
@@ -179,6 +180,8 @@ pub(crate) struct Worker {
     /// `Snapshot::usable` of `spec_out`.
     usable: Option<(Hz, Hz)>,
     spec_seq: u64,
+    /// Where the radio was for `spec_out`.
+    spec_tuning: Option<Tuning>,
     /// A new frame waits for the spectrum taps (`spectrum_taps`).
     spectrum_due: bool,
     /// The SNR of the tuned channel, from the spectrum (margin.rs).
@@ -286,6 +289,8 @@ pub(crate) struct Worker {
     search: finder::Search,
     /// Tune beside the DC spike (`Command::SetDcMode`).
     beside: dc::Beside,
+    /// The tuning by hand that waits or runs (tune.rs).
+    hand: tune::HandTune,
     /// `Command::SetSource` came: the next open starts the receivers again
     /// even at the same rate (`Worker::forget_input`).
     new_input: bool,

@@ -66,7 +66,7 @@ impl Panel for RfiPanel {
         sorted.sort_by(f32::total_cmp);
         let floor = sorted[n / 2];
         let sw = Sweep {
-            start_hz: s.center - s.sample_rate / 2.0,
+            start_hz: s.picture().center - s.sample_rate / 2.0,
             bin_hz: s.sample_rate / n as f64,
             time_sec: t,
             db: s.spectrum.clone(),

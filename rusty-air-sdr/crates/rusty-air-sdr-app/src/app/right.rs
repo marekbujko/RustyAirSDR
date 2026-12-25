@@ -347,7 +347,7 @@ impl RustyAirSdrApp {
                 let cx = ReceiverCtx {
                     spectrum: &snap.spectrum,
                     seq: snap.spectrum_seq,
-                    center: band.center,
+                    center: self.picture().0.center,
                     rate: band.rate,
                     channel: band.center + self.s.offset + 0.5 * (from + to),
                     channel_width: to - from,

@@ -21,6 +21,8 @@ struct State {
     /// Where the radio is now.
     center: f64,
     req: Requests,
+    /// The spectrum and the centre that it was made at.
+    spectrum: (Vec<f32>, f64),
     /// The engine reads a source.
     running: bool,
 }
@@ -62,6 +64,7 @@ fn harness_of(panel: Identifier, center: f64, running: bool, width: f32) -> Harn
         panel,
         center,
         req: Requests::default(),
+        spectrum: (Vec::new(), center),
         running,
     };
     Harness::builder()
@@ -73,6 +76,8 @@ fn harness_of(panel: Identifier, center: f64, running: bool, width: f32) -> Harn
                     center: s.center,
                     sample_rate: RATE,
                     running: s.running,
+                    spectrum: s.spectrum.0.clone(),
+                    spectrum_at: Some(rusty_air_sdr_engine::SpectrumAt { center: s.spectrum.1, dc_shift: 0.0 }),
                     ..Snapshot::default()
                 };
                 let st = Station::default();
@@ -130,6 +135,23 @@ fn tetra_is_named_with_its_confidence_and_decode_tunes_to_it() {
         r.offset
     );
     h.get_by_label_contains("Decoding 392.77");
+}
+
+#[test]
+fn the_transponders_stay_at_their_frequencies_when_the_radio_moves() {
+    let mut h = harness(Job::At { hz: OFF, width_hz: 200e3 }, CENTER + 1e6);
+    // a carrier 400 kHz wide, 300 kHz above the centre of the picture; the radio is 1 MHz further already
+    let hz = |i: usize| (i as f64 / 4096.0 - 0.5) * RATE;
+    let db = (0..4096).map(|i| if (hz(i) - 300e3).abs() < 200e3 { -40.0 } else { -90.0 }).collect();
+    h.state_mut().spectrum = (db, CENTER);
+    h.state_mut().panel.tp_min_rs = 100e3;
+    h.run_steps(2);
+    h.get_by_label("Find transponders").click();
+    h.run_steps(2);
+    h.get_by_label_contains("393.049");
+    h.state_mut().spectrum.1 = CENTER + 1e6;
+    h.run_steps(2);
+    h.get_by_label_contains("393.049");
 }
 
 #[test]

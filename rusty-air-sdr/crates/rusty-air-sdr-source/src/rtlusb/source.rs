@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
+use super::retune::{self, apply_radio, tune};
 use super::*;
 use crate::usbhost::{self, OpenError, UsbInfo};
 
@@ -68,6 +69,7 @@ impl RtlUsbSource {
             dev.get_sample_rate(),
             f64::from(freq) / 1e6
         );
+        let gate = Arc::clone(&dev.transport().1);
         let settings = Settings {
             rate,
             real_rate: dev.get_sample_rate(),
@@ -77,6 +79,7 @@ impl RtlUsbSource {
             name,
             tuner,
             queue: SampleQueue::new(cfg.buffer_samples),
+            gate,
             dev: Mutex::new(Some(dev)),
             settings: Mutex::new(settings),
             radio: Mutex::new(radio),
@@ -91,6 +94,7 @@ impl RtlUsbSource {
         Ok(RtlUsbSource {
             shared,
             thread: Some(thread),
+            tune: None,
         })
     }
 
@@ -123,6 +127,7 @@ impl RtlUsbSource {
         if !(rate.is_finite() && rate >= 1.0 && rate <= f64::from(u32::MAX)) {
             return Err(Error::Device(format!("RTL-SDR: bad sample rate {rate}")));
         }
+        self.end_tune();
         let r = rate.round() as u32;
         let real = self.with_dev(|d| {
             // no reset_buffer here: it stalls the endpoint under the transfers
@@ -142,6 +147,7 @@ impl RtlUsbSource {
 
     /// Frequency correction in ppm.
     pub fn set_ppm(&mut self, ppm: i32) -> Result<()> {
+        self.end_tune();
         // librtlsdr answers -2 when the value is already set: that is not an error.
         self.with_dev(|d| {
             retry_once(d, "frequency correction", |d| {
@@ -159,58 +165,6 @@ impl RtlUsbSource {
         self.with_dev(|d| retry_once(d, "bias tee", |d| d.set_bias_tee(on)))
             .map(|_| ())
     }
-}
-
-/// Direct sampling, offset tuning and the RTL AGC for frequency `f` (port
-/// of the C++ `RtlSource::configure`). Only what changed is written.
-fn apply_radio(d: &mut Dev, r: &mut RtlRadio, tuner: Tuner, f: f64) -> Result<()> {
-    if r.settings.treat_as_v4
-        && tuner == Tuner::R828D
-        && !d.check_dongle_model("RTLSDRBlog", "Blog V4")
-    {
-        v4_model(d, "RTL-SDR", true, None);
-    }
-    let m = model::effective_model(r.base, tuner, &r.settings);
-    let ds = model::direct_mode(m, tuner, r.settings.direct_sampling, f);
-    if ds != r.ds {
-        retry_once(d, "direct sampling", |d| d.set_direct_sampling(ds))?;
-        log::info!(
-            "RTL-SDR: direct sampling {} at {:.3} MHz",
-            ["off", "on (I input)", "on (Q input)"][ds.clamp(0, 2) as usize],
-            f / 1e6
-        );
-        r.ds = ds;
-        if ds != 0 {
-            r.offset = false; // refused while direct sampling is on
-        }
-    }
-    let want_offset = r.settings.offset_tuning && model::offset_capable(tuner) && ds == 0;
-    if want_offset != r.offset {
-        retry_once(d, "offset tuning", |d| d.set_offset_tuning(want_offset))?;
-        r.offset = want_offset;
-    }
-    if r.settings.rtl_agc != r.agc {
-        let on = r.settings.rtl_agc;
-        retry_once(d, "RTL AGC", |d| d.set_agc_mode(on))?;
-        r.agc = on;
-    }
-    r.notes = model::notes(tuner, m, ds, f);
-    Ok(())
-}
-
-/// Tunes. A tuner whose PLL does not lock is tried once more; when it still
-/// does not, the user is told (the driver reports success).
-fn tune(d: &mut Dev, r: &mut RtlRadio, hz: u32) -> Result<()> {
-    retry_once(d, "tune", |d| d.set_center_freq(hz))?;
-    if r.ds == 0 && !d.tuner_locked() {
-        retry_once(d, "tune", |d| d.set_center_freq(hz))?;
-        if !d.tuner_locked() {
-            let mhz = f64::from(hz) / 1e6;
-            log::warn!("RTL-SDR: the tuner does not lock at {mhz:.3} MHz");
-            r.notes.push(format!("The tuner does not lock at {mhz:.3} MHz: what is shown is not this frequency."));
-        }
-    }
-    Ok(())
 }
 
 /// A ppm value for the RTL2832 (whole ppm, -1000..=1000).
@@ -232,19 +186,22 @@ impl Source for RtlUsbSource {
     }
 
     fn set_center_frequency(&mut self, f: Hz) -> Result<Hz> {
-        let hz = freq_u32(f);
-        let tuner = self.shared.tuner;
-        let mut radio = lock(&self.shared.radio);
-        let used = self.with_dev(|d| {
-            apply_radio(d, &mut radio, tuner, f64::from(hz))?;
-            tune(d, &mut radio, hz)?;
-            Ok(d.get_center_freq())
-        })?;
+        self.end_tune();
+        self.tune = None;
+        let used = retune::set_frequency(&self.shared, freq_u32(f))?;
         lock(&self.shared.settings).freq = used;
         // the samples that wait are from the old frequency: the spectrum
         // must show the new one at once
         self.shared.queue.clear();
         Ok(f64::from(used))
+    }
+
+    fn start_tune(&mut self, f: Hz) -> Result<Option<Hz>> {
+        self.begin_tune(f)
+    }
+
+    fn poll_tune(&mut self) -> Option<Result<Hz>> {
+        self.take_tune()
     }
 
     fn set_gain(&mut self, db: Option<f32>) -> Result<()> {
@@ -254,6 +211,9 @@ impl Source for RtlUsbSource {
     /// The LNA, the mixer and the VGA of an R820T / R828D by their steps
     /// (0..15); another tuner has only the one gain.
     fn gain_stages(&self) -> Vec<rusty_air_sdr_core::GainStage> {
+        if let Some(t) = &self.tune {
+            return t.stages.clone(); // the driver is in use
+        }
         let Ok(Some((l, m, v))) = self.with_dev(|d| Ok(d.get_tuner_stage_gains())) else {
             return Vec::new();
         };
@@ -325,6 +285,7 @@ impl Source for RtlUsbSource {
     }
 
     fn apply_radio_settings(&mut self, s: &rusty_air_sdr_core::RadioSettings) -> Result<()> {
+        self.end_tune();
         let tuner = self.shared.tuner;
         let f = f64::from(lock(&self.shared.settings).freq);
         let mut radio = lock(&self.shared.radio);
@@ -337,7 +298,10 @@ impl Source for RtlUsbSource {
     }
 
     fn notes(&self) -> Vec<String> {
-        lock(&self.shared.radio).notes.clone()
+        match &self.tune {
+            Some(t) => t.notes.clone(),
+            None => lock(&self.shared.radio).notes.clone(),
+        }
     }
 
     fn describe(&self) -> String {
@@ -362,6 +326,8 @@ impl Drop for RtlUsbSource {
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
+        // the driver is free before it closes
+        self.end_tune();
         // the stream (and its endpoint) is gone; power the dongle down
         if let Some(d) = lock(&self.shared.dev).take() {
             drop(d.close());
@@ -444,7 +410,7 @@ fn open_device(index: u32, cfg: &RtlUsbConfig) -> Result<(Dev, NusbStream, Strin
             iface: iface.clone(),
             reset_requested: Arc::clone(&reset_requested),
         };
-        let dev = match RtlSdr::open(AnyUsb(Box::new(usb))) {
+        let dev = match RtlSdr::open(AnyUsb::new(usb)) {
             Ok(d) => d,
             Err((-95, _)) => {
                 return Err(Error::Unsupported(format!(

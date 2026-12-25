@@ -28,6 +28,7 @@ use std::sync::{Arc, atomic::Ordering};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+mod config;
 mod ending;
 mod audio;
 mod deps;
@@ -39,6 +40,7 @@ pub mod tap;
 mod tests;
 mod worker;
 
+pub use config::{EngineConfig, SpectrumAt};
 pub use detail::{DETAIL_MAX_SIZE, DETAIL_SECONDS, DETAIL_VIEW_BINS, SpectrumDetail, detail_max_size, detail_size};
 pub use tap::{DecodeInjector, DecodeTap, SpanStatus, Tap, TapCtx, TapEvent, TapId, TapMask, Tuning, valid_span};
 pub use worker::band::OUT_OF_BAND;
@@ -175,38 +177,6 @@ pub enum Command {
     Shutdown,
 }
 
-/// Engine settings at start.
-#[derive(Debug, Clone)]
-pub struct EngineConfig {
-    pub source: SourceKind,
-    pub mode: ModeId,
-    pub offset: Hz,
-    /// FFT size (as `Command::SetFftSize`; 0 = Auto).
-    pub fft_size: usize,
-    /// Spectrum frames per second sent to the UI.
-    pub spectrum_fps: f32,
-    /// Play audio, on `audio_device` (as `Command::SetAudioDevice`; "": default).
-    pub audio: bool,
-    pub audio_device: String,
-    /// Run as fast as possible with no real-time pacing (CLI file decode).
-    pub unpaced: bool,
-}
-
-impl Default for EngineConfig {
-    fn default() -> Self {
-        EngineConfig {
-            source: SourceKind::TestSignal(ModeId("fm")),
-            mode: ModeId("fm"),
-            offset: 0.0,
-            fft_size: 2048,
-            spectrum_fps: 25.0,
-            audio: true,
-            audio_device: String::new(), // opened first: no sound elsewhere before the command
-            unpaced: false,
-        }
-    }
-}
-
 /// The state that the UI draws. Immutable once published.
 #[derive(Debug, Clone, Default)]
 pub struct Snapshot {
@@ -227,7 +197,11 @@ pub struct Snapshot {
     pub spectrum_seq: u64,
     /// The part of `spectrum` between the filter edges of the radio, Hz from `center` (`SourceControls::usable_hz`).
     pub usable: Option<(Hz, Hz)>,
-    /// A finer spectrum of the part a zoomed-in plot shows (`Command::SetSpectrumView`).
+    /// Where the radio was for `spectrum` and `detail` (read it with [`Snapshot::picture`]): a retune
+    /// can be done before the first frame of the new centre.
+    pub spectrum_at: Option<SpectrumAt>,
+    /// A finer spectrum of the part that the plot shows, when the plot is
+    /// zoomed in far enough to need it (`Command::SetSpectrumView`).
     pub detail: Option<Arc<SpectrumDetail>>,
     /// Signals that the long average of the spectrum shows, also those too
     /// faint to see (None: not searched yet since the last retune).

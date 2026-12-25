@@ -32,6 +32,8 @@ mod old_run;
 mod radio;
 mod search;
 mod taps;
+mod tune;
+mod tune_ends;
 mod usable;
 
 fn info(id: ModeId) -> &'static rusty_air_sdr_core::ModeInfo {

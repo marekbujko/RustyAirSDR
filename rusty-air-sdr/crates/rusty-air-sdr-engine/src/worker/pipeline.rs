@@ -161,6 +161,7 @@ impl Worker {
             spec_out: Vec::new(),
             usable: None,
             spec_seq: 0,
+            spec_tuning: None,
             spectrum_due: false,
             meter: Default::default(),
             detail: Default::default(),
@@ -233,6 +234,7 @@ impl Worker {
                 cfg.fft_size
             },
             beside: dc::Beside::default(),
+            hand: Default::default(),
             new_input: false,
             cfg,
             f,
@@ -263,7 +265,7 @@ impl Worker {
                 }
             }
             for c in coalesce(batch) {
-                if let Flow::Quit = self.handle(c) {
+                if let Flow::Quit = self.user_command(c) {
                     return self.quit();
                 }
             }
@@ -296,7 +298,7 @@ impl Worker {
             });
             match self.cmd_rx.recv_timeout(wait) {
                 Ok(c) => {
-                    if let Flow::Quit = self.handle(c) {
+                    if let Flow::Quit = self.user_command(c) {
                         return self.quit();
                     }
                 }
@@ -320,6 +322,7 @@ impl Worker {
     /// receiver's retune request, take the injected decodes, and tell the
     /// taps about a new tuning or a start or stop (tell.rs).
     fn service(&mut self) -> Flow {
+        self.hand_tune();
         while let Ok(m) = self.q.tap_rx.try_recv() {
             match m {
                 TapMsg::Add(id, tap) => {
@@ -352,6 +355,7 @@ impl Worker {
         for c in coalesce(std::mem::take(&mut self.tap_commands)) {
             if matches!(c, Command::SetCenter(_) | Command::SetOffset(_)) {
                 self.tune_seq += 1;
+                self.end_hand_tune(matches!(c, Command::SetCenter(_)));
             }
             if let Flow::Quit = self.handle(c) {
                 return Flow::Quit;
@@ -436,6 +440,9 @@ impl Worker {
     /// A receiver's `RxOutput::retune`. The receiver is not reset (it asked
     /// for the change and keeps its state, for example a Doppler loop).
     fn apply_retune(&mut self, r: RetuneRequest) {
+        if self.hand.moves() {
+            return; // it is about the samples of a frequency that the user leaves
+        }
         self.dirty = true;
         self.tune_seq += 1;
         self.follow_seq += 1;
@@ -481,6 +488,7 @@ impl Worker {
         if !c.is_finite() {
             return;
         }
+        self.end_hand_tune(true);
         self.center = Some(c);
         let conv = &self.radio.converter;
         if let Some(s) = self.source.as_mut() {

@@ -18,12 +18,12 @@ mod sheets;
 mod floor;
 #[path = "mobile_iq_format_tests.rs"]
 mod iq_format;
+#[path = "mobile_marker_tests.rs"]
+mod marker;
 #[path = "mobile_display_tests.rs"]
 mod display;
-
 #[path = "mobile_panorama_tests.rs"]
 mod panorama;
-
 #[path = "mobile_scan_tests.rs"]
 mod scan;
 

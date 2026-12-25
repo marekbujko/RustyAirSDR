@@ -173,7 +173,6 @@ impl Waterfall {
     pub fn shift(&mut self, cols: isize) {
         if cols != 0 {
             self.ring.shift(cols);
-            self.group.reset();
             // the detail is of the old centre: it comes again from the band
             (self.fine, self.fine_on) = (None, false);
             self.full_upload = true;

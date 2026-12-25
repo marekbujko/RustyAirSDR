@@ -274,7 +274,10 @@ impl RustyAirSdrApp {
                 self.poke();
             }
         }
-        push!(offset, s.offset, Command::SetOffset(s.offset));
+        // an offset is from its centre: it does not go ahead of one that waits
+        if self.sent.center == Some(s.center) || !s.center.is_finite() {
+            push!(offset, s.offset, Command::SetOffset(s.offset));
+        }
         // gain and ppm go to the device: at most 5 per second while a slider moves
         let device_ready = self.last_device_send.is_none_or(|t| t.elapsed() >= DEVICE_PERIOD);
         let stages = self.pending_stages();

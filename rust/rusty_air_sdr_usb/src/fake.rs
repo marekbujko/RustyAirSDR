@@ -60,6 +60,10 @@ pub struct FakeRtl {
     pub product: &'static str,
     /// Number of transfers served so far.
     pub transfers: u32,
+    /// `transfers` at the last [`UsbTransfer::frequency_moves`].
+    pub moved_at: Option<u32>,
+    /// Register 0x17 of the R828D (the notch of an RTL-SDR Blog V4) at that time.
+    pub notch_at_move: u8,
     /// When non-zero, every n-th transfer is answered wrongly.
     pub corrupt_every: u32,
     seed: u32,
@@ -81,6 +85,8 @@ impl FakeRtl {
             vendor: "Realtek",
             product: "RTL2838UHIDIR",
             transfers: 0,
+            moved_at: None,
+            notch_at_move: 0,
             corrupt_every: 0,
             seed: 0x1234_5678,
         };
@@ -202,6 +208,11 @@ impl FakeRtl {
 }
 
 impl UsbTransfer for FakeRtl {
+    fn frequency_moves(&mut self) {
+        if self.moved_at.is_none() {
+            (self.moved_at, self.notch_at_move) = (Some(self.transfers), self.regs[1][0x17] & 0x08);
+        }
+    }
     fn control_in(&mut self, _rt: u8, _req: u8, value: u16, index: u16, buf: &mut [u8], _timeout_ms: u32) -> i32 {
         let bad = self.corrupt();
         let mut ret = buf.len() as i32;
