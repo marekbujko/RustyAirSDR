@@ -235,6 +235,8 @@ impl SpectrumView {
             let (moved, fft) = ((p.band.center - self.levels_of.0).abs(), self.levels_of.2);
             if !same_source || fft != trace.fft || moved > trace.band(p.band).rate * SAME_PICTURE {
                 self.levels.new_band();
+            } else if moved > 0.0 {
+                self.levels.dragged();
             }
             self.levels_of = (p.band.center, p.band.rate, trace.fft);
             if new && let Some((f, pk)) = floor_and_peak(src, trace.span, self.inner) {
@@ -321,6 +323,10 @@ impl SpectrumView {
         SpectrumOut { response: resp.response, x_range: (x0, x1), wf_levels, inner: self.inner }
     }
 }
+
+#[cfg(test)]
+#[path = "spectrum_levels_tests.rs"]
+mod levels_tests;
 
 #[cfg(test)]
 mod tests {

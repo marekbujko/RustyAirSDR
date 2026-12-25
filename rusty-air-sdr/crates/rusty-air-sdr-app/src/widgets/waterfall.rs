@@ -192,7 +192,8 @@ impl Waterfall {
         };
         let inner = &shown[part_bins(shown.len(), of, self.ring.inner(stored))];
         let find = || floor_of(inner, ROW_SHARE).or_else(|| floor_of(&shown, ROW_SHARE));
-        let (lo, hi) = levels.over(find);
+        let all = !self.fine_on && part.len() == row.len();
+        let (lo, hi) = levels.over(|| if all { self.ring.floor(stored, tex_w, find) } else { find() });
         color_row(&shown, &self.lut, lo, hi, &mut self.scratch);
         self.scratch.resize(tex_w, Color32::BLACK);
     }

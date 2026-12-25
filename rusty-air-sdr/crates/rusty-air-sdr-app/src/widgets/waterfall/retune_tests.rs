@@ -161,3 +161,23 @@ fn the_texture_goes_with_the_finer_history() {
     feed(&mut w, 4, 0.4375 + 600.0 / FFT as f64);
     assert!(w.full_upload);
 }
+
+#[test]
+fn a_drag_does_not_change_the_colours_of_the_rows() {
+    // the lowest 12 % of the band are quieter, too little for a filter edge: a row's noise floor is there
+    let db: Vec<f32> = (0..1024).map(|i| if i < 123 { -96.0 } else { -90.0 }).collect();
+    let per = WfLevels::PerRow { below: 3.0, span: 40.0 };
+    let mut w = Waterfall { held: (0..1024, 512), ..Waterfall::default() };
+    w.follow(100e6, RATE);
+    w.feed(&db, 1, None);
+    w.render_row(w.ring.head(), per);
+    let before = w.scratch[300];
+    // a retune that takes the quiet part out of the row
+    w.follow(100.15e6, RATE);
+    w.render_row(w.ring.head(), per);
+    assert_eq!(w.scratch[300], before);
+    // the next row has its own
+    w.feed(&vec![-90.0; 1024], 2, None);
+    w.render_row(w.ring.head(), per);
+    assert_ne!(w.scratch[300], before);
+}
