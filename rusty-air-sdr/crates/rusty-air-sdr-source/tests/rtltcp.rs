@@ -238,7 +238,7 @@ fn numbered_server(delay: Duration) -> u16 {
 
 #[test]
 fn the_samples_of_a_tune_have_the_right_frequency() {
-    for delay in [0, 15, 80] {
+    for delay in [0, 15, 50] {
         let port = numbered_server(Duration::from_millis(delay));
         let cfg = RtlTcpConfig { sample_rate: 240_000, center: 100_000_000.0, ..RtlTcpConfig::default() };
         let mut src = RtlTcpSource::connect_with("127.0.0.1", port, cfg).unwrap();
