@@ -157,11 +157,12 @@ fn the_second_mode_list_opens_at_the_favourites() {
         let title = h.get_by_label("FAVOURITES").rect();
         let play = h.get_by_label("Play its sound").rect();
         assert!(title.bottom() < play.top(), "{size:?} {title:?} {play:?}");
-        let row = h.query_all_by_label(name(NFM)).map(|n| n.rect()).find(|r| r.top() >= title.bottom() - 1.0 && r.bottom() < play.top()).expect("the favourite");
+        let row = rows(&h, name(NFM)).into_iter().find(|r| r.top() >= title.bottom() - 1.0 && r.bottom() < play.top()).expect("the favourite");
         if size == PHONE {
             assert!(row.height() >= 44.0, "{row:?}");
         }
-        click(&mut h, row.center());
+        // the whole row takes the click, not only the name
+        click(&mut h, row.right_center() - vec2(20.0, 0.0));
         assert_eq!(h.state().0.s.second.mode, NFM, "{size:?}");
     }
 }
@@ -182,11 +183,18 @@ fn a_second_click_in_the_favourites_takes_the_removal_back() {
     h.get_by_label("Favourites  2");
     click(&mut h, at);
     h.get_by_label("Favourites  3");
-    // the row goes when the pointer leaves
+    // the row stays while the pointer goes to another row, and is gone when the page opens again
     click(&mut h, at);
+    let below = |h: &Harness<'static, State>| rows(h, &star(ModeId("am")))[0];
+    let was = below(&h);
     h.hover_at(pos2(200.0, 700.0));
     h.run();
-    let am = rows(&h, &star(ModeId("am")))[0];
+    assert_eq!(below(&h), was);
+    for tab in ["Spectrum", "Modes"] {
+        h.get_by_label(tab).click();
+        h.run();
+    }
+    let am = below(&h);
     assert!(am.contains(at), "{am:?} {at:?}");
 }
 

@@ -21,7 +21,8 @@ fn id() -> Id {
 }
 
 /// A favourite, or (with the id of a list) one that was removed in the favourites of that list: its row stays there
-/// with an empty star until the pointer leaves, so a second press takes the removal back and hits no other mode.
+/// with an empty star until a mode is picked or the list opens again, so a second press takes the removal back and
+/// hits no other mode.
 type Entry = (ModeId, Option<Id>);
 
 /// The entries, the oldest first: a new one does not move the others.
@@ -103,6 +104,9 @@ pub fn star(ui: &mut Ui, def: &ModeDef, list: Option<Id>) -> bool {
         let v = ui.style().interact(&resp);
         if resp.hovered() || resp.has_focus() {
             ui.painter().rect_filled(rect, v.corner_radius, v.weak_bg_fill);
+        }
+        if resp.has_focus() {
+            ui.painter().rect_stroke(rect, v.corner_radius, v.bg_stroke, egui::StrokeKind::Inside);
         }
         let line = if resp.hovered() { v.fg_stroke.color } else { ui.visuals().weak_text_color() };
         paint_star(ui, rect.center(), (h * 0.36).min(10.0), on, line);

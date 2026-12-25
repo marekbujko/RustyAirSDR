@@ -46,9 +46,7 @@ pub fn mode_picker(ui: &mut Ui, salt: &str, mode: &mut ModeId, search: &mut Stri
             if touch {
                 touch_sized(ui);
             }
-            // no focus on a phone: the keyboard of the screen would cover the list
-            let focus = search.is_empty() && !touch;
-            if mode_list(ui, salt, mode, search, need_generator, LIST_HEIGHT, focus, false) {
+            if mode_list(ui, salt, mode, search, need_generator, LIST_HEIGHT, touch, false) {
                 ui.close();
             }
         })
@@ -57,21 +55,27 @@ pub fn mode_picker(ui: &mut Ui, salt: &str, mode: &mut ModeId, search: &mut Stri
     *mode != before
 }
 
-/// The search box and the modes that match, at most `height` high. `focus`: the search box takes the keyboard.
+/// The search box and the modes that match, at most `height` high. `touch`: the phone layout, where a list that
+/// opens does not take the focus: the keyboard of the screen would cover it.
 /// `opened`: the list was opened now, so the selected mode comes into view (a list with favourites opens at them). True when the user picked a mode (also the one that was selected).
 #[allow(clippy::too_many_arguments)]
-fn mode_list(ui: &mut Ui, salt: &str, mode: &mut ModeId, search: &mut String, need_generator: bool, height: f32, focus: bool, opened: bool) -> bool {
+fn mode_list(ui: &mut Ui, salt: &str, mode: &mut ModeId, search: &mut String, need_generator: bool, height: f32, touch: bool, opened: bool) -> bool {
     let dark = ui.visuals().dark_mode;
     let mut picked = false;
+    let fav_id = egui::Id::unique(("mode-list-favourites", salt));
+    let first = FavPart::opens(ui, fav_id);
+    if first {
+        search.clear();
+    }
     let edit = egui::TextEdit::singleline(search).id_salt((salt, "search")).hint_text("Search modes").desired_width(f32::INFINITY);
     let r = ui.add(edit.min_size(egui::vec2(0.0, ui.spacing().interact_size.y)).align(egui::Align2::LEFT_CENTER));
     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Search modes"));
-    if focus && !r.has_focus() {
+    if first && !touch {
         r.request_focus();
     }
     ui.separator();
     let groups = matching(search, need_generator);
-    let mut part = FavPart::new(ui, egui::Id::unique(("mode-list-favourites", salt)), search);
+    let mut part = FavPart::new(ui, fav_id, search);
     part.rows.retain(|d| !need_generator || d.generator.is_some());
     egui::ScrollArea::vertical().id_salt((salt, "list")).max_height(height).auto_shrink([false, true]).show(ui, |ui| {
         if groups.is_empty() {
@@ -81,7 +85,13 @@ fn mode_list(ui: &mut Ui, salt: &str, mode: &mut ModeId, search: &mut String, ne
         let mut rows = |ui: &mut Ui, defs: Vec<&'static ModeDef>, list: Option<egui::Id>| {
             let mut starred = false;
             for d in defs {
-                let (r, s) = starred_row(ui, d, list, |ui| ui.selectable_label(*mode == d.info.id, d.info.name));
+                let (r, s) = starred_row(ui, d, list, |ui| {
+                    // the whole row takes the click
+                    let b = egui::Button::selectable(*mode == d.info.id, d.info.name).right_text("");
+                    let r = ui.add(b.min_size(egui::vec2(ui.available_width(), 0.0)));
+                    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, *mode == d.info.id, d.info.name));
+                    r
+                });
                 starred |= s;
                 let r = r.on_hover_text(format!("{}\nid: {}", d.info.blurb, d.info.id));
                 if opened && *mode == d.info.id && !at_favs {
@@ -105,7 +115,7 @@ fn mode_list(ui: &mut Ui, salt: &str, mode: &mut ModeId, search: &mut String, ne
             ui.label(RichText::new(group.to_uppercase()).small().strong().color(group_color(group, dark)));
             starred |= rows(ui, defs, None);
         }
-        part.end(ui, starred);
+        part.end(ui, starred, picked);
     });
     if picked {
         search.clear();
@@ -133,14 +143,10 @@ pub fn mode_picker_inline(ui: &mut Ui, salt: &str, mode: &mut ModeId, search: &m
     let before = *mode;
     let selected = registry::name(*mode);
     inline_list(ui, "Mode", selected, open, |ui, opened| {
-        if opened {
-            search.clear();
-        }
         let touch = is_touch(ui);
         // the rest of the pop-up stays on the screen of a phone
         let height = if touch { (ui.ctx().content_rect().height() - 440.0).clamp(110.0, 300.0) } else { 260.0 };
-        // no focus on a phone: the keyboard of the screen would cover the list
-        mode_list(ui, salt, mode, search, false, height, opened && !touch, opened)
+        mode_list(ui, salt, mode, search, false, height, touch, opened)
     });
     *mode != before
 }
@@ -189,11 +195,9 @@ pub fn mode_tree(ui: &mut Ui, mode: &mut ModeId, search: &mut String, main: bool
     let reveal = moved && (main || !ui.data_mut(|d| d.remove_temp::<bool>(other_receiver_id())).is_some_and(|b| b));
     let row = |ui: &mut Ui, mode: &mut ModeId, d: &'static ModeDef, list: Option<egui::Id>, reveal: bool| -> bool {
         let (r, starred) = starred_row(ui, d, list, |ui| {
-            let mut b = egui::Button::selectable(*mode == d.info.id, d.info.name);
-            if let Some(t) = blurb_beside(ui, d) {
-                b = b.right_text(t);
-            }
-            let b = b.min_size(egui::vec2(ui.available_width(), 0.0));
+            // without a right text the name would be in the middle
+            let blurb = blurb_beside(ui, d).unwrap_or_default();
+            let b = egui::Button::selectable(*mode == d.info.id, d.info.name).right_text(blurb).min_size(egui::vec2(ui.available_width(), 0.0));
             ui.add(b).on_hover_text(format!("{}\n{}\nid: {}", d.info.name, d.info.blurb, d.info.id))
         });
         if reveal && *mode == d.info.id {
@@ -238,7 +242,7 @@ pub fn mode_tree(ui: &mut Ui, mode: &mut ModeId, search: &mut String, main: bool
             }
         });
     }
-    part.end(ui, starred);
+    part.end(ui, starred, *mode != before);
     *mode != before
 }
 
@@ -250,28 +254,32 @@ struct FavPart {
     /// The list was not on the screen in the last frame.
     opened: bool,
     searching: bool,
-    rect: egui::Rect,
+    top: f32,
 }
 
 /// What a [`FavPart`] knows of the last frame: its number, the height, and if a star pressed below changed the height.
 type FavSeen = (u64, f32, bool);
 
 impl FavPart {
-    fn new(ui: &Ui, id: egui::Id, search: &str) -> FavPart {
+    /// The list was not on the screen in the last frame.
+    fn opens(ui: &Ui, id: egui::Id) -> bool {
         let now = ui.ctx().cumulative_frame_nr();
-        let last = ui.data(|d| d.get_temp::<FavSeen>(id));
-        let opened = last.is_none_or(|l| now > l.0 + 1);
-        if opened {
+        ui.data(|d| d.get_temp::<FavSeen>(id)).is_none_or(|l| now > l.0 + 1)
+    }
+
+    fn new(ui: &Ui, id: egui::Id, search: &str) -> FavPart {
+        let opened = Self::opens(ui, id);
+        let searching = !search.trim().is_empty();
+        if opened || searching {
             fav_modes::drop_removed(ui.ctx(), id);
         }
-        let searching = !search.trim().is_empty();
         let rows = if searching { Vec::new() } else { fav_modes::rows(ui.ctx(), Some(id)) };
-        FavPart { id, rows, opened, searching, rect: egui::Rect::NOTHING }
+        FavPart { id, rows, opened, searching, top: 0.0 }
     }
 
     /// Before the first row. `to_top`: a list that opens shows its favourites, not the place where it was left.
     fn begin(&mut self, ui: &mut Ui, to_top: bool) {
-        self.rect = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), 0.0));
+        self.top = ui.cursor().top();
         if to_top && self.opened && !self.rows.is_empty() {
             ui.scroll_with_delta_animation(egui::vec2(0.0, 1e6), egui::style::ScrollAnimation::none());
         }
@@ -280,8 +288,7 @@ impl FavPart {
     /// After the favourites. A star pressed in a group makes them longer or shorter: the list scrolls by as much, so
     /// the next click or tap is on the row that is under the pointer.
     fn above(&mut self, ui: &mut Ui) {
-        self.rect.max.y = ui.cursor().top();
-        let height = self.rect.height();
+        let height = ui.cursor().top() - self.top;
         let (_, old, changed) = ui.data(|d| d.get_temp::<FavSeen>(self.id)).unwrap_or_default();
         if changed && !self.searching && !self.opened && old != height {
             ui.scroll_with_delta_animation(egui::vec2(0.0, old - height), egui::style::ScrollAnimation::none());
@@ -291,14 +298,11 @@ impl FavPart {
         ui.data_mut(|d| d.insert_temp::<FavSeen>(self.id, (now, height, false)));
     }
 
-    /// After the last row. `starred`: a star in a group was pressed.
-    fn end(self, ui: &Ui, starred: bool) {
-        if self.searching {
-            return;
-        }
-        // a finger that was lifted has its last place
-        let left = ui.input(|i| !i.pointer.any_down() && i.pointer.interact_pos().is_some_and(|p| !self.rect.contains(p)));
-        let gone = left && fav_modes::drop_removed(ui.ctx(), self.id);
+    /// After the last row. `starred`: a star in a group was pressed. `picked`: the user picked a mode, and needs the
+    /// rows of the removed favourites no more. Until then they stay: rows that move under the pointer are clicked in
+    /// error.
+    fn end(self, ui: &Ui, starred: bool, picked: bool) {
+        let gone = picked && fav_modes::drop_removed(ui.ctx(), self.id);
         if starred || gone {
             ui.data_mut(|d| d.get_temp_mut_or_default::<FavSeen>(self.id).2 = true);
             ui.ctx().request_repaint();
