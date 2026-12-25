@@ -4,7 +4,7 @@
 //! Which decodes of a frame are of the calls before a stop or a retune, and which of the calls after it; the time that
 //! passes for a call on the air; and which grants are of one call.
 
-use super::{CHANNEL_KEYS, Call, CallsPanel, IDLE, RETUNE_HZ, SLOT_KEYS, field, get};
+use super::{CHANNEL_KEYS, Call, CallsPanel, End, IDLE, REJOIN, REJOIN_NO_ID, RETUNE_HZ, SLOT_KEYS, field, get, known};
 use rusty_air_sdr_core::{Decode, ModeId};
 use std::time::{Duration, SystemTime};
 
@@ -38,6 +38,20 @@ impl Fine {
     }
 }
 
+impl Call {
+    /// The length, seconds: the receiver's own; on the air the time until now; when the end did not come (a silence,
+    /// a stop, a retune) that of the sound the recorder got. None: not known, also for a call on another channel.
+    pub fn length_s(&self) -> Option<f64> {
+        if self.elsewhere() {
+            return None;
+        }
+        self.duration_s.or_else(|| match self.active {
+            true => Some(self.last.duration_since(self.start).map_or(0.0, |d| d.as_secs_f64()).max(self.live_s)),
+            false => (self.sound_s > 0.0).then_some(self.sound_s),
+        })
+    }
+}
+
 impl CallsPanel {
     /// The two ends (from, to, a talkgroup) of the call that the fine tuning cut, when `d` is the rest of it.
     pub(super) fn cut_by_fine_tuning(&self, d: &Decode, slot: &str) -> Option<(String, String, bool)> {
@@ -65,11 +79,16 @@ impl CallsPanel {
 
     /// End the calls that have been silent, and count the others; `now` is the wall clock.
     pub fn tick(&mut self, now: SystemTime) {
+        if let Some(d) = &self.desk {
+            let d = d.lock();
+            for c in self.calls.iter_mut().filter(|c| c.duration_s.is_none()) {
+                // the recorder lets go of old sound: the length stays
+                c.sound_s = d.tapes.get(&c.id).map_or(c.sound_s, |t| t.secs.max(c.sound_s));
+            }
+        }
         for c in self.calls.iter_mut().filter(|c| c.active) {
             if now.duration_since(c.last).is_ok_and(|d| d > c.idle_after()) {
                 c.active = false;
-                // its end did not come, so it lasted as long as its sound that the recorder holds
-                c.live_s = self.desk.as_ref().and_then(|d| d.lock().tapes.get(&c.id).map(|t| t.secs)).unwrap_or(0.0);
             } else {
                 c.live_s = now.duration_since(c.start).map_or(0.0, |d| d.as_secs_f64());
             }
@@ -81,11 +100,24 @@ impl CallsPanel {
     }
 }
 
-/// The grant `d` is of the call `c`, of which only grants came: the same two ends on the same channel.
-pub(super) fn same_grant(c: &Call, d: &Decode, from: &str, to: &str, call_id: &str) -> bool {
+/// The grant `d`, which came `gap` after the last one and after a stop or a retune, is of the call `c`, of which only
+/// grants came: the same two ends on the same channel. Without a call identifier only a short time ties the two.
+pub(super) fn goes_on(c: &Call, d: &Decode, from: &str, to: &str, call_id: &str, gap: Duration) -> bool {
     let slot = field(d, &SLOT_KEYS).map_or("", |f| f.1);
     let channel = CHANNEL_KEYS.iter().find_map(|k| get(d, k)).unwrap_or("");
-    c.channel == channel && c.slot == slot && c.from == from && c.to == to && c.call_id == call_id
+    let hz = get(d, "freq_hz").and_then(|v| v.parse::<f64>().ok()).filter(|f| f.is_finite() && *f > 0.0);
+    let short = gap <= REJOIN_NO_ID;
+    // P25 phase 1 names the source in the first grant only
+    let source = if known(&c.from) && known(from) { c.from == from } else { short || known(&c.from) == known(from) };
+    c.elsewhere()
+        && c.end == End::Open
+        && (short || (known(call_id) && gap <= REJOIN))
+        && c.call_id == call_id
+        && c.channel == channel
+        && c.channel_hz.zip(hz).is_none_or(|(a, b)| (a - b).abs() < 1.0)
+        && c.slot == slot
+        && c.to == to
+        && source
 }
 
 /// How many of the decodes, up to the last end of a call of before. The first end of each slot can be of such a call;

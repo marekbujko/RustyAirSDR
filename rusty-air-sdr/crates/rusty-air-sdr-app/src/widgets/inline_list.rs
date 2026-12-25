@@ -28,6 +28,13 @@ pub fn close_open(ctx: &Context) -> bool {
     open
 }
 
+/// A list is open in a pop-up.
+#[cfg(test)]
+pub fn open_for_test(ctx: &Context) {
+    let frame = ctx.cumulative_frame_nr();
+    ctx.data_mut(|d| d.insert_temp(key(), Open { frame, close: false }));
+}
+
 /// Escape: closes the list that is open in a pop-up, and the pop-up stays.
 pub fn escape(ctx: &Context) {
     if ctx.input(|i| i.key_pressed(Key::Escape)) && close_open(ctx) {

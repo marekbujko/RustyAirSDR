@@ -403,6 +403,7 @@ impl RustyAirSdrApp {
         } else if had_engine {
             // the engine failed just now: show it as stopped
             self.snap = Arc::new(Snapshot::default());
+            crate::widgets::sound_output::set_away(&self.egui_ctx, false);
             self.sent.begun = None;
         }
     }

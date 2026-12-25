@@ -74,7 +74,7 @@ impl CallsPanel {
         let r = ui.interact(rect, ui.scope_id().with(("call", id)), Sense::click());
         let Some(c) = self.find(id) else { return };
         let mut second = format!("{} UTC", start_text(c.start));
-        if !c.elsewhere() {
+        if c.length_s().is_some() {
             second += &format!(", {}", length_of(c));
         }
         if c.playing && c.active {

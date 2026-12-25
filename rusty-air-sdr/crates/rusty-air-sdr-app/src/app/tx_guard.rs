@@ -55,3 +55,55 @@ impl RustyAirSdrApp {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::Options;
+    use crate::panels::{Panel as AppPanel, PanelCtx, PanelGroup};
+    use egui::{Event, Key, Modifiers};
+
+    /// A transmitter: what it has armed, and what it sends (a held push-to-talk is only the second).
+    struct Tx(Option<String>, Option<String>);
+
+    impl AppPanel for Tx {
+        fn id(&self) -> &'static str {
+            "test_tx"
+        }
+        fn title(&self) -> &str {
+            "Test TX"
+        }
+        fn group(&self) -> PanelGroup {
+            PanelGroup::Radio
+        }
+        fn ui(&mut self, _: &mut Ui, _: &mut PanelCtx<'_>) {}
+        fn transmit_state(&self) -> Option<String> {
+            self.0.clone()
+        }
+        fn transmitting(&self) -> Option<String> {
+            self.1.clone()
+        }
+    }
+
+    /// Escape with a list open in a pop-up: it closes the list, but it never keeps the key from a transmitter.
+    #[test]
+    fn escape_is_left_for_an_armed_transmitter_and_a_held_push_to_talk() {
+        let on = || Some("145.500 MHz".to_owned());
+        for (armed, sends) in [(None, None), (on(), None), (None, on())] {
+            let ctx = egui::Context::default();
+            let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+            let mut app = RustyAirSdrApp::new(&cc, Options { no_engine: true, ..Options::default() });
+            let quiet = armed.is_none() && sends.is_none();
+            app.panels.push(Box::new(Tx(armed.clone(), sends.clone())));
+            crate::widgets::inline_list::open_for_test(&ctx);
+            let key = Event::Key { key: Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+            let mut left = false;
+            let mut out = ctx.run_ui(egui::RawInput { events: vec![key], ..Default::default() }, |ui| {
+                app.shortcuts(ui.ctx());
+                left = ui.input(|i| i.key_pressed(Key::Escape));
+            });
+            out.textures_delta.clear();
+            assert_eq!(left, !quiet, "armed {armed:?}, sends {sends:?}");
+        }
+    }
+}

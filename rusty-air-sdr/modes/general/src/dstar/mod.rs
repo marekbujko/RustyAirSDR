@@ -2,7 +2,8 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 //! D-STAR digital voice (GMSK 4800 bit/s, 6.25 kHz): the receiver and the test signal. The frame layer (header CRC and FEC, flags,
-//! GPS text parsers) is the safe Rust crate `rust/rusty_air_sdr_dstar`. AMBE voice is not decoded: voice frames are counted.
+//! GPS text parsers) is the safe Rust crate `rust/rusty_air_sdr_dstar`. Voice frames are counted; the
+//! voice goes to the user's AMBE codec plug-in when one is installed.
 
 pub mod rx;
 pub mod signal;

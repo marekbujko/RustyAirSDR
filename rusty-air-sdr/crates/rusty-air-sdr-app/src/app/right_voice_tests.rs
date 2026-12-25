@@ -56,6 +56,13 @@ fn nothing_is_wider_than_the_right_panel() {
                     let first = h.query_all_by_label_contains("Calls (").map(|n| n.rect().left()).fold(f32::NAN, f32::min);
                     let most = if size.x > 1200.0 { 401.0 } else { 303.0 };
                     let over = h.ctx.data(|d| d.get_temp::<f32>(egui::Id::unique("right-content"))).expect("its content");
+                    // the length is in view without a scroll to the side
+                    if tab == Tab::Calls {
+                        let l = h.get_by_label("Length").rect();
+                        if l.right() > size.x || l.left() < size.x - r {
+                            wide.push(format!("{mode} at {size:?}: Length at {l:?}"));
+                        }
+                    }
                     if over > 0.5 || r > most || first < size.x - most {
                         wide.push(format!("{mode} {tab:?} at {size:?}: {r}, over by {over}, the tabs from {first}"));
                     }
@@ -83,13 +90,35 @@ fn a_call_on_the_air_counts() {
         h.run_steps(4);
         let counts = |h: &Harness<'_, State>| h.query_all_by_label_contains("1:0").next().is_some();
         assert!(counts(&h), "{size:?}");
-        // a stop: the call has the length it had
+        // a stop: its end did not come and no sound of it is held, so its length is not known
         h.state_mut().0.calls.scope(false, None, 0.0);
         h.run_steps(4);
-        assert!(counts(&h), "{size:?} after the stop");
+        assert!(!counts(&h), "{size:?} after the stop");
         let c = h.state().0.calls.calls().next().unwrap().clone();
-        assert!(!c.active && (65.0..80.0).contains(&c.length_s()), "{c:?}");
+        assert!(!c.active && c.length_s().is_none(), "{c:?}");
     }
+}
+
+/// The details of a call on a phone: a long field is on more lines, and nothing leaves the screen.
+#[test]
+fn long_details_of_a_call_wrap_on_the_phone() {
+    let size = egui::vec2(390.0, 800.0);
+    let mut h = harness(0);
+    h.set_size(size);
+    in_mode(&mut h, "d_star");
+    let text = "$GPGGA,120000,5441.2000,N,02516.8000,E,1,08,1.0,100.0,M,,M,,*47 LY1TST>APDPRS,DSTAR*:!5441.20N/02516.80E>";
+    let app = &mut h.state_mut().0;
+    app.tab = Tab::Calls;
+    app.mobile.tab = crate::widgets::phone_bar::PhoneTab::Results;
+    app.calls.push(&[Decode::new(ModeId("d_star"), "call").field("my", "LY1TST").field("ur", "CQCQCQ").field("voice", "on").field("gps", text)]);
+    h.run_steps(4);
+    h.query_all_by_label_contains(" UTC, ").next().expect("the row of the call").click();
+    h.run_steps(4);
+    let r = h.get_by_label(text).rect();
+    let line = h.get_by_label("gps").rect().height();
+    assert!(r.left() >= 0.0 && r.right() <= size.x && r.height() > 1.5 * line, "{r:?}");
+    let r = h.get_by_label("Back to the calls").rect();
+    assert!(r.left() >= 0.0 && r.height() >= 44.0, "{r:?}");
 }
 
 /// "voice frames counted, not decoded" stood beside "AMBE ready".

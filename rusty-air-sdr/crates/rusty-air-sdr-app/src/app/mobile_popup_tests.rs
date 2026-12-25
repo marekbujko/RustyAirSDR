@@ -374,7 +374,8 @@ fn an_output_that_is_away_is_told_under_its_picker() {
         // the receiver is stopped, and the output is not in the list
         list(&h, false);
         h.run();
-        assert!(h.query_by_label(away).is_some());
+        assert!(h.query_by_label(crate::widgets::sound_output::GONE_TEXT).is_some());
+        assert!(h.query_by_label(away).is_none(), "nothing plays");
     }
 }
 

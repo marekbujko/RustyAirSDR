@@ -23,6 +23,9 @@ const TIP: &str = "Where the receiver's sound plays: a sound card, or a virtual 
 /// Said while the default plays in place of the chosen output.
 pub const AWAY_TEXT: &str = "This output is not available. The sound plays on the system default.";
 
+/// Said when the chosen output is not in the list and nothing plays in its place (the receiver is stopped).
+pub const GONE_TEXT: &str = "This output is not available.";
+
 /// The text of the list while it is being read.
 pub const READING_TEXT: &str = "Reading the sound outputs\u{2026}";
 
@@ -217,14 +220,16 @@ pub fn set_away(ctx: &egui::Context, away: bool) {
     ctx.data_mut(|d| d.insert_temp(away_id(), away));
 }
 
-/// Under the picker of the main sound: that the chosen output `id` is away, and what plays instead.
+/// Under the picker of the main sound: that the chosen output `id` is away, and the default when that plays instead.
 pub fn away_line(ui: &mut Ui, id: &str) {
     if id.is_empty() {
         return;
     }
     let gone = devices(ui.ctx()).is_some_and(|l| !l.iter().any(|d| d.id == id || d.name == id));
-    if gone || ui.data(|d| d.get_temp::<bool>(away_id())).unwrap_or(false) {
-        ui.add(egui::Label::new(egui::RichText::new(AWAY_TEXT).color(ui.visuals().warn_fg_color)).wrap());
+    let fallback = ui.data(|d| d.get_temp::<bool>(away_id())).unwrap_or(false);
+    if gone || fallback {
+        let text = if fallback { AWAY_TEXT } else { GONE_TEXT };
+        ui.add(egui::Label::new(egui::RichText::new(text).color(ui.visuals().warn_fg_color)).wrap());
     }
 }
 
