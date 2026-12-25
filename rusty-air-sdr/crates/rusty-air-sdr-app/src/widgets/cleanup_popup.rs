@@ -197,6 +197,19 @@ fn percent(ui: &mut Ui, v: &mut f32, prefix: &str, name: egui::Id) -> Response {
     r
 }
 
+/// A weak text after a control that comes, goes and changes with the sound ("muted"). Its place is as wide as `widest` and
+/// always there: at 320 points it took a line of its own, and all below it moved, also under a finger on a slider.
+fn live_text(ui: &mut Ui, text: Option<String>, widest: &str) -> Response {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let size = ui.painter().layout_no_wrap(widest.to_owned(), font, Color32::WHITE).size();
+    let (rect, place) = ui.allocate_exact_size(size, Sense::hover());
+    let Some(text) = text else {
+        return place;
+    };
+    ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)))
+        .add(egui::Label::new(RichText::new(text).weak()).extend())
+}
+
 fn basic_ui(ui: &mut Ui, s: &mut CleanupSettings, profile: AudioProfile, stats: &CleanupStats) {
     ui.horizontal_wrapped(|ui| {
         ui.checkbox(&mut s.master, "On").on_hover_text(TIP_ON);
@@ -237,27 +250,25 @@ fn advanced_ui(ui: &mut Ui, s: &mut CleanupSettings, stats: &CleanupStats) -> bo
             let name = ui.checkbox(&mut s.nr, "Noise reduction").on_hover_text(TIP_NR).id;
             if s.nr {
                 percent(ui, &mut s.nr_strength, "", name);
-                if live && stats.nr_gain_db < -0.5 {
-                    ui.weak(format!("{:.0} dB", stats.nr_gain_db));
-                }
+                live_text(ui, (live && stats.nr_gain_db < -0.5).then(|| format!("{:.0} dB", stats.nr_gain_db)), "-88 dB");
             }
         });
         ui.horizontal_wrapped(|ui| {
             let name = ui.checkbox(&mut s.neural, "Voice noise remover (neural)").on_hover_text(TIP_NEURAL).id;
             if s.neural {
                 percent(ui, &mut s.neural_strength, "", name);
+                const RATE: &str = "not at this sound rate";
+                let r = live_text(ui, (live && !stats.neural_ok).then(|| RATE.to_owned()), RATE);
                 if live && !stats.neural_ok {
-                    ui.weak("not at this sound rate").on_hover_text("The neural noise remover works at sound rates that divide 48 kHz.");
+                    r.on_hover_text("The neural noise remover works at sound rates that divide 48 kHz.");
                 }
             }
         });
         ui.horizontal_wrapped(|ui| {
             ui.checkbox(&mut s.auto_notch, "Auto notch").on_hover_text(TIP_AUTO_NOTCH);
-            if s.auto_notch
-                && live
-                && let Some(hz) = stats.notch_hz.iter().find(|h| **h > 0.0)
-            {
-                ui.weak(format!("cutting {hz:.0} Hz"));
+            if s.auto_notch {
+                let hz = stats.notch_hz.iter().find(|h| live && **h > 0.0);
+                live_text(ui, hz.map(|hz| format!("cutting {hz:.0} Hz")), "cutting 88888 Hz");
             }
         });
         ui.horizontal_wrapped(|ui| {
@@ -287,9 +298,7 @@ fn advanced_ui(ui: &mut Ui, s: &mut CleanupSettings, stats: &CleanupStats) -> bo
             let name = ui.checkbox(&mut s.gate, "Silence gate").on_hover_text(TIP_GATE).id;
             if s.gate {
                 slider(ui, &mut s.gate_offset_db, 3.0..=24.0, name, |v| format!("opens {v:.0} dB above noise"));
-                if live && !stats.gate_open {
-                    ui.label(RichText::new("muted").weak());
-                }
+                live_text(ui, (live && !stats.gate_open).then(|| "muted".to_owned()), "muted");
             }
         });
         ui.horizontal_wrapped(|ui| {

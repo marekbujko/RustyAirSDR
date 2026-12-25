@@ -412,3 +412,22 @@ fn the_default_output_plays_until_the_chosen_one_opens() {
     let o = opens.lock().unwrap();
     assert!(o[2] - o[1] >= Duration::from_millis(1900) && o[3] - o[2] >= Duration::from_millis(3900));
 }
+
+/// After Stop the output stays open; the app still said that the sound plays on the default one.
+#[test]
+fn a_stopped_receiver_plays_on_no_output() {
+    let e = with_outputs(
+        |_| {
+            let (mut out, r) = AudioOut::for_test(48_000, 24_000);
+            out.fallback = true;
+            std::mem::forget(r);
+            Ok(out)
+        },
+        "usb",
+    );
+    wait_for(&e, 10.0, |s| s.running && s.audio_fallback);
+    assert!(e.send(Command::Stop));
+    wait_for(&e, 10.0, |s| !s.running && !s.audio_fallback);
+    assert!(e.send(Command::Start));
+    wait_for(&e, 10.0, |s| s.running && s.audio_fallback);
+}

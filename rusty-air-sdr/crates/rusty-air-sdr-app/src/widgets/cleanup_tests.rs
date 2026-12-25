@@ -180,3 +180,39 @@ fn the_sliders_stay_in_place_when_their_value_gets_wider() {
         }
     }
 }
+
+/// "muted" and "cutting 1000 Hz" came and went with the sound: on a narrow phone each took a line, and all below moved.
+#[test]
+fn the_texts_that_follow_the_sound_move_nothing() {
+    for width in 180..420 {
+        let mut last = None;
+        for (shut, stopped) in [(false, false), (true, false), (false, true)] {
+            let mut bank = CleanupBank::default();
+            let profile = bank.profile_for("nfm").0;
+            let mut s = bank.get(profile);
+            (s.master, s.nr, s.neural, s.auto_notch, s.gate, s.voice, s.deess) = (true, true, true, true, true, true, true);
+            bank.set(profile, s);
+            let mut stats = CleanupStats { active: !stopped, gate_open: !shut, neural_ok: !shut, ..Default::default() };
+            if shut {
+                stats.nr_gain_db = -12.0;
+                stats.notch_hz[0] = 1000.0;
+            }
+            let h = Harness::builder().with_size(egui::vec2(width as f32, 900.0)).build_ui_state(
+                move |ui, (bank, adv): &mut State| {
+                    popup_ui(ui, bank, adv, ModeId("nfm"), &stats);
+                },
+                (bank, true),
+            );
+            for t in ["muted", "-12 dB", "cutting 1000 Hz", "not at this sound rate"] {
+                assert_eq!(h.query_by_label(t).is_some(), shut, "{t}");
+                // below 300 points the sliders are too wide too
+                if let Some(n) = h.query_by_label(t).filter(|_| width >= 300) {
+                    assert!(n.rect().right() <= width as f32, "{width} points, {t}: {:?}", n.rect());
+                }
+            }
+            let mut at: Vec<_> = h.get_all_by_role(Role::Slider).map(|n| n.rect()).collect();
+            at.extend(h.get_all_by_role(Role::CheckBox).map(|n| n.rect()));
+            assert!(last.replace(at.clone()).is_none_or(|l| l == at), "{width} points: {at:?}");
+        }
+    }
+}
