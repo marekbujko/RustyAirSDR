@@ -110,6 +110,7 @@ fn dev_err(what: &str, e: String) -> Error {
     Error::Device(format!("Airspy HF+: {what}: {e}"))
 }
 
+pub mod band;
 mod convert;
 pub mod iqbalancer;
 pub mod proto;
@@ -396,6 +397,7 @@ impl Source for AirspyHfSource {
             bias_tee: self.has_bias,
             amp: true,
             amp_on: self.cfg.preamp,
+            usable_hz: band::usable_hz(self.rate, self.tuner.low_if, self.mix.offset()),
             ..Default::default()
         }
     }

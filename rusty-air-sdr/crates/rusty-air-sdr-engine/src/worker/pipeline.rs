@@ -148,6 +148,7 @@ impl Worker {
                 s
             },
             spec_out: Vec::new(),
+            usable: None,
             spec_seq: 0,
             spectrum_due: false,
             meter: Default::default(),

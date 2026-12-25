@@ -75,6 +75,8 @@ pub struct Shown {
     pub hz_per_px: f64,
     pub rate: f64,
     pub valid: (f64, f64),
+    /// The part between the filter edges, when the radio tells it (fractions).
+    pub usable: Option<(f64, f64)>,
 }
 
 /// The region (low and high edge, Hz from the centre) that "Identify
@@ -110,7 +112,7 @@ pub fn click_region(spec: &[f32], fine: Option<Fine<'_>>, faint: &[rusty_air_sdr
         return padded(f.lo_hz, f.hi_hz, bin);
     }
     // the filter edges of the radio are not the noise, nor is the end without signal
-    let inner = inner_band(spec, shown.valid, band.rate);
+    let inner = shown.usable.unwrap_or_else(|| inner_band(spec, shown.valid, band.rate));
     // 2. the fine trace of a zoomed view
     if let Some(f) = fine.filter(|f| f.fft > 0 && !f.db.is_empty())
         && let Some(r) = fine_region(f, inner, band, freq, slack)
@@ -192,8 +194,8 @@ mod tests {
     fn a_faint_mark_or_the_fine_trace_comes_before_the_coarse_bins() {
         use rusty_air_sdr_engine::faint::FaintSignal;
         let band = Band { center: 100e6, rate: 2.4e6 };
-        let wide = Shown { hz_per_px: 100.0, rate: 2.4e6, valid: WHOLE };
-        let zoomed = Shown { hz_per_px: 10.0, rate: 75_000.0, valid: WHOLE };
+        let wide = Shown { hz_per_px: 100.0, rate: 2.4e6, valid: WHOLE, usable: None };
+        let zoomed = Shown { hz_per_px: 10.0, rate: 75_000.0, valid: WHOLE, usable: None };
         // 2048 coarse bins of 1172 Hz, only noise
         let spec = vec![-100.0f32; 2048];
         let mark = FaintSignal { lo_hz: 300_000.0, hi_hz: 302_000.0, snr_db: -9.0, sigma: 9.0, faint: true, spur: false };

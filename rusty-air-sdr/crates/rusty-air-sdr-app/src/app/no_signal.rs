@@ -42,6 +42,14 @@ pub(super) fn signal_part(rate: f64, dc_shift: Hz) -> (f64, f64) {
     (lo / rate + 0.5, hi / rate + 0.5)
 }
 
+/// The part of the band of `rate` between the filter edges that the radio
+/// told (`Snapshot::usable`, Hz from the centre), as fractions of the band.
+pub(super) fn usable_part(rate: f64, usable: Option<(Hz, Hz)>) -> Option<(f64, f64)> {
+    let (lo, hi) = usable.filter(|_| rate > 0.0)?;
+    let part = ((lo / rate + 0.5).clamp(0.0, 1.0), (hi / rate + 0.5).clamp(0.0, 1.0));
+    (part.1 > part.0).then_some(part)
+}
+
 /// `db` (the part `span` of a band of `rate`, as fractions; DC at 0.5)
 /// with the bins that hold no signal at the shift `dc_shift` set to -inf
 /// (no data). Borrowed as it is when the radio is at the centre.

@@ -205,7 +205,12 @@ impl RustyAirSdrApp {
         let snap = &self.snap;
         let faint = if self.s.faint_marks { snap.faint.as_deref().map(|f| f.signals.as_slice()) } else { None };
         let detail = snap.detail.as_deref().map(|d| crate::widgets::region::Fine { db: &d.spectrum, span: d.span, fft: d.fft_size });
-        let shown = crate::widgets::region::Shown { hz_per_px: axis.hz_per_px(), rate: axis.view.rate, valid: signal_part(band.rate, snap.dc_shift) };
+        let shown = crate::widgets::region::Shown {
+            hz_per_px: axis.hz_per_px(),
+            rate: axis.view.rate,
+            valid: signal_part(band.rate, snap.dc_shift),
+            usable: super::no_signal::usable_part(band.rate, snap.usable),
+        };
         crate::widgets::region::click_region(&snap.spectrum, detail, faint.unwrap_or(&[]), band, shown, freq)
     }
 }

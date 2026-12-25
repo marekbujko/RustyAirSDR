@@ -218,14 +218,16 @@ pub struct Snapshot {
     pub offset: Hz,
     /// Power spectrum in dBFS, DC in the middle (bin 0 = centre - rate/2).
     pub spectrum: Vec<f32>,
-    /// Resolution bandwidth of one spectrum bin, Hz (bin width times the
-    /// window's noise bandwidth). `spectrum[i] - 10 log10(rbw)` is dBFS/Hz,
-    /// the unit of the C++ app's plot.
+    /// Resolution bandwidth of one spectrum bin, Hz (bin width times the window's noise bandwidth).
+    /// `spectrum[i] - 10 log10(rbw)` is dBFS/Hz, the unit of the C++ app's plot.
     pub spectrum_rbw_hz: f64,
     /// The FFT size is automatic (`Command::SetFftSize(0)`).
     pub fft_auto: bool,
     /// Increments each time `spectrum` is new (the waterfall adds a row then).
     pub spectrum_seq: u64,
+    /// The part of `spectrum` between the filter edges of the radio, Hz from `center` (None: the source does not
+    /// know it, `SourceControls::usable_hz`). With "tune beside" it is moved, and ends where the signal ends.
+    pub usable: Option<(Hz, Hz)>,
     /// A finer spectrum of the part that the plot shows, when the plot is
     /// zoomed in far enough to need it (`Command::SetSpectrumView`).
     pub detail: Option<Arc<SpectrumDetail>>,
@@ -240,9 +242,8 @@ pub struct Snapshot {
     pub status: RxStatus,
     /// The status of the tuned receiver as it gave it.
     pub receiver_status: RxStatus,
-    /// The decode margin of the tuned mode: the dB to spare over the SNR
-    /// that the mode needs (None: the mode has no known threshold, or
-    /// there is no SNR to compare).
+    /// The decode margin of the tuned mode: the dB to spare over the SNR that the mode needs (None: the mode has
+    /// no known threshold, or there is no SNR to compare).
     pub margin: Option<margin::Margin>,
     /// Decodes since the last start: of the receiver, the second mode and the injected ones (whole span, other threads).
     pub decodes: u64,
@@ -299,8 +300,7 @@ pub struct Snapshot {
     pub cleanup: CleanupState,
     /// The radio settings in use (`Command::SetRadioSettings`).
     pub radio: RadioSettings,
-    /// The radio's own frequency (`center` is the antenna frequency; they
-    /// differ when a converter is in use).
+    /// The radio's own frequency (`center` is the antenna frequency; they differ when a converter is in use).
     pub radio_center: Hz,
     /// The rate chosen (`Command::SetSampleRate`); None = Auto.
     pub rate_request: Option<f64>,

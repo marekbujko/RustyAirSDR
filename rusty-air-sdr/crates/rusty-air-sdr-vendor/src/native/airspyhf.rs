@@ -56,6 +56,7 @@ struct Api {
     set_freq_double: Option<unsafe extern "C" fn(*mut Dev, f64) -> c_int>,
     set_calibration: Option<unsafe extern "C" fn(*mut Dev, i32) -> c_int>,
     get_calibration: Option<unsafe extern "C" fn(*mut Dev, *mut i32) -> c_int>,
+    is_low_if: Option<unsafe extern "C" fn(*mut Dev) -> c_int>,
     set_hf_agc: Option<DevU8>,
     set_hf_agc_threshold: Option<DevU8>,
     set_hf_att: Option<DevU8>,
@@ -96,6 +97,7 @@ fn load() -> Result<Api, String> {
         set_freq_double: opt!("airspyhf_set_freq_double"),
         set_calibration: opt!("airspyhf_set_calibration"),
         get_calibration: opt!("airspyhf_get_calibration"),
+        is_low_if: opt!("airspyhf_is_low_if"),
         set_hf_agc: opt!("airspyhf_set_hf_agc"),
         set_hf_agc_threshold: opt!("airspyhf_set_hf_agc_threshold"),
         set_hf_att: opt!("airspyhf_set_hf_att"),
@@ -247,6 +249,13 @@ impl Device {
     pub fn set_samplerate(&mut self, hz: u32) -> Result<(), String> {
         // SAFETY: an open handle
         Self::check(&format!("sample rate {hz}"), unsafe { (self.api.set_samplerate)(self.dev.0, hz) })
+    }
+
+    /// The rate in use has a low IF: its lowest LO is lower, and the LO is on
+    /// the centre (false when the library cannot tell).
+    pub fn is_low_if(&mut self) -> bool {
+        // SAFETY: an open handle
+        self.api.is_low_if.is_some_and(|f| unsafe { f(self.dev.0) } > 0)
     }
 
     /// Tunes to the Hz (the library's fine tuning when it has it).
@@ -444,8 +453,8 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         let want = [
-            "close", "get_att_steps", "get_bias_tee_count", "get_calibration", "get_samplerates", "is_streaming",
-            "list_devices", "open", "open_sn", "set_bias_tee", "set_calibration", "set_freq", "set_freq_double",
+            "close", "get_att_steps", "get_bias_tee_count", "get_calibration", "get_samplerates", "is_low_if",
+            "is_streaming", "list_devices", "open", "open_sn", "set_bias_tee", "set_calibration", "set_freq", "set_freq_double",
             "set_hf_agc", "set_hf_agc_threshold", "set_hf_att", "set_hf_lna", "set_samplerate", "start", "stop",
             "version_string_read",
         ];

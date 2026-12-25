@@ -175,6 +175,8 @@ pub(crate) struct Worker {
     pipeline: Option<Pipeline>,
     spectrum: Spectrum,
     spec_out: Vec<f32>,
+    /// `Snapshot::usable` of `spec_out`.
+    usable: Option<(Hz, Hz)>,
     spec_seq: u64,
     /// A new frame waits for the spectrum taps (`spectrum_taps`).
     spectrum_due: bool,

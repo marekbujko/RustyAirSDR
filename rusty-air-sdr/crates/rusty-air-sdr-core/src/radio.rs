@@ -282,6 +282,10 @@ pub struct SourceControls {
     pub fm_notch: bool,
     /// See `fm_notch`.
     pub dab_notch: bool,
+    /// The part of the band between the edges of the radio's anti-alias
+    /// filter at the rate in use (Hz from the centre of the stream, low and
+    /// high): the noise floor is even there. None: not known.
+    pub usable_hz: Option<(i32, i32)>,
 }
 
 /// The radio settings of one radio (saved per radio by the UI, and in

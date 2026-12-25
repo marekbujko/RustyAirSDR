@@ -168,6 +168,9 @@ pub struct SpectrumParams<'a> {
     /// The part of the band that holds signal (fractions; not all of it
     /// when the radio is tuned beside its DC spike).
     pub valid: (f64, f64),
+    /// The part between the radio's filter edges, when the radio tells it
+    /// (fractions); else the edges are looked for in the spectrum.
+    pub usable: Option<(f64, f64)>,
     /// The finer spectrum of the part on the screen, if the engine sent one.
     pub detail: Option<&'a SpectrumDetail>,
     /// The whole band of the source.
@@ -276,7 +279,7 @@ impl SpectrumView {
             self.edges.reset();
         }
         if new {
-            self.inner = self.edges.update(p.spectrum, p.valid, p.band.rate, p.band.center, steps);
+            self.inner = self.edges.inner(p.usable, p.spectrum, p.valid, p.band.rate, p.band.center, steps);
         }
         let levels_of = (p.band.center, p.band.rate, trace.fft);
         if new_source || self.levels_of != levels_of {

@@ -234,6 +234,24 @@ fn retune_uses_the_reported_delta() {
 }
 
 #[test]
+fn each_rate_tells_its_usable_part() {
+    for (i, rate) in super::fake::RATES.into_iter().enumerate() {
+        let (f, _tx) = fake();
+        let mut s = start(f, &format!("freq=7100000,rate={rate}"));
+        let part = s.controls().usable_hz.unwrap_or_else(|| panic!("{rate}"));
+        assert_eq!(s.sample_rate(), f64::from(rate));
+        let half = rate as i32 / 2;
+        assert!(part.0 > -half && part.0 < -half / 2 && part.1 < half && part.1 > half / 2, "{rate}: {part:?}");
+        // not moved by a retune, but for an LO that stays at its lowest
+        s.set_center_frequency(100.0003e6).unwrap();
+        assert_eq!(s.controls().usable_hz, Some(part));
+        s.set_center_frequency(97e3).unwrap();
+        let moved = if super::fake::LOW_IF[i] == 0 { 78_000 } else { 0 };
+        assert_eq!(s.controls().usable_hz, Some((part.0 + moved, (part.1 + moved).min(half))), "{rate}");
+    }
+}
+
+#[test]
 fn stored_calibration_is_used() {
     // 10 MHz * (1 + 50 ppm - 10 ppm) = 10.0004 MHz
     let (mut f, _tx) = fake();

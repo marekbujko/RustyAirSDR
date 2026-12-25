@@ -56,6 +56,7 @@ pub struct AirspyHfLibSource {
     feed: Arc<Feed>,
     cfg: HfConfig,
     rate: f64,
+    low_if: bool,
     center: Hz,
     has_bias: bool,
     att_steps: Vec<f32>,
@@ -80,6 +81,7 @@ pub fn open(args: &Args, rate: f64) -> Result<AirspyHfLibSource> {
     let (_, r) = crate::airspy::pick_rate(&rates, cfg.rate)
         .ok_or_else(|| Error::Device("Airspy HF+: libairspyhf lists no sample rates".into()))?;
     d.set_samplerate(r).map_err(dev)?;
+    let low_if = d.is_low_if();
     // the radio's own calibration, then the user's ppm on top (this
     // session only: nothing is written to the radio)
     let ppb = d.calibration() - (cfg.ppm * 1000.0).round() as i32;
@@ -125,6 +127,7 @@ pub fn open(args: &Args, rate: f64) -> Result<AirspyHfLibSource> {
         dev: d,
         feed,
         rate: f64::from(r),
+        low_if,
         center: cfg.center,
         cfg,
         has_bias,
@@ -196,6 +199,8 @@ impl Source for AirspyHfLibSource {
             bias_tee: self.has_bias,
             amp: true,
             amp_on: self.cfg.preamp,
+            // the library puts the LO where the own driver does
+            usable_hz: band::usable_hz(self.rate, self.low_if, tuning(self.center, 0, self.low_if).1),
             ..Default::default()
         }
     }

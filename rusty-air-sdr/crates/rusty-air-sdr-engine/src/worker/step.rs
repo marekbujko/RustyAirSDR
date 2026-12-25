@@ -146,6 +146,7 @@ impl Worker {
         if let Some(frame) = self.spectrum.take() {
             self.spec_out = frame;
             dc::blank_wrapped(&mut self.spec_out, self.rate, self.beside.shift);
+            self.usable = self.usable_now();
             self.spec_seq += 1;
             let (base, shift) = (self.spectrum.size(), self.beside.shift);
             self.detail
@@ -343,6 +344,7 @@ impl Worker {
             offset: self.offset,
             spectrum: self.spec_out.clone(),
             spectrum_seq: self.spec_seq,
+            usable: self.usable.filter(|_| !self.spec_out.is_empty()),
             detail: self.detail.out(),
             faint: self.faint.out(),
             status: self.status.clone(),

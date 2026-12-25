@@ -299,6 +299,42 @@ fn identify_leaves_out_the_end_without_signal() {
 }
 
 #[test]
+fn the_edges_that_the_radio_tells_are_used_at_once() {
+    let mut r = Rig::new();
+    // 25 % of the band on each side is 12 dB lower: no edge that can be known by its shape
+    let quiet = crate::widgets::auto_levels_probe::band(4096, 0.25, 0.002, 12.0);
+    Arc::make_mut(&mut r.app.snap).spectrum = quiet;
+    r.run(vec![]);
+    let floor = |r: &Rig| r.app.spectrum.shown_range().unwrap().0;
+    let click = |r: &Rig| {
+        let g = &r.app.geom;
+        let (lo, hi) = r.app.identify_region_for_test(super::central::test_axis(g.view.unwrap(), g.x), 100.2e6);
+        hi - lo
+    };
+    assert_eq!(r.app.geom.inner, (0.0, 1.0));
+    let guessed = floor(&r);
+    assert!(click(&r) > 1e6, "{}", click(&r));
+    // the radio tells it: 0.26 .. 0.74 of the 2.4 MHz, from the next frame on
+    Arc::make_mut(&mut r.app.snap).usable = Some((-576e3, 576e3));
+    r.run(vec![]);
+    let near = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).abs() < 1e-9 && (a.1 - b.1).abs() < 1e-9;
+    assert!(near(r.app.geom.inner, (0.26, 0.74)), "{:?}", r.app.geom.inner);
+    assert!(click(&r) < 120e3, "{}", click(&r));
+    for _ in 0..60 {
+        r.run(vec![]);
+    }
+    assert!(floor(&r) > guessed + 8.0, "{} {guessed}", floor(&r));
+    // another rate of the radio, then a source that tells nothing
+    let s = Arc::make_mut(&mut r.app.snap);
+    (s.sample_rate, s.usable) = (1.2e6, Some((-480e3, 420e3)));
+    r.run(vec![]);
+    assert!(near(r.app.geom.inner, (0.1, 0.85)), "{:?}", r.app.geom.inner);
+    Arc::make_mut(&mut r.app.snap).usable = None;
+    r.run(vec![]);
+    assert_eq!(r.app.geom.inner, (0.0, 1.0));
+}
+
+#[test]
 fn a_zoomed_view_asks_for_a_finer_spectrum_and_draws_it() {
     let mut r = Rig::new();
     assert_eq!(r.app.spectrum_view, Some((0.0, 1.0)));

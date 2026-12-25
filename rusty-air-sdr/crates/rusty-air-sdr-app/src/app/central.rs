@@ -18,7 +18,7 @@ use crate::settings::SourceType;
 use crate::widgets::rx_state::RxState;
 use crate::widgets::spectrum::{Band, CENTER_COLOR, SpectrumOut, SpectrumParams, Trace, TunePlan, paint_center_arrow, tune_plan};
 use crate::widgets::waterfall::DetailRow;
-use super::no_signal::{no_signal_blank, shade_no_signal, signal_part};
+use super::no_signal::{no_signal_blank, shade_no_signal, signal_part, usable_part};
 use crate::widgets::{view::{FreqView, bin_range, zoom_limit}, waterfall_rate::{frames_per_row, rows_per_sec}, waterfall_scale::paint_scales};
 use egui::{Color32, CursorIcon, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
 use rusty_air_sdr_core::Hz;
@@ -116,6 +116,8 @@ pub(super) struct Geom {
     pub scale: Option<Rect>,
     pub max_slider: Option<Rect>,
     pub floor_slider: Option<Rect>,
+    /// The part of the band that the noise floor is taken from.
+    pub inner: (f64, f64),
 }
 
 impl RustyAirSdrApp {
@@ -311,6 +313,7 @@ impl RustyAirSdrApp {
                         spectrum: &snap.spectrum,
                         seq: snap.spectrum_seq,
                         valid: signal_part(data.rate, snap.dc_shift),
+                        usable: usable_part(data.rate, snap.usable),
                         detail: snap.detail.as_deref(),
                         band: data,
                         tuned: band.center,
@@ -337,6 +340,7 @@ impl RustyAirSdrApp {
                     self.geom.view = Some(vis);
                     self.geom.x = out.x_range;
                     self.geom.spectrum = Some(out.response.rect);
+                    self.geom.inner = out.inner;
                 }
                 shade_no_signal(ui.painter(), out.response.rect, axis, data, snap.dc_shift, true);
                 self.plot_overlays(&ui.painter_at(out.response.rect), out.response.rect, axis);
