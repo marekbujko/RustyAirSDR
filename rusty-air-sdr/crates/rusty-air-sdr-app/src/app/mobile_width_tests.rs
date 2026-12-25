@@ -7,6 +7,9 @@
 
 use super::*;
 
+#[path = "mobile_bandwidth_tests.rs"]
+mod bandwidth;
+
 /// Every widget named `label` lies inside a window of `size`.
 fn inside(h: &Harness<'static, State>, label: &str, size: egui::Vec2) {
     let all: Vec<_> = h.query_all_by_label(label).map(|n| n.rect()).collect();

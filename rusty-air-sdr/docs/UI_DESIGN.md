@@ -204,6 +204,9 @@ second one, so the word must not name the first.
 - **C4. An option of an action stands with the action.** What an export contains is asked in the export, not by a
   tick box that looks like a view option.
 - **C5. A setting works at once.** No Apply button, except where a change stops the reception (another source).
+  The width of the receiver's filter works while its control is held: the marker on the spectrum, the number and the
+  sound follow (`channel_width::is_live`). Another setting is sent when its control is let go, because it can start
+  the receiver again.
 - **C6. Something that cannot be undone asks first** and names what goes: "Delete 3 recordings?" with "Delete" and
   "Cancel", not "Are you sure?" with "Yes" and "No". Something that can be undone does not ask.
 - **C7. A label that looks like a button is one.** Plain text does not take clicks. If text can be clicked (the
@@ -370,7 +373,7 @@ finished while it is missing there.
 
 | Phone tab | Holds | On the desktop |
 |---|---|---|
-| Spectrum | The spectrum, the waterfall and their tools | Centre |
+| Spectrum | The spectrum, the waterfall and their tools; the channel width of the mode under them, to see the marker while it moves (`app/mobile/width.rs`) | Centre, Settings tab of the right panel |
 | Radio | Source, record, gain, tuner | Left panel |
 | Modes | The mode list, the favourites first | Mode section of the left panel |
 | Results | The tabs of the right panel | Right panel |

@@ -20,6 +20,7 @@ mod colors;
 mod dock;
 #[cfg(windows)]
 mod cpu_windows;
+mod channel_width;
 mod engine_slot;
 pub mod codec_import;
 mod filedlg;

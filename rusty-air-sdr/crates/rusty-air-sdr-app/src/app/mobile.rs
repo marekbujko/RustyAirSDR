@@ -17,6 +17,7 @@
 //! phone draws less than a desktop window.
 
 mod back;
+mod width;
 
 use super::RustyAirSdrApp;
 use crate::format::format_freq;
@@ -78,6 +79,9 @@ const NOTICE_TIME: f64 = 20.0;
 
 /// Height of the buttons of the phone's spectrum header, points.
 pub(super) const PHONE_HEADER_H: f32 = 34.0;
+
+/// Room for "BW 2.400 MHz" at the end of that header's first row, points.
+const BW_TEXT_W: f32 = 100.0;
 
 /// Why a zoom control is off.
 pub(super) const ZOOM_OFF: &str = "Start the receiver to zoom (or the view is at the end of the zoom)";
@@ -426,6 +430,7 @@ impl RustyAirSdrApp {
                 self.run_state_label(ui);
             }
         });
+        self.phone_width(ui);
     }
 
     /// The first row of the phone header.
@@ -452,6 +457,9 @@ impl RustyAirSdrApp {
             }
             if ui.add_enabled(self.s.zoom > 1.0, egui::Button::new("All").min_size(vec2(40.0, 34.0))).on_hover_text("Show the whole band").clicked() {
                 self.s.zoom = 1.0;
+            }
+            if self.phone_width_beside(ui, BW_TEXT_W) {
+                return;
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.weak(format!("BW {}", super::central::hz_text(vis.rate))).on_hover_text(format!("The radio's centre frequency is {}", format_freq(band.center)));

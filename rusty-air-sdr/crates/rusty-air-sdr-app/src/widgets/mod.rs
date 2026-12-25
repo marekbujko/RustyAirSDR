@@ -29,6 +29,7 @@ pub mod margin;
 pub mod mode_picker;
 pub mod images;
 pub mod outputs;
+mod param_edit;
 pub mod sound_output;
 pub mod radio_settings;
 pub mod region;
@@ -54,6 +55,8 @@ pub mod auto_levels_probe;
 pub mod waterfall_scale;
 #[cfg(test)]
 mod more_tests;
+#[cfg(test)]
+mod outputs_tests;
 #[cfg(test)]
 mod ui_tests;
 #[cfg(test)]
