@@ -115,6 +115,25 @@ fn widths_are_near_the_signal_and_steady() {
     }
 }
 
+#[test]
+fn fm_lists_respect_the_selected_channel_grid() {
+    let mut t = HitTracker::new(HitParams { grid_step_hz: 100e3, ..HitParams::default() });
+    let here = 100.0e6;
+    let next = 100.1e6;
+    t.set_filters(vec![], vec![here], vec![here]);
+    assert!(t.is_locked(here));
+    assert!(!t.is_locked(next));
+    let look = |freq_hz| Candidate { freq_hz, bw_hz: 30e3, peak_db: -40.0, snr_db: 25.0 };
+    t.observe(0.0, 99e6, 101e6, &[look(here), look(next)], &mut Vec::new());
+    assert_eq!(t.hits().len(), 1);
+    assert_eq!(t.hits()[0].freq_hz, next);
+    assert!(!t.hits()[0].priority);
+    t.set_filters(vec![], vec![], vec![next]);
+    assert!(t.hits()[0].priority);
+    t.set_filters(vec![], vec![], vec![here]);
+    assert!(!t.hits()[0].priority);
+}
+
 /// A look at an FM station shows the sound of that moment: its centre moves by tens of kHz. A live sweep of 87.5 to
 /// 108 MHz made two or three rows of most stations.
 #[test]

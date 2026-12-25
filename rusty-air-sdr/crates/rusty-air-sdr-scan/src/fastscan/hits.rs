@@ -127,9 +127,15 @@ fn fm_station(hz: f64) -> bool {
     hz >= FM_BAND.0 && hz <= FM_BAND.1
 }
 
-/// Whether the look `hz` is at the channel `at` of a list (`tol` apart at most; in the FM band the same station).
-fn at_channel(hz: f64, at: f64, tol: f64) -> bool {
-    let tol = if fm_station(hz) && fm_station(at) { FM_MERGE_HZ.max(tol) } else { tol };
+/// Allow for wandering FM peaks only when the scan has no explicit channel grid.
+fn at_channel(hz: f64, at: f64, tol: f64, step: f64) -> bool {
+    let tol = if step > 0.0 {
+        tol.min(step * 0.5)
+    } else if fm_station(hz) && fm_station(at) {
+        FM_MERGE_HZ.max(tol)
+    } else {
+        tol
+    };
     (hz - at).abs() <= tol
 }
 
@@ -245,14 +251,14 @@ impl HitTracker {
             h.priority = self
                 .prio
                 .iter()
-                .any(|f| at_channel(h.freq_hz, *f, self.tol_hz));
+                .any(|f| at_channel(h.freq_hz, *f, self.tol_hz, self.p.grid_step_hz));
         }
     }
     pub fn is_locked(&self, hz: f64) -> bool {
-        self.locked.iter().any(|f| at_channel(hz, *f, self.tol_hz))
+        self.locked.iter().any(|f| at_channel(hz, *f, self.tol_hz, self.p.grid_step_hz))
     }
     fn is_priority(&self, hz: f64) -> bool {
-        self.prio.iter().any(|f| at_channel(hz, *f, self.tol_hz))
+        self.prio.iter().any(|f| at_channel(hz, *f, self.tol_hz, self.p.grid_step_hz))
     }
     pub fn active_count(&self) -> usize {
         self.hits.iter().filter(|h| h.active).count()
