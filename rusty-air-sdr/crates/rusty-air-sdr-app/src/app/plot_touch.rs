@@ -66,9 +66,7 @@ impl RustyAirSdrApp {
         if touching && resp.dragged_by(PointerButton::Primary) && !self.identify_tool {
             let (v, rest) = drag_view(view, band, -f64::from(resp.drag_delta().x) * k, max_zoom);
             self.set_view(v);
-            if rest != 0.0 && self.can_retune() {
-                self.s.center = (self.s.center + rest).max(0.0).round();
-            }
+            self.move_radio(rest);
             return true;
         }
         let touch_now = touching || now - self.mobile.last_touch < TOUCH_MEMORY;

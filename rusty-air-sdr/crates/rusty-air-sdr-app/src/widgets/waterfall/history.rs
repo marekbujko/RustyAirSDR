@@ -3,18 +3,52 @@
 
 //! The history of the waterfall: as dB rows (to save it as a picture), and at a retune.
 
-use super::Waterfall;
+use super::{Fine, Waterfall};
 
 impl Waterfall {
+    /// The next row is of a band of `rate` Hz around `center`: after a retune the rows that are there move, so that
+    /// they stay at their frequencies.
+    pub fn follow(&mut self, center: f64, rate: f64) {
+        let cols = self.ring.width();
+        let known = self.place.filter(|p| p.2 == rate && cols > 1 && rate > 0.0);
+        let Some((at, last, _)) = known else {
+            if self.place.is_some_and(|p| p.2 != rate) {
+                // a band of another width: the columns of the rows there are have other frequencies
+                self.clear();
+            }
+            self.place = Some((center, center, rate));
+            return;
+        };
+        if last == center {
+            return;
+        }
+        let part = (center - last) / rate;
+        if !part.is_finite() {
+            return;
+        }
+        self.retuned(part);
+        let col_hz = rate / cols as f64;
+        let k = ((center - at) / col_hz).round();
+        self.place = Some((at + k * col_hz, center, rate));
+        if k != 0.0 {
+            self.ring.shift(-(k.clamp(-1e9, 1e9) as isize));
+            self.full_upload |= !self.fine_on;
+        }
+        // the part of the band on the screen stays the same: the finer history goes there with what it has
+        if let Some(f) = self.fine.take() {
+            let win = f.win.moved((self.pos * f.win.fft as f64).round() as i64 - ((self.pos - part) * f.win.fft as f64).round() as i64);
+            self.full_upload |= self.fine_on;
+            self.fine = Some(Fine::rebuild(&self.ring, self.coarse_fft, self.pos, Some(f), win));
+        }
+    }
+
     /// The radio's centre went up by `part` of the band. What the next row is made from besides its own frame (the
     /// average in time, the frames of a slow row) must not mix two centres: the average starts again, and the frames
     /// of a slow row move with their frequencies (a row must still come when the retunes do not stop).
-    pub fn retuned(&mut self, part: f64) {
+    fn retuned(&mut self, part: f64) {
         self.smooth = Default::default();
         self.group.shift(part);
-        // the detail is of the old centre: it comes again from the band
-        self.full_upload |= self.fine_on;
-        (self.fine, self.fine_on) = (None, false);
+        self.pos += part;
     }
 
     /// The newest `n` rows of the history in dB (newest first), each

@@ -31,6 +31,7 @@ mod palette;
 pub(crate) mod plugin_stop;
 mod pages;
 mod platform;
+mod plot_input;
 mod plot_mouse;
 mod plot_tools;
 mod plot_touch;
@@ -110,9 +111,6 @@ const FRAME: Duration = Duration::from_millis(33);
 const FRAME_WITH_TAP: Duration = Duration::from_millis(250);
 /// Spectrum frames per second that the engine makes.
 const SPECTRUM_FPS: f32 = 30.0;
-/// Least time between two centre frequencies that go to the radio (a drag
-/// of the frequency scale or a wheel on the frequency digits makes many).
-const CENTER_PERIOD: Duration = Duration::from_millis(80);
 /// After a command, poll this long even when stopped (to see the engine react).
 const GRACE: Duration = Duration::from_secs(2);
 
@@ -186,7 +184,7 @@ pub struct RustyAirSdrApp {
     codecs: Arc<rusty_air_sdr_codecs::Codecs>,
     codecs_window: crate::widgets::codecs::CodecsWindow,
     /// The band centre that the waterfall history is lined up with, and the centre of its newest row.
-    waterfall_center: Option<(Hz, Hz)>,
+    drawn: Option<plot_input::Drawn>,
     /// The part of the band that the spectrum shows (fractions), for the engine.
     spectrum_view: Option<(f64, f64)>,
     /// `Options::zoom`, until it is set.
@@ -302,7 +300,7 @@ impl RustyAirSdrApp {
             search_on: false,
             codecs,
             codecs_window: Default::default(),
-            waterfall_center: None,
+            drawn: None,
             spectrum_view: None,
             zoom_option: None,
             #[cfg(test)]

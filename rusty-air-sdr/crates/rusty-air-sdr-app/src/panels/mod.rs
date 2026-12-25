@@ -393,7 +393,7 @@ impl PanelCtx<'_> {
     /// and the mode, so the top bar follows. False when too many this frame.
     pub fn send(&mut self, c: Command) -> bool {
         if self.requests.commands.len() >= MAX_PANEL_COMMANDS
-            || matches!(c, Command::Shutdown | Command::SetCenter(_) | Command::SetOffset(_) | Command::SetMode(_) | Command::SetStation(_))
+            || matches!(c, Command::Shutdown | Command::SetCenter(_) | Command::SetOffset(_) | Command::SetTuning { .. } | Command::SetMode(_) | Command::SetStation(_))
         {
             return false;
         }

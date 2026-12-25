@@ -4,7 +4,7 @@
 //! The app's side of the engine: start it, send it each setting once per
 //! change, and read its latest state. The app never waits on the engine.
 
-use super::{CENTER_PERIOD, DECODES_PER_FRAME, DEVICE_PERIOD, GRACE, RustyAirSdrApp, SPECTRUM_FPS, Sent, TEXT_PER_FRAME, central, sent::Begun};
+use super::{DECODES_PER_FRAME, DEVICE_PERIOD, GRACE, RustyAirSdrApp, SPECTRUM_FPS, Sent, TEXT_PER_FRAME, central, sent::Begun};
 use crate::engine_slot::EngineSlot;
 use crate::settings::SourceType;
 use rusty_air_sdr_core::SourceKind;
@@ -237,17 +237,14 @@ impl RustyAirSdrApp {
             self.send_saved_params();
             self.sent.params = None; // the new mode's settings are the base
         }
-        // a drag sends many centres: the radio gets at most one per CENTER_PERIOD
-        if self.sent.center != Some(s.center) {
-            if self.last_center_send.is_none_or(|t| t.elapsed() >= CENTER_PERIOD) {
-                push!(center, s.center, Command::SetCenter(s.center));
+        // the offset is from its centre: both go together. A drag makes many: the engine tunes the radio to the newest
+        // one, as often as the radio can
+        if self.sent.center != Some(s.center) && s.center.is_finite() {
+            if self.send(Command::SetTuning { center: s.center, offset: s.offset }) {
+                (self.sent.center, self.sent.offset) = (Some(s.center), Some(s.offset));
                 self.last_center_send = Some(Instant::now());
-            } else {
-                self.poke();
             }
-        }
-        // an offset is from its centre: it does not go ahead of one that waits
-        if self.sent.center == Some(s.center) || !s.center.is_finite() {
+        } else {
             push!(offset, s.offset, Command::SetOffset(s.offset));
         }
         // gain and ppm go to the device: at most 5 per second while a slider moves
@@ -327,6 +324,7 @@ impl RustyAirSdrApp {
                 if snap.center.is_finite() && snap.center > 0.0 {
                     self.s.center = snap.center;
                     self.sent.center = Some(snap.center);
+                    self.last_center_send = None;
                 }
                 self.s.offset = snap.offset;
                 self.sent.offset = Some(snap.offset);

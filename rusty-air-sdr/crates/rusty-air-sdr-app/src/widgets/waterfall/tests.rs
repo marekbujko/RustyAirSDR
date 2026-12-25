@@ -84,7 +84,7 @@ fn row_of_the_view() {
     let mut s = vec![-100.0f32; 1000];
     s[300] = -10.0;
     w.feed(&s, 1, None);
-    w.shown = (250..350, 50);
+    w.held = (250..350, 50);
     w.render_row(w.ring.head(), WfLevels::Fixed(-100.0, 0.0));
     assert_eq!(w.scratch.len(), 50);
     // bin 300 is column 25 of the 50
@@ -106,7 +106,7 @@ fn levels_per_row_follow_each_rows_floor() {
     // two rows 20 dB apart (a gain change) get the same colours
     let mut w = Waterfall::default();
     w.feed(&row, 1, None);
-    w.shown = (0..100, 100);
+    w.held = (0..100, 100);
     w.render_row(w.ring.head(), per);
     let before = w.scratch.clone();
     let up: Vec<f32> = row.iter().map(|v| v + 20.0).collect();
@@ -131,7 +131,7 @@ fn a_detail_makes_a_finer_history() {
     // 2048 bins of the part 0.5..0.625 (an FFT of 16384), a carrier in bin 1000
     let mut db = vec![-102.0f32; 2048];
     db[1000] = -10.0;
-    let d = DetailRow { db: &db, span: (0.5, 0.625), fft: 16384, fresh: true };
+    let d = DetailRow { db: &db, span: (0.5, 0.625), fft: 16384, fresh: true, moved: 0.0 };
     w.feed(&band, 2, Some(d));
     let f = w.fine.as_ref().unwrap();
     assert_eq!((f.ring.width(), f.ring.head()), (2048, w.ring.head()));
@@ -141,11 +141,8 @@ fn a_detail_makes_a_finer_history() {
     // the same detail again: the history stays, a row is added
     w.feed(&band, 3, Some(d));
     assert_eq!(w.fine.as_ref().unwrap().ring.row_by_age(1)[1000], -10.0);
-    // a retune and the end of the detail drop it
-    w.shift(3);
-    assert!(w.fine.is_none());
+    // the end of the detail drops it (a retune: retune_tests.rs)
     w.feed(&band, 4, Some(d));
-    assert!(w.fine.is_some());
     w.feed(&band, 5, None);
     assert!(w.fine.is_none() && !w.fine_shown());
     w.feed(&band, 6, Some(DetailRow { db: &[], ..d }));
