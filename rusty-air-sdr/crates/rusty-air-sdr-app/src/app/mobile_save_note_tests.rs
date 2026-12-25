@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-//! The line about damaged settings on the phone (`crate::save_note`).
+//! Lines at the top and the bottom of the phone: damaged settings (`crate::save_note`), and notes about recordings.
 
 use super::*;
 use crate::receivers::Receivers;
@@ -24,4 +24,31 @@ fn the_phone_says_that_the_settings_were_damaged() {
     close.click();
     h.run();
     assert!(h.query_by_label_contains("settings were damaged").is_none());
+}
+
+#[test]
+fn the_move_of_old_recordings_is_shown_while_it_runs() {
+    let mut h = harness(new_app(), PHONE);
+    h.run();
+    crate::filedlg::set_moving(Some("Moving the recordings to Download: 3 files done…".into()));
+    h.step();
+    let r = h.get_by_label_contains("3 files done").rect();
+    assert!(r.left() >= 0.0 && r.right() <= PHONE.x, "{r:?}");
+    crate::filedlg::set_moving(None);
+    h.step();
+    assert!(h.query_by_label_contains("3 files done").is_none());
+}
+
+#[test]
+fn a_gap_in_a_recording_is_told_in_the_width_of_the_phone() {
+    let mut h = harness(new_app(), PHONE);
+    h.run();
+    crate::filedlg::set_notice(crate::panels::audio::pause_text(49.4));
+    h.step();
+    h.step(); // the bar has the height of the note from the second frame on
+    let r = h.get_by_label_contains("paused for 49 s").rect();
+    assert!(r.left() >= 0.0 && r.right() <= PHONE.x, "{r:?}");
+    let ok = h.get_by_label("OK").rect();
+    assert!(ok.right() <= PHONE.x && ok.bottom() <= PHONE.y && ok.height() >= 44.0, "{ok:?}");
+    assert!(ok.top() > 600.0 && r.right() <= ok.left(), "beside the text, and the note is not higher than it: {r:?} {ok:?}");
 }

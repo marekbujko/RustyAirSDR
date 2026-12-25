@@ -291,27 +291,31 @@ pub fn star_button(ui: &mut Ui, on: bool) -> egui::Response {
         if resp.hovered() {
             ui.painter().rect_filled(rect, v.corner_radius, v.weak_bg_fill);
         }
-        let c = rect.center() + vec2(0.0, 1.0);
-        let pt = |i: usize| {
-            let a = std::f32::consts::PI * (i as f32 / 5.0 - 0.5);
-            let r = if i.is_multiple_of(2) { 9.0 } else { 3.9 };
-            c + vec2(a.cos(), a.sin()) * r
-        };
-        let gold = Color32::from_rgb(245, 200, 70);
-        if on {
-            // a star is not convex: the inner pentagon and the five tips
-            let inner: Vec<_> = (0..5).map(|k| pt(2 * k + 1)).collect();
-            ui.painter().add(egui::Shape::convex_polygon(inner, gold, egui::Stroke::NONE));
-            for k in 0..5 {
-                let tip = vec![pt(2 * k), pt(2 * k + 1), pt((2 * k + 9) % 10)];
-                ui.painter().add(egui::Shape::convex_polygon(tip, gold, egui::Stroke::NONE));
-            }
-        } else {
-            let outline: Vec<_> = (0..10).map(pt).collect();
-            ui.painter().add(egui::Shape::closed_line(outline, egui::Stroke::new(1.5, v.fg_stroke.color)));
-        }
+        paint_star(ui, rect.center() + vec2(0.0, 1.0), 9.0, on, v.fg_stroke.color);
     }
     resp.on_hover_text(if on { "Bookmarked. Click to remove" } else { "Click to bookmark this frequency and mode" })
+}
+
+/// A star with tips `r` from its centre `c`: filled when `on`, else an outline in `line`.
+pub fn paint_star(ui: &Ui, c: egui::Pos2, r: f32, on: bool, line: Color32) {
+    let pt = |i: usize| {
+        let a = std::f32::consts::PI * (i as f32 / 5.0 - 0.5);
+        c + vec2(a.cos(), a.sin()) * if i.is_multiple_of(2) { r } else { r * 0.433 }
+    };
+    if on {
+        // the gold of the dark theme cannot be seen on white
+        let gold = if ui.visuals().dark_mode { Color32::from_rgb(245, 200, 70) } else { Color32::from_rgb(190, 125, 0) };
+        // a star is not convex: the inner pentagon and the five tips
+        let inner: Vec<_> = (0..5).map(|k| pt(2 * k + 1)).collect();
+        ui.painter().add(egui::Shape::convex_polygon(inner, gold, egui::Stroke::NONE));
+        for k in 0..5 {
+            let tip = vec![pt(2 * k), pt(2 * k + 1), pt((2 * k + 9) % 10)];
+            ui.painter().add(egui::Shape::convex_polygon(tip, gold, egui::Stroke::NONE));
+        }
+    } else {
+        let outline: Vec<_> = (0..10).map(pt).collect();
+        ui.painter().add(egui::Shape::closed_line(outline, egui::Stroke::new(r / 6.0, line)));
+    }
 }
 
 /// "ADC level" and a row of segments; the peak holds for 1.5 s.

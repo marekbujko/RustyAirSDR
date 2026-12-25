@@ -42,6 +42,9 @@ impl Default for OutputSaved {
 /// device, up to 5 s): the device asked for, and the result.
 type Opening = (String, std::thread::JoinHandle<Result<rusty_air_sdr_audio::AudioOutput, String>>);
 
+/// The time between two reads of the outputs on Android while the copy is on.
+const READ_AGAIN: std::time::Duration = std::time::Duration::from_secs(5);
+
 #[derive(Default)]
 pub(super) struct OutputPanel {
     listen: Listener,
@@ -58,6 +61,8 @@ pub(super) struct OutputPanel {
     main: (f32, String),
     /// The copy's output is the one of the main sound; None: not known yet.
     same: Option<bool>,
+    /// Android: when the list of outputs was read last.
+    read: Option<std::time::Instant>,
 }
 
 impl OutputPanel {
@@ -69,6 +74,11 @@ impl OutputPanel {
 
     /// Finds out if the main sound plays on the output of the copy.
     fn compare(&mut self, ctx: &egui::Context) {
+        // Android's default moves to a headset by itself when one is connected, and back
+        if cfg!(target_os = "android") && self.saved.on && self.read.is_none_or(|t| t.elapsed() >= READ_AGAIN) {
+            self.read = Some(std::time::Instant::now());
+            crate::widgets::sound_output::refresh(ctx, false);
+        }
         // the list is read only for a copy that is on
         self.same = self.saved.on.then(|| crate::widgets::sound_output::devices(ctx)).and_then(|list| {
             crate::widgets::sound_output::same_output(&self.saved.device, &self.main.1, list.as_deref().map(Vec::as_slice))

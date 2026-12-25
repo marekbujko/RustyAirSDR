@@ -7,16 +7,20 @@
 //! the value the driver passes (the user's own switch), and is set off at
 //! open unless the user asked for it.
 
-use super::{ByteSink, SendPtr, buf_text, candidates, close_within, not_found, text};
+use super::{ByteSink, SendPtr, buf_text, candidates, close_within, open_lib, text};
 use crate::load::sym;
+use rusty_air_sdr_core::maker_lib::here;
 use std::ffi::{c_char, c_int, c_void};
 use std::sync::{Mutex, OnceLock};
 
 const ENV: &str = "RUSTY_AIR_SDR_LIBHACKRF";
 
 /// How to get the library.
-pub const INSTALL_HINT: &str = "install libhackrf (Linux: your distribution's libhackrf0 or hackrf \
-     package; macOS: brew install hackrf; Windows: put hackrf.dll and libusb-1.0.dll next to the app)";
+pub const INSTALL_HINT: &str = here(
+    "Install your distribution's libhackrf0 or hackrf package.",
+    "Run: brew install hackrf.",
+    "Put hackrf.dll and the DLLs that came with it next to the app.",
+);
 
 /// `hackrf_device` (opaque).
 #[repr(C)]
@@ -76,8 +80,8 @@ struct Api {
 
 fn load() -> Result<Api, String> {
     let names = candidates("hackrf", &[".0"], &["hackrf.dll", "libhackrf.dll"]);
-    let (lib, path) = crate::load::open(ENV, &names).ok_or_else(|| not_found(ENV, &names))?;
-    let need = |n: &str| format!("{path} has no {n} (not a libhackrf, or too old)");
+    let (lib, path) = open_lib("libhackrf", ENV, &names, INSTALL_HINT)?;
+    let need = |n: &str| format!("{path} has no {n} (not a libhackrf, or too old). {INSTALL_HINT}");
     macro_rules! req {
         ($n:literal) => {
             // SAFETY: the type is the declaration in hackrf.h
@@ -139,9 +143,7 @@ fn api() -> Result<&'static Api, &'static str> {
 
 /// Why the library cannot be used, or None when it loads.
 pub fn load_problem() -> Option<String> {
-    api()
-        .err()
-        .map(|e| format!("libhackrf is not installed ({e}); {INSTALL_HINT}"))
+    api().err().map(str::to_owned)
 }
 
 /// The file the library was loaded from.
@@ -216,7 +218,7 @@ unsafe impl Send for Device {}
 impl Device {
     /// Opens the HackRF with this serial number (None: the first one).
     pub fn open(serial: Option<&str>) -> Result<Device, String> {
-        let api = api().map_err(|e| format!("libhackrf is not installed ({e})"))?;
+        let api = api()?;
         let s = serial
             .map(|s| std::ffi::CString::new(s.trim()).map_err(|_| "HackRF: serial= has a NUL".to_owned()))
             .transpose()?;

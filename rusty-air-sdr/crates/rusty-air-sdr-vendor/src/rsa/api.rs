@@ -88,12 +88,14 @@ pub(super) fn lib_names() -> Vec<String> {
     v
 }
 
+pub(super) const ENV: &str = "RUSTY_AIR_SDR_RSA_LIB";
+
 pub(super) fn api() -> Option<&'static Api> {
     static API: OnceLock<Option<Api>> = OnceLock::new();
     API.get_or_init(|| {
         // (on Windows the library finds the DLLs beside it, RSA300API.dll
         // and the others, when it is loaded by its full path)
-        let (lib, name) = load::open("RUSTY_AIR_SDR_RSA_LIB", &lib_names())?;
+        let (lib, name) = load::open(ENV, &lib_names()).ok()?;
         macro_rules! req {
             ($n:literal) => {
                 // SAFETY: the symbol has this signature in the RSA API (V2)

@@ -4,6 +4,7 @@
 //! The colours of the waterfall: which levels in dB they span.
 
 use crate::colormap::level;
+use crate::widgets::band_edges::{ROW_SHARE, floor_of};
 use egui::Color32;
 
 /// How the waterfall maps dB to colours.
@@ -21,11 +22,17 @@ pub enum WfLevels {
 }
 
 impl WfLevels {
-    /// The dB range for `row`, the row as it is on the screen.
+    /// The dB range for `row`, the columns of a row on the screen that the
+    /// noise floor is taken from.
     pub fn for_row(&self, row: &[f32]) -> (f32, f32) {
+        self.over(|| floor_of(row, ROW_SHARE))
+    }
+
+    /// The dB range for a row with the noise floor `floor`.
+    pub fn over(&self, floor: impl FnOnce() -> Option<f32>) -> (f32, f32) {
         match *self {
             WfLevels::Fixed(lo, hi) => (lo, hi),
-            WfLevels::PerRow { below, span } => match row_floor(row) {
+            WfLevels::PerRow { below, span } => match floor() {
                 Some(f) => (f - below, f - below + span),
                 // no data: all black
                 None => (0.0, 1.0),
@@ -42,21 +49,6 @@ impl WfLevels {
             _ => true,
         }
     }
-}
-
-/// The noise floor of a row as the screen shows it: its 10th percentile
-/// (as OnAir's waterfall). Low enough that a band mostly filled by signals
-/// still has its floor under them; the columns hold the most of their
-/// bins, so this is the floor of what is drawn, not of the bins. None when
-/// the row has no data.
-pub fn row_floor(row: &[f32]) -> Option<f32> {
-    let mut v: Vec<f32> = row.iter().copied().filter(|x| x.is_finite()).collect();
-    if v.is_empty() {
-        return None;
-    }
-    let k = v.len() / 10;
-    let (_, f, _) = v.select_nth_unstable_by(k, f32::total_cmp);
-    Some(*f)
 }
 
 /// Colour one row with a 256-entry table.

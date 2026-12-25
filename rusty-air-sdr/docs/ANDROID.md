@@ -41,6 +41,7 @@ lower than 480 points. **View > Phone layout** (Automatic, On, Off) changes this
   mute button, the volume and the audio clean-up.
 - **Tabs at the bottom:** Spectrum, Radio (source, gain, tuner, display), Modes, Decodes, and More (Transmit, Ham, Scan,
   Memory, Settings, the menus).
+- **Favourite modes:** on the Modes tab, tap the star before a mode. The mode is then at the top of the lists of modes.
 - **Fingers on the spectrum and the waterfall:**
   - a tap tunes;
   - a drag with one finger moves the view, and at the edge of the band it moves the radio's centre frequency; the

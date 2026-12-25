@@ -15,6 +15,8 @@ use rusty_air_sdr_core::{Complex32, Decode, Receiver, RxOutput, RxStatus};
 const RATE: f64 = 48_000.0;
 const SPS: f64 = 20.0;
 const UNIT: f32 = 350.0;
+/// A call whose two ends do not come is told after this many voice frames (0.64 s).
+const START_WAIT: u32 = 32;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Mode {
@@ -36,6 +38,12 @@ struct Call {
     start_s: f64,
     voice: u32,
     late: bool,
+    /// The decode of the start was sent.
+    told: bool,
+    /// The ID parts of the superframe that comes in (a frame that was lost is -1).
+    parts: [i32; 4],
+    /// The two ends that the last whole superframe named, when they are not those of the call.
+    other: Option<(i64, i64)>,
 }
 
 struct Data {
@@ -425,6 +433,13 @@ impl Receiver for DpmrRx {
         out.decodes.append(&mut self.out);
         if let Some(a) = self.voice.take_audio() {
             append_audio(&mut out.audio, a);
+        }
+    }
+    fn flush(&mut self) -> RxOutput {
+        self.lost();
+        RxOutput {
+            decodes: std::mem::take(&mut self.out),
+            ..RxOutput::default()
         }
     }
     fn status(&self) -> RxStatus {

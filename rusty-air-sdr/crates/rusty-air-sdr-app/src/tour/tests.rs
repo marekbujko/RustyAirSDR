@@ -20,7 +20,7 @@ fn every_tour_has_steps_with_text() {
             assert!(!s.title.is_empty() && s.text.ends_with('.'), "{}", s.title);
         }
     }
-    assert_eq!(body(FIRST_RUN[2].text, 123), "123 modes, grouped by family. Use the search box to find one by name.");
+    assert_eq!(body(FIRST_RUN[2].text, 123), "123 modes, grouped by family. Use the search box to find one by name. The star before a mode keeps it at the top of the list.");
     assert_eq!(body("No number.", 5), "No number.");
 }
 

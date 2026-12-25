@@ -12,6 +12,9 @@
 //! The rest of the driver (the HF inputs, the gain split) is in
 //! `rusty-air-sdr-sdr`'s `fobos` module; this crate only holds the FFI.
 
+mod problem;
+pub use problem::problem;
+
 use std::ffi::{CStr, c_char, c_int, c_uint, c_void};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -226,11 +229,6 @@ pub fn lib(f: Flavour) -> Option<&'static Lib> {
     })
     .as_ref()
 }
-
-/// What to install, for the messages.
-pub const INSTALL_HINT: &str = "install RigExpert's Fobos SDR library: libfobos for the stock firmware, libfobos_sdr for the \
-     agile firmware (https://github.com/rigexpert/libfobos and .../libfobos-sdr-agile; on Windows put fobos.dll or \
-     fobos_sdr.dll next to the program)";
 
 fn text(buf: &[c_char]) -> String {
     let bytes: Vec<u8> = buf

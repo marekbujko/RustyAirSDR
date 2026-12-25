@@ -32,6 +32,24 @@ pub(super) fn no_signal_parts(data: Band, dc_shift: Hz) -> Vec<(Hz, Hz)> {
     out
 }
 
+/// The part of the band of `rate` that holds signal at the shift
+/// `dc_shift` (fractions of the band).
+pub(super) fn signal_part(rate: f64, dc_shift: Hz) -> (f64, f64) {
+    if dc_shift == 0.0 || rate.is_nan() || rate <= 0.0 {
+        return (0.0, 1.0);
+    }
+    let (lo, hi) = rusty_air_sdr_engine::valid_span(rate, dc_shift);
+    (lo / rate + 0.5, hi / rate + 0.5)
+}
+
+/// The part of the band of `rate` between the filter edges that the radio
+/// told (`Snapshot::usable`, Hz from the centre), as fractions of the band.
+pub(super) fn usable_part(rate: f64, usable: Option<(Hz, Hz)>) -> Option<(f64, f64)> {
+    let (lo, hi) = usable.filter(|_| rate > 0.0)?;
+    let part = ((lo / rate + 0.5).clamp(0.0, 1.0), (hi / rate + 0.5).clamp(0.0, 1.0));
+    (part.1 > part.0).then_some(part)
+}
+
 /// `db` (the part `span` of a band of `rate`, as fractions; DC at 0.5)
 /// with the bins that hold no signal at the shift `dc_shift` set to -inf
 /// (no data). Borrowed as it is when the radio is at the centre.
@@ -120,6 +138,8 @@ mod no_signal_tests {
         let p = no_signal_parts(data, -20e3);
         assert!((p[0].0 - data.lo()).abs() < 1e-3 && (p[0].1 - (data.lo() + 20e3)).abs() < 1e-3, "{p:?}");
         assert!(no_signal_parts(Band { center: 1e6, rate: 0.0 }, 31e3).is_empty());
+        assert_eq!(signal_part(240e3, 0.0), (0.0, 1.0));
+        assert_eq!((signal_part(240e3, 30e3), signal_part(240e3, -30e3)), ((0.0, 0.875), (0.125, 1.0)));
     }
 
     #[test]

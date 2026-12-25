@@ -22,8 +22,12 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
+mod auto;
 mod recorder;
 mod writer;
+
+pub(crate) use auto::Kept;
+pub use auto::{Empty, FLOAT_RATE, auto_format};
 
 pub use recorder::{
     data_path, expand_pattern, extension, iq_file_name, sigmf_meta, write_sigmf_beside,
@@ -79,7 +83,8 @@ pub struct Resumed {
 /// The settings of one IQ recording.
 #[derive(Debug, Clone, PartialEq)]
 pub struct IqRecOptions {
-    pub format: IqFormat,
+    /// None: "Auto" ([`auto_format`]), fixed when the first samples come.
+    pub format: Option<IqFormat>,
     pub point: IqTapPoint,
     pub sigmf: bool,
     /// SigMF description (the mode the recording was made in).
@@ -110,6 +115,8 @@ pub struct IqRecStats {
     pub paused: f64,
     /// Why the recording ended by itself.
     pub error: String,
+    /// The file holds (almost) nothing of the signal so far.
+    pub empty: Option<Empty>,
 }
 
 struct Blk {
@@ -120,6 +127,8 @@ struct Blk {
     at: SystemTime,
     /// Samples are missing before this block.
     cut: bool,
+    /// [`TapCtx::bits`].
+    bits: u8,
 }
 
 #[derive(Default)]
@@ -151,5 +160,7 @@ pub struct IqRecorder {
     clock: crate::pause::Clock,
 }
 
+#[cfg(test)]
+mod format_tests;
 #[cfg(test)]
 mod tests;

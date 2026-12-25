@@ -93,6 +93,7 @@ impl Source for HackRfSource {
         rusty_air_sdr_core::SourceControls {
             amp: true,
             amp_on: self.cfg.amp,
+            bits: 8,
             ..Default::default()
         }
     }

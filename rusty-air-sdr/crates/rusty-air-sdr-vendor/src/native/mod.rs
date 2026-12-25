@@ -18,14 +18,16 @@ pub mod hackrf;
 pub mod rtlsdr;
 
 use rusty_air_sdr_core::Complex32;
+use rusty_air_sdr_core::maker_lib::MakerLib;
 use std::ffi::{CStr, c_char};
 use std::sync::mpsc;
 use std::time::Duration;
 
 /// Raw sample bytes of a running stream go to this (on the library's thread).
 pub type ByteSink = Box<dyn FnMut(&[u8]) + Send>;
-/// Float IQ samples of a running stream go to this (on the library's thread).
-pub type IqSink = Box<dyn FnMut(&[Complex32]) + Send>;
+/// Float IQ samples of a running stream go to this (on the library's thread),
+/// with how many the library lost before them.
+pub type IqSink = Box<dyn FnMut(&[Complex32], u64) + Send>;
 
 /// A pointer moved to another thread. The libraries here allow their
 /// handles to be used from any thread; the wrappers serialise the calls.
@@ -83,9 +85,10 @@ pub(crate) fn candidates(base: &str, so_versions: &[&str], win: &[&str]) -> Vec<
     v
 }
 
-/// "not found as a, b, c" for a library that did not load.
-pub(crate) fn not_found(env: &str, names: &[String]) -> String {
-    format!("not found as {} (or the file named by {env})", names.join(", "))
+/// Loads one of the libraries here, else says why not. All need libusb and pthreads.
+pub(crate) fn open_lib(name: &str, env: &str, names: &[String], install: &str) -> Result<(libloading::Library, String), String> {
+    let needs = "libusb-1.0.dll or the pthread DLL, such as pthreadVC2.dll";
+    crate::load::open(env, names).map_err(|tried| MakerLib { name, env, needs, install }.problem(&tried))
 }
 
 #[cfg(test)]
@@ -107,6 +110,10 @@ mod tests {
         let v = candidates("rtlsdr", &[".0", ".2"], &["rtlsdr.dll"]);
         assert!(!v.is_empty());
         assert!(v.iter().all(|n| n.contains("rtlsdr")));
+        let mut once = v.clone();
+        once.sort_unstable();
+        once.dedup();
+        assert_eq!(once.len(), v.len(), "{v:?}");
     }
 
     #[test]

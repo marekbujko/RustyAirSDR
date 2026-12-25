@@ -5,7 +5,7 @@
 //! that starts again at each one gives no sound until the drag ends. So:
 //!
 //! * a move to another channel (over half the rate of the channel) starts the filters and the receiver again, as a
-//!   retune by a tap does (`Worker::set_offset`);
+//!   retune by a tap does (`Worker::restart_at`);
 //! * a smaller move keeps both, and the phase goes on;
 //! * when the small moves add up to another signal, the receiver forgets the one of before (`Receiver::moved`): at once
 //!   for a single step, at rest for a drag. A digital receiver then does not join two half messages;
@@ -44,15 +44,35 @@ impl Moves {
 }
 
 impl Worker {
-    /// The user's offset `o` (the centre can be a new one, too).
+    /// The user's offset `o`, from the centre that is in use.
     pub(super) fn hand_offset(&mut self, o: Hz) {
+        self.end_calls_before(self.tuned_center() + o);
+        self.place_offset(o);
+    }
+
+    /// The width in which the channel is on the same signal, to each side.
+    fn same_signal(&self) -> Hz {
+        self.mode_info().map_or(0.0, |i| i.bandwidth) / 2.0
+    }
+
+    /// The channel goes to the frequency `to`. When that is another signal the calls on the air end, while the engine
+    /// still knows their frequency. A channel that keeps its frequency while the radio moves keeps its calls.
+    pub(super) fn end_calls_before(&mut self, to: Hz) {
+        let m = &self.moves;
+        if !m.due && m.state_of.or(m.told).is_none_or(|f| (to - f).abs() > self.same_signal()) {
+            self.end_calls();
+        }
+    }
+
+    /// The channel at `o` from the centre, which can be a new one too.
+    pub(super) fn place_offset(&mut self, o: Hz) {
         let was_moving = self.moves.moving();
         self.moves.at = Some(Instant::now());
         let now = self.tuned_center() + o;
-        let (Some(told), Some(p)) = (self.moves.told, self.pipeline.as_mut()) else { return self.set_offset(o) };
+        let (Some(told), Some(p)) = (self.moves.told, self.pipeline.as_mut()) else { return self.restart_at(o) };
         let step = (now - told).abs();
         if step > p.channel.out_rate() / 2.0 {
-            return self.set_offset(o);
+            return self.restart_at(o);
         }
         self.offset = o;
         p.channel.set_shift(-o);
@@ -60,7 +80,7 @@ impl Worker {
         if step < SAME_HZ {
             return;
         }
-        let other = self.mode_info().map_or(0.0, |i| i.bandwidth) / 2.0;
+        let other = self.same_signal();
         if (now - *self.moves.state_of.get_or_insert(told)).abs() > other {
             self.moves.due = true;
             if !was_moving {

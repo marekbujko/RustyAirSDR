@@ -9,7 +9,7 @@ impl Default for Factories {
             open_source: Box::new(deps::open_source),
             make_receiver: Box::new(deps::make_receiver),
             rate_follows_mode: deps::rate_follows_mode,
-            open_audio: Box::new(AudioOut::open),
+            open_audio: Arc::new(AudioOut::open),
         }
     }
 }
@@ -76,6 +76,16 @@ pub(super) fn dispatch(
     ev: &TapEvent<'_>,
     commands: &mut Vec<Command>,
 ) -> Option<String> {
+    dispatch_iq(taps, ev, commands, 0)
+}
+
+/// [`dispatch`] of samples from a source of so many `bits`.
+pub(super) fn dispatch_iq(
+    taps: &mut Vec<TapEntry>,
+    ev: &TapEvent<'_>,
+    commands: &mut Vec<Command>,
+    bits: u8,
+) -> Option<String> {
     let bit = ev.mask();
     let mut err = None;
     // the shared copy of the samples, made by the first tap that keeps them
@@ -86,6 +96,7 @@ pub(super) fn dispatch(
         }
         let mut ctx = TapCtx {
             shared: shared.take(),
+            bits,
             ..TapCtx::default()
         };
         let tap = &mut t.tap;
@@ -131,6 +142,7 @@ impl Worker {
             offset: cfg.offset,
             center: None,
             gain: None,
+            auto_gain: false,
             stage_gains: Default::default(),
             running: start_now,
             finished: false,
@@ -147,6 +159,7 @@ impl Worker {
                 s
             },
             spec_out: Vec::new(),
+            usable: None,
             spec_seq: 0,
             spec_tuning: None,
             spectrum_due: false,
@@ -176,6 +189,10 @@ impl Worker {
             source_failed: false,
             opened: false,
             audio_tried: false,
+            audio_at: None,
+            audio_gone: false,
+            audio_fails: 0,
+            audio_opening: None,
             audio_device: cfg.audio_device.clone(),
             audio_frames: Vec::new(),
             cleanup_bank: CleanupBank::default(),
@@ -393,9 +410,12 @@ impl Worker {
         if id == self.mode {
             return info;
         }
-        let info = registry::info(self.mode);
-        self.info_cache.set((self.mode, info));
-        info
+        self.info_cache.set((self.mode, registry::info(self.mode)));
+        self.info_cache.get().1
+    }
+    /// [`rusty_air_sdr_core::SourceControls::bits`] of the open source.
+    pub(super) fn source_bits(&self) -> u8 {
+        self.source.as_ref().map_or(0, |s| s.controls().bits)
     }
     /// Where the engine is tuned now.
     pub(super) fn tuning(&self) -> Tuning {
@@ -423,7 +443,7 @@ impl Worker {
     /// for the change and keeps its state, for example a Doppler loop).
     fn apply_retune(&mut self, r: RetuneRequest) {
         if self.hand.moves() || (self.hand.by_hand && self.moves.moving()) {
-            return; // it is about the samples of a frequency that the user leaves
+            return self.tune_receiver(); // the user leaves the frequency of these samples: it hears that it was not moved
         }
         self.dirty = true;
         self.tune_seq += 1;

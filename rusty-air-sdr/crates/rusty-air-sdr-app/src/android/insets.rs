@@ -113,6 +113,34 @@ pub(super) fn sides(activity: u64, pixels_per_point: f32, max: f32) -> (f32, f32
     read(activity).map_or((0.0, 0.0), |s| combine((0.0, 0.0), Some((s.left, s.right)), pixels_per_point, max))
 }
 
+/// Tells egui what the system bars cover (from the last frame): it keeps pop-ups, menus and windows inside
+/// `Context::content_rect`. They are not in the panels of `inset_panels`, and lay under the buttons of Android.
+pub(super) struct SafeArea;
+
+impl SafeArea {
+    fn id() -> egui::Id {
+        egui::Id::unique("android-safe-area")
+    }
+
+    pub(super) fn set(ctx: &egui::Context, sides: egui::epaint::MarginF32) {
+        if ctx.data_mut(|d| d.get_temp_mut_or_default::<Option<_>>(Self::id()).replace(sides)) != Some(sides) {
+            ctx.request_repaint(); // the next frame uses it
+        }
+    }
+}
+
+impl egui::Plugin for SafeArea {
+    fn debug_name(&self) -> &'static str {
+        "android safe area"
+    }
+
+    fn input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+        if let Some(sides) = ctx.data(|d| d.get_temp::<Option<egui::epaint::MarginF32>>(Self::id())).flatten() {
+            input.safe_area_insets = Some(egui::SafeAreaInsets(sides));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

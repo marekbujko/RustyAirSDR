@@ -336,3 +336,9 @@ fn status_follows_the_decoder() {
     assert!(s.text.contains("P25 phase 1"), "{s:?}");
     assert_eq!(s.decodes, d.len() as u64);
 }
+
+/// The input goes away in a call: `flush` gives the end of it, with its two ends and its length.
+#[test]
+fn a_call_ends_with_its_input() {
+    crate::common::ends_with_its_input(&mut AutoGen::new(8.0), &mut AutoReceiver::new(), 72_000);
+}

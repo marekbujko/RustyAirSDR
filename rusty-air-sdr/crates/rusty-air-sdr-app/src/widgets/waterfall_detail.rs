@@ -207,6 +207,12 @@ impl Fine {
         self.ring.push(&row);
     }
 
+    /// The part `part` of this history as a part of the band.
+    pub fn in_band(&self, part: (f64, f64), pos: f64) -> (f64, f64) {
+        let (lo, hi) = self.win.span(pos);
+        (lo + part.0 * (hi - lo), lo + part.1 * (hi - lo))
+    }
+
     /// The part `view` of the band as a part of this history, when the history covers it. A view over the edge of the
     /// band has nothing there.
     pub fn local(&self, view: (f64, f64), pos: f64) -> Option<(f64, f64)> {

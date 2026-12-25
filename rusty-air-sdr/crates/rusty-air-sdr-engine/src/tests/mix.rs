@@ -137,7 +137,7 @@ fn play(s: &Setup, ring: usize) -> (Vec<f32>, Vec<f32>) {
     });
     let reader = Slot::default();
     let r2 = reader.clone();
-    f.open_audio = Box::new(move |_dev, _ctl| {
+    f.open_audio = Arc::new(move |_dev, _ctl| {
         let (out, r) = AudioOut::for_test(48_000, ring);
         *r2.lock().unwrap() = Some(r);
         Ok(out)
@@ -244,7 +244,7 @@ fn channels_follow_the_rate_of_the_sound_card() {
     });
     let readers = Arc::new(Mutex::new(Vec::new()));
     let r2 = readers.clone();
-    f.open_audio = Box::new(move |_dev, _ctl| {
+    f.open_audio = Arc::new(move |_dev, _ctl| {
         let mut r = r2.lock().unwrap();
         let (out, reader) = AudioOut::for_test(if r.is_empty() { 48_000 } else { 44_100 }, 480_000);
         r.push(reader);

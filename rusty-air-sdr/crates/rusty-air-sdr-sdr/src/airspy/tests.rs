@@ -1,64 +1,30 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
+use super::fake::State;
+use super::fake::{Bench, Ev, get, put, requests};
 use super::*;
-use crate::usb::fake::{ChanStream, Log, Req, log_of};
-use std::sync::mpsc;
+use crate::guard;
 use std::time::Instant;
 
-struct FakeAirspy {
-    log: Log,
-    rates: Vec<u32>,
-    version: &'static str,
+const R2: [u32; 2] = [10_000_000, 2_500_000];
+const MINI: [u32; 2] = [6_000_000, 3_000_000];
+
+fn airspy(rates: &[u32]) -> Bench {
+    Bench::new(Board::Airspy, rates)
 }
 
-impl Control for FakeAirspy {
-    fn vendor_in(
-        &mut self,
-        request: u8,
-        value: u16,
-        index: u16,
-        len: usize,
-    ) -> std::result::Result<Vec<u8>, String> {
-        lock(&self.log).push(Req {
-            dir_in: true,
-            request,
-            value,
-            index,
-            data: vec![],
-        });
-        Ok(match request {
-            req::VERSION_STRING_READ => self.version.as_bytes().to_vec(),
-            req::GET_SAMPLERATES if index == 0 => (self.rates.len() as u32).to_le_bytes().to_vec(),
-            req::GET_SAMPLERATES => self
-                .rates
-                .iter()
-                .take(index as usize)
-                .flat_map(|r| r.to_le_bytes())
-                .collect(),
-            _ => vec![1; len.min(1)],
-        })
-    }
-    fn vendor_out(
-        &mut self,
-        request: u8,
-        value: u16,
-        index: u16,
-        data: &[u8],
-    ) -> std::result::Result<(), String> {
-        lock(&self.log).push(Req {
-            dir_in: false,
-            request,
-            value,
-            index,
-            data: data.to_vec(),
-        });
-        Ok(())
-    }
+fn off() -> Ev {
+    put(req::RECEIVER_MODE, 0, 0)
 }
 
-fn reqs(l: &[Req], r: u8) -> Vec<&Req> {
-    l.iter().filter(|x| x.request == r).collect()
+fn bias(on: bool) -> Ev {
+    put(req::GPIO_WRITE, u16::from(on), 0x2d)
+}
+
+fn values(s: &AirspySource) -> Vec<Option<f32>> {
+    let v = s.gain_stages();
+    v.iter().map(|g| (!g.auto).then_some(g.value)).collect()
 }
 
 #[test]
@@ -67,75 +33,81 @@ fn tables_and_rates() {
     assert_eq!(stages_for(0, false), (0, 0, 4));
     assert_eq!(stages_for(99, true), (14, 12, 13));
     assert_eq!(stages_for(10, true), (12, 4, 5));
-    assert_eq!(
-        pick_rate(&[10_000_000, 2_500_000], 2.4e6),
-        Some((1, 2_500_000))
-    );
-    assert_eq!(
-        pick_rate(&[10_000_000, 2_500_000], 3e6),
-        Some((0, 10_000_000))
-    );
-    assert_eq!(
-        pick_rate(&[6_000_000, 3_000_000], 20e6),
-        Some((0, 6_000_000))
-    );
+    assert_eq!(pick_rate(&R2, 2.4e6), Some((1, 2_500_000)));
+    assert_eq!(pick_rate(&R2, 3e6), Some((0, 10_000_000)));
+    assert_eq!(pick_rate(&MINI, 20e6), Some((0, 6_000_000)));
     assert_eq!(pick_rate(&[], 1e6), None);
-    let c = AirspyConfig::from_args(&Args::parse("gain=12,gainmode=sensitivity"), 1e6).unwrap();
-    assert_eq!(
-        c.gain,
-        AirspyGain::Step {
-            step: 12,
-            sensitivity: true
-        }
-    );
-    let c = AirspyConfig::from_args(&Args::parse("lna=20,vga=3"), 1e6).unwrap();
-    assert_eq!(
-        c.gain,
-        AirspyGain::Stages {
-            lna: 15,
-            mixer: 8,
-            vga: 3
-        }
-    );
-    assert_eq!(
-        AirspyConfig::from_args(&Args::parse(""), 1e6).unwrap().gain,
-        AirspyGain::Auto
-    );
 }
 
 #[test]
-fn mini_setup_stream_and_shutdown() {
-    let log = Log::default();
-    let dev = Box::new(FakeAirspy {
-        log: log.clone(),
-        rates: vec![6_000_000, 3_000_000],
-        version: "AirSpy MINI v1.0.0-rc10",
-    });
-    let (tx, rx) = mpsc::channel();
-    let cfg = AirspyConfig::from_args(&Args::parse("gain=21,bias=on,freq=1090M"), 2.4e6).unwrap();
-    let mut s =
-        AirspySource::start(dev, Box::new(ChanStream(rx)), "Airspy 1234".into(), cfg).unwrap();
-    assert_eq!(s.model(), "Mini");
-    assert_eq!(s.sample_rate(), 3e6);
-    assert!(
-        s.describe()
-            .starts_with("Airspy Mini 1234 (3 Msps, gain 21"),
-        "{}",
-        s.describe()
-    );
-    let l = log_of(&log);
-    assert_eq!(reqs(&l, req::SET_SAMPLERATE)[0].index, 1);
+fn gain_arguments() {
+    let gain = |a: &str| AirspyConfig::from_args(&Args::parse(a), 1e6).unwrap().gain;
+    let (step, sensitivity) = (12, true);
     assert_eq!(
-        reqs(&l, req::SET_FREQ)[0].data,
-        1_090_000_000u32.to_le_bytes()
+        gain("gain=12,gainmode=sensitivity"),
+        AirspyGain::Step { step, sensitivity }
     );
-    assert_eq!(reqs(&l, req::SET_LNA_GAIN)[0].index, 14);
-    assert_eq!(reqs(&l, req::SET_MIXER_GAIN)[0].index, 12);
-    assert_eq!(reqs(&l, req::SET_VGA_GAIN)[0].index, 13);
-    let g = reqs(&l, req::GPIO_WRITE);
-    assert_eq!((g[0].value, g[0].index), (1, 0x2d));
-    assert_eq!(reqs(&l, req::RECEIVER_MODE).last().unwrap().value, 1);
+    assert_eq!(gain(""), AirspyGain::Auto);
+    // a stage that is not named keeps the radio's AGC, not a made-up value
+    let (lna, mixer) = (Some(14), None);
+    assert_eq!(
+        gain("lna=20,vga=3"),
+        AirspyGain::Stages { lna, mixer, vga: 3 }
+    );
+    let (lna, mixer) = (None, Some(2));
+    assert_eq!(gain("mixer=2"), AirspyGain::Stages { lna, mixer, vga: 5 });
+    // or the value of the gain step
+    let (lna, mixer) = (Some(3), Some(12));
+    assert_eq!(
+        gain("gain=21,lna=3"),
+        AirspyGain::Stages {
+            lna,
+            mixer,
+            vga: 13
+        }
+    );
+}
 
+/// The order of libairspy: open, set rate, frequency, gain, start.
+#[test]
+fn start_and_stop_sequence() {
+    let b = airspy(&R2);
+    let (s, _tx) = b.start("freq=100M", 2.4e6);
+    let want = [
+        off(),
+        get(req::VERSION_STRING_READ, 0),
+        get(req::GET_SAMPLERATES, 0),
+        get(req::GET_SAMPLERATES, 2),
+        get(req::SET_PACKING, 0),
+        Ev::ClearHalt,
+        get(req::SET_SAMPLERATE, 1),
+        Ev::Out(req::SET_FREQ, 0, 0, 100_000_000u32.to_le_bytes().to_vec()),
+        // the default: the radio's AGC on the LNA and the mixer
+        get(req::SET_MIXER_AGC, 1),
+        get(req::SET_LNA_AGC, 1),
+        get(req::SET_VGA_GAIN, 5),
+        bias(false),
+        off(),
+        Ev::ClearHalt,
+        put(req::RECEIVER_MODE, 1, 0),
+        Ev::Stream(16, 262_144),
+    ];
+    assert_eq!(b.take_log(), want);
+    assert_eq!((s.model(), s.sample_rate()), ("R2", 2.5e6));
+    assert_eq!(values(&s), [None, None, Some(5.0)]);
+    drop(s);
+    // the receiver first, then the stream
+    assert_eq!(b.take_log(), [off(), Ev::StreamClosed]);
+}
+
+#[test]
+fn a_tone_on_a_mini() {
+    let b = airspy(&MINI);
+    b.now().version = "AirSpy MINI v1.0.0-rc10";
+    let (mut s, tx) = b.start("gain=21,freq=1090M", 2.4e6);
+    assert_eq!((s.model(), s.sample_rate()), ("Mini", 3e6));
+    let d = s.describe();
+    assert!(d.starts_with("Airspy Mini 1234 (3 Msps, gain 21"), "{d}");
     // a real tone at fs/4 - d of the 6 MHz ADC rate comes out at +2d of the IQ rate
     let n = 8000;
     let bytes: Vec<u8> = (0..n)
@@ -161,51 +133,188 @@ fn mini_setup_stream_and_shutdown() {
     }
     let f = acc.im.atan2(acc.re) / (2.0 * std::f32::consts::PI);
     assert!((f - 0.1).abs() < 1e-3, "{f}");
-
-    s.set_center_frequency(137.5e6).unwrap();
-    // one stage at a time: the two others keep their values
-    s.set_gain(Some(10.0)).unwrap();
-    let (lna, mixer, _) = stages_for(10, false);
-    s.set_gain_stage("airspy.vga", 99.0).unwrap();
-    assert_eq!(s.stage_values(), (lna, mixer, 15));
-    s.set_gain_stage("airspy.lna", 3.0).unwrap();
-    let st = s.gain_stages();
-    assert_eq!(
-        st.iter().map(|g| g.value).collect::<Vec<_>>(),
-        [3.0, f32::from(mixer), 15.0]
-    );
-    let l = log_of(&log);
-    assert_eq!(reqs(&l, req::SET_LNA_GAIN).last().unwrap().index, 3);
-    assert_eq!(reqs(&l, req::SET_VGA_GAIN).last().unwrap().index, 15);
-    assert!(s.set_gain_stage("hackrf.lna", 3.0).is_err());
-    s.set_gain(None).unwrap();
-    assert!(s.describe().contains("AGC"));
-    drop(s);
-    let l = log_of(&log);
-    assert_eq!(reqs(&l, req::SET_LNA_AGC).last().unwrap().index, 1);
-    assert_eq!(reqs(&l, req::RECEIVER_MODE).last().unwrap().value, 0);
-    assert_eq!(reqs(&l, req::GPIO_WRITE).last().unwrap().value, 0);
 }
 
 #[test]
-fn r2_picks_ten_msps() {
-    let log = Log::default();
-    let dev = Box::new(FakeAirspy {
-        log: log.clone(),
-        rates: vec![10_000_000, 2_500_000],
-        version: "AirSpy NOS v1.0.0",
-    });
-    let (_tx, rx) = mpsc::channel();
-    let cfg = AirspyConfig::from_args(&Args::parse(""), 8e6).unwrap();
-    let s = AirspySource::start(dev, Box::new(ChanStream(rx)), "Airspy".into(), cfg).unwrap();
-    assert_eq!((s.model(), s.sample_rate()), ("R2", 10e6));
-    assert_eq!(reqs(&log_of(&log), req::SET_SAMPLERATE)[0].index, 0);
-    let empty = Box::new(FakeAirspy {
-        log,
-        rates: vec![],
-        version: "",
-    });
-    let (_tx, rx) = mpsc::channel();
-    let cfg = AirspyConfig::from_args(&Args::parse(""), 8e6).unwrap();
-    assert!(AirspySource::start(empty, Box::new(ChanStream(rx)), "Airspy".into(), cfg).is_err());
+fn a_stage_does_not_change_the_others() {
+    let b = airspy(&R2);
+    let (mut s, _tx) = b.start("", 2.4e6);
+    b.take_log();
+    // from the AGC: only the AGC of the stage itself ends
+    s.set_gain_stage("airspy.vga", 99.0).unwrap();
+    assert_eq!(b.take_log(), [get(req::SET_VGA_GAIN, 15)]);
+    assert_eq!(values(&s), [None, None, Some(15.0)]);
+    s.set_gain_stage("airspy.lna", 3.0).unwrap();
+    let lna = [get(req::SET_LNA_AGC, 0), get(req::SET_LNA_GAIN, 3)];
+    assert_eq!(b.take_log(), lna);
+    assert_eq!(values(&s), [Some(3.0), None, Some(15.0)]);
+    assert!(s.describe().contains("LNA 3 mixer AGC VGA 15"));
+    assert!(b.now().mixer_agc && !b.now().lna_agc);
+    s.set_gain_stage("airspy.lna", 4.0).unwrap();
+    assert_eq!(b.take_log(), [get(req::SET_LNA_GAIN, 4)]);
+    s.set_gain_stage("airspy.mixer", 7.0).unwrap();
+    let mixer = [get(req::SET_MIXER_AGC, 0), get(req::SET_MIXER_GAIN, 7)];
+    assert_eq!(b.take_log(), mixer);
+    // from a step of a table: the others keep the values of the table
+    s.set_gain(Some(10.0)).unwrap();
+    let step = [
+        get(req::SET_MIXER_AGC, 0),
+        get(req::SET_LNA_AGC, 0),
+        get(req::SET_VGA_GAIN, 10),
+        get(req::SET_MIXER_GAIN, 1),
+        get(req::SET_LNA_GAIN, 6),
+    ];
+    assert_eq!(b.take_log(), step);
+    s.set_gain_stage("airspy.mixer", 2.0).unwrap();
+    assert_eq!(b.take_log(), [get(req::SET_MIXER_GAIN, 2)]);
+    assert_eq!(values(&s), [Some(6.0), Some(2.0), Some(10.0)]);
+    // a refused value is not shown as set
+    b.now().refuse = vec![get(req::SET_LNA_GAIN, 9)];
+    assert!(s.set_gain_stage("airspy.lna", 9.0).is_err());
+    assert_eq!(values(&s), [Some(6.0), Some(2.0), Some(10.0)]);
+    assert!(s.set_gain_stage("hackrf.lna", 3.0).is_err());
+    s.set_gain(None).unwrap();
+    assert!(s.describe().contains("AGC"));
+    assert!(b.now().lna_agc && b.now().mixer_agc);
+}
+
+#[test]
+fn only_the_user_switches_antenna_power() {
+    let b = airspy(&R2);
+    // another program left it on
+    b.now().bias = true;
+    let (mut s, _tx) = b.start("", 2.4e6);
+    assert!(!b.now().bias && s.controls().bias_tee);
+    b.take_log();
+    s.set_gain(Some(21.0)).unwrap();
+    s.set_center_frequency(137.5e6).unwrap();
+    assert!(!requests(&b.take_log()).contains(&(req::GPIO_WRITE, guard::Dir::Out)));
+    Source::set_bias_tee(&mut s, true).unwrap();
+    assert!(b.now().bias);
+    drop(s);
+    let log = b.take_log();
+    assert_eq!(log, [bias(true), off(), Ev::StreamClosed, bias(false)]);
+    // the next open: off again, and on only when asked
+    drop(b.start("", 2.4e6));
+    assert!(!b.take_log().contains(&bias(true)));
+    let (s, _tx) = b.start("bias=on", 2.4e6);
+    assert!(b.now().bias);
+    drop(s);
+    assert!(!b.now().bias);
+    // a request that failed may still have switched it on
+    let (mut s, _tx) = b.start("", 2.4e6);
+    b.now().refuse = vec![bias(true)];
+    assert!(s.set_bias_tee(true).is_err());
+    assert!(b.now().bias);
+    drop(s);
+    assert!(!b.now().bias);
+}
+
+#[test]
+fn a_failed_start_leaves_all_off() {
+    let on = put(req::RECEIVER_MODE, 1, 0);
+    for (refuse, no_stream) in [
+        (vec![], true),
+        (vec![on], false),
+        (vec![get(req::SET_SAMPLERATE, 1)], false),
+        (vec![get(req::SET_VGA_GAIN, 5)], false),
+        (vec![bias(true)], false),
+        (vec![off()], false),
+    ] {
+        let b = airspy(&R2);
+        (b.now().refuse, b.now().no_stream) = (refuse.clone(), no_stream);
+        assert!(b.try_start("bias=on", 2.4e6).0.is_err(), "{refuse:?}");
+        assert!(!b.now().rx && !b.now().bias, "{refuse:?}");
+        assert!(b.take_log().ends_with(&[off(), bias(false)]));
+    }
+    // antenna power that cannot go off, or firmware that cannot pack: no reason to stop
+    let b = airspy(&R2);
+    b.now().refuse = vec![bias(false), get(req::SET_PACKING, 0)];
+    assert!(b.try_start("", 2.4e6).0.is_ok());
+}
+
+#[test]
+fn an_empty_answer_is_an_error() {
+    for r in [
+        req::SET_SAMPLERATE,
+        req::SET_LNA_AGC,
+        req::SET_MIXER_AGC,
+        req::SET_VGA_GAIN,
+        req::SET_MIXER_GAIN,
+        req::SET_LNA_GAIN,
+    ] {
+        let b = airspy(&R2);
+        b.now().short = vec![(r, 0)];
+        let e = b.try_start("gain=10", 2.4e6).0.err().unwrap().to_string();
+        assert!(e.contains("empty answer"), "{r}: {e}");
+    }
+}
+
+#[test]
+fn a_radio_without_a_rate_list_has_10_and_2_5_msps() {
+    let lists: [fn(&mut State); 4] = [
+        |s| s.refuse = vec![get(req::GET_SAMPLERATES, 0)],
+        |s| s.refuse = vec![get(req::GET_SAMPLERATES, 2)],
+        |s| s.short = vec![(req::GET_SAMPLERATES, 4)],
+        |s| s.rates.clear(),
+    ];
+    for spoil in lists {
+        let b = airspy(&MINI);
+        spoil(&mut b.now());
+        let (s, _tx) = b.start("", 8e6);
+        assert_eq!(s.sample_rate(), 10e6);
+        drop(s);
+        assert!(b.take_log().contains(&get(req::SET_SAMPLERATE, 0)));
+        let (s, _tx) = b.start("", 2e6);
+        assert_eq!(s.sample_rate(), 2.5e6);
+    }
+}
+
+/// The list of the guard is what the driver sends, and no more.
+#[test]
+fn the_guard_lists_what_the_driver_sends() {
+    let b = airspy(&R2);
+    let (mut s, _tx) = b.start("gain=10", 2.4e6);
+    s.set_bias_tee(true).unwrap();
+    drop(s);
+    assert_eq!(
+        requests(&b.take_log()),
+        guard::tests::listed(&guard::AIRSPY)
+    );
+}
+
+/// Of a change that fails half way, what the radio took is shown: a stage
+/// whose AGC went off is never "auto".
+#[test]
+fn a_change_that_fails_half_way_shows_what_the_radio_has() {
+    let b = airspy(&R2);
+    let (mut s, _tx) = b.start("", 2.4e6);
+    let matches = |s: &AirspySource| {
+        let auto: Vec<bool> = s.gain_stages().iter().map(|g| g.auto).collect();
+        let now = b.now();
+        assert_eq!(auto, [now.lna_agc, now.mixer_agc, false]);
+    };
+    // one stage
+    b.now().refuse = vec![get(req::SET_LNA_GAIN, 9)];
+    assert!(s.set_gain_stage("airspy.lna", 9.0).is_err());
+    assert_eq!(values(&s), [Some(9.0), None, Some(5.0)]);
+    matches(&s);
+    // step 10 (LNA 6, mixer 1, VGA 10): the value of a stage that was by hand
+    // stays until the new one is set
+    b.now().refuse = vec![get(req::SET_MIXER_GAIN, 1)];
+    assert!(s.set_gain(Some(10.0)).is_err());
+    assert_eq!(values(&s), [Some(9.0), Some(1.0), Some(10.0)]);
+    matches(&s);
+    // back to the AGC: both go on, then the VGA fails
+    b.now().refuse = vec![get(req::SET_VGA_GAIN, 5)];
+    s.set_gain(None).unwrap_err();
+    assert_eq!(values(&s), [None, None, Some(10.0)]);
+    matches(&s);
+    // nothing taken: nothing changes
+    b.now().refuse = vec![];
+    s.set_gain(None).unwrap();
+    b.now().refuse = vec![get(req::SET_MIXER_AGC, 1)];
+    let before = s.describe();
+    assert!(s.set_gain(None).is_err());
+    assert_eq!(s.describe(), before);
 }

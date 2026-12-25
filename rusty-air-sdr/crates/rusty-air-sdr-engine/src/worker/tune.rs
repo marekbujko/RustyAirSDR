@@ -188,10 +188,12 @@ impl Worker {
         match (self.hand.going.take(), r) {
             (Some(Going::Center(w)), Ok(used)) => {
                 self.hand.next = self.hand.began.map(|t| t + period(t.elapsed()));
-                self.center = Some(self.radio.converter.if_to_rf(used) + self.beside.shift);
+                let (center, offset) = (self.radio.converter.if_to_rf(used) + self.beside.shift, w.offset.unwrap_or(self.offset));
+                self.end_calls_before(center + offset);
+                self.center = Some(center);
                 self.picture_retuned();
                 self.bridge.tuned(self.hand.settle as f64 / self.rate.max(1.0));
-                self.hand_offset(w.offset.unwrap_or(self.offset));
+                self.place_offset(offset);
             }
             (Some(Going::Center(w)), Err(e)) => {
                 self.error = Some(format!("tune: {e}"));
@@ -276,7 +278,7 @@ impl Worker {
         for w in going.into_iter().chain(h.waits) {
             self.center = Some(w.center);
             if let Some(o) = w.offset {
-                self.set_offset(o);
+                self.restart_at(o);
             }
         }
     }
@@ -287,6 +289,7 @@ impl Worker {
             return;
         }
         self.end_hand_tune(true);
+        self.end_calls();
         let old = self.center.replace(f);
         if self.source.is_none() && old.is_some_and(|c| (c - f).abs() > 0.5) {
             self.forget_picture();
@@ -300,18 +303,23 @@ impl Worker {
                     // the average holds the old frequency: start again
                     self.spectrum.reset();
                     self.detail.reset();
-                    self.set_offset(self.offset);
+                    self.restart_at(self.offset);
                 }
                 Err(e) => self.error = Some(format!("tune: {e}")),
             }
         }
     }
 
-    /// The channel at `o` Hz from the centre, with no samples of the channel of before (band.rs).
+    /// The channel goes to `o` Hz from the centre. The calls of before end while their frequency is still known.
     pub(super) fn set_offset(&mut self, o: Hz) {
-        if !o.is_finite() {
-            return;
+        if o.is_finite() {
+            self.end_calls();
+            self.restart_at(o);
         }
+    }
+
+    /// The channel is at `o` Hz from the centre, with no samples of the channel of before (band.rs).
+    pub(super) fn restart_at(&mut self, o: Hz) {
         self.offset = o;
         if let Some(p) = self.pipeline.as_mut() {
             p.channel.set_shift(-o);

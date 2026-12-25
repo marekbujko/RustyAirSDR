@@ -65,6 +65,8 @@ pub struct UsrpSource {
     pub(crate) gain_range: (f64, f64),
     pub(crate) elements: Vec<Element>,
     pub(crate) agc: bool,
+    /// The samples come as "sc8".
+    pub(crate) coarse: bool,
     pub(crate) notes: Vec<String>,
 }
 
@@ -170,11 +172,12 @@ impl UsrpSource {
             gain_range: (0.0, 76.0),
             elements: Vec::new(),
             agc: false,
+            coarse: o.wire == "sc8",
             notes: Vec::new(),
         };
         // from here on Drop frees the handle
         s.setup(o, o.rate.unwrap_or(rate))?;
-        s.start(if o.wire == "sc8" { "sc8" } else { "sc16" })?;
+        s.start(if s.coarse { "sc8" } else { "sc16" })?;
         super::mark_in_use(&s.radio, true);
         Ok(s)
     }
@@ -268,6 +271,7 @@ impl Source for UsrpSource {
     fn controls(&self) -> SourceControls {
         SourceControls {
             ppm: true,
+            bits: if self.coarse { 8 } else { 0 },
             ..Default::default()
         }
     }

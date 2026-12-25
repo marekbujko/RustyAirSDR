@@ -170,6 +170,14 @@ impl DmrReceiver {
         self.emit(d);
     }
 
+    /// The input ended: the calls on the air end with it.
+    pub fn flush(&mut self) -> RxOutput {
+        for slot in 0..2 {
+            self.end_call(slot, false);
+        }
+        RxOutput { decodes: std::mem::take(&mut self.out), ..RxOutput::default() }
+    }
+
     pub(super) fn check_timeouts(&mut self) {
         // no burst for a while: the receiver goes back to the centre of the channel for the next carrier
         if self.ring.n.saturating_sub(self.last_good) > AFC_HOLD {

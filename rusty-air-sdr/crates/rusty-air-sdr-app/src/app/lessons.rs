@@ -39,7 +39,7 @@ pub(super) const LESSONS: &[Lesson] = &[
     Lesson {
         name: "3. Modes and unknown signals",
         steps: &[
-            "A mode is a decoder for one kind of signal. \"Modes\" in the top bar, the Mode menu and the Mode section of the left panel list them all. Type in the search box to find one.",
+            "A mode is a decoder for one kind of signal. \"Modes\" in the top bar, the Mode menu and the Mode section of the left panel list them all. Type in the search box to find one. The star before a mode keeps it at the top of these lists.",
             "A change of the mode does not change the frequency.",
             "For a signal that you do not know: push \"Identify\" above the spectrum, then click the signal. RustyAirSDR measures it and proposes modes.",
             "The right panel shows what the mode decodes: Decodes (one line for each message), Text, Images and Tables.",

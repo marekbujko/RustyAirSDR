@@ -69,7 +69,7 @@ pub fn rows() -> Vec<Row> {
             differs: |s, _| saved(s, FM, "afc") == "false",
             ui: |ui, s| {
                 let mut on = saved(s, FM, "afc") != "false";
-                if ui.checkbox(&mut on, "follow the carrier of the station").changed() {
+                if ui.checkbox(&mut on, "move onto the station's carrier, up to 45 kHz").changed() {
                     keep(s, FM, "afc", if on { "" } else { "false" });
                 }
             },

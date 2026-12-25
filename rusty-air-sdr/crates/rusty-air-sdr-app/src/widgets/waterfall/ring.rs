@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-//! The history of the waterfall: rows of levels in dB.
+//! The history of the waterfall: a ring of rows of levels in dB.
+
+use crate::widgets::band_edges::WHOLE;
 
 /// Reduce `src` to `dst` columns, keeping the maximum of each group of bins
 /// (a narrow carrier must not vanish). If `dst >= src.len()` the input is copied.
@@ -30,6 +32,9 @@ pub struct Ring {
     height: usize,
     db: Vec<f32>,
     head: usize,
+    /// Of each row: the part of its columns (fractions) between the edges
+    /// of the radio's filter.
+    inner: Vec<(f64, f64)>,
 }
 
 impl Ring {
@@ -40,6 +45,7 @@ impl Ring {
             height,
             db: vec![f32::NEG_INFINITY; width * height],
             head: 0,
+            inner: vec![WHOLE; height],
         }
     }
 
@@ -62,6 +68,17 @@ impl Ring {
         for (i, d) in dst.iter_mut().enumerate() {
             *d = row.get(i).copied().unwrap_or(f32::NEG_INFINITY);
         }
+        self.inner[self.head] = WHOLE;
+    }
+
+    /// The part between the filter edges of the newest row.
+    pub fn set_inner(&mut self, inner: (f64, f64)) {
+        self.inner[self.head] = inner;
+    }
+
+    /// The part between the filter edges of the row in storage order `r`.
+    pub fn inner(&self, r: usize) -> (f64, f64) {
+        self.inner.get(r).copied().unwrap_or(WHOLE)
     }
 
     /// An empty ring of `width` columns with the height and the newest row
@@ -96,6 +113,10 @@ impl Ring {
             return;
         }
         let k = cols.unsigned_abs();
+        let by = cols as f64 / w as f64;
+        for i in &mut self.inner {
+            *i = if *i == WHOLE { WHOLE } else { (i.0 + by, i.1 + by) };
+        }
         for row in self.db.chunks_exact_mut(w) {
             if cols > 0 {
                 row.copy_within(..w - k, k);
@@ -116,6 +137,7 @@ impl Ring {
         let mut n = Ring::new(self.width, height);
         for age in 0..height.min(self.height) {
             n.db[age * self.width..(age + 1) * self.width].copy_from_slice(self.row_by_age(age));
+            n.inner[age] = self.inner[(self.head + age) % self.height];
         }
         *self = n;
     }

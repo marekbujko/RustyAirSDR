@@ -3,6 +3,7 @@
 
 use super::signal::*;
 use super::*;
+use crate::call_check::no_starts;
 use rusty_air_sdr_core::{Complex32, Decode, RxOutput};
 
 fn run(g: &mut dyn Generator, r: &mut dyn Receiver, secs: f64, block: usize) -> Vec<Decode> {
@@ -57,7 +58,8 @@ fn check(d: &[Decode], sc: &Scene, exact: bool) {
             && f(d, "freq_hz") == "851206250"),
         "{s:#?}"
     );
-    let calls: Vec<&Decode> = d.iter().filter(|d| f(d, "type") == "call").collect();
+    let mut calls = no_starts(d);
+    calls.retain(|d| f(d, "type") == "call");
     assert_eq!(calls.len(), 2, "{s:#?}");
     for (slot, src, dst, enc, em) in [
         (1, "1234567", "1001", "false", "false"),

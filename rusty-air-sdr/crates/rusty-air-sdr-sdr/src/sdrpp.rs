@@ -260,6 +260,9 @@ impl Source for SdrppSource {
         self.reader.feed.read(out)
     }
 
+    // `controls` says nothing about 8 bits, also with format=8: the server scales each packet to its loudest sample,
+    // so the steps are much finer than 1/128 when the signal is weak
+
     fn is_realtime(&self) -> bool {
         true
     }

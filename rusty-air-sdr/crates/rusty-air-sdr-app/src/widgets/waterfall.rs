@@ -6,6 +6,7 @@
 //! the levels in dB for the whole band, so a new colour map, range, zoom or
 //! pan draws the old rows again. The texture holds only the part on the screen.
 
+use super::band_edges::{ROW_SHARE, WHOLE, floor_of, part_bins};
 pub use super::waterfall_detail::DetailRow;
 use super::waterfall_detail::Fine;
 use super::waterfall_look::RowSmoother;
@@ -16,8 +17,6 @@ use levels::color_row;
 use std::ops::Range;
 
 pub use levels::WfLevels;
-#[cfg(test)]
-pub use levels::row_floor;
 pub use ring::{Ring, reduce_max};
 
 /// Widest texture we make (the view is reduced to this many columns).
@@ -53,6 +52,8 @@ pub struct Waterfall {
     /// Frames a row (1: a row for every frame), how they are put together,
     /// and the running row.
     rate: (u64, RowCombine),
+    /// The part of the band between the radio's filter edges, for the next row.
+    inner: (f64, f64),
     group: RowGroup,
     /// Bins of the last spectrum.
     coarse_fft: usize,
@@ -89,6 +90,7 @@ impl Default for Waterfall {
             fine_on: false,
             smooth: Default::default(),
             rate: (1, RowCombine::Peak),
+            inner: WHOLE,
             group: RowGroup::default(),
             coarse_fft: 0,
             speed_rows: (0, None),
@@ -169,13 +171,28 @@ impl Waterfall {
         self.fine_on && self.fine.is_some()
     }
 
+    /// The part between the filter edges that the newest row has (tests).
+    #[cfg(test)]
+    pub fn newest_inner(&self) -> (f64, f64) {
+        self.ring.inner(self.ring.head())
+    }
+
     /// Colour the part of a row that the texture holds.
     fn render_row(&mut self, stored: usize, levels: WfLevels) {
         let (cols, tex_w) = self.held.clone();
         let row = self.active().stored_row(stored);
         let part = row.get(cols).unwrap_or(row);
         let shown = reduce_max(part, tex_w);
-        let (lo, hi) = levels.for_row(&shown);
+        // the filter edges of the radio (as they were when the row came) are not its noise
+        let w = row.len() as f64;
+        let span = if part.len() == row.len() { WHOLE } else { (self.held.0.start as f64 / w, self.held.0.end as f64 / w) };
+        let of = match &self.fine {
+            Some(f) if self.fine_on => f.in_band(span, self.pos),
+            _ => span,
+        };
+        let inner = &shown[part_bins(shown.len(), of, self.ring.inner(stored))];
+        let find = || floor_of(inner, ROW_SHARE).or_else(|| floor_of(&shown, ROW_SHARE));
+        let (lo, hi) = levels.over(find);
         color_row(&shown, &self.lut, lo, hi, &mut self.scratch);
         self.scratch.resize(tex_w, Color32::BLACK);
     }
@@ -187,6 +204,12 @@ impl Waterfall {
             self.speed_rows.1 = Some(0);
         }
         self.rate = (frames.max(1), how);
+    }
+
+    /// The part of the band (fractions) between the radio's filter edges:
+    /// the levels of the rows that come now are taken there.
+    pub fn set_inner(&mut self, inner: (f64, f64)) {
+        self.inner = inner;
     }
 
     /// As [`Waterfall::feed`], with the rows averaged over time first
@@ -247,6 +270,7 @@ impl Waterfall {
             _ => {}
         }
         self.ring.push(&row);
+        self.ring.set_inner(self.inner);
         self.ages.push(self.ring.height());
         self.speed_rows.0 += 1;
         self.speed_rows.1 = self.speed_rows.1.map(|n| n + 1).filter(|&n| n < self.ring.height() as u64);

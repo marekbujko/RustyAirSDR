@@ -28,6 +28,8 @@ pub const READING_TEXT: &str = "Reading the sound outputs\u{2026}";
 struct Read {
     list: Option<Arc<Vec<OutputDevice>>>,
     reading: bool,
+    /// The user asked for it ("Find devices"): the button shows it, and a note says how many there are.
+    asked: bool,
 }
 
 type Shared = Arc<Mutex<Read>>;
@@ -51,14 +53,15 @@ pub fn devices(ctx: &egui::Context) -> Option<Arc<Vec<OutputDevice>>> {
     list
 }
 
-/// Reads the list of outputs again, on its own thread; with `say`, a note
-/// says how many there are when it is done. The list read before stays
-/// until then.
+/// Reads the list of outputs again, on its own thread; with `say` (the user
+/// asked) "Find devices" shows it, and a note says how many there are when it
+/// is done. The list read before stays until then.
 pub fn refresh(ctx: &egui::Context, say: bool) {
     read(ctx, say, rusty_air_sdr_engine::output_devices);
 }
 
 /// True while a thread reads the list.
+#[cfg(test)]
 pub fn reading(ctx: &egui::Context) -> bool {
     shared(ctx).lock().unwrap_or_else(|e| e.into_inner()).reading
 }
@@ -67,8 +70,9 @@ pub(crate) fn read(ctx: &egui::Context, say: bool, list: fn() -> Vec<OutputDevic
     let sh = shared(ctx);
     {
         let mut g = sh.lock().unwrap_or_else(|e| e.into_inner());
+        g.asked |= say;
         if g.reading {
-            return;
+            return; // that read starts again when the user asked now
         }
         g.reading = true;
     }
@@ -78,15 +82,22 @@ pub(crate) fn read(ctx: &egui::Context, say: bool, list: fn() -> Vec<OutputDevic
         .spawn({
             let sh = sh.clone();
             move || {
-                let v = Arc::new(list());
-                let n = v.len();
-                {
+                let mut say = say;
+                let n = loop {
+                    let v = Arc::new(list());
+                    let n = v.len();
                     let mut g = sh.lock().unwrap_or_else(|e| e.into_inner());
+                    if g.asked && !say {
+                        say = true; // asked during this read, maybe for a device added since
+                        continue;
+                    }
+                    g.asked = false;
                     // not over a list that was put there meanwhile (a test)
                     if std::mem::take(&mut g.reading) {
                         g.list = Some(v);
                     }
-                }
+                    break n;
+                };
                 if say {
                     crate::notice::show(&ctx, format!("{n} sound outputs found"));
                 }
@@ -98,6 +109,7 @@ pub(crate) fn read(ctx: &egui::Context, say: bool, list: fn() -> Vec<OutputDevic
         let mut g = sh.lock().unwrap_or_else(|e| e.into_inner());
         g.list = Some(Arc::default());
         g.reading = false;
+        g.asked = false;
     }
 }
 
@@ -108,6 +120,7 @@ pub fn set_devices(ctx: &egui::Context, v: Vec<OutputDevice>) {
     let mut g = sh.lock().unwrap_or_else(|e| e.into_inner());
     g.list = Some(Arc::new(v));
     g.reading = false;
+    g.asked = false;
 }
 
 /// The text of one output; with more than one host API, the host too.
@@ -194,7 +207,7 @@ pub fn picker(ui: &mut Ui, id: &mut String, width: Option<f32>, salt: &str) -> b
 
 /// The "Find devices" button: reads the list again and says how many.
 pub fn find_button(ui: &mut Ui, size: Option<egui::Vec2>) {
-    let busy = reading(ui.ctx());
+    let busy = shared(ui.ctx()).lock().unwrap_or_else(|e| e.into_inner()).asked;
     let text = if busy { "Finding\u{2026}" } else { "Find devices" };
     let r = match size {
         Some(s) => ui.add_enabled_ui(!busy, |ui| {
@@ -285,6 +298,29 @@ mod tests {
         let v = devices(&ctx).expect("read");
         assert_eq!(v.len(), 1);
         assert_eq!(v[0].id, "wasapi:b");
+    }
+
+    /// Android reads the list every 5 s while a copy plays: the button said "Finding…" and took no tap for a moment.
+    #[test]
+    fn only_find_devices_shows_that_the_list_is_read() {
+        use egui_kittest::kittest::Queryable;
+        let mut h = egui_kittest::Harness::new_ui(|ui| find_button(ui, None));
+        let finish = |h: &mut egui_kittest::Harness<'_>| {
+            while reading(&h.ctx) {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            h.run_steps(2);
+        };
+        read(&h.ctx, false, slow_list);
+        h.run_steps(2);
+        assert!(reading(&h.ctx), "the frames came before the list");
+        h.get_by(|n| n.label().as_deref() == Some("Find devices") && !n.is_disabled());
+        // the user asks during such a read
+        read(&h.ctx, true, slow_list);
+        h.run_steps(2);
+        h.get_by_label("Finding\u{2026}");
+        finish(&mut h);
+        h.get_by_label("Find devices");
     }
 
     /// A long name made the button two or three lines high in the left panel.

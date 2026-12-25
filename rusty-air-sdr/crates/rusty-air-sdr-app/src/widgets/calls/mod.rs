@@ -29,9 +29,12 @@
 pub mod desk;
 mod listen;
 mod phone;
+mod take;
 mod ui;
 mod view;
 
+#[cfg(test)]
+mod take_tests;
 #[cfg(test)]
 mod tests;
 
@@ -275,8 +278,7 @@ impl CallsPanel {
         let now = running.then_some((mode, tuned_hz));
         let same = match (self.tuned, now) {
             (Some(a), Some(b)) => a.0 == b.0 && (a.1 - b.1).abs() <= RETUNE_HZ,
-            (None, None) => true,
-            _ => false,
+            _ => false, // also while stopped: a call that comes late is over too
         };
         if !same {
             let mode_kept = matches!((self.tuned, now), (Some(a), Some(b)) if a.0 == b.0);

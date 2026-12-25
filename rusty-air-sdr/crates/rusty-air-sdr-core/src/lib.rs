@@ -8,6 +8,7 @@ pub mod codec_dump;
 pub mod extend;
 pub mod files;
 pub mod lock;
+pub mod maker_lib;
 pub mod quality;
 pub mod radio;
 pub mod rawhex;

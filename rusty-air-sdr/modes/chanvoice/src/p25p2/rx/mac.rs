@@ -119,21 +119,31 @@ impl P25p2Rx {
             MAC_PTT if len >= PTT_LEN => {
                 let alg = i32::from(m[PTT_ALG_OFF]);
                 let key = be16(&m[PTT_KEY_OFF..]) as i32;
-                let src = i64::from(be24(&m[PTT_SRC_OFF..]));
-                let grp = i64::from(be16(&m[PTT_GRP_OFF..]));
+                // the message has room for a talkgroup only: with none in it the call is to a unit, and the user message
+                // that follows (MAC_ACTIVE) says to which one
+                let id = |v: u32| if v == 0 { -1 } else { i64::from(v) };
+                let src = id(be24(&m[PTT_SRC_OFF..]));
+                let grp = id(be16(&m[PTT_GRP_OFF..]));
                 let c = &mut self.calls[ci];
-                if c.active && !c.late && c.src == src && c.dst == grp {
+                if c.active && !c.late && c.src == src && (grp < 0 || c.dst == grp) {
                     self.last_act[ci] = self.now();
-                } else if c.active && c.late {
+                } else if c.active
+                    && c.late
+                    && (!c.told
+                        || ((c.src < 0 || c.src == src) && (c.dst < 0 || grp < 0 || c.dst == grp)))
+                {
+                    if grp >= 0 || (c.src >= 0 && c.src != src) {
+                        c.dst = grp;
+                        c.group = grp >= 0;
+                    }
                     c.src = src;
-                    c.dst = grp;
-                    c.group = true;
                     c.late = false;
                     self.last_act[ci] = self.now();
                 } else {
-                    self.start_call(ci, src, grp, true, Some(alg), -1, false);
+                    self.start_call(ci, src, grp, grp >= 0, Some(alg), -1, false);
                 }
                 self.keyed(ci, alg, key);
+                self.tell_start(ci);
             }
             MAC_END_PTT if len >= PTT_LEN => {
                 self.color = Some(be16(&m[END_COLOR_OFF..]) & 0xFFF);

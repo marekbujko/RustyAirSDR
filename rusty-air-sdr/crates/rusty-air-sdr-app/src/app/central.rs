@@ -21,7 +21,7 @@ use crate::widgets::rx_state::RxState;
 use crate::widgets::spectrum::{Band, CENTER_COLOR, SpectrumOut, SpectrumParams, Trace, paint_center_arrow};
 use crate::widgets::spectrum_trace::detail_moved;
 use crate::widgets::waterfall::DetailRow;
-use super::no_signal::{no_signal_blank, shade_no_signal};
+use super::no_signal::{no_signal_blank, shade_no_signal, signal_part, usable_part};
 use crate::widgets::{view::{FreqView, bin_range, zoom_limit}, waterfall_rate::{frames_per_row, rows_per_sec}, waterfall_scale::paint_scales};
 use super::plot_input::Drawn;
 use egui::{Color32, CursorIcon, Id, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
@@ -119,6 +119,8 @@ pub(super) struct Geom {
     pub scale: Option<Rect>,
     pub max_slider: Option<Rect>,
     pub floor_slider: Option<Rect>,
+    /// The part of the band that the noise floor is taken from.
+    pub inner: (f64, f64),
 }
 
 impl RustyAirSdrApp {
@@ -245,6 +247,8 @@ impl RustyAirSdrApp {
                     &SpectrumParams {
                         spectrum: &snap.spectrum,
                         seq: snap.spectrum_seq,
+                        valid: signal_part(pic.rate, dc_shift),
+                        usable: usable_part(pic.rate, snap.usable),
                         detail: snap.detail.as_deref(),
                         band: pic,
                         tuned: band.center,
@@ -271,6 +275,7 @@ impl RustyAirSdrApp {
                     self.geom.view = Some(vis);
                     self.geom.x = out.x_range;
                     self.geom.spectrum = Some(out.response.rect);
+                    self.geom.inner = out.inner;
                 }
                 shade_no_signal(ui.painter(), out.response.rect, axis, pic, dc_shift, true);
                 self.plot_overlays(&ui.painter_at(out.response.rect), out.response.rect, axis);
@@ -337,6 +342,7 @@ impl RustyAirSdrApp {
         let (look, fps) = (self.s.waterfall, super::SPECTRUM_FPS);
         self.waterfall.set_clock(ui.input(|i| i.time), rows_per_sec(look.row_rate, fps));
         self.waterfall.set_row_rate(frames_per_row(look.row_rate, fps), look.combine);
+        self.waterfall.set_inner(out.inner);
         self.waterfall.feed_smoothed(&spectrum, snap.spectrum_seq, detail, look.smooth_s, fps);
         let part = |f: Hz| if data.rate > 0.0 { (f - data.lo()) / data.rate } else { 0.0 };
         let view = (part(axis.view.lo()), part(axis.view.hi()));

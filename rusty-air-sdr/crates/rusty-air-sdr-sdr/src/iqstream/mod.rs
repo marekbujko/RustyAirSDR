@@ -450,6 +450,12 @@ impl Source for IqStreamSource {
         true
     }
 
+    /// With a header, 8-bit samples have a scale of their own in each packet: their steps can be finer than 1/128.
+    fn controls(&self) -> rusty_air_sdr_core::SourceControls {
+        let eight = matches!(self.sh.raw, Some((RawType::Cu8 | RawType::Cs8, _)));
+        rusty_air_sdr_core::SourceControls { bits: if eight { 8 } else { 0 }, ..Default::default() }
+    }
+
     fn describe(&self) -> String {
         let s = *lock(&self.sh.state);
         self.reader.feed.describe(&format!(

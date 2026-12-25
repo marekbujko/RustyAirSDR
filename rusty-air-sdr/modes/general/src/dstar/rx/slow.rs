@@ -231,6 +231,36 @@ impl DstarRx {
         if ties > 0 { None } else { best.map(|b| b.1) }
     }
 
+    /// The start of a voice call: with its header, or without one when the data sync shows that it is a call (joined
+    /// late, a damaged header). The Calls tab shows the call from here on, and its sound belongs to it.
+    pub(super) fn tell_start(&mut self) {
+        let c = &mut self.call;
+        // flag 1, bit 7: the frames are data, not voice
+        let data = c.header.as_ref().is_some_and(|h| h.flag[0] & 0x80 != 0);
+        if c.told || data {
+            return;
+        }
+        c.told = true;
+        let h = c.header.as_ref();
+        let my = h.map_or("?", |h| h.my.as_str());
+        let ur = h.map_or("?", |h| h.ur.as_str());
+        let mut d = Decode::new(ID, format!("Call {my} -> {ur} starts"))
+            .field("my", my)
+            .field("ur", ur)
+            .field("voice", "on");
+        if let Some(h) = h {
+            d = d
+                .field("suffix", &h.sfx)
+                .field("rpt1", &h.rpt1)
+                .field("rpt2", &h.rpt2);
+        }
+        if c.late {
+            d = d.field("late_entry", "true");
+        }
+        self.pending.push(d);
+        self.decodes += 1;
+    }
+
     pub(super) fn end_tx(&mut self, end_seen: bool) {
         self.voice.end_call();
         self.vpend.clear();

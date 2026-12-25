@@ -10,7 +10,7 @@ use super::source::{Post, Radio, Streamer};
 use super::{Config, FobosSource};
 use crate::feed::{Feed, Reader, lock};
 use rusty_air_sdr_core::{Complex32, Error, Result};
-use rusty_air_sdr_fobos::{Device, Flavour, INSTALL_HINT, lib};
+use rusty_air_sdr_fobos::{Device, Flavour, lib, problem};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -20,7 +20,7 @@ pub fn status() -> std::result::Result<(), String> {
     if lib(Flavour::Agile).is_some() || lib(Flavour::Stock).is_some() {
         Ok(())
     } else {
-        Err(format!("Not installed: {INSTALL_HINT}"))
+        Err(problem().to_owned())
     }
 }
 
@@ -41,7 +41,8 @@ fn find(serial: Option<&str>, index: usize) -> Result<Device> {
         .collect();
     if libs.is_empty() {
         return Err(Error::Unsupported(format!(
-            "Fobos SDR: RigExpert's library is not installed; {INSTALL_HINT}, or pick the built-in driver"
+            "Fobos SDR: {} Or pick the built-in driver.",
+            problem()
         )));
     }
     let mut seen = 0;

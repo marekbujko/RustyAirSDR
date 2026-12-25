@@ -17,7 +17,7 @@ fn engine(realtime: bool) -> (Engine, crate::audio::RingReader) {
     let (mut f, _) = factories(src, 0, None);
     let reader = Arc::new(Mutex::new(None));
     let r2 = reader.clone();
-    f.open_audio = Box::new(move |_dev, _ctl| {
+    f.open_audio = Arc::new(move |_dev, _ctl| {
         let (out, r) = AudioOut::for_test(48_000, 24_000);
         *r2.lock().unwrap() = Some(r);
         Ok(out)
@@ -99,7 +99,7 @@ fn another_sound_output_reopens_the_device_on_it() {
     let (mut f, _) = factories(src, 0, None);
     let opened = Arc::new(Mutex::new(Vec::<String>::new()));
     let o2 = opened.clone();
-    f.open_audio = Box::new(move |dev, _ctl| {
+    f.open_audio = Arc::new(move |dev, _ctl| {
         o2.lock().unwrap().push(dev.to_owned());
         let (out, r) = AudioOut::for_test(48_000, 24_000);
         std::mem::forget(r);
@@ -133,7 +133,7 @@ fn the_chosen_sound_output_opens_first() {
     let (mut f, _) = factories(src, 0, None);
     let opened = Arc::new(Mutex::new(Vec::<String>::new()));
     let o2 = opened.clone();
-    f.open_audio = Box::new(move |dev, _ctl| {
+    f.open_audio = Arc::new(move |dev, _ctl| {
         o2.lock().unwrap().push(dev.to_owned());
         let (out, r) = AudioOut::for_test(48_000, 24_000);
         std::mem::forget(r);
@@ -190,4 +190,209 @@ fn a_command_just_before_the_wait_for_a_stalled_device_is_answered() {
         assert!(since.elapsed() < Duration::from_millis(400), "{handled} is not shown: {}", e.snapshot().offset);
         std::thread::sleep(Duration::from_millis(1));
     }
+}
+
+/// Each open of the sound card: when, its flag "the output is gone", and the reader of its ring.
+type Opens = Arc<Mutex<Vec<(Instant, Arc<std::sync::atomic::AtomicBool>, Option<crate::audio::RingReader>)>>>;
+
+/// An engine whose sound card the test can pull out; from the second open on, `fail` of them do not work.
+fn unpluggable(realtime: bool, fail: usize) -> (Engine, Opens) {
+    let mut src = tone_src(10e3);
+    src.realtime = realtime;
+    let (mut f, _) = factories(src, 0, None);
+    let opens = Opens::default();
+    let o2 = opens.clone();
+    f.open_audio = Arc::new(move |_dev, _ctl| {
+        let (out, r) = AudioOut::for_test(48_000, 24_000);
+        let mut o = o2.lock().unwrap();
+        let works = o.is_empty() || o.len() > fail;
+        o.push((Instant::now(), out.lost.clone(), works.then_some(r)));
+        if works { Ok(out) } else { Err("no audio output device".into()) }
+    });
+    let mut c = cfg(ModeId("fm"), 0.0, false);
+    c.audio = true;
+    let e = Engine::spawn_with(c, true, f);
+    until(&opens, 1);
+    (e, opens)
+}
+
+fn until(opens: &Opens, n: usize) {
+    let t0 = Instant::now();
+    while opens.lock().unwrap().len() < n {
+        assert!(t0.elapsed() < Duration::from_secs(20), "opened {} times", opens.lock().unwrap().len());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn an_output_that_is_gone_opens_again_and_plays() {
+    for realtime in [true, false] {
+        let (e, opens) = unpluggable(realtime, 0);
+        std::thread::sleep(Duration::from_millis(700)); // a file waits for the card, which takes nothing
+        assert_eq!(opens.lock().unwrap().len(), 1, "a card that only stalls stays open");
+        opens.lock().unwrap()[0].1.store(true, Ordering::Relaxed);
+        until(&opens, 2);
+        let mut reader = opens.lock().unwrap()[1].2.take().unwrap();
+        let t0 = Instant::now();
+        while reader.take(480).count() == 0 {
+            assert!(t0.elapsed() < Duration::from_secs(5), "no sound on the new output (radio: {realtime})");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(e.snapshot().running);
+    }
+}
+
+#[test]
+fn an_output_that_stays_away_is_tried_seldom() {
+    for realtime in [true, false] {
+        let (e, opens) = unpluggable(realtime, 1);
+        opens.lock().unwrap()[0].1.store(true, Ordering::Relaxed);
+        until(&opens, 2);
+        wait_for(&e, 2.0, |s| s.error.is_some());
+        until(&opens, 3);
+        wait_for(&e, 2.0, |s| s.error.is_none());
+        // and gone at once each time it opens
+        opens.lock().unwrap()[2].1.store(true, Ordering::Relaxed);
+        until(&opens, 4);
+        let o = opens.lock().unwrap();
+        for w in o.windows(2) {
+            assert!(w[1].0 - w[0].0 >= Duration::from_millis(1900), "{:?}", w[1].0 - w[0].0);
+        }
+    }
+}
+
+/// A radio whose lost output does not come back and whose driver takes long to say so: the radio reads on, one open
+/// runs at a time, and a new start or another mode does not end the tries.
+#[test]
+fn a_slow_open_of_a_lost_output_does_not_stop_the_radio() {
+    let mut src = tone_src(10e3);
+    src.realtime = true;
+    let (mut f, _) = factories(src, 0, None);
+    let opens = Opens::default();
+    let busy = Arc::new(AtomicU64::new(0));
+    let (o2, b2) = (opens.clone(), busy.clone());
+    f.open_audio = Arc::new(move |_dev, _ctl| {
+        assert_eq!(b2.fetch_add(1, Ordering::SeqCst), 0, "two opens at a time");
+        let (out, r) = AudioOut::for_test(48_000, 24_000);
+        let first = {
+            let mut o = o2.lock().unwrap();
+            o.push((Instant::now(), out.lost.clone(), Some(r)));
+            o.len() == 1
+        };
+        if !first {
+            std::thread::sleep(Duration::from_millis(1500));
+        }
+        b2.fetch_sub(1, Ordering::SeqCst);
+        if first { Ok(out) } else { Err("the audio device did not open".into()) }
+    });
+    let mut c = cfg(ModeId("fm"), 0.0, false);
+    c.audio = true;
+    let e = Engine::spawn_with(c, true, f);
+    until(&opens, 1);
+    opens.lock().unwrap()[0].1.store(true, Ordering::Relaxed);
+    until(&opens, 2);
+    std::thread::sleep(Duration::from_millis(100));
+    let s0 = e.stream_seconds();
+    std::thread::sleep(Duration::from_millis(1000));
+    let read = e.stream_seconds() - s0;
+    assert!(read > 0.2, "the radio gave {read:.2} s in 1 s");
+    // a new start and another mode while the output is away
+    assert!(e.send(Command::Stop) && e.send(Command::Start));
+    until(&opens, 3);
+    assert!(e.send(Command::SetMode(ModeId("am"))));
+    until(&opens, 5);
+    assert!(e.snapshot().running);
+}
+
+/// An engine on a radio whose sound outputs `open` opens.
+fn with_outputs(open: impl Fn(&str) -> std::result::Result<AudioOut, String> + Send + Sync + 'static, device: &str) -> Engine {
+    let mut src = tone_src(10e3);
+    src.realtime = true;
+    let (mut f, _) = factories(src, 0, None);
+    f.open_audio = Arc::new(move |dev, _ctl| open(dev));
+    let mut c = cfg(ModeId("fm"), 0.0, false);
+    c.audio = true;
+    c.audio_device = device.into();
+    Engine::spawn_with(c, true, f)
+}
+
+/// The driver of a lost output hangs: another one opens at once, also when it hangs too, and then the user is told.
+#[test]
+fn a_hung_output_does_not_keep_the_next_choice_waiting() {
+    let opened = Arc::new(Mutex::new(Vec::new()));
+    let o2 = opened.clone();
+    let e = with_outputs(
+        move |dev| {
+            let first = {
+                let mut o = o2.lock().unwrap();
+                o.push(dev.to_owned());
+                o.len() == 1
+            };
+            if !first && dev != "good" {
+                std::thread::sleep(Duration::from_secs(12));
+            }
+            let (out, r) = AudioOut::for_test(48_000, 24_000);
+            std::mem::forget(r);
+            out.lost.store(first, Ordering::Relaxed);
+            Ok(out)
+        },
+        "a",
+    );
+    let until = |n: usize| {
+        let t0 = Instant::now();
+        while opened.lock().unwrap().len() < n {
+            assert!(t0.elapsed() < Duration::from_secs(4), "{:?}", opened.lock().unwrap());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    until(2);
+    assert!(e.send(Command::SetAudioDevice("b".into())));
+    until(3);
+    let s = wait_for(&e, 7.0, |s| s.error.is_some());
+    assert_eq!(s.error.as_deref(), Some("audio: the audio device did not open"));
+    assert!(e.send(Command::SetAudioDevice("good".into())));
+    until(4);
+    wait_for(&e, 2.0, |s| s.error.is_none());
+    assert_eq!(*opened.lock().unwrap(), ["a", "a", "b", "good"]);
+}
+
+/// The chosen output is there again but does not open: the default one plays on, and the tries get seldom.
+#[test]
+fn the_default_output_plays_until_the_chosen_one_opens() {
+    let opens = Arc::new(Mutex::new(Vec::new()));
+    let reader = Arc::new(Mutex::new(None));
+    let (o2, r2) = (opens.clone(), reader.clone());
+    let e = with_outputs(
+        move |_| {
+            let mut o = o2.lock().unwrap();
+            o.push(Instant::now());
+            let (mut out, r) = AudioOut::for_test(48_000, 24_000);
+            match o.len() {
+                1 => {
+                    out.fallback = true;
+                    out.back.store(true, Ordering::Relaxed);
+                    *r2.lock().unwrap() = Some(r);
+                }
+                2 | 3 => return Err("busy".into()),
+                _ => std::mem::forget(r),
+            }
+            Ok(out)
+        },
+        "usb",
+    );
+    let t0 = Instant::now();
+    let mut last = Instant::now();
+    while opens.lock().unwrap().len() < 4 {
+        assert!(t0.elapsed() < Duration::from_secs(12));
+        if reader.lock().unwrap().as_mut().is_some_and(|r| r.take(4800).count() > 0) {
+            last = Instant::now();
+        }
+        assert!(last.elapsed() < Duration::from_secs(1), "the default output is silent");
+        let s = e.snapshot();
+        assert!(s.error.is_none(), "{:?}", s.error);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    wait_for(&e, 2.0, |s| !s.audio_fallback);
+    let o = opens.lock().unwrap();
+    assert!(o[2] - o[1] >= Duration::from_millis(1900) && o[3] - o[2] >= Duration::from_millis(3900));
 }

@@ -154,8 +154,10 @@ impl ChannelLearner {
                 -1,
             )
         } else {
-            // the voice of a call: not a control block (`opcode`), not a grant, not data
+            // the voice of a call: not a control block (`opcode`), not a grant, not data, and not the end of the call
+            // (it can come when the receiver is at another frequency already)
             if field(d, "opcode").is_some()
+                || field(d, "duration_s").is_some()
                 || !matches!(field(d, "kind"), Some("group" | "unit to unit"))
             {
                 return None;

@@ -67,6 +67,17 @@ impl RustyAirSdrApp {
             long_menu(ui, "Mode", |ui| {
                 // every group with its count, and its modes (TETRA is under Two-way Radio)
                 let mut picked = None;
+                let favs = crate::widgets::fav_modes::favourites(ui.ctx());
+                if !favs.is_empty() {
+                    ui.weak("Favourites");
+                    for d in favs {
+                        if ui.selectable_label(self.s.mode == d.info.id, d.info.name).on_hover_text(d.info.blurb).clicked() {
+                            picked = Some(d.info.id);
+                            ui.close();
+                        }
+                    }
+                    ui.separator();
+                }
                 for (group, defs) in crate::widgets::mode_picker::matching("", false) {
                     long_menu(ui, format!("{group}  ({})", defs.len()), |ui| {
                         for d in defs {

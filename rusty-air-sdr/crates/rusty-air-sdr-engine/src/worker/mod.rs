@@ -39,6 +39,7 @@ mod flush;
 mod input;
 mod mix;
 mod moves;
+mod output;
 mod pipeline;
 mod playback;
 mod radio;
@@ -48,7 +49,7 @@ mod step;
 mod tell;
 mod tune;
 
-use pipeline::dispatch;
+use pipeline::{dispatch, dispatch_iq};
 #[cfg(test)]
 pub(crate) use step::auto_fft_size as step_auto_fft_size;
 use step::{coalesce, describe_kind, fft_size, guarded, panic_text, push_drop_oldest};
@@ -74,9 +75,9 @@ pub(crate) type OpenFn =
 /// Makes the receiver of a mode; None for an unknown mode.
 pub(crate) type RxFn = Box<dyn Fn(ModeId) -> Option<Box<dyn Receiver>> + Send>;
 
-/// Opens the sound card; the error is text for the user.
+/// Opens the sound card, on a thread of its own (output.rs); the error is text for the user.
 pub(crate) type AudioFn =
-    Box<dyn Fn(&str, Arc<AudioCtl>) -> std::result::Result<AudioOut, String> + Send>;
+    Arc<dyn Fn(&str, Arc<AudioCtl>) -> std::result::Result<AudioOut, String> + Send + Sync>;
 
 /// How the engine makes sources and receivers (the tests give fakes).
 pub(crate) struct Factories {
@@ -155,6 +156,9 @@ pub(crate) struct Worker {
     offset: Hz,
     center: Option<Hz>,
     gain: Option<f32>,
+    /// `SetGain(None)` came for this radio: automatic gain is then set at each
+    /// open too. Else the arguments and the default of the driver rule.
+    auto_gain: bool,
     /// The gain stages the user set one by one (`Command::SetGainStage`), by key.
     stage_gains: std::collections::BTreeMap<String, f32>,
 
@@ -175,6 +179,8 @@ pub(crate) struct Worker {
     pipeline: Option<Pipeline>,
     spectrum: Spectrum,
     spec_out: Vec<f32>,
+    /// `Snapshot::usable` of `spec_out`.
+    usable: Option<(Hz, Hz)>,
     spec_seq: u64,
     /// Where the radio was for `spec_out`.
     spec_tuning: Option<Tuning>,
@@ -219,6 +225,11 @@ pub(crate) struct Worker {
     audio: Option<(AudioOut, AudioResampler)>,
     audio_error: Option<String>,
     audio_tried: bool,
+    /// The last open of the output, that it is gone since, and the failed tries to open it again (output.rs).
+    audio_at: Option<Instant>,
+    audio_gone: bool,
+    audio_fails: u32,
+    audio_opening: Option<output::Opening>,
     /// The output asked for (`Command::SetAudioDevice`); "" is the default.
     audio_device: String,
     audio_frames: Vec<crate::audio::Frame>,

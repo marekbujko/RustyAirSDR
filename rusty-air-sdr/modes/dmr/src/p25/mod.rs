@@ -26,6 +26,9 @@ impl Receiver for P25Receiver {
     fn status(&self) -> RxStatus {
         P25Receiver::status(self)
     }
+    fn flush(&mut self) -> RxOutput {
+        P25Receiver::flush(self)
+    }
     fn reset(&mut self) {
         *self = P25Receiver::new();
     }

@@ -8,6 +8,7 @@
 //! began as libairspy); the libraries themselves are not shipped.
 
 use libloading::Library;
+use rusty_air_sdr_core::maker_lib::{MakerLib, error_text};
 use std::ffi::{c_char, c_int, c_void};
 use std::sync::OnceLock;
 
@@ -73,6 +74,8 @@ pub struct Transfer {
     pub ctx: *mut c_void,
     pub samples: *mut c_void,
     pub sample_count: c_int,
+    /// libairspy: lost since the transfer before this one. libhydrasdr: lost
+    /// since the start.
     pub dropped_samples: u64,
     pub sample_type: c_int,
 }
@@ -181,13 +184,20 @@ impl Api {
     }
 }
 
-fn load_from(l: Lib, path: &str) -> Result<Api, String> {
+/// Why one file gave no driver.
+enum Fail {
+    Load(String),
+    /// It loaded and is not the library, or too old.
+    Wrong(String),
+}
+
+fn load_from(l: Lib, path: &str) -> Result<Api, Fail> {
     // SAFETY: loading runs the library's initialisers; libhydrasdr and
     // libairspy have none beyond libusb's, and the file is the one the user
     // installed
-    let lib = unsafe { Library::new(path) }.map_err(|e| e.to_string())?;
+    let lib = unsafe { Library::new(path) }.map_err(|e| Fail::Load(error_text(&e)))?;
     let p = l.prefix();
-    let need = |n: &str| format!("{path} has no {p}_{n} (too old a {}?)", l.name());
+    let need = |n: &str| Fail::Wrong(format!("{path} has no {p}_{n} (too old a {}?). {}", l.name(), crate::install_hint(l)));
     macro_rules! req {
         ($n:literal) => {
             // SAFETY: the type is the declaration in the header
@@ -245,11 +255,12 @@ pub fn api(l: Lib) -> Result<&'static Api, &'static str> {
                         return Ok(a);
                     }
                     // a file that is there but wrong tells most
-                    Err(e) if e.contains("has no") => return Err(e),
-                    Err(_) => tried.push(p),
+                    Err(Fail::Wrong(e)) => return Err(e),
+                    Err(Fail::Load(e)) => tried.push((p, e)),
                 }
             }
-            Err(format!("not found as {}", tried.join(", ")))
+            let needs = "libusb-1.0.dll or the pthread DLL, such as pthreadVC2.dll";
+            Err(MakerLib { name: l.name(), env: l.env(), needs, install: crate::install_hint(l) }.problem(&tried))
         })
         .as_ref()
         .map_err(String::as_str)

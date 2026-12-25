@@ -51,26 +51,7 @@ fn mhz(hz: f64) -> String {
     format!("{:.4}", hz / 1e6)
 }
 
-/// A mode picker with a search box.
+/// The mode picker of the app, with its favourites.
 fn mode_picker(ui: &mut Ui, id: &str, mode: &mut ModeId, search: &mut String) {
-    egui::ComboBox::from_id_salt(id)
-        .selected_text(registry::name(*mode))
-        .width(160.0)
-        .show_ui(ui, |ui| {
-            ui.add(egui::TextEdit::singleline(search).hint_text("search"));
-            let q = search.to_lowercase();
-            let mut shown = 0;
-            for d in registry::all() {
-                if !q.is_empty() && !d.info.matches(&q) {
-                    continue;
-                }
-                shown += 1;
-                if shown > 60 {
-                    ui.label("...");
-                    break;
-                }
-                ui.selectable_value(mode, d.info.id, d.info.name)
-                    .on_hover_text(d.info.blurb);
-            }
-        });
+    crate::widgets::mode_picker::mode_picker(ui, id, mode, search, false);
 }

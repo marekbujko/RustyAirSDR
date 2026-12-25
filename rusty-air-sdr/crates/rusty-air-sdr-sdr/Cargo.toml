@@ -21,6 +21,7 @@ rusty-air-sdr-vendor.workspace = true
 rusty-air-sdr-lime.workspace = true
 rusty-air-sdr-soapy.workspace = true
 log.workspace = true
+rustfft.workspace = true
 # TLS to the SimTX game servers (the ring provider, Mozilla roots)
 rustls.workspace = true
 webpki-roots = "1.0.12"

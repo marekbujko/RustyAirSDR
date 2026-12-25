@@ -75,7 +75,8 @@ impl Fake {
                 "ad9361-phy/INPUT/voltage0/hardwaregain_available",
                 "[-3 1 71]",
             ),
-            ("ad9361-phy/INPUT/voltage0/gain_control_mode", "slow_attack"),
+            // left so by another program
+            ("ad9361-phy/INPUT/voltage0/gain_control_mode", "manual"),
             ("ad9361-phy/INPUT/voltage0/rf_bandwidth", "18000000"),
             ("ad9361-phy/xo_correction", "40000017"),
             (
@@ -260,6 +261,10 @@ fn receives_tunes_and_sets_gain() {
     );
     assert!(s.notes().iter().any(|n| n.contains("70 to 6000 MHz")));
 
+    assert_eq!(
+        Fake::get(&sh, "ad9361-phy/INPUT/voltage0/gain_control_mode"),
+        "slow_attack"
+    );
     s.set_gain(Some(30.4)).unwrap();
     assert_eq!(
         Fake::get(&sh, "ad9361-phy/INPUT/voltage0/gain_control_mode"),

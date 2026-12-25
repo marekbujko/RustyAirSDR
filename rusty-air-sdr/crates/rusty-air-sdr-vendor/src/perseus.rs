@@ -15,6 +15,7 @@
 use crate::Radio;
 use crate::feed::Feed;
 use crate::load;
+use rusty_air_sdr_core::maker_lib::here;
 use rusty_air_sdr_core::{Complex32, Error, Hz, Result, Source, SourceControls};
 use std::ffi::{c_char, c_int, c_void};
 use std::sync::atomic::Ordering;
@@ -60,11 +61,16 @@ fn state() -> std::sync::MutexGuard<'static, State> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+const ENV: &str = "RUSTY_AIR_SDR_PERSEUS_LIB";
+
+fn lib_names() -> Vec<String> {
+    load::names("perseus-sdr", &[".0"], &[])
+}
+
 fn api() -> Option<&'static Api> {
     static API: OnceLock<Option<Api>> = OnceLock::new();
     API.get_or_init(|| {
-        let names = load::names("perseus-sdr", &[".0"], &["perseus-sdr.dll", "libperseus-sdr.dll"]);
-        let (lib, name) = load::open("RUSTY_AIR_SDR_PERSEUS_LIB", &names)?;
+        let (lib, name) = load::open(ENV, &lib_names()).ok()?;
         macro_rules! req {
             ($n:literal) => {
                 // SAFETY: the symbol has this signature in libperseus-sdr
@@ -138,8 +144,12 @@ pub fn list() -> Vec<Radio> {
         .collect()
 }
 
-pub const INSTALL_HINT: &str = "the Perseus runs through libperseus-sdr: install it (Windows: perseus-sdr.dll from \
-     Microtelecom's software next to the program; Linux/macOS: build github.com/Microtelecom/libperseus-sdr), then look for radios again";
+pub const INSTALL_HINT: &str = here(
+    BUILD_HINT,
+    BUILD_HINT,
+    "A Perseus runs through libperseus-sdr: put perseus-sdr.dll from Microtelecom's software next to the program, then look for radios again",
+);
+const BUILD_HINT: &str = "A Perseus runs through libperseus-sdr: build and install it from github.com/Microtelecom/libperseus-sdr, then look for radios again";
 
 /// The attenuator step of `atten=` (dB): 0 = 0 dB ... 3 = 30 dB.
 pub fn att_step(db: f64) -> c_int {
@@ -227,7 +237,7 @@ pub struct PerseusSource {
 impl PerseusSource {
     pub fn open(o: &Options, rate: f64) -> Result<PerseusSource> {
         let Some(api) = api() else {
-            return Err(Error::Unsupported(format!("A Perseus needs its library: {INSTALL_HINT}")));
+            return Err(Error::Unsupported(load::problem("libperseus-sdr", ENV, &lib_names(), INSTALL_HINT)));
         };
         if scan(api) <= o.index {
             return Err(Error::Device("Perseus: the radio is not connected (or has no USB access)".into()));
