@@ -14,6 +14,9 @@ use super::*;
 
 /// From the round trip to the first sample that is surely of the new frequency.
 const HOLD: Duration = Duration::from_millis(100);
+/// On a busy computer old samples can still wait in the socket after that: the reader must have had all that had come
+/// after the first part of [`HOLD`]. Not longer than this: a link that is always full never comes to that.
+const BUSY_MAX: Duration = Duration::from_secs(1);
 /// A round trip that was measured longer than this was a server that was slow to accept.
 pub(super) const RTT_MAX: Duration = Duration::from_millis(400);
 
@@ -60,7 +63,11 @@ impl RtlTcpSource {
     }
 
     pub(super) fn tune_done(&mut self) -> Option<Hz> {
-        self.tune.take_if(|t| t.sent.elapsed() >= t.rtt + HOLD)?;
+        let empty_at = *lock(&self.shared.empty_at);
+        self.tune.take_if(|t| {
+            let waited = t.sent.elapsed();
+            waited >= t.rtt + HOLD && (empty_at >= t.sent + t.rtt + HOLD.mul_f64(0.4) || waited >= BUSY_MAX)
+        })?;
         self.shared.queue.clear();
         Some(f64::from(lock(&self.shared.settings).freq))
     }

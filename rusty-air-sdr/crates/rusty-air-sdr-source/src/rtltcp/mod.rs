@@ -110,6 +110,8 @@ struct Shared {
     settings: Mutex<Settings>,
     /// The round trip to the server, measured at the connect.
     rtt: Mutex<Duration>,
+    /// When the reader last had all that had come.
+    empty_at: Mutex<Instant>,
     stop: AtomicBool,
 }
 
