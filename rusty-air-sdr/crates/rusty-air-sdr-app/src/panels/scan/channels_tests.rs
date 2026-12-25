@@ -200,6 +200,38 @@ fn the_buttons_stay_when_messages_come_and_go() {
 }
 
 #[test]
+fn a_retune_stops_only_recordings_that_leave_the_band() {
+    let mut p = ChannelsPanel::new(Sh::default());
+    p.saved.set.set_span(446.1e6, 2.4e6 * USABLE);
+    for f in [446.1e6, 447.0e6] {
+        let id = p.saved.set.add(f, "nfm", 12_500.0, MAX_LISTEN).unwrap();
+        p.saved.set.find_mut(id).unwrap().recording = true;
+    }
+    let mut h = harness(Rig::new(Box::new(p)));
+    h.run();
+    let before = listen_cmds(h.state()).pop().unwrap();
+    let first = before[0].audio_out.as_ref().unwrap();
+    let second = before[1].audio_out.as_ref().unwrap();
+    first.send(rusty_air_sdr_core::AudioBlock { rate: 8000, channels: 1, samples: vec![0.1; 80] }).unwrap();
+    h.state_mut().snap.center = 447.4e6;
+    h.run();
+    let during = listen_cmds(h.state()).pop().unwrap();
+    assert_eq!(during.len(), 1);
+    assert!(during[0].audio_out.as_ref().unwrap().same_channel(second));
+    h.state_mut().snap.center = 446.1e6;
+    h.run();
+    let after = listen_cmds(h.state()).pop().unwrap();
+    assert!(after[0].audio_out.is_none(), "a WAV cannot span a gap without samples");
+    assert!(after[1].audio_out.as_ref().unwrap().same_channel(second));
+    wait(&mut h, "outside the received band. Saved ");
+    let line = h.get_by_label_contains("outside the received band. Saved ").accesskit_node().value().unwrap();
+    let path = line.split_once("Saved ").unwrap().1;
+    assert!(std::fs::metadata(path).unwrap().len() > 44);
+    let _ = std::fs::remove_file(path);
+    h.state_mut().panel.stop_all();
+}
+
+#[test]
 fn stop_ends_the_recording_and_the_card_says_so() {
     let mut h = harness(Rig::new(Box::new(ChannelsPanel::new(Sh::default()))));
     h.run();
@@ -238,17 +270,17 @@ fn a_recorder_that_failed_switches_rec_off() {
     let r = ChannelRecorder::start(&dir, 446.5e6, "nfm").unwrap();
     r.sender().send(rusty_air_sdr_core::AudioBlock { rate: 8000, channels: 1, samples: vec![0.1; 800] }).unwrap();
     p.recorders.insert(id, (446.5e6, r));
-    p.sync_recorders();
+    p.sync_recorders(true);
     let end = Instant::now() + Duration::from_secs(20);
     while p.recording() && Instant::now() < end {
         std::thread::sleep(Duration::from_millis(10));
-        p.sync_recorders();
+        p.sync_recorders(true);
     }
     assert!(!p.recording() && !p.saved.set.channels()[0].recording);
     assert!(p.lines[0].bad && p.lines[0].text.contains("nothing was saved: cannot create "), "{}", p.lines[0].text);
     // there is room again: Rec makes a new recorder
     p.saved.set.find_mut(id).unwrap().recording = true;
-    p.sync_recorders();
+    p.sync_recorders(true);
     assert!(p.recording() && p.specs()[0].audio_out.is_some());
     let _ = std::fs::remove_file(dir);
 }
