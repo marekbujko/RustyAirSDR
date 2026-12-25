@@ -101,7 +101,7 @@ impl RustyAirSdrApp {
             // at the edge of the band the rest of the drag is for the radio, as with a finger
             let (v, rest) = drag_view(view, band, -f64::from(resp.drag_delta().x) * k, max_zoom);
             view = v;
-            self.move_radio(rest);
+            self.move_radio(rest, k);
             ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
         }
         if resp.contains_pointer() {

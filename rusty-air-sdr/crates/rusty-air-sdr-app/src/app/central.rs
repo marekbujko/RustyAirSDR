@@ -12,7 +12,7 @@
 //!   the edge of the band such a drag moves the radio's centre frequency;
 //! * a drag of the frequency scale: the radio's centre frequency moves;
 //! * when a drag moves the radio the channel stays on its frequency, until it
-//!   comes to the edge of the band (`tuning::kept_offset`);
+//!   comes to the edge of the band (`kept.rs`);
 //! * a drag of the divider: more spectrum or more waterfall.
 
 use super::RustyAirSdrApp;
@@ -29,6 +29,7 @@ use rusty_air_sdr_core::Hz;
 use rusty_air_sdr_engine::{Snapshot, Tap, TapCtx, TapEvent, TapMask};
 use std::sync::Arc;
 
+mod kept;
 mod levels;
 mod tuning;
 pub(super) use tuning::Grid;
@@ -365,6 +366,7 @@ impl RustyAirSdrApp {
         }
         paint_center_arrow(&painter, rect, axis.x(band.center));
         self.marker_handle(&painter, rect, axis.x(channel));
+        self.edge_hint(&painter, rect, axis.x(channel));
         paint_scales(&painter, rect, self.s.colormap, out.wf_levels, rows_per_sec(look.row_rate, fps), ui.ctx().pixels_per_point(), &self.waterfall);
         if !snap.running || snap.starting || snap.failed {
             let msg = match self.rx_state() {

@@ -27,7 +27,8 @@ impl RustyAirSdrApp {
         if let Some(r) = d.scale.and_then(|id| ui.ctx().read_response(id))
             && r.dragged()
         {
-            self.move_radio(-f64::from(r.drag_delta().x) * d.axis.hz_per_px());
+            let k = d.axis.hz_per_px();
+            self.move_radio(-f64::from(r.drag_delta().x) * k, k);
         }
         for id in d.plots {
             if let Some(r) = ui.ctx().read_response(id) {

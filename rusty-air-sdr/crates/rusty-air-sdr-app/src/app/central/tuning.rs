@@ -6,20 +6,12 @@
 use super::super::RustyAirSdrApp;
 use crate::format::snap_offset;
 use crate::settings::SourceType;
-use crate::widgets::spectrum::{Band, INSIDE_FRAC, TunePlan, tune_plan};
+use crate::widgets::spectrum::{Band, TunePlan, tune_plan};
 use rusty_air_sdr_core::Hz;
 
 /// After a centre went to the radio, the screen shows that centre until the radio is there or refuses it, at most this
 /// long (a radio that does not answer); then it shows the centre of the samples.
 const TUNE_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
-
-/// The offset of the channel after a drag moved the radio's centre by `moved`: the channel stays on its frequency, and
-/// what the user listens to goes on. At the edge of the band it can stay no longer: the edge takes it along.
-/// (The other rule, `offset`, leaves the channel at its place on the screen: it then tunes through the band.)
-fn kept_offset(offset: Hz, moved: Hz, rate: f64) -> Hz {
-    let edge = (INSIDE_FRAC * rate).max(offset.abs());
-    (offset - moved).clamp(-edge, edge)
-}
 
 /// The tuning steps are counted from the radio's centre. After a drag of the radio they are still counted from the
 /// centre before it: the channels of a band plan stay on the steps.
@@ -100,24 +92,17 @@ impl RustyAirSdrApp {
         Band { center: self.display_center(data), rate: data.rate }
     }
 
-    /// A drag moves the radio's centre by `by`.
-    pub(in crate::app) fn move_radio(&mut self, by: Hz) {
+    /// A drag moves the radio's centre by `by`, on a screen of `hz_per_px`.
+    pub(in crate::app) fn move_radio(&mut self, by: Hz, hz_per_px: f64) {
         if by == 0.0 || !self.can_retune() {
             return;
         }
         let from = self.s.center - self.grid_shift();
         let to = (self.s.center + by).max(0.0).round();
-        let (own, rate) = (self.s.center + self.s.offset, self.band().rate);
-        let kept = kept_offset(self.s.offset, to - self.s.center, rate);
+        let moved = to - self.s.center;
         self.s.center = to;
         self.grid = Some(Grid { center: to, from });
-        self.s.offset = if (to + kept - own).abs() < 0.01 {
-            kept
-        } else {
-            // it goes with the edge, from step to step
-            let step = self.s.step();
-            [0.0, -step, step].map(|d| self.on_step(kept + d, step)).into_iter().find(|o| o.abs() <= kept.abs()).unwrap_or(kept)
-        };
+        self.keep_channel(moved, hz_per_px);
         // the view stays where the drag put it, also when the channel leaves it
         self.followed_offset = Some(self.s.offset);
     }
@@ -133,24 +118,5 @@ impl RustyAirSdrApp {
         let (band, at) = (self.band(), self.snap.picture());
         let center = if band.center == self.snap.center { at.center } else { band.center };
         (Band { center, rate: band.rate }, at.dc_shift)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::kept_offset;
-
-    #[test]
-    fn the_channel_keeps_its_frequency_until_the_edge_of_the_band() {
-        let rate = 2.4e6;
-        assert_eq!(kept_offset(200e3, 50e3, rate), 150e3);
-        assert_eq!(kept_offset(200e3, -500e3, rate), 700e3);
-        // the edge takes it along, on both sides
-        assert_eq!(kept_offset(200e3, 1.5e6, rate), -1.08e6);
-        assert_eq!(kept_offset(-1.08e6, 10e3, rate), -1.08e6);
-        assert_eq!(kept_offset(1.08e6, -10e3, rate), 1.08e6);
-        // a channel nearer to the end of the band is not pushed in, and can come in
-        assert_eq!(kept_offset(1.15e6, -10e3, rate), 1.15e6);
-        assert_eq!(kept_offset(1.15e6, 10e3, rate), 1.14e6);
     }
 }

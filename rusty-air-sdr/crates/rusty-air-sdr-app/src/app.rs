@@ -165,7 +165,8 @@ pub struct RustyAirSdrApp {
     /// The offset that the view last followed (a new offset that is not on the screen moves the view).
     followed_offset: Option<Hz>,
     grid: Option<central::Grid>,
-    /// Part of a wheel step that a touch pad has made so far.
+    /// A drag has the channel at the edge of the band (central/kept.rs).
+    at_edge: bool,
     wheel_acc: f32,
     /// To wake the window from the engine thread.
     egui_ctx: egui::Context,
@@ -292,6 +293,7 @@ impl RustyAirSdrApp {
             view_pan: 0.0,
             followed_offset: None,
             grid: None,
+            at_edge: false,
             wheel_acc: 0.0,
             egui_ctx: ctx.clone(),
             repaint_tap: false,

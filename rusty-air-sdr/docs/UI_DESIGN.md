@@ -398,8 +398,8 @@ one tab inside it.
   not received yet is blank, what was received stays at its frequencies, and a level or a scale does not jump for
   it.
 - **P10.** A drag that moves the radio does not change what is listened to: the channel stays on its frequency
-  (its marker moves with the picture), and only the edge of the band takes it along (`kept_offset` in
-  `app/central/tuning.rs`).
+  (its marker moves with the picture). At the edge of the band the marker rests and the channel moves along; a line
+  on the waterfall says so while the finger or the button is down. The rule is in `app/central/kept.rs`.
 
 A feature that makes no sense on a phone (docking) is left out on purpose, and the pull request says so.
 
