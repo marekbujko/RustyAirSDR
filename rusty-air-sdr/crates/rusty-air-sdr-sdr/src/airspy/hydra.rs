@@ -21,7 +21,8 @@
 //! switch (its LNA is a gain stage).
 
 use super::{Board, dev_err};
-use crate::usb::{Control, Found};
+use crate::guard::{self, Guarded, Rules};
+use crate::usb::Found;
 use rusty_air_sdr_core::{Error, Result};
 
 /// Both ids of the RFOne; 1d50:60a1 is also the Airspy's (see [`is_hydra`]).
@@ -78,7 +79,7 @@ fn word(v: &[u8]) -> Option<u32> {
 }
 
 /// The capability word; 0 when the firmware is older than the request.
-pub fn capabilities(c: &mut dyn Control) -> u32 {
+pub fn capabilities(c: &mut Guarded) -> u32 {
     c.vendor_in(GET_CAPABILITIES, 0, 0, 4)
         .ok()
         .and_then(|v| word(&v))
@@ -87,8 +88,8 @@ pub fn capabilities(c: &mut dyn Control) -> u32 {
 
 /// The sample rates as the radio lists them, with 0 in place of a rate
 /// whose samples are not 12-bit real (so that the indices stay the radio's).
-pub fn usable_rates(c: &mut dyn Control, caps: u32) -> Result<Vec<u32>> {
-    let mut rates = super::proto::samplerates(c)?;
+pub fn usable_rates(c: &mut Guarded, caps: u32) -> Result<Vec<u32>> {
+    let mut rates = super::proto::listed_samplerates(c)?;
     if caps & CAP_EXTENDED_SAMPLERATES == 0 || rates.is_empty() {
         return Ok(rates);
     }
@@ -124,14 +125,16 @@ pub fn usable_rates(c: &mut dyn Control, caps: u32) -> Result<Vec<u32>> {
     Ok(rates)
 }
 
-pub fn set_port(c: &mut dyn Control, port: u8) -> Result<()> {
-    c.vendor_in(SET_RF_PORT, 0, u16::from(port), 1)
-        .map(|_| ())
-        .map_err(|e| dev_err("RF input", e))
+/// The RF input. The radio answers 1 when it took it.
+pub fn set_port(c: &mut Guarded, port: u8) -> Result<()> {
+    match super::proto::set(c, "RF input", SET_RF_PORT, u16::from(port))? {
+        1 => Ok(()),
+        n => Err(dev_err("RF input", format!("the radio refused it ({n})"))),
+    }
 }
 
 /// The filter bandwidths the firmware lists (empty on older firmware).
-pub fn bandwidths(c: &mut dyn Control) -> Vec<u32> {
+pub fn bandwidths(c: &mut Guarded) -> Vec<u32> {
     let Some(n) = c
         .vendor_in(GET_BANDWIDTHS, 0, 0, 4)
         .ok()
@@ -148,27 +151,36 @@ pub fn bandwidths(c: &mut dyn Control) -> Vec<u32> {
         .unwrap_or_default()
 }
 
-/// As the host library does once streaming has started: the narrowest
-/// filter that passes the whole rate. Best effort: the firmware has its own.
-pub fn auto_bandwidth(c: &mut dyn Control, caps: u32, rate: u32) {
+/// The bandwidth that the host library picks: the narrowest filter that
+/// passes the whole rate, as its index in the list of the radio.
+pub fn bandwidth_for(c: &mut Guarded, caps: u32, rate: u32) -> Option<u16> {
     if caps & CAP_BANDWIDTH == 0 {
-        return;
+        return None;
     }
-    let bws = bandwidths(c);
-    let best = bws
-        .iter()
-        .copied()
-        .enumerate()
+    let wide_enough = bandwidths(c).into_iter().enumerate();
+    wide_enough
         .filter(|&(_, b)| b >= rate)
-        .min_by_key(|&(_, b)| b);
-    if let Some((i, _)) = best
-        && let Err(e) = c.vendor_in(SET_BANDWIDTH, 0, i as u16, 1)
-    {
-        log::warn!("HydraSDR: filter bandwidth: {e}");
+        .min_by_key(|&(_, b)| b)
+        .map(|(i, _)| i as u16)
+}
+
+/// Only once the receiver is on: the firmware sets a bandwidth of its own
+/// then. It has that one when this fails, so it is no error.
+pub fn set_bandwidth(c: &mut Guarded, index: u16) {
+    if let Err(e) = super::proto::set(c, "filter bandwidth", SET_BANDWIDTH, index) {
+        log::warn!("{}", Board::HydraSdr.relabel(e));
     }
 }
 
 impl Board {
+    /// What may be sent to this radio.
+    pub fn rules(self) -> &'static Rules {
+        match self {
+            Board::Airspy => &guard::AIRSPY,
+            Board::HydraSdr => &guard::HYDRASDR,
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Board::Airspy => "Airspy",

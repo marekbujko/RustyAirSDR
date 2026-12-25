@@ -7,8 +7,9 @@
 //! itself and hands out float IQ. The preamp ("HF LNA") is set only to the
 //! value the driver passes, which is the user's own switch.
 
-use super::{IqSink, SendPtr, buf_text, candidates, close_within, not_found};
+use super::{IqSink, SendPtr, buf_text, candidates, close_within, open_lib};
 use crate::load::sym;
+use rusty_air_sdr_core::maker_lib::here;
 use rusty_air_sdr_core::Complex32;
 use std::ffi::{c_char, c_int, c_void};
 use std::sync::{Mutex, OnceLock};
@@ -16,8 +17,11 @@ use std::sync::{Mutex, OnceLock};
 const ENV: &str = "RUSTY_AIR_SDR_LIBAIRSPYHF";
 
 /// How to get the library.
-pub const INSTALL_HINT: &str = "install libairspyhf (Linux: your distribution's libairspyhf1 or \
-     airspyhf package; macOS: brew install airspyhf; Windows: put airspyhf.dll next to the app)";
+pub const INSTALL_HINT: &str = here(
+    "Install your distribution's libairspyhf1 or airspyhf package.",
+    "Run: brew install airspyhf.",
+    "Put airspyhf.dll and the DLLs that came with it next to the app.",
+);
 
 /// `airspyhf_device_t` (opaque).
 #[repr(C)]
@@ -32,6 +36,7 @@ pub struct Transfer {
     pub ctx: *mut c_void,
     pub samples: *mut Complex32,
     pub sample_count: c_int,
+    /// Lost since the transfer before this one.
     pub dropped_samples: u64,
 }
 
@@ -51,9 +56,11 @@ struct Api {
     set_freq_double: Option<unsafe extern "C" fn(*mut Dev, f64) -> c_int>,
     set_calibration: Option<unsafe extern "C" fn(*mut Dev, i32) -> c_int>,
     get_calibration: Option<unsafe extern "C" fn(*mut Dev, *mut i32) -> c_int>,
+    is_low_if: Option<unsafe extern "C" fn(*mut Dev) -> c_int>,
     set_hf_agc: Option<DevU8>,
     set_hf_agc_threshold: Option<DevU8>,
     set_hf_att: Option<DevU8>,
+    get_att_steps: Option<unsafe extern "C" fn(*mut Dev, *mut c_void, u32) -> c_int>,
     set_hf_lna: Option<DevU8>,
     set_bias_tee: Option<unsafe extern "C" fn(*mut Dev, i8) -> c_int>,
     get_bias_tee_count: Option<unsafe extern "C" fn(*mut Dev, *mut i32) -> c_int>,
@@ -65,8 +72,8 @@ struct Api {
 
 fn load() -> Result<Api, String> {
     let names = candidates("airspyhf", &[".0", ".1"], &["airspyhf.dll", "libairspyhf.dll"]);
-    let (lib, path) = crate::load::open(ENV, &names).ok_or_else(|| not_found(ENV, &names))?;
-    let need = |n: &str| format!("{path} has no {n} (not a libairspyhf, or too old)");
+    let (lib, path) = open_lib("libairspyhf", ENV, &names, INSTALL_HINT)?;
+    let need = |n: &str| format!("{path} has no {n} (not a libairspyhf, or too old). {INSTALL_HINT}");
     macro_rules! req {
         ($n:literal) => {
             // SAFETY: the type is the declaration in airspyhf.h
@@ -90,9 +97,11 @@ fn load() -> Result<Api, String> {
         set_freq_double: opt!("airspyhf_set_freq_double"),
         set_calibration: opt!("airspyhf_set_calibration"),
         get_calibration: opt!("airspyhf_get_calibration"),
+        is_low_if: opt!("airspyhf_is_low_if"),
         set_hf_agc: opt!("airspyhf_set_hf_agc"),
         set_hf_agc_threshold: opt!("airspyhf_set_hf_agc_threshold"),
         set_hf_att: opt!("airspyhf_set_hf_att"),
+        get_att_steps: opt!("airspyhf_get_att_steps"),
         set_hf_lna: opt!("airspyhf_set_hf_lna"),
         set_bias_tee: opt!("airspyhf_set_bias_tee"),
         get_bias_tee_count: opt!("airspyhf_get_bias_tee_count"),
@@ -113,9 +122,7 @@ fn api() -> Result<&'static Api, &'static str> {
 
 /// Why the library cannot be used, or None when it loads.
 pub fn load_problem() -> Option<String> {
-    api()
-        .err()
-        .map(|e| format!("libairspyhf is not installed ({e}); {INSTALL_HINT}"))
+    api().err().map(str::to_owned)
 }
 
 /// The file the library was loaded from.
@@ -172,7 +179,7 @@ unsafe extern "C" fn on_samples(t: *mut Transfer) -> c_int {
         // SAFETY: sample_count pairs of f32 (airspyhf_complex_float_t = Complex32)
         let s = unsafe { std::slice::from_raw_parts(t.samples as *const Complex32, t.sample_count as usize) };
         let mut sink = ctx.sink.lock().unwrap_or_else(|e| e.into_inner());
-        sink(s);
+        sink(s, t.dropped_samples);
     });
     0
 }
@@ -193,7 +200,7 @@ unsafe impl Send for Device {}
 impl Device {
     /// Opens the radio with this serial number (0: the first one).
     pub fn open(serial: u64) -> Result<Device, String> {
-        let api = api().map_err(|e| format!("libairspyhf is not installed ({e})"))?;
+        let api = api()?;
         let mut r = reg();
         let mut p: *mut Dev = std::ptr::null_mut();
         // SAFETY: p receives the handle
@@ -242,6 +249,13 @@ impl Device {
     pub fn set_samplerate(&mut self, hz: u32) -> Result<(), String> {
         // SAFETY: an open handle
         Self::check(&format!("sample rate {hz}"), unsafe { (self.api.set_samplerate)(self.dev.0, hz) })
+    }
+
+    /// The rate in use has a low IF: its lowest LO is lower, and the LO is on
+    /// the centre (false when the library cannot tell).
+    pub fn is_low_if(&mut self) -> bool {
+        // SAFETY: an open handle
+        self.api.is_low_if.is_some_and(|f| unsafe { f(self.dev.0) } > 0)
     }
 
     /// Tunes to the Hz (the library's fine tuning when it has it).
@@ -294,9 +308,28 @@ impl Device {
         Ok(())
     }
 
-    /// The attenuator step 0..8 (6 dB each).
+    /// The attenuation of each step of the attenuator in dB. Empty when the
+    /// library cannot tell (too old).
+    pub fn att_steps(&mut self) -> Vec<f32> {
+        let Some(f) = self.api.get_att_steps else {
+            return Vec::new();
+        };
+        let mut n = 0u32;
+        // SAFETY: with len 0 the library writes the count, a uint32_t
+        if unsafe { f(self.dev.0, (&raw mut n).cast(), 0) } != 0 || !(1..=256).contains(&n) {
+            return Vec::new();
+        }
+        let mut v = vec![0f32; n as usize];
+        // SAFETY: the buffer holds n floats, as told
+        if unsafe { f(self.dev.0, v.as_mut_ptr().cast(), n) } != 0 {
+            return Vec::new();
+        }
+        v
+    }
+
+    /// The attenuator step, an index in the list of [`Device::att_steps`].
     pub fn set_att(&mut self, step: u8) -> Result<(), String> {
-        self.u8_call("attenuator", self.api.set_hf_att, step.min(8))
+        self.u8_call("attenuator", self.api.set_hf_att, step)
     }
 
     /// The +6 dB preamp. The driver passes only the user's own choice.
@@ -318,6 +351,8 @@ impl Device {
         let Some(f) = self.api.set_bias_tee else {
             return Err("libairspyhf: this library cannot switch antenna power".into());
         };
+        // before the call: also after a failed one it goes off at the end
+        self.bias |= on;
         // SAFETY: an open handle
         Self::check("antenna power", unsafe { f(self.dev.0, i8::from(on)) })?;
         self.bias = on;
@@ -377,5 +412,52 @@ impl Drop for Device {
             let mut r = reg();
             r.open = r.open.saturating_sub(1);
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_sink_hears_of_lost_samples() {
+        let seen = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let s2 = seen.clone();
+        let sink: IqSink = Box::new(move |s, lost| s2.lock().unwrap().push((s.len(), lost)));
+        let ctx = Ctx { sink: Mutex::new(sink) };
+        let mut samples = [Complex32::default(); 4];
+        for dropped_samples in [0, 8, 0, 4] {
+            let mut t = Transfer {
+                device: std::ptr::null_mut(),
+                ctx: (&raw const ctx).cast_mut().cast(),
+                samples: samples.as_mut_ptr(),
+                sample_count: 4,
+                dropped_samples,
+            };
+            // SAFETY: ctx and the samples live, with the count told
+            assert_eq!(unsafe { on_samples(&mut t) }, 0);
+        }
+        assert_eq!(*seen.lock().unwrap(), [(4, 0), (4, 8), (4, 0), (4, 4)]);
+    }
+
+    /// The library functions by name, so that a new one is looked at. None of
+    /// them writes the radio's flash (`airspyhf_flash_configuration`).
+    #[test]
+    fn only_harmless_library_functions_are_loaded() {
+        let src = include_str!("airspyhf.rs");
+        let mut names: Vec<&str> = ["req!(\"airspyhf_", "opt!(\"airspyhf_"]
+            .iter()
+            .flat_map(|m| src.split(m).skip(1).filter_map(|t| t.split(['"', '\\']).next()))
+            .filter(|n| !n.is_empty())
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        let want = [
+            "close", "get_att_steps", "get_bias_tee_count", "get_calibration", "get_samplerates", "is_low_if",
+            "is_streaming", "list_devices", "open", "open_sn", "set_bias_tee", "set_calibration", "set_freq", "set_freq_double",
+            "set_hf_agc", "set_hf_agc_threshold", "set_hf_att", "set_hf_lna", "set_samplerate", "start", "stop",
+            "version_string_read",
+        ];
+        assert_eq!(names, want);
     }
 }

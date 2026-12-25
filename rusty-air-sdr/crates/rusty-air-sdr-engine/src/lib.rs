@@ -225,6 +225,8 @@ pub struct Snapshot {
     pub fft_auto: bool,
     /// Increments each time `spectrum` is new (the waterfall adds a row then).
     pub spectrum_seq: u64,
+    /// The part of `spectrum` between the filter edges of the radio, Hz from `center` (`SourceControls::usable_hz`).
+    pub usable: Option<(Hz, Hz)>,
     /// A finer spectrum of the part a zoomed-in plot shows (`Command::SetSpectrumView`).
     pub detail: Option<Arc<SpectrumDetail>>,
     /// Signals that the long average of the spectrum shows, also those too
@@ -238,9 +240,8 @@ pub struct Snapshot {
     pub status: RxStatus,
     /// The status of the tuned receiver as it gave it.
     pub receiver_status: RxStatus,
-    /// The decode margin of the tuned mode: the dB to spare over the SNR
-    /// that the mode needs (None: the mode has no known threshold, or
-    /// there is no SNR to compare).
+    /// The decode margin of the tuned mode: the dB to spare over the SNR that the mode needs (None: the mode has
+    /// no known threshold, or there is no SNR to compare).
     pub margin: Option<margin::Margin>,
     /// Decodes since the last start: of the receiver, the second mode and the injected ones (whole span, other threads).
     pub decodes: u64,
@@ -299,8 +300,7 @@ pub struct Snapshot {
     pub cleanup: CleanupState,
     /// The radio settings in use (`Command::SetRadioSettings`).
     pub radio: RadioSettings,
-    /// The radio's own frequency (`center` is the antenna frequency; they
-    /// differ when a converter is in use).
+    /// The radio's own frequency (`center` is the antenna frequency; they differ when a converter is in use).
     pub radio_center: Hz,
     /// The rate chosen (`Command::SetSampleRate`); None = Auto.
     pub rate_request: Option<f64>,

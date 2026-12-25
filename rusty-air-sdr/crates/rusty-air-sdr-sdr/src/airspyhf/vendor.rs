@@ -34,14 +34,32 @@ pub fn parse_serial(s: &str) -> Result<u64> {
         .map_err(|_| Error::Format(format!("Airspy HF+: serial={s} is not a hex serial number")))
 }
 
+/// The serial number of the radio `i` when the user names none: the one that
+/// the Radio list shows (`listed`, in the order of USB) when the library sees
+/// it too, else the library's own (`seen`). 0, the library's first, when it
+/// lists nothing (it leaves out a radio in use).
+fn unnamed(i: usize, listed: &[String], seen: &[u64]) -> Result<u64> {
+    let shown = listed.get(i).and_then(|s| parse_serial(s).ok());
+    match shown.filter(|s| seen.contains(s)).or_else(|| seen.get(i).copied()) {
+        Some(s) => Ok(s),
+        None if i == 0 => Ok(0),
+        None => Err(Error::Device(format!(
+            "Airspy HF+: libairspyhf sees {} radio(s); there is no index={i}",
+            seen.len()
+        ))),
+    }
+}
+
 /// An Airspy HF+ receiving through libairspyhf.
 pub struct AirspyHfLibSource {
     dev: lib::Device,
     feed: Arc<Feed>,
     cfg: HfConfig,
     rate: f64,
+    low_if: bool,
     center: Hz,
     has_bias: bool,
+    att_steps: Vec<f32>,
 }
 
 /// Opens the HF+ that `args` names through libairspyhf.
@@ -54,17 +72,8 @@ pub fn open(args: &Args, rate: f64) -> Result<AirspyHfLibSource> {
         Some(s) => parse_serial(s)?,
         None => {
             let i = args.num_or("index", 0.0)?.max(0.0) as usize;
-            if i == 0 {
-                0
-            } else {
-                let all = lib::list();
-                *all.get(i).ok_or_else(|| {
-                    Error::Device(format!(
-                        "Airspy HF+: libairspyhf sees {} radio(s); there is no index={i}",
-                        all.len()
-                    ))
-                })?
-            }
+            let listed: Vec<String> = crate::usb::find(&IDS).into_iter().map(|f| f.serial).collect();
+            unnamed(i, &listed, &lib::list())?
         }
     };
     let mut d = lib::Device::open(serial).map_err(dev)?;
@@ -72,6 +81,7 @@ pub fn open(args: &Args, rate: f64) -> Result<AirspyHfLibSource> {
     let (_, r) = crate::airspy::pick_rate(&rates, cfg.rate)
         .ok_or_else(|| Error::Device("Airspy HF+: libairspyhf lists no sample rates".into()))?;
     d.set_samplerate(r).map_err(dev)?;
+    let low_if = d.is_low_if();
     // the radio's own calibration, then the user's ppm on top (this
     // session only: nothing is written to the radio)
     let ppb = d.calibration() - (cfg.ppm * 1000.0).round() as i32;
@@ -79,11 +89,13 @@ pub fn open(args: &Args, rate: f64) -> Result<AirspyHfLibSource> {
         d.set_calibration(ppb).map_err(dev)?;
     }
     d.set_freq(cfg.center).map_err(dev)?;
+    let att_steps = proto::usable_att_steps(d.att_steps());
     match cfg.agc {
         Some(high) => d.set_agc(Some(high)).map_err(dev)?,
         None => {
             d.set_agc(None).map_err(dev)?;
-            d.set_att(att_for(cfg.gain, cfg.preamp).0).map_err(dev)?;
+            d.set_att(att_for(&att_steps, cfg.gain).0 as u8)
+                .map_err(dev)?;
         }
     }
     // off unless the user asked for it, whatever the radio was left in
@@ -91,6 +103,11 @@ pub fn open(args: &Args, rate: f64) -> Result<AirspyHfLibSource> {
     let has_bias = d.has_bias_tee();
     if cfg.bias && has_bias {
         d.set_bias_tee(true).map_err(dev)?;
+    } else if has_bias
+        // the radio may still have it on from another program
+        && let Err(e) = d.set_bias_tee(false)
+    {
+        log::warn!("{e}");
     }
     let version = d.version();
     let name = if serial == 0 {
@@ -104,15 +121,17 @@ pub fn open(args: &Args, rate: f64) -> Result<AirspyHfLibSource> {
     }
     let feed = Feed::new(name, feed::DEFAULT_QUEUE);
     let f = feed.clone();
-    d.start(Box::new(move |s: &[Complex32]| f.push(s)))
+    d.start(Box::new(move |s: &[Complex32], lost| f.push_after(lost, s)))
         .map_err(dev)?;
     Ok(AirspyHfLibSource {
         dev: d,
         feed,
         rate: f64::from(r),
+        low_if,
         center: cfg.center,
         cfg,
         has_bias,
+        att_steps,
     })
 }
 
@@ -151,10 +170,11 @@ impl Source for AirspyHfLibSource {
             }
             Some(db) => {
                 self.dev.set_agc(None).map_err(dev)?;
-                self.dev
-                    .set_att(att_for(db, self.cfg.preamp).0)
-                    .map_err(dev)?;
+                // off now, also when the attenuator fails
                 self.cfg.agc = None;
+                self.dev
+                    .set_att(att_for(&self.att_steps, db).0 as u8)
+                    .map_err(dev)?;
                 self.cfg.gain = db;
             }
         }
@@ -179,6 +199,8 @@ impl Source for AirspyHfLibSource {
             bias_tee: self.has_bias,
             amp: true,
             amp_on: self.cfg.preamp,
+            // the library puts the LO where the own driver does
+            usable_hz: band::usable_hz(self.rate, self.low_if, tuning(self.center, 0, self.low_if).1),
             ..Default::default()
         }
     }
@@ -197,9 +219,13 @@ impl Source for AirspyHfLibSource {
     fn describe(&self) -> String {
         let g = match self.cfg.agc {
             Some(h) => format!("AGC {}", if h { "high" } else { "low" }),
-            None => format!("gain {} dB", self.cfg.gain),
+            None => format!("gain {} dB", att_for(&self.att_steps, self.cfg.gain).1),
         };
         self.feed.describe(&format!("{} kHz, {g}", self.rate / 1e3))
+    }
+
+    fn notes(&self) -> Vec<String> {
+        self.feed.loss_note()
     }
 }
 
@@ -215,6 +241,19 @@ mod tests {
         );
         assert_eq!(parse_serial("1f").unwrap(), 0x1f);
         assert!(parse_serial("xyz").is_err());
+    }
+
+    #[test]
+    fn a_radio_without_a_name_is_the_listed_one() {
+        let listed = ["AIRSPYHF SN:00000000000000B2".to_owned(), "AIRSPYHF SN:00000000000000A1".to_owned()];
+        // the library has another order
+        assert_eq!(unnamed(0, &listed, &[0xa1, 0xb2]).unwrap(), 0xb2);
+        assert_eq!(unnamed(1, &listed, &[0xa1, 0xb2]).unwrap(), 0xa1);
+        // no serial from USB, a radio that the library does not see, none at all
+        assert_eq!(unnamed(0, &[String::new()], &[0xa1]).unwrap(), 0xa1);
+        assert_eq!(unnamed(0, &listed, &[0xa1]).unwrap(), 0xa1);
+        assert_eq!(unnamed(0, &listed, &[]).unwrap(), 0);
+        assert!(unnamed(2, &listed, &[0xa1, 0xb2]).is_err());
     }
 
     #[test]

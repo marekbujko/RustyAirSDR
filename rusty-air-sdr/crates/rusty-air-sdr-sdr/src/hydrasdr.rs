@@ -12,11 +12,12 @@
 //! Arguments as the own driver: `serial=`, `gain=`, `gainmode=`, `lna=`,
 //! `mixer=`, `vga=`, `bias=on`, `port=ant|cable1|cable2` (RFOne), `ppm=`, `freq=`.
 
-use crate::airspy::{self, AirspyConfig, AirspyGain, Board, hydra, pick_rate, stages_for};
+use crate::airspy::stages::{GainPort, Stage};
+use crate::airspy::{self, AirspyConfig, AirspyGain, Board, hydra, pick_rate};
 use crate::args::Args;
 use crate::feed::{DEFAULT_QUEUE, Feed};
 use crate::usb::Found;
-use rusty_air_sdr_core::{Complex32, Error, GainStage, Hz, Result, Source};
+use rusty_air_sdr_core::{Complex32, Error, GainStage, Hz, Result, Source, SourceControls};
 use rusty_air_sdr_hydrasdr::{Device, Lib};
 use std::sync::Arc;
 
@@ -97,8 +98,8 @@ fn open_board(board: Board, a: &Args, rate: f64) -> Result<HydraLibSource> {
         .ok_or_else(|| Error::Device(format!("{label}: {} lists no sample rates", lib.name())))?;
     d.set_samplerate(r).map_err(dev)?;
     if board == Board::HydraSdr {
-        if cfg.bias && cfg.port != 0 {
-            log::warn!("HydraSDR: antenna power is on the ANT input only; left off");
+        if cfg.bias && !airspy::has_bias_tee(&cfg) {
+            log::warn!("{}; left off", airspy::NO_BIAS_HERE);
             cfg.bias = false;
         }
         d.set_port(cfg.port).map_err(dev)?;
@@ -107,9 +108,14 @@ fn open_board(board: Board, a: &Args, rate: f64) -> Result<HydraLibSource> {
     }
     d.set_freq(airspy::freq_word(cfg.center, cfg.ppm))
         .map_err(dev)?;
-    gain(&mut d, cfg.gain)?;
+    cfg.gain.apply(&mut d)?;
     if cfg.bias {
         d.set_bias(true).map_err(dev)?;
+    } else if d.has_bias()
+        // the radio may still have it on from another program
+        && let Err(e) = d.set_bias(false)
+    {
+        log::warn!("{e}");
     }
     let version = d.version();
     let tail = format!("{serial:016X}");
@@ -127,7 +133,7 @@ fn open_board(board: Board, a: &Args, rate: f64) -> Result<HydraLibSource> {
     }
     let feed = Feed::new(name, DEFAULT_QUEUE);
     let f = feed.clone();
-    d.start(Box::new(move |s: &[Complex32]| f.push(s)))
+    d.start(Box::new(move |s: &[Complex32], lost| f.push_after(lost, s)))
         .map_err(dev)?;
     Ok(HydraLibSource {
         dev: d,
@@ -138,40 +144,23 @@ fn open_board(board: Board, a: &Args, rate: f64) -> Result<HydraLibSource> {
     })
 }
 
-fn gain(d: &mut Device, g: AirspyGain) -> Result<()> {
-    match g {
-        AirspyGain::Auto => d.set_agc(5),
-        AirspyGain::Step { step, sensitivity } => {
-            let (l, m, v) = stages_for(step, sensitivity);
-            d.set_stages(l, m, v)
+impl GainPort for Device {
+    fn set_value(&mut self, stage: Stage, v: u8) -> Result<()> {
+        match stage {
+            Stage::Lna => self.set_lna_gain(v),
+            Stage::Mixer => self.set_mixer_gain(v),
+            Stage::Vga => self.set_vga_gain(v),
         }
-        AirspyGain::Stages { lna, mixer, vga } => d.set_stages(lna, mixer, vga),
-    }
-    .map_err(dev)
-}
-
-impl HydraLibSource {
-    fn set_hydra_gain(&mut self, g: AirspyGain) -> Result<()> {
-        gain(&mut self.dev, g)?;
-        self.cfg.gain = g;
-        Ok(())
+        .map_err(dev)
     }
 
-    fn stage_values(&self) -> (u8, u8, u8) {
-        match self.cfg.gain {
-            AirspyGain::Auto => (8, 8, 5),
-            AirspyGain::Step { step, sensitivity } => stages_for(step, sensitivity),
-            AirspyGain::Stages { lna, mixer, vga } => (lna, mixer, vga),
+    fn set_agc(&mut self, stage: Stage, on: bool) -> Result<()> {
+        match stage {
+            Stage::Lna => self.set_lna_agc(on),
+            Stage::Mixer => self.set_mixer_agc(on),
+            Stage::Vga => Ok(()),
         }
-    }
-
-    pub fn set_bias_tee(&mut self, on: bool) -> Result<()> {
-        if on && self.cfg.board == Board::HydraSdr && self.cfg.port != 0 {
-            return Err(Error::Unsupported(
-                "HydraSDR: antenna power is on the ANT input only".into(),
-            ));
-        }
-        self.dev.set_bias(on).map_err(dev)
+        .map_err(dev)
     }
 }
 
@@ -205,54 +194,31 @@ impl Source for HydraLibSource {
                 sensitivity: false,
             },
         };
-        self.set_hydra_gain(g)
+        self.cfg.gain.change(g, &mut self.dev)
     }
 
     fn gain_stages(&self) -> Vec<GainStage> {
-        let (l, m, v) = self.stage_values();
-        let f = self.cfg.board.family();
-        vec![
-            GainStage::new(
-                &format!("{f}.lna"),
-                "LNA",
-                (0.0, 14.0),
-                1.0,
-                "",
-                f32::from(l),
-            ),
-            GainStage::new(
-                &format!("{f}.mixer"),
-                "Mixer",
-                (0.0, 15.0),
-                1.0,
-                "",
-                f32::from(m),
-            ),
-            GainStage::new(
-                &format!("{f}.vga"),
-                "VGA",
-                (0.0, 15.0),
-                1.0,
-                "",
-                f32::from(v),
-            ),
-        ]
+        self.cfg.gain.stages(self.cfg.board)
     }
 
     fn set_gain_stage(&mut self, key: &str, value: f32) -> Result<()> {
-        let stages = self.gain_stages();
-        let Some(st) = stages.iter().find(|s| s.key == key) else {
-            let b = self.cfg.board.label();
-            return Err(Error::Unsupported(format!("{b}: gain stage {key}")));
-        };
-        let x = st.snap(value) as u8;
-        let (mut lna, mut mixer, mut vga) = self.stage_values();
-        match key.rsplit('.').next() {
-            Some("lna") => lna = x,
-            Some("mixer") => mixer = x,
-            _ => vga = x,
+        let b = self.cfg.board;
+        self.cfg.gain.set_stage(&mut self.dev, b, key, value)
+    }
+
+    fn controls(&self) -> SourceControls {
+        SourceControls {
+            bias_tee: self.dev.has_bias() && airspy::has_bias_tee(&self.cfg),
+            ..Default::default()
         }
-        self.set_hydra_gain(AirspyGain::Stages { lna, mixer, vga })
+    }
+
+    /// Antenna power. Only the user's own switch calls this.
+    fn set_bias_tee(&mut self, on: bool) -> Result<()> {
+        if on && !airspy::has_bias_tee(&self.cfg) {
+            return Err(Error::Unsupported(airspy::NO_BIAS_HERE.into()));
+        }
+        self.dev.set_bias(on).map_err(dev)
     }
 
     fn read(&mut self, out: &mut [Complex32]) -> Result<usize> {
@@ -271,18 +237,17 @@ impl Source for HydraLibSource {
     }
 
     fn describe(&self) -> String {
-        let (l, m, v) = self.stage_values();
-        let g = match self.cfg.gain {
-            AirspyGain::Auto => "AGC".to_owned(),
-            AirspyGain::Step { step, .. } => format!("gain {step}"),
-            AirspyGain::Stages { .. } => format!("LNA {l} mixer {m} VGA {v}"),
-        };
+        let g = self.cfg.gain.text();
         let port = match self.cfg.board {
             Board::HydraSdr => format!(", {}", hydra::PORTS[usize::from(self.cfg.port.min(2))]),
             Board::Airspy => String::new(),
         };
         self.feed
             .describe(&format!("{} Msps, {g}{port}", self.rate / 1e6))
+    }
+
+    fn notes(&self) -> Vec<String> {
+        self.feed.loss_note()
     }
 }
 

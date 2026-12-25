@@ -38,8 +38,8 @@ pub fn gain_slider(ui: &mut Ui, s: &mut Settings, now: Option<f32>) -> egui::Res
 
 /// One slider for each gain stage, as rows of a two-column grid (name,
 /// slider), in the place of the one Gain slider. With automatic gain they
-/// show what the radio has. The first change by hand keeps the other
-/// stages where they are.
+/// show what the radio has ("auto" where the radio does not tell). The first
+/// change by hand keeps the other stages where they are.
 pub fn stage_rows(ui: &mut Ui, s: &mut Settings, stages: &[GainStage]) {
     let mut changed = None;
     for st in stages {
@@ -49,20 +49,29 @@ pub fn stage_rows(ui: &mut Ui, s: &mut Settings, stages: &[GainStage]) {
         };
         ui.weak(&st.label);
         let unit = if st.unit.is_empty() { String::new() } else { format!(" {}", st.unit) };
-        let slider = egui::Slider::new(&mut v, st.min..=st.max).step_by(f64::from(st.step)).suffix(unit);
-        let hover = if st.unit.is_empty() {
+        // a value the user set goes to the radio: until then the radio's AGC has the stage
+        let by_radio = st.auto && (s.gain_auto || !s.stage_gains.contains_key(&st.key));
+        let mut slider = egui::Slider::new(&mut v, st.min..=st.max).step_by(f64::from(st.step)).suffix(unit);
+        if by_radio {
+            slider = slider.custom_formatter(|_, _| "auto".to_owned());
+        }
+        let hover = if by_radio {
+            format!("{} of the radio: its own automatic gain sets it and does not tell the value", st.label)
+        } else if st.unit.is_empty() {
             format!("{} of the radio, in the steps of its chip ({} is the most gain)", st.label, st.max)
         } else {
             format!("{} of the radio, in steps of {} {}", st.label, st.step, st.unit)
         };
-        let r = ui.add_enabled(!s.gain_auto, slider).on_hover_text(hover).on_disabled_hover_text("Set Auto gain to Off to set this stage");
+        let off = if by_radio { hover.clone() + ". " } else { String::new() } + "Set Auto gain to Off to set this stage";
+        let r = ui.add_enabled(!s.gain_auto, slider).on_hover_text(hover).on_disabled_hover_text(off);
         if r.changed() {
             changed = Some((st.key.clone(), v));
         }
         ui.end_row();
     }
     if let Some((key, v)) = changed {
-        for st in stages {
+        // not those of the radio's AGC: their value is not known
+        for st in stages.iter().filter(|st| !st.auto) {
             s.stage_gains.entry(st.key.clone()).or_insert(st.value);
         }
         s.stage_gains.insert(key, v);

@@ -45,6 +45,8 @@ mod save_note;
 mod right_tabs;
 #[path = "mobile_popup_tests.rs"]
 mod popups;
+#[path = "mobile_fav_tests.rs"]
+mod favourites;
 
 const PHONE: egui::Vec2 = vec2(390.0, 800.0);
 

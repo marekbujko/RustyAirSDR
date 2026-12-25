@@ -69,12 +69,14 @@ pub(super) fn filter(items: &[Item], query: &str) -> Vec<Item> {
 }
 
 impl RustyAirSdrApp {
-    /// Every command, tab, window and mode.
-    pub(super) fn palette_items(&self) -> Vec<Item> {
+    /// Every command, tab, window and mode, the favourite modes before the others.
+    pub(super) fn palette_items(&self, ctx: &egui::Context) -> Vec<Item> {
         let mut v: Vec<Item> = Cmd::ALL.iter().map(|c| Item { kind: "Command", name: c.name().to_owned(), action: Action::Cmd(*c) }).collect();
         v.extend(Workspace::ALL.iter().map(|w| Item { kind: "Tab", name: w.name().to_owned(), action: Action::Workspace(*w) }));
         v.extend(self.panels.iter().filter(|p| p.in_menu()).map(|p| Item { kind: "Window", name: p.title().to_owned(), action: Action::Panel(p.id().to_owned()) }));
-        v.extend(rusty_air_sdr_modes::registry::all().iter().map(|d| Item { kind: "Mode", name: d.info.name.to_owned(), action: Action::Mode(d.info.id) }));
+        let mut modes: Vec<_> = rusty_air_sdr_modes::registry::all().iter().collect();
+        modes.sort_by_key(|d| !crate::widgets::fav_modes::is_favourite(ctx, d.info.id));
+        v.extend(modes.into_iter().map(|d| Item { kind: "Mode", name: d.info.name.to_owned(), action: Action::Mode(d.info.id) }));
         v
     }
 
@@ -95,7 +97,7 @@ impl RustyAirSdrApp {
         if !self.extras.palette.open {
             return;
         }
-        let rows = filter(&self.palette_items(), &self.extras.palette.query);
+        let rows = filter(&self.palette_items(ctx), &self.extras.palette.query);
         let mut run = None;
         let mut close = ctx.input(|i| i.key_pressed(Key::Escape));
         let p = &mut self.extras.palette;

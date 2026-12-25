@@ -10,6 +10,7 @@
 use crate::app::{RustyAirSdrApp, Options};
 use crate::save_note::SaveNote;
 use crate::settings_file::SettingsFile;
+use crate::widgets::fav_modes;
 use egui::{Panel, Ui};
 use rusty_air_sdr_store::saves;
 use std::time::{Duration, Instant};
@@ -70,6 +71,9 @@ impl Receivers {
         crate::android::add_plugins(&ctx);
         let mut store = opts.store.take();
         let st = store.as_ref().map(|s| s as &dyn eframe::Storage);
+        if let Some(st) = st {
+            fav_modes::load(&ctx, st);
+        }
         let first = RustyAirSdrApp::with_id(&ctx, st, opts, 1);
         let mask = st
             .and_then(|st| crate::settings_load::text(st, OPEN_KEY, crate::settings_load::OLD_OPEN_KEY))
@@ -147,6 +151,7 @@ impl Receivers {
         }
         let mask = self.apps.iter().filter(|a| a.rx_id > 1).fold(0u32, |m, a| m | 1 << a.rx_id);
         eframe::set_value(store, OPEN_KEY, &mask);
+        fav_modes::save(&self.ctx, store);
         if let Some(e) = eframe {
             store.take_window(e);
         }

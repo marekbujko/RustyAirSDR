@@ -193,9 +193,11 @@ impl FunCubeSource {
         let mut s = FunCubeSource::with_parts(link, Box::new(audio), model, path)?;
         s.ppm = a.num_or("ppm", 0.0)?.clamp(-500.0, 500.0);
         s.set_bias_tee(a.flag_or("bias", false)?)?;
-        if a.get("gain").is_some() {
-            s.set_gain(Some(a.num_or("gain", 0.0)? as f32))?;
-        }
+        // without a gain the default one, not what the program before left
+        s.set_gain(match a.get("gain") {
+            Some(_) => Some(a.num_or("gain", 0.0)? as f32),
+            None => None,
+        })?;
         if let Some(fr) = a.get("freq") {
             let hz = a.num_or("freq", 0.0)?;
             if hz > 0.0 {

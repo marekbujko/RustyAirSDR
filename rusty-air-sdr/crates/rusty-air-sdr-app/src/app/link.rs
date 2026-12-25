@@ -36,6 +36,10 @@ impl RustyAirSdrApp {
             audio_device: self.s.audio_device.clone(),
             unpaced: false,
         };
+        if self.sent.source.as_ref().is_some_and(|old| *old != source) {
+            // the source form changed while no engine ran
+            self.forget_power_switches();
+        }
         self.engine = EngineSlot::spawn(cfg, start_now);
         self.tune_seq = 0;
         self.sent = Sent {
@@ -141,6 +145,20 @@ impl RustyAirSdrApp {
         }
     }
 
+    /// Another radio: the switches of the amp and of the antenna power were for
+    /// the old one.
+    fn forget_power_switches(&mut self) {
+        // Nothing is sent: the new radio opens with its own default (off unless
+        // its arguments say on), and the switch shows it from the snapshot.
+        self.s.rf_amp = false;
+        self.sent.rf_amp = None;
+        // the same for antenna power: DC on another radio's antenna
+        // socket only when the user turns it on there
+        self.s.bias_tee = false;
+        self.s.bias_tee_radio = None;
+        self.sent.bias_tee = None;
+    }
+
     /// Send the source form to the engine (or show what is wrong with it).
     pub(super) fn apply_source(&mut self) {
         match self.s.source.to_kind() {
@@ -157,16 +175,7 @@ impl RustyAirSdrApp {
                     self.sent.center = None;
                 }
                 if self.sent.source.as_ref().is_some_and(|old| *old != k) {
-                    // another radio: the amp switch was for the old one. Nothing is
-                    // sent: the new radio opens with its own default (off unless its
-                    // arguments say on), and the switch shows it from the snapshot.
-                    self.s.rf_amp = false;
-                    self.sent.rf_amp = None;
-                    // the same for antenna power: DC on another radio's antenna
-                    // socket only when the user turns it on there
-                    self.s.bias_tee = false;
-                    self.s.bias_tee_radio = None;
-                    self.sent.bias_tee = None;
+                    self.forget_power_switches();
                 }
                 if self.engine.is_ok() && self.send(Command::SetSource(k.clone())) {
                     // a KiwiSDR, OpenWebRX ... server goes to the top of the saved
@@ -175,6 +184,7 @@ impl RustyAirSdrApp {
                     self.sent.source = Some(k);
                     self.waterfall.clear();
                     self.spectrum.reset_peak();
+                    self.spectrum.new_source();
                 }
             }
             Err(e) => self.source_error = Some(e),
@@ -250,9 +260,14 @@ impl RustyAirSdrApp {
         // gain and ppm go to the device: at most 5 per second while a slider moves
         let device_ready = self.last_device_send.is_none_or(|t| t.elapsed() >= DEVICE_PERIOD);
         let stages = self.pending_stages();
-        let device_pending = self.sent.gain != Some(s.gain()) || self.sent.ppm != Some(s.ppm) || !stages.is_empty();
+        // automatic gain is sent only after a gain by hand: a radio opens with it by itself, unless its arguments say
+        // another gain, which must stay
+        let gain_pending = self.sent.gain != Some(s.gain()) && (s.gain().is_some() || self.sent.gain.is_some());
+        let device_pending = gain_pending || self.sent.ppm != Some(s.ppm) || !stages.is_empty();
         if device_pending && device_ready {
-            push!(gain, s.gain(), Command::SetGain(s.gain()));
+            if gain_pending {
+                push!(gain, s.gain(), Command::SetGain(s.gain()));
+            }
             for (key, value) in stages {
                 if self.send(Command::SetGainStage { key: key.clone(), value }) {
                     match value {

@@ -10,12 +10,15 @@ mod rds_demod;
 mod ssb;
 mod voice;
 mod wfm;
+mod wfm_afc;
 mod wfm_blend;
 
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod tests_afc;
+#[cfg(test)]
+mod tests_afc_air;
 
 pub use generator::{
     AM_TONE_HZ, AmGenerator, FmGenConfig, FmGenerator, NfmGenerator, SSB_TONES_HZ, SsbGenerator,

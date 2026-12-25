@@ -102,6 +102,9 @@ impl RustyAirSdrApp {
             self.more.scroll_once("tuner", &r.header_response);
             mark_section(ui, Anchor::Tuning, &r);
             let r = CollapsingHeader::new(RichText::new("Mode").strong()).default_open(true).show(ui, |ui| {
+                if self.mobile.on {
+                    crate::widgets::phone_bar::touch_sized(ui);
+                }
                 tune_toggle(ui, &mut self.s.mode_tunes);
                 if mode_tree(ui, &mut self.s.mode, &mut self.mode_search, false) {
                     self.mode_picked_now(ui.ctx());
@@ -116,8 +119,10 @@ impl RustyAirSdrApp {
 
     fn source_part(&mut self, ui: &mut Ui) {
         let pending = self.engine.is_ok() && self.s.source.to_kind().ok() != self.sent.source;
+        let open = self.snap.running && !self.snap.starting && !self.snap.failed && !pending;
         let err = self.source_error.clone();
-        let out = source_section(ui, &mut self.s, &mut self.source_ui, pending, err.as_deref());
+        self.source_ui.lists.source_failed(self.snap.failed);
+        let out = source_section(ui, &mut self.s, &mut self.source_ui, open, pending, err.as_deref());
         if out.browse_file {
             self.open_file();
         }

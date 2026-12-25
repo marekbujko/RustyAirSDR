@@ -8,7 +8,7 @@
 use rusty_air_sdr_core::{Complex32, Error, Result};
 use rusty_air_sdr_source::SampleQueue;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -20,6 +20,9 @@ pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// Default queue size: about one second at 2 Msps.
 pub const DEFAULT_QUEUE: usize = 1 << 21;
 
+/// How long a loss of samples is shown.
+const LOSS_NOTE: Duration = Duration::from_secs(10);
+
 /// The state the reader thread and the source share.
 pub struct Feed {
     /// The radio's name, for messages.
@@ -27,8 +30,15 @@ pub struct Feed {
     pub queue: SampleQueue,
     down: Mutex<Option<String>>,
     stop: AtomicBool,
-    /// Blocks or packets that the radio lost (sequence gaps), when it tells.
+    ending: AtomicBool,
+    /// What the radio or its library lost, when it tells: samples for the
+    /// Airspy family, blocks or packets (sequence gaps) for the others.
     pub lost: AtomicU64,
+    /// What the queue had dropped at the first `read`: until then the program
+    /// was still starting, and nothing was missed.
+    unread: OnceLock<u64>,
+    /// The loss last noted, and when it grew.
+    loss_seen: Mutex<(u64, Option<Instant>)>,
 }
 
 impl Feed {
@@ -38,7 +48,10 @@ impl Feed {
             queue: SampleQueue::new(capacity),
             down: Mutex::new(None),
             stop: AtomicBool::new(false),
+            ending: AtomicBool::new(false),
             lost: AtomicU64::new(0),
+            unread: OnceLock::new(),
+            loss_seen: Mutex::new((0, None)),
         })
     }
 
@@ -46,6 +59,35 @@ impl Feed {
     pub fn push(&self, s: &[Complex32]) {
         if !s.is_empty() {
             self.queue.push(s);
+        }
+    }
+
+    /// Adds the samples of a maker's library, which lost `lost` before them.
+    pub fn push_after(&self, lost: u64, s: &[Complex32]) {
+        self.lost.fetch_add(lost, Ordering::Relaxed);
+        self.push(s);
+    }
+
+    /// `Source::notes` of a radio whose `lost` counts samples: that some never
+    /// reached the receivers. Gone [`LOSS_NOTE`] after the last one: a short
+    /// pause (a new mode, another sound output) is not a lasting fault.
+    pub fn loss_note(&self) -> Vec<String> {
+        self.loss_note_at(Instant::now())
+    }
+
+    fn loss_note_at(&self, now: Instant) -> Vec<String> {
+        let unread = self.unread.get().copied();
+        let queue = unread.map_or(0, |u| self.queue.dropped().saturating_sub(u));
+        let n = self.lost.load(Ordering::Relaxed).saturating_add(queue);
+        let mut seen = lock(&self.loss_seen);
+        if n > seen.0 {
+            *seen = (n, Some(now));
+        }
+        match seen.1 {
+            Some(t) if now.saturating_duration_since(t) < LOSS_NOTE => vec![format!(
+                "Samples lost a moment ago ({n} since the start): the computer did not keep up with the radio"
+            )],
+            _ => Vec::new(),
         }
     }
 
@@ -69,12 +111,19 @@ impl Feed {
         self.stop.load(Ordering::Relaxed)
     }
 
+    /// The driver switches the radio off now, before the stream: an error of
+    /// the stream is then no fault.
+    pub fn expect_end(&self) {
+        self.ending.store(true, Ordering::Release);
+    }
+
     pub fn request_stop(&self) {
         self.stop.store(true, Ordering::Relaxed);
     }
 
     /// `Source::read`: queued samples, else the stop reason as `Error::Device`.
     pub fn read(&self, out: &mut [Complex32]) -> Result<usize> {
+        self.unread.get_or_init(|| self.queue.dropped());
         let n = self.queue.pop_into(out);
         if n == 0
             && let Some(why) = self.down()
@@ -153,7 +202,9 @@ impl Reader {
                     feed.push(&out);
                 });
                 if let Err(why) = r {
-                    feed.fail(why);
+                    if !feed.ending.load(Ordering::Acquire) {
+                        feed.fail(why);
+                    }
                     return;
                 }
                 if got {
@@ -306,6 +357,53 @@ mod tests {
         let nan = f32::NAN.to_le_bytes();
         let v = all(cf32_converter(), &[nan, 1f32.to_le_bytes()].concat(), 8);
         assert_eq!(v, vec![Complex32::new(0.0, 1.0)]);
+    }
+
+    /// Runs a reader until its stream has failed; true: `expect_end` first.
+    fn ended(expected: bool) -> Option<String> {
+        let (tx, rx) = mpsc::channel();
+        let feed = Feed::new("fake", 100);
+        let mut r = Reader::bytes(
+            Arc::clone(&feed),
+            "t",
+            Box::new(Chan(rx)),
+            cs8_converter(),
+            Duration::from_secs(5),
+        )
+        .unwrap();
+        if expected {
+            feed.expect_end();
+        }
+        drop(tx);
+        r.thread.take().unwrap().join().unwrap();
+        // after the failure: too late to hide it
+        feed.expect_end();
+        feed.down()
+    }
+
+    #[test]
+    fn an_error_is_hidden_only_after_our_own_stop() {
+        assert_eq!(ended(true), None);
+        assert_eq!(ended(false).as_deref(), Some("unplugged"));
+    }
+
+    #[test]
+    fn lost_samples_are_noted() {
+        let feed = Feed::new("fake", 100);
+        let mut buf = [Complex32::default(); 10];
+        // dropped before the first read: the program was still starting
+        feed.push(&[Complex32::default(); 150]);
+        feed.read(&mut buf).unwrap();
+        assert!(feed.loss_note().is_empty());
+        // 7 by the library, 30 by the queue (90 + 40 of 100)
+        feed.push_after(7, &[Complex32::default(); 40]);
+        let n = feed.loss_note();
+        assert!(n.len() == 1 && n[0].contains("37 since the start"), "{n:?}");
+        // it goes away by itself, and comes back with the next loss
+        let later = Instant::now() + LOSS_NOTE;
+        assert!(feed.loss_note_at(later).is_empty());
+        feed.push_after(5, &[]);
+        assert!(feed.loss_note_at(later)[0].contains("42 since"));
     }
 
     #[test]

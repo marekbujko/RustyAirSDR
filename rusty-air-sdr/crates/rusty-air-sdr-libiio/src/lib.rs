@@ -10,6 +10,7 @@
 //!
 //! libiio 1.x has another API; it is refused with a message that says so.
 
+use rusty_air_sdr_core::maker_lib::{MakerLib, error_text, here};
 use libloading::Library;
 use std::ffi::{CStr, CString, c_char, c_int, c_uint, c_void};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -77,17 +78,20 @@ fn names() -> Vec<String> {
 }
 
 fn load() -> Result<Api, String> {
-    let mut last = String::new();
+    let mut tried = Vec::new();
     for n in names() {
         // SAFETY: loading libiio runs its initialisers; it is a plain C library.
         match unsafe { Library::new(&n) } {
             Ok(lib) => return bind(lib),
-            Err(e) => last = format!("{n}: {e}"),
+            Err(e) => tried.push((n, error_text(&e))),
         }
     }
-    Err(format!(
-        "libiio is not installed (install libiio 0.x from Analog Devices: on Windows the libiio installer, on Linux the libiio0 package, on macOS libiio.pkg). Last try: {last}"
-    ))
+    let install = here(
+        "Install libiio 0.x: your distribution's libiio0 package.",
+        "Install libiio 0.x from Analog Devices (libiio.pkg).",
+        "Install libiio 0.x with the installer from Analog Devices.",
+    );
+    Err(MakerLib { name: "libiio", env: "RUSTY_AIR_SDR_LIBIIO", needs: "", install }.problem(&tried))
 }
 
 fn bind(lib: Library) -> Result<Api, String> {

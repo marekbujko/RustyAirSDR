@@ -98,8 +98,8 @@ fn levels_per_row_follow_each_rows_floor() {
     let mut row = vec![-100.0f32; 100];
     row[..10].fill(-110.0);
     row[50] = -60.0;
-    assert_eq!(row_floor(&row), Some(-100.0));
-    assert_eq!(row_floor(&[f32::NEG_INFINITY, f32::NAN]), None);
+    assert_eq!(floor_of(&row, ROW_SHARE), Some(-100.0));
+    assert_eq!(floor_of(&[f32::NEG_INFINITY, f32::NAN], ROW_SHARE), None);
     let per = WfLevels::PerRow { below: 3.0, span: 40.0 };
     assert_eq!(per.for_row(&row), (-103.0, -63.0));
     assert_eq!(WfLevels::Fixed(-1.0, 2.0).for_row(&row), (-1.0, 2.0));
@@ -219,4 +219,43 @@ fn a_speed_change_marks_where_the_old_rows_start() {
     w.set_row_rate(1, RowCombine::Peak);
     w.clear();
     assert_eq!(w.rows_since_speed_change(), None);
+}
+
+#[test]
+fn levels_per_row_leave_out_the_filter_edges() {
+    // 8 % on each side 45 dB under the noise (more than a tenth of the row in all)
+    let edged = |up: f32| -> Vec<f32> { (0..1000).map(|i| if (80..920).contains(&i) { up - 100.0 } else { up - 145.0 }).collect() };
+    let per = WfLevels::PerRow { below: 3.0, span: 40.0 };
+    let noise = |w: &Waterfall| w.lut[(3.0f32 / 40.0 * 255.0 + 0.5) as usize];
+    let mut w = Waterfall::default();
+    w.set_inner((0.08, 0.92));
+    w.shown = (0..1000, 500);
+    w.feed(&edged(0.0), 1, None);
+    w.render_row(w.ring.head(), per);
+    // the noise is the dark grain that it is without edges, and the edges are drawn (black)
+    assert_eq!((w.scratch[250], w.scratch[45]), (noise(&w), noise(&w)));
+    assert_eq!(w.scratch[10], w.lut[0]);
+    // a view of one edge and some of the band, and one of an edge only: its own floor
+    w.shown = (0..160, 160);
+    w.render_row(w.ring.head(), per);
+    assert_eq!(w.scratch[100], noise(&w));
+    w.shown = (0..70, 70);
+    w.render_row(w.ring.head(), per);
+    assert_eq!(w.scratch[10], noise(&w));
+    // a retune moves the old rows with their edges, also when the height changes
+    w.shift(300);
+    w.ring.set_height(40);
+    assert_eq!(w.ring.inner(w.ring.head()), (0.38, 1.22));
+    w.shown = (0..1000, 1000);
+    w.render_row(w.ring.head(), per);
+    assert_eq!((w.scratch[600], w.scratch[320]), (noise(&w), w.lut[0]));
+    // the finer history of a zoomed view knows where its part is in the band
+    let mut w = Waterfall::default();
+    w.set_inner((0.08, 0.92));
+    let db: Vec<f32> = (0..2000).map(|i| if i < 320 { -157.0 } else { -112.0 }).collect();
+    w.feed(&edged(0.0), 1, Some(DetailRow { db: &db, span: (0.0, 0.5), fft: 4000, fresh: true }));
+    w.fine_on = true;
+    w.shown = (0..1000, 1000);
+    w.render_row(w.active().head(), per);
+    assert_eq!((w.scratch[500], w.scratch[100]), (noise(&w), w.lut[0]));
 }

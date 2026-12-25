@@ -125,9 +125,11 @@ pub fn install_note(name: &str) -> String {
 }
 
 /// How to get libbladeRF.
-pub const INSTALL_HINT: &str = "bladeRF radios run through Nuand's libbladeRF: install it (Windows: Nuand's installer from \
-     https://www.nuand.com/win_installers/; Linux: the libbladerf2 / bladerf package; macOS: brew install libbladerf), \
-     then look for radios again";
+pub const INSTALL_HINT: &str = rusty_air_sdr_core::maker_lib::here(
+    "bladeRF radios run through Nuand's libbladeRF: install the libbladerf2 or bladerf package, then look for radios again",
+    "bladeRF radios run through Nuand's libbladeRF: run `brew install libbladerf`, then look for radios again",
+    "bladeRF radios run through Nuand's libbladeRF: install it with Nuand's installer (https://www.nuand.com/win_installers/), then look for radios again",
+);
 
 #[cfg(test)]
 mod tests {

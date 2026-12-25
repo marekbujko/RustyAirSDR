@@ -181,33 +181,36 @@ pub fn claim(device: &nusb::Device, iface: u8) -> Result<nusb::Interface, OpenEr
 /// What to do about an error opening or claiming a radio. `radio` is the
 /// word for the device in the text ("dongle", "radio").
 pub fn access_hint(e: &OpenError, radio: &str) -> String {
+    hint_for(e.kind, radio, cfg!(target_os = "android"), cfg!(windows))
+}
+
+fn hint_for(kind: Option<nusb::ErrorKind>, radio: &str, android: bool, windows: bool) -> String {
     use nusb::ErrorKind as K;
-    if cfg!(target_os = "android") {
-        return match e.kind {
+    // nusb: the interface, alternate setting or endpoint is not in the
+    // descriptors. A device that is gone is Disconnected.
+    if kind == Some(K::NotFound) {
+        return format!(
+            "this program does not know the USB layout of this {radio} (an error in the program, or a newer firmware); please report this message"
+        );
+    }
+    if android {
+        return match kind {
             Some(K::Busy) => format!("another app has the {radio} open; close it"),
-            Some(K::Disconnected | K::NotFound) => {
-                format!("the {radio} went away; connect it again")
-            }
+            Some(K::Disconnected) => format!("the {radio} went away; connect it again"),
             _ => format!("allow USB access for the {radio} and check the USB OTG cable"),
         };
     }
-    if cfg!(windows) {
-        return match e.kind {
-            Some(K::Busy) => format!("another program has the {radio} open; close it"),
-            // Windows says "access denied" both when another program has it and with a wrong driver
-            _ => format!(
-                "another program may have the {radio} open: close it; if none has, install the WinUSB driver with Zadig"
-            ),
-        };
-    }
-    match e.kind {
+    match kind {
+        Some(K::Disconnected) => format!("the {radio} went away; plug it in again"),
+        Some(K::Busy) if windows => format!("another program has the {radio} open; close it"),
+        // Windows says "access denied" both when another program has it and with a wrong driver
+        _ if windows => format!(
+            "another program may have the {radio} open: close it; if none has, install the WinUSB driver with Zadig"
+        ),
         Some(K::Busy) => format!("another program (or a kernel driver) has the {radio}; close it"),
         Some(K::PermissionDenied) => format!(
             "no access: install the udev rules (legacy/packaging/linux/60-onair-sdr.rules) and plug the {radio} in again"
         ),
-        Some(K::Disconnected | K::NotFound) => {
-            format!("the {radio} went away; plug it in again")
-        }
         _ => "check the USB connection and the driver".to_owned(),
     }
 }
@@ -233,5 +236,27 @@ mod tests {
             kind: None,
         };
         assert!(!access_hint(&e, "radio").is_empty());
+    }
+
+    #[test]
+    fn hints_fit_the_error() {
+        use nusb::ErrorKind as K;
+        for (android, windows) in [(false, false), (false, true), (true, false)] {
+            let hint = |k| hint_for(k, "radio", android, windows);
+            let t = hint(Some(K::NotFound));
+            assert!(t.contains("does not know") && t.contains("report"), "{t}");
+            assert!(!t.contains("Zadig") && !t.contains("another"), "{t}");
+            let t = hint(Some(K::Disconnected));
+            assert!(t.contains("went away") && !t.contains("Zadig"), "{t}");
+            assert!(hint(Some(K::Busy)).contains("another"));
+            for k in [
+                None,
+                Some(K::Other),
+                Some(K::Unsupported),
+                Some(K::PermissionDenied),
+            ] {
+                assert_eq!(hint(k).contains("Zadig"), windows, "{k:?}");
+            }
+        }
     }
 }
