@@ -191,6 +191,11 @@ impl RustyAirSdrApp {
         if self.can_retune() && self.snap.running && going && want.is_finite() && want > 0.0 { want } else { data.center }
     }
 
+    /// The tuned frequency as the screen shows it, also while the radio still goes to its centre.
+    pub(super) fn shown_channel(&self) -> Hz {
+        self.display_center(self.band()) + self.s.offset
+    }
+
     /// The band that the spectrum on the screen was made in, and its DC shift: the band of before, between a retune
     /// and the first frame after it.
     pub(super) fn picture(&self) -> (Band, Hz) {

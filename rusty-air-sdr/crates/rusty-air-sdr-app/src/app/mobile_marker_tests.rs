@@ -56,8 +56,8 @@ fn slow_moves_under_a_step_add_up() {
     for k in 1..=60 {
         r.finger(TouchPhase::Move, a + vec2(k as f32, 0.0));
     }
-    // a point is about 2 kHz; the first 6 points are not a drag yet
-    assert!(r.app.s.offset >= 75_000.0, "{}", r.app.s.offset);
+    // the way before egui calls it a drag counts too: the channel is under the finger
+    assert!((r.app.s.offset - hz(&r, 60.0)).abs() <= 12_500.0, "{} for {}", r.app.s.offset, hz(&r, 60.0));
     r.finger(TouchPhase::End, a + vec2(60.0, 0.0));
 }
 
@@ -123,6 +123,56 @@ fn the_marker_stays_on_the_screen() {
     let f = 100e6 + r.app.s.offset;
     assert_eq!(r.view(), view);
     assert!(f <= view.hi() && f > view.hi() - 10e3, "{f} in {view:?}");
+}
+
+#[test]
+fn past_the_edge_of_the_band_the_channel_stays_in_it() {
+    // the band's edge itself is out of it for the engine
+    for side in [-1.0, 1.0] {
+        let mut r = rig("nfm", 0.0);
+        r.app.s.zoom = 1.0;
+        r.run(vec![]);
+        r.run(vec![]);
+        let a = r.in_waterfall(100e6);
+        r.drag(a, a + vec2(side * 600.0, 0.0));
+        assert_eq!(r.app.s.offset, f64::from(side) * 1_195_000.0);
+        assert_eq!(r.app.s.center, 100e6);
+    }
+}
+
+#[test]
+fn a_wide_step_is_finer_in_a_narrow_view() {
+    // ADS-B steps 100 kHz, FM broadcast 10 kHz: more than the view here
+    for (mode, step, zoom) in [("adsb", 100_000.0, 16.0), ("fm", 10_000.0, 256.0)] {
+        let mut r = rig(mode, 0.0);
+        (r.app.s.tune_step, r.app.s.zoom) = (step, zoom);
+        r.run(vec![]);
+        r.run(vec![]);
+        let a = r.in_waterfall(100e6);
+        r.finger(TouchPhase::Start, a);
+        for k in 1..=100 {
+            r.finger(TouchPhase::Move, a + vec2(k as f32, 0.0));
+        }
+        r.finger(TouchPhase::End, a + vec2(100.0, 0.0));
+        let (got, want) = (r.app.s.offset, hz(&r, 100.0));
+        assert!((got - want).abs() <= hz(&r, 10.5), "{mode}: {got} for {want}");
+        // a round part of the step
+        assert_eq!(got % (step / 100.0), 0.0, "{mode}: {got}");
+        // a tap is on the step
+        r.tap(r.in_waterfall(100e6 + got) + vec2(-40.0, 0.0));
+        assert_eq!(r.app.s.offset % step, 0.0, "{mode}: {}", r.app.s.offset);
+    }
+}
+
+#[test]
+fn the_frequency_on_the_screen_does_not_jump_during_a_tune() {
+    let mut r = rig("nfm", 20_000.0);
+    r.app.s.source.kind = SourceType::RtlUsb;
+    // the user moved the centre and kept the channel; the radio is still on its way
+    (r.app.s.center, r.app.s.offset) = (100.01e6, 10_000.0);
+    assert_eq!(r.app.snap.center, 100e6);
+    assert_eq!((r.app.rx_hz(), r.app.readout_hz()), (100.02e6, 100.02e6));
+    assert_eq!(r.app.empty_text(crate::app::Tab::Decodes, ModeId("nfm")).channel, 100.02e6);
 }
 
 #[test]

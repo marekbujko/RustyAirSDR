@@ -89,7 +89,7 @@ pub fn parse_stat_cpu(text: &str) -> Option<f64> {
 impl RustyAirSdrApp {
     /// The tuned frequency.
     pub(crate) fn rx_hz(&self) -> f64 {
-        self.band().center + self.s.offset
+        self.shown_channel()
     }
 
     /// For the receiver row: the state, and "FM broadcast 98.000 MHz".

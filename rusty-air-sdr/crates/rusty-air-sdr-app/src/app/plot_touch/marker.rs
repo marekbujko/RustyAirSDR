@@ -7,7 +7,7 @@
 
 use super::super::RustyAirSdrApp;
 use super::super::central::Axis;
-use crate::format::snap_offset;
+use crate::format::{drag_step, snap_offset};
 use crate::widgets::spectrum::{Band, CHANNEL_COLOR};
 use egui::{Color32, Painter, PointerButton, Rect, Response, Stroke, StrokeKind, Ui, pos2, vec2};
 use rusty_air_sdr_core::Hz;
@@ -18,6 +18,10 @@ pub(in crate::app) const GRAB_X: f32 = 22.0;
 /// The handle: its size, and its distance from the bottom of the waterfall.
 const HANDLE: egui::Vec2 = vec2(34.0, 22.0);
 const HANDLE_UP: f32 = 10.0;
+/// A waterfall that is lower than this (a phone on its side) gets a smaller handle, nearer to its edge.
+const FULL_HANDLE_FROM: f32 = 160.0;
+/// A held marker moves in steps of at most this many points: a wide tuning step is divided when the view is zoomed in.
+const STEP_X: f64 = 20.0;
 
 /// What the finger that is down moves.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
@@ -27,7 +31,7 @@ pub(in crate::app) enum Grab {
     None,
     /// The view (or a pinch, or nothing).
     View,
-    /// The channel: the offset where the finger has it, without the tuning step and the edges.
+    /// The channel: its offset when the finger came down.
     Marker(Hz),
 }
 
@@ -66,10 +70,13 @@ impl RustyAirSdrApp {
             // not a drag yet: it can still be a tap
             return false;
         }
-        let raw = raw + f64::from(resp.drag_delta().x) * axis.hz_per_px();
-        self.mobile.grab = Grab::Marker(raw);
-        let (lo, hi) = (axis.view.lo().max(band.lo()) - band.center, axis.view.hi().min(band.hi()) - band.center);
-        self.s.offset = held_offset(raw, self.s.step(), lo, hi);
+        let (Some(from), Some(at)) = (from, resp.interact_pointer_pos()) else { return true };
+        // from where the finger came down: the way before egui calls it a drag counts too
+        let raw = raw + f64::from(at.x - from.x) * axis.hz_per_px();
+        // the edges of the band are not in it
+        let half = (band.rate / 2.0 - 1.0).max(0.0);
+        let (lo, hi) = ((axis.view.lo() - band.center).max(-half), (axis.view.hi() - band.center).min(half));
+        self.s.offset = held_offset(raw, drag_step(self.s.step(), STEP_X * axis.hz_per_px()), lo, hi);
         // the channel is under the finger: the view must not jump
         self.followed_offset = Some(self.s.offset);
         true
@@ -78,16 +85,18 @@ impl RustyAirSdrApp {
     /// The handle of the marker at the bottom of the waterfall, on the line of the channel at screen `x`. The
     /// waterfall is dark in both themes, and so is the handle.
     pub(in crate::app) fn marker_handle(&self, painter: &Painter, rect: Rect, x: f32) {
-        if !self.mobile.on || self.identify_tool || !(rect.left()..=rect.right()).contains(&x) || rect.height() < 3.0 * HANDLE.y {
+        if !self.mobile.on || self.identify_tool || !(rect.left()..=rect.right()).contains(&x) || rect.height() < 2.0 * HANDLE.y {
             return;
         }
         let held = matches!(self.mobile.grab, Grab::Marker(_));
-        let size = if held { HANDLE * 1.25 } else { HANDLE };
-        let c = pos2(x, rect.bottom() - HANDLE_UP - HANDLE.y / 2.0);
+        let k = (rect.height() / FULL_HANDLE_FROM).clamp(0.6, 1.0);
+        let up = if k < 1.0 { 2.0 } else { HANDLE_UP };
+        let size = HANDLE * if held { 1.25 * k } else { k };
+        let c = pos2(x, rect.bottom() - up - size.y / 2.0);
         let r = Rect::from_center_size(c, size);
         // the line of the channel goes on from the spectrum while a finger has it; else it would hide the signal there
         let line = Stroke::new(if held { 2.0 } else { 1.0 }, CHANNEL_COLOR);
-        painter.line_segment([pos2(x, if held { rect.top() } else { r.top() - HANDLE_UP }), pos2(x, r.top())], line);
+        painter.line_segment([pos2(x, if held { rect.top() } else { r.top() - up }), pos2(x, r.top())], line);
         painter.line_segment([pos2(x, r.bottom()), pos2(x, rect.bottom())], line);
         let (fill, ink) = if held { (CHANNEL_COLOR, Color32::BLACK) } else { (Color32::from_black_alpha(190), Color32::from_gray(235)) };
         painter.rect(r, size.y / 2.0, fill, Stroke::new(1.5, if held { Color32::WHITE } else { CHANNEL_COLOR }), StrokeKind::Inside);

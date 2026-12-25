@@ -117,6 +117,16 @@ pub fn snap_offset(offset: Hz, step: Hz) -> Hz {
     }
 }
 
+/// The step for a drag, where the mode's own step would move the channel in jumps of more than `most` Hz: a tenth of it,
+/// a hundredth and so on.
+pub fn drag_step(step: Hz, most: Hz) -> Hz {
+    let mut s = step;
+    while s > most && s >= 10.0 {
+        s /= 10.0;
+    }
+    s
+}
+
 /// Tuning step of a mode when clicking on the spectrum (from its bandwidth).
 pub fn tuning_step(mode: ModeId) -> Hz {
     rusty_air_sdr_modes::registry::info(mode).map_or(1_000.0, |i| i.tuning_step())
@@ -246,6 +256,10 @@ mod tests {
     fn snapping() {
         assert_eq!(snap_offset(12_345.0, 1000.0), 12_000.0);
         assert_eq!(snap_offset(12_345.0, 0.0), 12_345.0);
+        assert_eq!(drag_step(10e3, 500.0), 100.0);
+        assert_eq!(drag_step(10e3, 40e3), 10e3);
+        assert_eq!(drag_step(0.0, 1.0), 0.0);
+        assert_eq!(drag_step(5.0, 1e-9), 5.0);
     }
 
     #[test]

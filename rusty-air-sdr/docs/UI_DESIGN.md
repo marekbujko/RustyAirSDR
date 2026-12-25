@@ -388,7 +388,9 @@ one tab inside it.
 - **P7.** A picked item leads to its result: after picking a mode or a file, the Spectrum tab opens.
 - **P8.** A finger on the spectrum or the waterfall moves the view. Only a drag that starts within 22 points of the
   channel line, where the handle on the waterfall is, moves the channel (`app/plot_touch/marker.rs`). The start of
-  the touch decides it, until the finger is up; a second finger makes it a pinch. Anything else on the plot that a
+  the touch decides it, until the finger is up; a second finger makes it a pinch. The held channel stays under the
+  finger: in a view so narrow that the tuning step is wider than 20 points it moves in a tenth or a hundredth of the
+  step. On a low waterfall (a phone on its side) the handle is smaller. Anything else on the plot that a
   finger can drag needs a handle that shows, too.
 
 A feature that makes no sense on a phone (docking) is left out on purpose, and the pull request says so.
