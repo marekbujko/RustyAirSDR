@@ -118,10 +118,13 @@ fn each_clear_m17_call_has_its_own_sound() {
     assert_eq!(r.calls.calls().map(|c| c.encrypted).collect::<Vec<_>>(), [false, false, true]);
 }
 
-/// The rest of the call was saved without a name.
+/// The rest of the call is a row and a file of its own, without the names that it did not send again.
 #[test]
-fn a_dstar_call_cut_by_the_fine_tuning_gives_two_files_with_its_name() {
-    let (_, got) = record_tuned("d_star", 7.0, Some(1.5));
-    assert_eq!(got.len(), 2, "{got:?}");
-    assert!(got.iter().all(|g| g.0.contains("_from_N0CALL")), "{got:?}");
+fn a_dstar_call_cut_by_the_fine_tuning_gives_two_files() {
+    let (r, got) = record_tuned("d_star", 7.0, Some(1.5));
+    let named: Vec<_> = got.iter().map(|g| g.0.contains("_from_N0CALL")).collect();
+    assert_eq!(named, [true, false], "{got:?}");
+    // the third call has begun when the signal ends
+    let from: Vec<_> = r.calls.calls().map(|c| c.from.as_str()).collect();
+    assert_eq!(from, ["N0CALL", "", "LY1TST"]);
 }

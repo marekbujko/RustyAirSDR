@@ -138,7 +138,7 @@ fn tune_row(ui: &mut Ui, st: &ToolbarState<'_>, out: &mut PhoneBarOut) {
 
 /// The least width of the clean-up button, the volume and Mute with the gaps between them, and of the mode, points.
 const SOUND_W: f32 = 26.0 + VOLUME_W + 40.0 + 2.0 * 8.0;
-const VOLUME_W: f32 = 32.0;
+const VOLUME_W: f32 = 40.0;
 const MODE_W: f32 = 44.0;
 
 /// The mode, the state and the volume.

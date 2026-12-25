@@ -155,3 +155,28 @@ fn the_bank_is_saved_and_repaired() {
     assert_eq!(fixed.cleanup.profiles[1].nr_strength, 1.0);
     assert_eq!(fixed.cleanup.get(AudioProfile::Cw), AudioProfile::Cw.preset());
 }
+
+/// A drag from 99 to 100 % made the text wider, and the slider went to the next line under the finger.
+#[test]
+fn the_sliders_stay_in_place_when_their_value_gets_wider() {
+    for width in 180..420 {
+        let mut last = None;
+        for v in [0.05, 0.99, 1.0] {
+            let mut bank = CleanupBank::default();
+            let profile = bank.profile_for("nfm").0;
+            let mut s = bank.get(profile);
+            (s.master, s.nr, s.notch, s.level, s.voice) = (true, true, true, true, true);
+            (s.nr_strength, s.notch_width, s.level_amount, s.voice_amount) = (v, v, v, v);
+            bank.set(profile, s);
+            let h = Harness::builder().with_size(egui::vec2(width as f32, 900.0)).build_ui_state(
+                |ui, (bank, adv): &mut State| {
+                    popup_ui(ui, bank, adv, ModeId("nfm"), &CleanupStats::default());
+                },
+                (bank, true),
+            );
+            let at: Vec<_> = h.get_all_by_role(Role::Slider).map(|n| n.rect().min).collect();
+            assert!(at.len() >= 5);
+            assert!(last.replace(at.clone()).is_none_or(|l| l == at), "{width} points, {v}: {at:?}");
+        }
+    }
+}

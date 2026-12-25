@@ -59,8 +59,11 @@ pub fn cleanup_button(ui: &mut Ui, bank: &mut CleanupBank, advanced: &mut bool, 
     let mut changed = false;
     let width = popup_room::width(ui, if *advanced { 400.0 } else { 330.0 });
     let shown = egui::Popup::from_toggle_button_response(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).width(width).show(|ui| {
-        crate::widgets::sheet::phone(ui);
+        let phone = crate::widgets::sheet::phone(ui);
         ui.set_max_width(width);
+        if phone {
+            close_row(ui);
+        }
         popup_room::scrolled(ui, "audio-cleanup", |ui, _| {
             ui.set_min_width(ui.available_width()); // without the scroll bar
             changed = popup_ui(ui, bank, advanced, mode, stats);
@@ -70,6 +73,18 @@ pub fn cleanup_button(ui: &mut Ui, bank: &mut CleanupBank, advanced: &mut bool, 
         ui.data_mut(|d| d.remove::<bool>(list_open())); // the pop-up opens with the list closed
     }
     changed
+}
+
+/// The title and Close. On the phone the pop-up can cover its own button; this row does not scroll.
+fn close_row(ui: &mut Ui) {
+    ui.horizontal(|ui| {
+        ui.label("Audio cleanup");
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.button("Close").clicked() {
+                ui.close();
+            }
+        });
+    });
 }
 
 /// Where the pop-up keeps that its "Settings for" list is open.
@@ -102,8 +117,10 @@ fn icon_button(ui: &mut Ui, active: bool) -> Response {
 pub fn popup_ui(ui: &mut Ui, bank: &mut CleanupBank, advanced: &mut bool, mode: ModeId, stats: &CleanupStats) -> bool {
     let before = bank.clone();
     ui.horizontal(|ui| {
-        ui.label("Audio cleanup");
-        ui.add_space(8.0);
+        if crate::widgets::sheet::area(ui.ctx()).is_none() {
+            ui.label("Audio cleanup"); // on the phone it is beside Close
+            ui.add_space(8.0);
+        }
         ui.selectable_value(advanced, false, "Basic");
         ui.selectable_value(advanced, true, "Advanced");
     });
@@ -158,10 +175,15 @@ pub fn popup_ui(ui: &mut Ui, bank: &mut CleanupBank, advanced: &mut bool, mode: 
 fn slider(ui: &mut Ui, v: &mut f32, range: std::ops::RangeInclusive<f32>, name: egui::Id, text: impl Fn(f32) -> String) -> Response {
     let value = |v: f32| egui::Label::new(RichText::new(text(v)).weak()).extend();
     let font = egui::TextStyle::Body.resolve(ui.style());
-    let w = ui.painter().layout_no_wrap(text(*v), font, Color32::WHITE).size().x;
+    // the widest value: a drag from 99 to 100 % must not move the slider to the next line
+    let width = |v: f32| ui.painter().layout_no_wrap(text(v), font.clone(), Color32::WHITE).size().x;
+    let w = width(*range.start()).max(width(*range.end()));
     crate::widgets::phone_bar::keep_together(ui, ui.spacing().slider_width + ui.spacing().item_spacing.x + w);
     let r = ui.add(egui::Slider::new(v, range).show_value(false)).labelled_by(name);
-    ui.add(value(*v));
+    let short = w - ui.add(value(*v)).rect.width();
+    if short > 0.0 {
+        ui.add_space(short); // what comes after it stays too
+    }
     r
 }
 

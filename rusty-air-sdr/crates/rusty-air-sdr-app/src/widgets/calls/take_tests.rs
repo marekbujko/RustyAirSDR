@@ -155,32 +155,32 @@ fn a_short_call_after_a_retune_leaves_the_others_on_the_air() {
     assert_eq!(rows(&p)[2..], [("3", false, End::Done), ("4", false, End::Done), ("5", true, End::Open)]);
 }
 
-/// A step of 100 Hz ends a D-STAR call and joins the rest of it late, without the header that has the names.
+/// A step of 100 Hz ends a D-STAR call and joins the rest of it late, without the header that has the names. Whose call
+/// that is, nobody knows: the row has no names until the call sends them, never those of the call before.
 #[test]
-fn a_call_that_the_fine_tuning_cuts_keeps_its_names() {
+fn a_call_after_a_fine_tuning_step_never_gets_the_names_of_the_one_before() {
     let mode = Some(ModeId("d_star"));
     let late = || Decode::new(ModeId("d_star"), "starts").field("my", "?").field("ur", "?").field("voice", "on").field("late_entry", "true");
-    let call = |my: &str| Decode::new(ModeId("d_star"), "call").field("my", my).field("ur", "CQCQCQ");
+    let call = |my: &str, ur: &str| Decode::new(ModeId("d_star"), "call").field("my", my).field("ur", ur);
     let end = |d: Decode| d.field("voice_frames", 50).field("duration_s", "1.00");
-    let names = |p: &CallsPanel| p.calls().map(|c| c.from.clone()).collect::<Vec<_>>();
-    let cut = |step: f64| {
+    let names = |p: &CallsPanel| p.calls().map(|c| format!("{}>{}", c.from, c.to)).collect::<Vec<_>>();
+    for step in [0.0, 100.0, 12_500.0] {
+        let hz = 145.6e6 + step;
         let mut p = CallsPanel::default();
-        p.take(&[call("LY1TST").field("voice", "on")], true, mode, 145.6e6);
-        p.take(&[end(call("LY1TST"))], true, mode, 145.6e6 + step);
-        p.take(&[late()], true, mode, 145.6e6 + step);
-        p
-    };
-    let mut p = cut(100.0);
-    assert_eq!(names(&p), ["LY1TST", "LY1TST"]);
-    assert_eq!(p.calls().last().unwrap().to, "CQCQCQ");
-    // its end has no names either, and the next call that is joined late is another one
-    p.take(&[end(Decode::new(ModeId("d_star"), "?"))], true, mode, 145.6e6 + 100.0);
-    assert_eq!((p.len(), p.calls().last().unwrap().end), (2, End::Done));
-    // names that come later are right
-    let mut p = cut(100.0);
-    p.take(&[end(call("N0CALL"))], true, mode, 145.6e6 + 100.0);
-    assert_eq!(names(&p), ["LY1TST", "N0CALL"]);
-    // the next channel, and a call without a step of the dial
-    assert_eq!(names(&cut(12_500.0)), ["LY1TST", ""]);
-    assert_eq!(names(&cut(0.0)), ["LY1TST", ""]);
+        p.take(&[call("LY1TST", "CQCQCQ").field("voice", "on")], true, mode, 145.6e6);
+        p.take(&[end(call("LY1TST", "CQCQCQ"))], true, mode, hz);
+        p.take(&[late()], true, mode, hz);
+        p.take(&[late()], true, mode, hz);
+        assert_eq!(names(&p), ["LY1TST>CQCQCQ", ">"], "{step}: one row for the rest");
+        // a chain of steps
+        p.take(&[end(late())], true, mode, hz + 100.0);
+        p.take(&[late()], true, mode, hz + 100.0);
+        assert_eq!(names(&p), ["LY1TST>CQCQCQ", ">", ">"], "{step}");
+        // one name, then both
+        p.take(&[call("N0CALL", "?")], true, mode, hz + 100.0);
+        assert_eq!(names(&p)[2], "N0CALL>", "{step}");
+        p.take(&[end(call("N0CALL", "ECHO"))], true, mode, hz + 100.0);
+        assert_eq!(names(&p), ["LY1TST>CQCQCQ", ">", "N0CALL>ECHO"], "{step}");
+        assert!(p.calls().all(|c| c.end == End::Done), "{step}");
+    }
 }

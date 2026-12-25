@@ -73,6 +73,30 @@ fn the_audio_cleanup_pop_up_stays_between_the_system_bars_and_scrolls() {
     }
 }
 
+/// Upright, with Advanced open, the pop-up covered its own button and only Back closed it.
+#[test]
+fn the_audio_cleanup_pop_up_has_a_close_that_does_not_scroll_away() {
+    for size in [PHONE, SMALL, vec2(800.0, 390.0)] {
+        for advanced in [false, true] {
+            let mut app = new_app();
+            app.s.cleanup_advanced = advanced;
+            let mut h = harness(app, size);
+            h.run();
+            h.get_by_label("Audio cleanup").click();
+            h.run();
+            if advanced {
+                h.get_by_label("Reset to the preset").scroll_to_me();
+                h.run();
+            }
+            let r = h.get_by_label("Close").rect();
+            assert!(egui::Rect::from_min_size(Pos2::ZERO, size).contains_rect(r) && r.height() >= 44.0 && r.width() >= 44.0, "{size:?} {r:?}");
+            finger(&mut h, r.center());
+            h.run();
+            assert!(h.query_by_label("Close").is_none() && h.query_by_label("Basic").is_none(), "{size:?} {advanced}: closed");
+        }
+    }
+}
+
 /// A panel that records.
 struct Records;
 
@@ -112,6 +136,8 @@ fn the_top_bar_of_a_narrow_phone_has_nothing_over_rec() {
             let state = h.query_all_by_label(if locked > 1 { "Receiving" } else { "Searching" }).map(|n| n.rect()).next().expect("the state");
             let row = [h.get_by_label("REC").rect(), h.get_by_label("Mute").rect(), h.get_by_label("Audio cleanup").rect()];
             assert!(state.right() <= row[0].left(), "{mode} {locked}: {state:?} {row:?}");
+            let volume = h.get_all_by_role(Role::Slider).map(|n| n.rect()).find(|r| r.top() < 100.0).expect("the volume");
+            assert!(volume.width() >= 40.0 && row[1].right() <= volume.left(), "{mode} {locked}: {volume:?} {row:?}");
             assert!(row.windows(2).all(|w| w[0].right() <= w[1].left()) && row[2].right() <= SMALL.x, "{mode} {locked}: {row:?}");
         }
     }
