@@ -134,3 +134,30 @@ fn a_pan_does_not_make_the_texture_again() {
     assert_eq!(all, (0..4096, 400));
     assert_eq!(hold_columns(4096, (0.05, 1.05), 400, 4096, &all), all);
 }
+
+#[test]
+fn the_texture_goes_with_the_finer_history() {
+    let mut w = Waterfall::default();
+    let f = 100.01e6;
+    w.follow(100e6, RATE);
+    let feed = |w: &mut Waterfall, seq, lo: f64| {
+        let db = detail(100e6, lo, f);
+        w.feed(&band(100e6, f), seq, Some(DetailRow { db: &db, span: (lo, lo + 0.125), fft: FFT, fresh: true, moved: 0.0 }));
+    };
+    feed(&mut w, 1, 0.4375);
+    // the picture shows the finer history, and its texture holds columns 500..1500
+    (w.fine_on, w.full_upload, w.held) = (true, false, (500..1500, 1000));
+    let at = |w: &Waterfall| {
+        let ring = &w.fine.as_ref().unwrap().ring;
+        w.held.0.clone().map(|c| ring.row_by_age(1)[c]).collect::<Vec<f32>>()
+    };
+    feed(&mut w, 2, 0.4375);
+    let before = at(&w);
+    // the part moves by 300 bins: the same picture is 300 columns to the left
+    feed(&mut w, 3, 0.4375 + 300.0 / FFT as f64);
+    assert_eq!((w.held.clone(), w.full_upload), ((200..1200, 1000), false));
+    assert_eq!(at(&w), before);
+    // a part without some of the columns
+    feed(&mut w, 4, 0.4375 + 600.0 / FFT as f64);
+    assert!(w.full_upload);
+}

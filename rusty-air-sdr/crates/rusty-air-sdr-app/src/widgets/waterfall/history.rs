@@ -3,6 +3,7 @@
 
 //! The history of the waterfall: as dB rows (to save it as a picture), and at a retune.
 
+use super::super::waterfall_detail::Window;
 use super::{Fine, Waterfall};
 
 impl Waterfall {
@@ -35,11 +36,25 @@ impl Waterfall {
             self.full_upload |= !self.fine_on;
         }
         // the part of the band on the screen stays the same: the finer history goes there with what it has
-        if let Some(f) = self.fine.take() {
+        if let Some(f) = &self.fine {
             let win = f.win.moved((self.pos * f.win.fft as f64).round() as i64 - ((self.pos - part) * f.win.fft as f64).round() as i64);
-            self.full_upload |= self.fine_on;
-            self.fine = Some(Fine::rebuild(&self.ring, self.coarse_fft, self.pos, Some(f), win));
+            self.move_fine(win);
         }
+    }
+
+    /// The finer history goes to the bins `win`, with what it has of them.
+    pub(super) fn move_fine(&mut self, win: Window) {
+        let old = self.fine.take();
+        if self.fine_on {
+            // the columns in the texture are copied: it goes along as it is when all of them are still there
+            let by = old.as_ref().and_then(|f| f.win.columns_right(&win));
+            let to = |c: usize| by.and_then(|by| usize::try_from(c as i64 + by).ok());
+            match (to(self.held.0.start), to(self.held.0.end)) {
+                (Some(a), Some(b)) if b <= win.width() => self.held.0 = a..b,
+                _ => self.full_upload = true,
+            }
+        }
+        self.fine = Some(Fine::rebuild(&self.ring, self.coarse_fft, self.pos, old, win));
     }
 
     /// The radio's centre went up by `part` of the band. What the next row is made from besides its own frame (the

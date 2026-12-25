@@ -118,8 +118,19 @@ impl Window {
         self.first.div_euclid(k)..(self.first + self.bins.max(1) as i64 - 1).div_euclid(k) + 1
     }
 
+    /// Count of the columns.
+    pub fn width(&self) -> usize {
+        let c = self.columns();
+        (c.end - c.start) as usize
+    }
+
     pub fn moved(self, bins: i64) -> Window {
         Window { first: self.first + bins, ..self }
+    }
+
+    /// How far to the right a column of this part is in the part `to`. None when their columns are not the same.
+    pub fn columns_right(&self, to: &Window) -> Option<i64> {
+        (self.fft == to.fft && self.step() == to.step()).then(|| self.columns().start - to.columns().start)
     }
 
     /// The part of the band that the columns cover (fractions).
@@ -141,7 +152,7 @@ impl Fine {
     /// bins) and from the fine history before.
     pub fn rebuild(coarse: &Ring, coarse_fft: usize, pos: f64, old: Option<Fine>, win: Window) -> Fine {
         let cols = win.columns();
-        let w = (cols.end - cols.start) as usize;
+        let w = win.width();
         let mut ring = coarse.like(w);
         let old = old.filter(|o| o.ring.height() == ring.height() && o.ring.head() == ring.head());
         let span = win.span(pos);

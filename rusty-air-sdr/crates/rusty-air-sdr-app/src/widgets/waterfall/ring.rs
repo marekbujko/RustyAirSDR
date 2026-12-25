@@ -16,11 +16,8 @@ pub fn reduce_max(src: &[f32], dst: usize) -> Vec<f32> {
         .map(|i| {
             let a = i * src.len() / dst;
             let b = ((i + 1) * src.len() / dst).max(a + 1);
-            src[a..b]
-                .iter()
-                .copied()
-                .filter(|v| !v.is_nan())
-                .fold(f32::NEG_INFINITY, f32::max)
+            // NaN is never higher
+            src[a..b].iter().fold(f32::NEG_INFINITY, |m, &v| if v > m { v } else { m })
         })
         .collect()
 }

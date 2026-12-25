@@ -238,8 +238,7 @@ impl Waterfall {
         match &detail {
             // a detail from before a retune makes no history: the one there is was moved (`follow`)
             Some(d) if (d.moved == 0.0 || self.fine.is_none()) && !self.fine.as_ref().is_some_and(|f| f.win == d.window(self.pos)) => {
-                self.fine = Some(Fine::rebuild(&self.ring, spectrum.len(), self.pos, self.fine.take(), d.window(self.pos)));
-                self.full_upload |= self.fine_on;
+                self.move_fine(d.window(self.pos));
             }
             None if self.fine.is_some() => {
                 self.full_upload |= self.fine_on;
