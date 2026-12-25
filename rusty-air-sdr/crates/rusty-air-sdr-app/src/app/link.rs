@@ -344,6 +344,7 @@ impl RustyAirSdrApp {
                 self.s.offset = snap.offset;
                 self.sent.offset = Some(snap.offset);
             }
+            self.follow_radio(&snap);
             self.follow_amp(&snap);
             if snap.audio_fallback != self.snap.audio_fallback {
                 // the chosen sound output went away, or is back: the picker says so from the list

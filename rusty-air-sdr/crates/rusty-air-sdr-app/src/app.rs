@@ -165,8 +165,8 @@ pub struct RustyAirSdrApp {
     /// The offset that the view last followed (a new offset that is not on the screen moves the view).
     followed_offset: Option<Hz>,
     grid: Option<central::Grid>,
-    /// A drag has the channel at the edge of the band (central/kept.rs).
-    at_edge: bool,
+    /// The channel in a drag of the picture (central/kept.rs).
+    kept: central::Kept,
     wheel_acc: f32,
     /// To wake the window from the engine thread.
     egui_ctx: egui::Context,
@@ -293,7 +293,7 @@ impl RustyAirSdrApp {
             view_pan: 0.0,
             followed_offset: None,
             grid: None,
-            at_edge: false,
+            kept: central::Kept::default(),
             wheel_acc: 0.0,
             egui_ctx: ctx.clone(),
             repaint_tap: false,
@@ -372,9 +372,8 @@ impl RustyAirSdrApp {
     }
 
     fn set_offset(&mut self, offset: Hz) {
-        let band = self.band();
-        let half = band.rate / 2.0;
-        self.s.offset = self.on_step(offset, self.s.step()).clamp(-half, half);
+        let (lo, hi) = self.steps_in_band(self.s.step());
+        self.s.offset = self.on_step(offset, self.s.step()).clamp(lo, hi);
     }
 
     /// The mode changed (a panel, a scan, a memory): reset what belongs to

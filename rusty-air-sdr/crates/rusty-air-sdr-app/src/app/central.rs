@@ -32,7 +32,7 @@ use std::sync::Arc;
 mod kept;
 mod levels;
 mod tuning;
-pub(super) use tuning::Grid;
+pub(super) use {kept::Kept, tuning::Grid};
 
 /// Share of the height that the spectrum takes when the user did not move the divider.
 pub const DEFAULT_SPEC_FRAC: f32 = 0.42;
@@ -120,6 +120,9 @@ pub(super) struct Geom {
     pub scale: Option<Rect>,
     pub max_slider: Option<Rect>,
     pub floor_slider: Option<Rect>,
+    /// The line of `kept.rs`, and the handle of the marker.
+    pub hint: Option<Rect>,
+    pub handle: Option<Rect>,
     /// The part of the band that the noise floor is taken from.
     pub inner: (f64, f64),
 }
@@ -353,6 +356,7 @@ impl RustyAirSdrApp {
         #[cfg(test)]
         {
             self.geom.waterfall = Some(rect);
+            self.geom.hint = None;
         }
 
         // the channel and the radio's centre on the waterfall
@@ -365,9 +369,13 @@ impl RustyAirSdrApp {
             painter.line_segment([pos2(x, rect.top()), pos2(x, rect.bottom())], Stroke::new(1.0, marker));
         }
         paint_center_arrow(&painter, rect, axis.x(band.center));
-        self.marker_handle(&painter, rect, axis.x(channel));
+        let handle = self.marker_handle(&painter, rect, axis.x(channel));
+        #[cfg(test)]
+        {
+            self.geom.handle = handle;
+        }
         self.edge_hint(&painter, rect, axis.x(channel));
-        paint_scales(&painter, rect, self.s.colormap, out.wf_levels, rows_per_sec(look.row_rate, fps), ui.ctx().pixels_per_point(), &self.waterfall);
+        paint_scales(&painter, rect, self.s.colormap, out.wf_levels, rows_per_sec(look.row_rate, fps), &self.waterfall, handle);
         if !snap.running || snap.starting || snap.failed {
             let msg = match self.rx_state() {
                 RxState::Starting => "Starting…",

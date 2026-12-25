@@ -8,6 +8,7 @@ use crate::format::snap_offset;
 use crate::settings::SourceType;
 use crate::widgets::spectrum::{Band, TunePlan, tune_plan};
 use rusty_air_sdr_core::Hz;
+use rusty_air_sdr_engine::Snapshot;
 
 /// After a centre went to the radio, the screen shows that centre until the radio is there or refuses it, at most this
 /// long (a radio that does not answer); then it shows the centre of the samples.
@@ -34,6 +35,38 @@ impl RustyAirSdrApp {
         snap_offset(offset + g, step) - g
     }
 
+    /// The outermost tuning steps that are in the band of the samples. For the engine the edge itself is not in it: a
+    /// channel there gives no signal, and a red line that moves all the parts of the window.
+    pub(in crate::app) fn steps_in_band(&self, step: Hz) -> (Hz, Hz) {
+        let half = self.band().rate / 2.0;
+        let most = (half - 1.0).max(0.0);
+        let inside = |edge: Hz, back: Hz| {
+            let on = self.on_step(edge, step);
+            (if on.abs() < half { on } else { on + back }).clamp(-most, most)
+        };
+        let (lo, hi) = (inside(-half, step), inside(half, -step));
+        (lo.min(hi), hi.max(lo))
+    }
+
+    /// The radio is not at the centre that it was asked for: it refused it, or took the nearest that it has. From here
+    /// on the app has the centre of the radio, and the channel where the engine has it.
+    pub(in crate::app) fn follow_radio(&mut self, snap: &Snapshot) {
+        let asked = self.s.center;
+        let there = snap.running && snap.center.is_finite() && snap.center > 0.0 && snap.center_done == Some(asked) && self.sent.center == Some(asked);
+        if !there || !self.can_retune() || (snap.center - asked).abs() <= 0.5 {
+            return;
+        }
+        let from = asked - self.grid_shift();
+        // moved meanwhile: that is from the asked centre
+        self.s.offset = if self.sent.offset == Some(self.s.offset) { snap.offset } else { self.s.offset + asked - snap.center };
+        self.s.center = snap.center;
+        self.grid = Some(Grid { center: snap.center, from });
+        (self.sent.center, self.sent.offset) = (Some(snap.center), Some(snap.offset));
+        self.last_center_send = None;
+        // the view stays: the channel did not move
+        self.followed_offset = Some(self.s.offset);
+    }
+
     /// True when the source is a radio (its centre frequency can move).
     pub(in crate::app) fn can_retune(&self) -> bool {
         !matches!(self.s.source.kind, SourceType::File | SourceType::TestSignal)
@@ -46,9 +79,9 @@ impl RustyAirSdrApp {
             return;
         }
         let step = self.s.step().max(1.0);
-        let half = self.band().rate / 2.0;
+        let (lo, hi) = self.steps_in_band(step);
         let want = self.on_step(self.s.offset + f64::from(steps) * step, step);
-        let kept = want.clamp(-half, half);
+        let kept = want.clamp(lo, hi);
         if want != kept && self.can_retune() {
             self.s.center = (self.s.center + want - kept).max(0.0).round();
         }
@@ -67,8 +100,8 @@ impl RustyAirSdrApp {
         let step = if snap { self.s.step() } else { 0.0 };
         match tune_plan(target, center, band.rate, self.can_retune()) {
             TunePlan::Offset(o) => {
-                let half = band.rate / 2.0;
-                self.s.offset = self.on_step(o, step).clamp(-half, half);
+                let (lo, hi) = self.steps_in_band(step);
+                self.s.offset = self.on_step(o, step).clamp(lo, hi);
             }
             TunePlan::Center(c) => {
                 self.s.center = snap_offset(c, step).max(1.0);

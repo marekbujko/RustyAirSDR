@@ -144,14 +144,14 @@ fn wheel_at_the_band_edge_moves_a_radio() {
     let mut r = Rig::new();
     r.app.s.offset = 1_195_000.0;
     let p = r.in_spectrum(100e6);
-    // a file can not move: the channel stops at the edge
+    // a file can not move: the channel stops at the last step in the band (at the edge the engine gives no signal)
     r.app.s.source.kind = SourceType::File;
     r.wheel(p, 2.0);
-    assert_eq!((r.app.s.offset, r.app.s.center), (1_200_000.0, 100e6));
-    // a radio moves its centre and the channel stays at the edge
+    assert_eq!((r.app.s.offset, r.app.s.center), (1_190_000.0, 100e6));
+    // a radio moves its centre and the channel stays there
     r.app.s.source.kind = SourceType::RtlUsb;
     r.wheel(p, 2.0);
-    assert_eq!((r.app.s.offset, r.app.s.center), (1_200_000.0, 100.02e6));
+    assert_eq!((r.app.s.offset, r.app.s.center), (1_190_000.0, 100.02e6));
 }
 
 #[test]

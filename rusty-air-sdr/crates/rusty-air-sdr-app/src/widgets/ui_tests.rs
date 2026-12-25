@@ -125,3 +125,31 @@ fn fields_and_check_boxes_carry_the_name_beside_them() {
     assert_eq!(h.get_by_role_and_label(Role::TextInput, "Callsign").accesskit_node().role(), Role::TextInput);
     h.get_by_role_and_label(Role::CheckBox, "Active scan");
 }
+
+#[test]
+fn the_offset_does_not_move_what_is_beside_it() {
+    let stats = rusty_air_sdr_engine::CleanupStats::default();
+    let mut harness = Harness::builder().with_size(egui::vec2(1800.0, 300.0)).build_ui_state(
+        |ui, (s, text): &mut (Settings, ToolbarText)| {
+            let st = ToolbarState {
+                running: true,
+                engine_ok: true,
+                state: crate::widgets::rx_state::RxState::Searching,
+                recording: false,
+                adc_peak_db: Some(-12.0),
+                listen: 100e6,
+                cleanup: &stats,
+                starred: false,
+            };
+            toolbar(ui, s, &st, text);
+        },
+        (Settings::default(), ToolbarText::default()),
+    );
+    let mut at = Vec::new();
+    for offset in [0.0, 100e3, -1_187_654.0, -29_876_543.0] {
+        harness.state_mut().0.offset = offset;
+        harness.run();
+        at.push(harness.get_by_label("Mute").rect().left());
+    }
+    assert!(at.windows(2).all(|w| w[0] == w[1]), "{at:?}");
+}

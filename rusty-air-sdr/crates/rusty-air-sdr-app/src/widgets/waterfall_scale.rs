@@ -42,7 +42,8 @@ pub fn age_text(seconds: f32) -> String {
 /// over the floor of each row (the bar then reads "dB over floor").
 /// `wf`: when its rows came. Below the rows made since the speed changed are
 /// older ones of the old speed: the ages stop there, at a marked line.
-pub fn paint_scales(painter: &Painter, rect: Rect, map: ColorMap, levels: WfLevels, rows_per_sec: f32, pixels_per_point: f32, wf: &Waterfall) {
+/// `taken`: a part of the picture (the handle of the marker) that gets no label.
+pub fn paint_scales(painter: &Painter, rect: Rect, map: ColorMap, levels: WfLevels, rows_per_sec: f32, wf: &Waterfall, taken: Option<Rect>) {
     if rect.height() < 60.0 || rect.width() < 160.0 {
         return;
     }
@@ -51,6 +52,9 @@ pub fn paint_scales(painter: &Painter, rect: Rect, map: ColorMap, levels: WfLeve
     let shade = Color32::from_black_alpha(150);
     let label = |pos, anchor, t: String| {
         let r = painter.text(pos, anchor, &t, font.clone(), Color32::TRANSPARENT);
+        if taken.is_some_and(|h| h.intersects(r)) {
+            return;
+        }
         painter.rect_filled(r.expand2(vec2(2.0, 0.0)), 2.0, shade);
         painter.text(pos, anchor, t, font.clone(), text);
     };
@@ -58,7 +62,7 @@ pub fn paint_scales(painter: &Painter, rect: Rect, map: ColorMap, levels: WfLeve
     // the age of the rows
     let x = rect.left() + 4.0;
     label(pos2(x, rect.top() + 3.0), Align2::LEFT_TOP, "seconds ago".to_owned());
-    let ppp = pixels_per_point.max(0.1);
+    let ppp = painter.ctx().pixels_per_point().max(0.1);
     let depth = wf.rows_since_speed_change().map_or(rect.height(), |rows| (rows as f32 / ppp).min(rect.height()));
     if depth < rect.height() {
         let y = rect.top() + depth;

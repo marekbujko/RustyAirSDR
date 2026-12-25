@@ -45,7 +45,9 @@ lower than 480 points. **View > Phone layout** (Automatic, On, Off) changes this
 - **Fingers on the spectrum and the waterfall:**
   - a tap tunes;
   - a drag with one finger moves the view, and at the edge of the band it moves the radio's centre frequency; the
-    channel stays on its frequency;
+    channel stays on its frequency until it comes to the edge of the band;
+  - a drag that starts on the red line of the channel, or on its handle at the bottom of the waterfall, moves the
+    channel: the sound goes on, and the view stays;
   - a pinch zooms, and two fingers move the view;
   - a double tap shows the whole band;
   - a long press opens the menu.

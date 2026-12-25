@@ -23,6 +23,7 @@ pub(super) struct Drawn {
 impl RustyAirSdrApp {
     /// What the pointer did since the last frame.
     pub(super) fn plot_input(&mut self, ui: &Ui) {
+        self.new_touch(ui.ctx());
         let Some(d) = self.drawn.take() else { return };
         if let Some(r) = d.scale.and_then(|id| ui.ctx().read_response(id))
             && r.dragged()
