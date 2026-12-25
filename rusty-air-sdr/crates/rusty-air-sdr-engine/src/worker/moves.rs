@@ -26,7 +26,7 @@ const SAME_FRAC: f64 = 0.2;
 /// How far the channel can move, Hz, while the state of the receiver is still of the same signal. Voice only: a name, a
 /// call. All others start again with each real move, as after any retune: they collect a slot, a picture or a mean over
 /// a time, and many tell the frequency of a signal from the tuning at the end of it.
-fn same_signal(info: &rusty_air_sdr_core::ModeInfo) -> Hz {
+pub fn same_signal(info: &rusty_air_sdr_core::ModeInfo) -> Hz {
     let voice = matches!(info.id.0, "fm" | "nfm" | "am" | "usb" | "lsb") || rusty_air_sdr_modes::outputs::of(info.id).calls;
     if voice { info.bandwidth * SAME_FRAC } else { SAME_HZ }
 }
