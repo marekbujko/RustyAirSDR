@@ -124,8 +124,8 @@ pub trait Panel {
     fn in_menu(&self) -> bool {
         true
     }
-    /// The main sound now (`Settings::volume`, `Settings::audio_device`); called each frame before [`Panel::tick`].
-    fn main_sound(&mut self, _ctx: &egui::Context, _volume: f32, _device: &str) {}
+    /// The selected volume and device, and whether the system default plays instead. Called before [`Panel::tick`].
+    fn main_sound(&mut self, _ctx: &egui::Context, _volume: f32, _device: &str, _fallback: bool) {}
     /// The size of the window when it first opens.
     fn window_size(&self) -> [f32; 2] {
         [420.0, 320.0]

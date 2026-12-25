@@ -59,6 +59,13 @@ struct Line {
 
 /// The most lines under the cards.
 const LINES: usize = 4;
+const OUTSIDE: &str = "Recording stopped because the channel is outside the received band.";
+
+struct Closing {
+    freq_hz: f64,
+    recorder: ChannelRecorder,
+    outside: bool,
+}
 
 pub(super) struct ChannelsPanel {
     sh: Sh,
@@ -68,8 +75,8 @@ pub(super) struct ChannelsPanel {
     running: bool,
     /// The recorders that run, by channel, with its frequency.
     recorders: HashMap<u32, (f64, ChannelRecorder)>,
-    /// Stopped recorders whose file is not closed yet, with the frequency of their channel.
-    closing: Vec<(f64, ChannelRecorder)>,
+    /// Stopped recorders whose file is not closed yet.
+    closing: Vec<Closing>,
     /// What the engine was told last (id, mode, freq, play, rec).
     sent: Vec<(u32, String, i64, bool, bool)>,
     /// What "+ Channel" did, with the frequency it was pressed on and the time.
@@ -146,12 +153,22 @@ impl ChannelsPanel {
     }
 
     /// Start and stop the recorders to agree with the Rec switches. Never waits for a file: see `channels_rec`.
-    fn sync_recorders(&mut self) {
+    fn sync_recorders(&mut self, span_known: bool) {
         // a recorder that ended by itself could not write: its switch goes off
         for (id, _) in self.recorders.iter().filter(|(_, r)| r.1.done()) {
             if let Some(c) = self.saved.set.find_mut(*id) {
                 c.recording = false;
             }
+        }
+        // The engine receives only the channels in specs(). A return after a retune needs a new WAV.
+        let set = &self.saved.set;
+        let outside: Vec<_> = set.channels().iter().filter(|c| span_known && c.recording && !set.in_span(c.freq_hz, c.bandwidth_hz))
+            .map(|c| (c.id, c.freq_hz)).collect();
+        for &(id, f) in &outside {
+            if let Some(c) = self.saved.set.find_mut(id) {
+                c.recording = false;
+            }
+            self.tell(f, true, OUTSIDE);
         }
         let want: Vec<(u32, f64, String)> =
             self.saved.set.channels().iter().filter(|c| c.recording).map(|c| (c.id, c.freq_hz, c.mode.clone())).collect();
@@ -160,19 +177,20 @@ impl ChannelsPanel {
                 self.recorders.insert(id, (f, r));
             } else {
                 r.stop();
-                self.closing.push((f, r));
+                self.closing.push(Closing { freq_hz: f, recorder: r, outside: outside.iter().any(|c| c.0 == id) });
             }
         }
-        for (f, r) in std::mem::take(&mut self.closing) {
-            if !r.done() {
-                self.closing.push((f, r));
+        for item in std::mem::take(&mut self.closing) {
+            if !item.recorder.done() {
+                self.closing.push(item);
                 continue;
             }
-            let (bad, text) = match r.result() {
+            let (bad, text) = match item.recorder.result() {
                 Ok(t) => (false, t),
                 Err(t) => (true, t),
             };
-            self.tell(f, bad, &text);
+            let text = if item.outside { format!("{OUTSIDE} {text}") } else { text };
+            self.tell(item.freq_hz, bad || item.outside, &text);
         }
         for (id, f, mode) in want {
             if self.recorders.contains_key(&id) {
@@ -372,7 +390,8 @@ impl Panel for ChannelsPanel {
         }
         set.tick(now);
         self.sh.get().listen = s.listen.clone();
-        self.sync_recorders();
+        // A source that is opening can still have no sample rate. Keep an armed recorder until the band is known.
+        self.sync_recorders(s.running && s.sample_rate.is_finite() && s.sample_rate > 0.0 && s.center.is_finite());
         self.send_specs(cx);
     }
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
@@ -461,14 +480,14 @@ impl Panel for ChannelsPanel {
                 c.recording = false;
             }
         }
-        self.sync_recorders();
+        self.sync_recorders(false);
     }
     fn recording(&self) -> bool {
         // Rec on a stopped receiver waits for the start: nothing is recorded yet
-        (self.running && !self.recorders.is_empty()) || self.closing.iter().any(|(_, r)| !r.done())
+        (self.running && !self.recorders.is_empty()) || self.closing.iter().any(|item| !item.recorder.done())
     }
     fn exit_wait(&mut self, end: Instant) {
-        self.closing.iter_mut().for_each(|(_, r)| r.finish_by(end));
+        self.closing.iter_mut().for_each(|item| item.recorder.finish_by(end));
     }
     fn save(&self) -> Option<String> {
         serde_json::to_string(&self.saved).ok()

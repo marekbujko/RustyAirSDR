@@ -59,6 +59,8 @@ pub(super) struct OutputPanel {
     cleanup: Option<CleanupSettings>,
     /// The volume and the output of the main sound.
     main: (f32, String),
+    /// The selected device may be listed again before the engine can open it.
+    fallback: bool,
     /// The copy's output is the one of the main sound; None: not known yet.
     same: Option<bool>,
     /// Android: when the list of outputs was read last.
@@ -81,7 +83,10 @@ impl OutputPanel {
         }
         // the list is read only for a copy that is on
         self.same = self.saved.on.then(|| crate::widgets::sound_output::devices(ctx)).and_then(|list| {
-            crate::widgets::sound_output::same_output(&self.saved.device, &self.main.1, list.as_deref().map(Vec::as_slice))
+            let matches = |device: &str| crate::widgets::sound_output::same_output(&self.saved.device, device, list.as_deref().map(Vec::as_slice));
+            // Leave the chosen output free for the engine to reopen, and avoid
+            // doubling the sound on the default while it plays instead.
+            Some(matches(&self.main.1)? || (self.fallback && matches("")?))
         });
     }
 
@@ -211,7 +216,8 @@ impl Panel for OutputPanel {
     fn attach(&mut self, engine: &mut EngineHost<'_>) {
         engine.add_tap(self.listen.tap());
     }
-    fn main_sound(&mut self, ctx: &egui::Context, volume: f32, device: &str) {
+    fn main_sound(&mut self, ctx: &egui::Context, volume: f32, device: &str, fallback: bool) {
+        self.fallback = fallback;
         self.main.0 = volume;
         if self.main.1 != device {
             self.main.1 = device.to_owned();
@@ -294,20 +300,36 @@ mod tests {
             Vec::new()
         });
         let mut p = on("b");
-        p.main_sound(&ctx, 0.3, "");
+        p.main_sound(&ctx, 0.3, "", false);
         assert_eq!((p.same, p.wanted()), (None, None), "it waits for the list");
         crate::widgets::sound_output::set_devices(&ctx, vec![dev("a", true), dev("b", false)]);
-        p.main_sound(&ctx, 0.3, "");
+        p.main_sound(&ctx, 0.3, "", false);
         assert_eq!(p.wanted(), Some("b"));
-        p.main_sound(&ctx, 0.3, "b");
+        p.main_sound(&ctx, 0.3, "b", false);
         assert_eq!(p.wanted(), None, "the main sound moved to the output of the copy");
         let mut p = on("");
-        p.main_sound(&ctx, 0.3, "");
+        p.main_sound(&ctx, 0.3, "", false);
         p.follow();
         assert!(p.wanted().is_none() && p.opening.is_none() && p.playing.is_none());
         // an unplugged output: it is tried, and the user sees the error
         let mut p = on("gone");
-        p.main_sound(&ctx, 0.3, "");
+        p.main_sound(&ctx, 0.3, "", false);
         assert_eq!(p.wanted(), Some("gone"));
+    }
+
+    #[test]
+    fn the_copy_waits_for_the_main_sound_to_leave_the_default() {
+        let ctx = egui::Context::default();
+        let dev = |id: &str, default| OutputDevice { id: id.into(), name: id.into(), host: "WASAPI".into(), default };
+        // The headset is listed again, but the engine cannot reopen it yet.
+        crate::widgets::sound_output::set_devices(&ctx, vec![dev("speaker", true), dev("headset", false), dev("cable", false)]);
+        for copy in ["", "speaker", "headset", "cable"] {
+            let mut p = loaded(&format!(r#"{{"device":"{copy}","on":true}}"#));
+            for fallback in [false, true, false] {
+                p.main_sound(&ctx, 0.3, "headset", fallback);
+                let allowed = copy == "cable" || (!fallback && copy != "headset");
+                assert_eq!(p.wanted(), allowed.then_some(copy), "copy {copy:?}, fallback {fallback}");
+            }
+        }
     }
 }
