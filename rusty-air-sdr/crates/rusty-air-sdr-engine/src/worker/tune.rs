@@ -22,8 +22,10 @@ const FRAME_WAIT: Duration = Duration::from_millis(300);
 const REST: Duration = Duration::from_millis(250);
 /// The first samples after a tune that the source waited for can be of the time before its end: they give no picture.
 const SETTLE_S: f64 = 0.01;
-/// No tune takes this long: the source does not answer.
-const TUNE_MAX: Duration = Duration::from_secs(10);
+/// No tune takes this long: the user is told that the radio does not answer. The engine still waits for the end of the
+/// tune (a phone can freeze the app in the middle of one), and the source gives samples again then.
+const TUNE_MAX: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 10 });
+const NO_ANSWER: &str = "tune: the radio does not answer";
 
 /// A centre that the user asked for, and the offset that came after it.
 struct Want {
@@ -43,6 +45,8 @@ pub(crate) struct HandTune {
     waits: Option<Want>,
     going: Option<Going>,
     began: Option<Instant>,
+    /// The tune that runs is late, and the user was told.
+    late: bool,
     /// `spec_seq` at the last tune and its time: no frame came since while the number is the same.
     tuned: Option<(u64, Instant)>,
     /// When the last spectrum frame was made.
@@ -65,6 +69,12 @@ impl HandTune {
         let k = self.settle.min(n);
         self.settle -= k;
         k
+    }
+
+    /// Seconds from the last frame to the first sample of the next one. The samples of a tune that give no picture are
+    /// time of the frame rate too: without them each tune cost a third of a frame.
+    fn since_frame(&self, rate: f64) -> f64 {
+        self.frame_at.map_or(f64::INFINITY, |t| t.elapsed().as_secs_f64() + self.settle as f64 / rate.max(1.0))
     }
 
     /// True while a centre of the user waits or is tuned.
@@ -112,7 +122,7 @@ impl Worker {
     /// Each turn of the loop: take the end of the tune that runs, and start the one that waits.
     pub(super) fn hand_tune(&mut self) {
         if self.hand.going.is_some() {
-            let Some(r) = self.poll_tune() else { return };
+            let Some(r) = self.source.as_mut().and_then(|s| s.poll_tune()) else { return self.tune_late() };
             self.tune_ended(r);
         }
         let no_frame = |(seq, at): (u64, Instant)| seq == self.spec_seq && at.elapsed() < FRAME_WAIT;
@@ -134,13 +144,12 @@ impl Worker {
         let radio = self.radio.converter.rf_to_if(center - shift);
         let Some(s) = self.source.as_mut() else { return };
         self.hand.going = Some(what);
-        self.hand.began = Some(Instant::now());
+        (self.hand.began, self.hand.late, self.hand.settle) = (Some(Instant::now()), false, 0);
         match s.start_tune(radio) {
             Ok(None) => {}
             Ok(Some(used)) => {
-                let live = s.is_realtime();
+                self.hand.settle = if s.is_realtime() { (self.rate * SETTLE_S) as usize } else { 0 };
                 self.tune_ended(Ok(used));
-                self.hand.settle = if live { (self.rate * SETTLE_S) as usize } else { 0 };
             }
             Err(e) => self.tune_ended(Err(e)),
         }
@@ -149,6 +158,9 @@ impl Worker {
     /// The source is at the new frequency (or not): from the next sample on all is of that one.
     fn tune_ended(&mut self, r: Result<Hz>) {
         self.dirty = true;
+        if std::mem::take(&mut self.hand.late) && self.error.as_deref() == Some(NO_ANSWER) {
+            self.error = None;
+        }
         match (self.hand.going.take(), r) {
             (Some(Going::Center(w)), Ok(used)) => {
                 self.center = Some(self.radio.converter.if_to_rf(used) + self.beside.shift);
@@ -157,8 +169,10 @@ impl Worker {
             }
             (Some(Going::Center(w)), Err(e)) => {
                 self.error = Some(format!("tune: {e}"));
-                if let Some(o) = w.offset {
-                    self.set_offset(o);
+                match w.offset {
+                    Some(o) => self.set_offset(o),
+                    // a move that it asked for meanwhile was not made (`apply_retune`)
+                    None => self.tune_receiver(),
                 }
             }
             (Some(Going::Beside(shift, _)), Ok(_)) => {
@@ -172,27 +186,39 @@ impl Worker {
 
     /// The average holds the old frequency: a new one, and its first frame soon.
     fn picture_retuned(&mut self) {
-        let since = self.hand.frame_at.map_or(f64::INFINITY, |t| t.elapsed().as_secs_f64());
-        self.spectrum.retuned(since);
+        self.spectrum.retuned(self.hand.since_frame(self.rate));
         self.detail.reset();
-        self.hand.settle = 0;
         self.hand.tuned = Some((self.spec_seq, Instant::now()));
     }
 
-    /// Wait for the tune that runs: the caller tunes the radio in another way.
+    /// Wait for the tune that runs: the caller tunes the radio in another way. A radio that does not answer is opened
+    /// again, as after a failure of its samples.
     fn finish_tune(&mut self) {
+        // the sleeps are counted, not the clock: the app can be frozen meanwhile
+        let mut left = if self.hand.late { 1_000 } else { TUNE_MAX.as_millis() };
         while self.hand.going.is_some() {
-            match self.poll_tune() {
+            match self.source.as_mut().and_then(|s| s.poll_tune()) {
                 Some(r) => self.tune_ended(r),
+                None if left == 0 || self.source.is_none() => {
+                    self.error = Some("source: the radio does not answer".into());
+                    self.source_failed = true;
+                    self.close_source();
+                    self.schedule_retry();
+                    self.dirty = true;
+                }
                 None => std::thread::sleep(Duration::from_millis(1)),
             }
+            left = left.saturating_sub(1);
         }
     }
 
-    fn poll_tune(&mut self) -> Option<Result<Hz>> {
-        let r = self.source.as_mut().and_then(|s| s.poll_tune());
-        let late = self.source.is_none() || self.hand.began.is_none_or(|t| t.elapsed() > TUNE_MAX);
-        r.or_else(|| late.then(|| Err(Error::Device("the radio does not answer".into()))))
+    /// The tune still runs.
+    fn tune_late(&mut self) {
+        if !self.hand.late && self.hand.began.is_some_and(|t| t.elapsed() > TUNE_MAX) {
+            self.hand.late = true;
+            self.error = Some(NO_ANSWER.into());
+            self.dirty = true;
+        }
     }
 
     /// A tap or a receiver tunes: it comes after what the user asked for. `center`: it gives a new centre, so the one
@@ -260,12 +286,25 @@ impl Worker {
             return;
         }
         self.offset = o;
-        self.search.hand_tune();
         if let Some(p) = self.pipeline.as_mut() {
             p.channel.set_shift(-o);
             p.channel.reset();
             p.rx.reset();
         }
         self.retuned_by_hand();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_samples_without_a_picture_count_for_the_frame_rate() {
+        let mut h = HandTune::default();
+        assert_eq!(h.since_frame(240e3), f64::INFINITY);
+        h.frame();
+        h.settle = 2_400_000;
+        assert!((10.0..70.0).contains(&h.since_frame(240e3)));
     }
 }

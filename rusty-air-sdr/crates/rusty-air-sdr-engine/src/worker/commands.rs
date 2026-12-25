@@ -67,7 +67,12 @@ impl Worker {
                 }
             }
             Command::SetCenter(f) => self.set_center(f),
-            Command::SetOffset(o) => self.set_offset(o),
+            Command::SetOffset(o) => {
+                if o.is_finite() {
+                    self.search.hand_tune();
+                }
+                self.set_offset(o);
+            }
             Command::SetParam { key, value } => self.set_param(key, value),
             Command::ResetParam { key } => self.reset_param(key),
             Command::SetGain(g) => {

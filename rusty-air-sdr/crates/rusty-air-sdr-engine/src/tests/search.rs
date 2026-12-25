@@ -15,6 +15,8 @@ struct FmSource {
     n: u64,
     phase: f64,
     rng: u64,
+    /// A tune (`start_tune`) that ends 0.2 s after this.
+    going: Option<Instant>,
 }
 
 impl Source for FmSource {
@@ -26,6 +28,13 @@ impl Source for FmSource {
     }
     fn set_center_frequency(&mut self, f: Hz) -> Result<Hz> {
         Ok(f)
+    }
+    fn start_tune(&mut self, _f: Hz) -> Result<Option<Hz>> {
+        self.going = Some(Instant::now());
+        Ok(None)
+    }
+    fn poll_tune(&mut self) -> Option<Result<Hz>> {
+        self.going.take_if(|t| t.elapsed() > Duration::from_millis(200)).map(|_| Ok(100e6))
     }
     fn set_gain(&mut self, _db: Option<f32>) -> Result<()> {
         Ok(())
@@ -68,6 +77,7 @@ fn fm_engine(realtime: bool, offset: Hz, search: bool) -> Engine {
                 n: 0,
                 phase: 0.0,
                 rng: 0x9E37_79B9,
+                going: None,
             }) as Box<dyn Source>)
         }),
         make_receiver: Box::new(crate::deps::make_receiver),
@@ -97,6 +107,19 @@ fn a_click_beside_the_station_is_fine_tuned() {
     // the user clicked 20 kHz off: no search, the fine tuning moves it
     let e = fm_engine(false, 0.0, true);
     assert!(e.send(Command::SetOffset(STATION + 20_000.0)));
+    wait_for(&e, 20.0, |s| (s.offset - STATION).abs() < 2_500.0);
+}
+
+#[test]
+fn a_search_that_is_asked_for_during_a_tune_runs_after_it() {
+    let e = fm_engine(false, 0.0, false);
+    wait_for(&e, 10.0, |s| s.spectrum_seq > 5);
+    assert!(e.send(Command::SetCenter(100e6)));
+    assert!(e.send(Command::SetOffset(0.0)));
+    std::thread::sleep(Duration::from_millis(50));
+    // the end of the tune, with its held offset, comes after this
+    assert!(e.send(Command::SetStationSearch(true)));
+    std::thread::sleep(Duration::from_millis(400));
     wait_for(&e, 20.0, |s| (s.offset - STATION).abs() < 2_500.0);
 }
 
