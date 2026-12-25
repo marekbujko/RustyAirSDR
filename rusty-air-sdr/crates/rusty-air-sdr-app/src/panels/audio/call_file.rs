@@ -171,8 +171,8 @@ impl Tapes {
         self.order.retain(|x| *x != id);
     }
 
-    /// Writes a call to `path` (.wav, or .mp3 when `mp3`) with `json` beside it (its `"file"` and `"audio_s"` are
-    /// filled in here), and frees its sound.
+    /// Writes a call to `path` (.wav, or .mp3 when `mp3`) with `json` beside it (its `"file"` and `"audio_s"`,
+    /// and a `"length_s"` of 0, are filled in here), and frees its sound.
     pub(super) fn save(&mut self, id: u64, path: &Path, json: &str, mp3: bool) -> std::io::Result<Done> {
         let Some(b) = self.bufs.remove(&id) else { return Ok(Done::Silent) };
         self.order.retain(|x| *x != id);
@@ -208,6 +208,7 @@ pub(super) fn save_pcm(pcm: &[i16], rate: u32, path: &Path, json: &str, mp3: boo
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let j = json.replace("\"file\": \"\"", &format!("\"file\": {}", json_str(&name)));
     let j = j.replace("\"audio_s\": 0", &format!("\"audio_s\": {secs:.2}"));
+    let j = j.replace("\"length_s\": 0,", &format!("\"length_s\": {secs:.2},"));
     std::fs::write(path.with_extension("json"), j)?;
     Ok(Done::Saved(path, secs))
 }

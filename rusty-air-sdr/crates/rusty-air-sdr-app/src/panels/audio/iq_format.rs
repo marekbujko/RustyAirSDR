@@ -117,9 +117,16 @@ impl RecorderPanel {
         }
     }
 
-    /// An empty recording is told once, when it ends: the Record section can be out of sight.
-    pub(super) fn tell_empty(&mut self) {
+    /// An empty recording and one that came to its size limit are told once, when they end: the Record section can be
+    /// out of sight.
+    pub(super) fn tell_end(&mut self) {
         let q = self.iq.stats();
+        let limit = limit_text(&q).filter(|_| !q.active);
+        if std::mem::replace(&mut self.limit_told, limit.is_some()) != limit.is_some()
+            && let Some(text) = limit
+        {
+            crate::panels::late::failed(&text);
+        }
         let now = q.empty.filter(|_| !q.active);
         if std::mem::replace(&mut self.empty_told, now) != now
             && let Some(e) = now

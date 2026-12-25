@@ -86,6 +86,8 @@ pub(super) struct RecorderPanel {
     pub(super) errors_told: super::record_slot::ErrorsTold,
     /// Why the last IQ recording is empty, when the user was told.
     pub(super) empty_told: Option<rusty_air_sdr_audio::Empty>,
+    /// The user was told that the last IQ recording came to its size limit.
+    pub(super) limit_told: bool,
 }
 
 impl RecorderPanel {
@@ -202,7 +204,7 @@ impl Panel for RecorderPanel {
     fn tick(&mut self, cx: &mut PanelCtx<'_>) {
         self.tell_pause();
         self.tell_error();
-        self.tell_empty();
+        self.tell_end();
         crate::filedlg::end_access_text(&mut self.error);
         if self.keep_or_stop(cx) {
             crate::filedlg::set_notice(self.ended.clone()); // the Record section can be out of sight

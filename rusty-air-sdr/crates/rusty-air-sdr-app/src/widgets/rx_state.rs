@@ -95,16 +95,34 @@ impl RxState {
         }
     }
 
-    /// The same on the phone, where nothing hovers.
-    pub fn phone_label(self, ui: &mut Ui) {
+    /// The width of [`Self::phone_label`], points.
+    pub fn phone_width(self, ui: &Ui, recording: bool) -> f32 {
+        let of = |t: &str, style| ui.painter().layout_no_wrap(t.to_owned(), egui::TextStyle::resolve(&style, ui.style()), Color32::WHITE).size().x;
+        let rec = if recording { ui.spacing().item_spacing.x + of("REC", egui::TextStyle::Body) } else { 0.0 };
+        let word = of(self.word(), egui::TextStyle::Body) + rec;
+        if self == RxState::Elsewhere { word.max(of(ELSEWHERE, egui::TextStyle::Small)) } else { word }
+    }
+
+    /// The same on the phone, where nothing hovers, with "REC" beside it.
+    pub fn phone_label(self, ui: &mut Ui, recording: bool) {
+        let rec = |ui: &mut Ui| {
+            if recording {
+                ui.label(RichText::new("REC").strong().color(Color32::WHITE).background_color(crate::colors::RECORDING));
+            }
+        };
         if self == RxState::Elsewhere {
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
-                ui.weak(self.word());
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().interact_size.y = 0.0;
+                    ui.weak(self.word());
+                    rec(ui);
+                });
                 ui.weak(RichText::new(ELSEWHERE).small());
             });
         } else {
             self.label(ui);
+            rec(ui);
         }
     }
 }

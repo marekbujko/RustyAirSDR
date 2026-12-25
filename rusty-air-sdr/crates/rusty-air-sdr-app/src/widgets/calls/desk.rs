@@ -22,8 +22,8 @@ pub const HOLD: Duration = Duration::from_secs(30 * 60);
 pub struct Tape {
     /// Seconds of sound held in memory.
     pub secs: f64,
-    /// The file the call was saved to.
-    pub saved: Option<PathBuf>,
+    /// The saved file and the length of its sound after trimming, in seconds.
+    pub saved: Option<(PathBuf, f64)>,
     /// Why it could not be saved.
     pub error: Option<String>,
 }
@@ -95,7 +95,7 @@ impl Desk {
             return RowAudio::None;
         }
         let t = self.tapes.get(&c.id);
-        if let Some(p) = t.and_then(|t| t.saved.clone()) {
+        if let Some((p, _)) = t.and_then(|t| t.saved.clone()) {
             return RowAudio::Saved(p);
         }
         let wanted = self.save.contains(&c.id) || self.auto;
