@@ -57,9 +57,11 @@ impl RustyAirSdrApp {
             return;
         }
         let from = asked - self.grid_shift();
+        let before = (asked, self.s.offset);
         // moved meanwhile: that is from the asked centre
         self.s.offset = if self.sent.offset == Some(self.s.offset) { snap.offset } else { self.s.offset + asked - snap.center };
         self.s.center = snap.center;
+        self.kept.follow(before, (self.s.center, self.s.offset));
         self.grid = Some(Grid { center: snap.center, from });
         (self.sent.center, self.sent.offset) = (Some(snap.center), Some(snap.offset));
         self.last_center_send = None;

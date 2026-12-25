@@ -43,6 +43,16 @@ struct Held {
     last: (Hz, Hz),
 }
 
+impl Kept {
+    /// The radio went to another centre than the asked one: `from` (centre, offset) is `to` now. That is no other way
+    /// to tune: the frequency of this touch is still remembered.
+    pub(super) fn follow(&mut self, from: (Hz, Hz), to: (Hz, Hz)) {
+        if let Some(h) = self.held.as_mut().filter(|h| h.last == from) {
+            h.last = to;
+        }
+    }
+}
+
 /// The offset of a channel that wants to be at `want` from the centre: there, but inside `lo..hi`. A channel that was
 /// farther out when the drag began (at `from`) is not pushed in, and can come in.
 fn kept_offset(want: Hz, from: Hz, (lo, hi): (Hz, Hz)) -> Hz {
