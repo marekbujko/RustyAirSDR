@@ -4,6 +4,8 @@
 //! The mouse on the spectrum and the waterfall (see `central` for the list
 //! of what it does): tune, zoom, pan and the menu.
 
+pub(super) mod edges;
+
 use super::RustyAirSdrApp;
 use super::central::{Axis, POINTS_PER_STEP};
 use super::no_signal::signal_part;
@@ -70,6 +72,9 @@ impl RustyAirSdrApp {
         }
         // fingers on a touch screen have their own rules (`plot_touch`)
         if self.plot_touch(ui, resp, band, axis, max_zoom) {
+            return;
+        }
+        if self.edge_mouse(ui, resp, band, axis) {
             return;
         }
         if self.identify_tool {

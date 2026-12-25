@@ -243,6 +243,8 @@ pub struct Snapshot {
     pub finished: bool,
     /// The settings of the current receiver, with their values.
     pub params: Vec<Param>,
+    /// Audio channel in Hz from the dial, including any decoder pitch shift.
+    pub listening_offset: Option<Hz>,
     /// The latest image of each key (in order of first arrival). A new image
     /// is a new `Arc`, so the UI can compare with `Arc::ptr_eq`.
     pub images: Arc<Vec<Arc<ImageOut>>>,

@@ -20,7 +20,7 @@ use rusty_air_sdr_core::{
     RxOutput, RxStatus, TableOut,
 };
 use rusty_air_sdr_dsp::{
-    Agc, AmDemod, ComplexFir, Mixer, Resampler, Sideband, SsbDemod, fir::lowpass_taps,
+    Agc, AmDemod, ComplexFir, LiveFilter, Mixer, Resampler, Sideband, SsbDemod, fir::lowpass_taps,
 };
 use route::{Dec, Opts, Router};
 use signal::{SwGen, SwGenConfig};
@@ -64,6 +64,30 @@ impl Demod {
 }
 
 const CW_PITCH: f64 = 700.0;
+/// The narrowest filter, Hz.
+const MIN_BW: f64 = 100.0;
+
+/// The filter of AM. All widths have the same transition, so the same delay.
+fn am_filter(bw: f64) -> ComplexFir {
+    let (bw, fs) = (bw.clamp(MIN_BW, 20_000.0), AUDIO_RATE as f32);
+    ComplexFir::new(lowpass_taps((bw / 2.0) as f32 / fs, 500.0 / fs))
+}
+
+/// The filter and the demodulator of a sideband or of CW (not used in AM).
+fn ssb_filter(demod: Demod, bw: f64) -> SsbDemod {
+    let (bw, fs) = (bw.clamp(MIN_BW, 20_000.0), AUDIO_RATE as f32);
+    let (sideband, low, high) = match demod {
+        Demod::Am => (Sideband::Upper, 300.0, 3000.0),
+        Demod::Usb => (Sideband::Upper, 200.0, 200.0 + bw),
+        Demod::Lsb => (Sideband::Lower, 200.0, 200.0 + bw),
+        Demod::Cw => (
+            Sideband::Upper,
+            (CW_PITCH - bw / 2.0).max(50.0),
+            CW_PITCH + bw / 2.0,
+        ),
+    };
+    SsbDemod::new(fs, sideband, low as f32, high as f32)
+}
 
 /// The listening side: one channel, demodulated to 48 kHz audio.
 pub struct Listener {
@@ -72,13 +96,15 @@ pub struct Listener {
     chan: f64,
     mix: Mixer,
     rs: Resampler,
-    lp: ComplexFir,
+    lp: LiveFilter<ComplexFir>,
     am: AmDemod,
-    ssb: SsbDemod,
+    ssb: LiveFilter<SsbDemod>,
     agc: Agc,
     buf: Vec<Complex32>,
     low: Vec<Complex32>,
     filt: Vec<Complex32>,
+    /// Not used: nothing after the filter depends on its width.
+    part: Vec<f32>,
     pub audio: Vec<f32>,
     pow: f64,
     npow: u64,
@@ -93,13 +119,14 @@ impl Listener {
             chan: 0.0,
             mix: Mixer::new(RATE, 0.0),
             rs: Resampler::new(RATE, AUDIO_RATE),
-            lp: ComplexFir::new(vec![1.0]),
+            lp: LiveFilter::new(am_filter(bw)),
             am: AmDemod::new(AUDIO_RATE as f32),
-            ssb: SsbDemod::new(AUDIO_RATE as f32, Sideband::Upper, 300.0, 3000.0),
+            ssb: LiveFilter::new(ssb_filter(demod, bw)),
             agc: Agc::audio(AUDIO_RATE as f32),
             buf: Vec::new(),
             low: Vec::new(),
             filt: Vec::new(),
+            part: Vec::new(),
             audio: Vec::new(),
             pow: 0.0,
             npow: 0,
@@ -109,20 +136,8 @@ impl Listener {
         l
     }
     fn rebuild(&mut self) {
-        let bw = self.bw.clamp(100.0, 20_000.0);
-        let fs = AUDIO_RATE as f32;
-        self.lp = ComplexFir::new(lowpass_taps((bw / 2.0) as f32 / fs, 500.0 / fs));
-        self.ssb = match self.demod {
-            Demod::Am => SsbDemod::new(fs, Sideband::Upper, 300.0, 3000.0),
-            Demod::Usb => SsbDemod::new(fs, Sideband::Upper, 200.0, (200.0 + bw) as f32),
-            Demod::Lsb => SsbDemod::new(fs, Sideband::Lower, 200.0, (200.0 + bw) as f32),
-            Demod::Cw => SsbDemod::new(
-                fs,
-                Sideband::Upper,
-                (CW_PITCH - bw / 2.0).max(50.0) as f32,
-                (CW_PITCH + bw / 2.0) as f32,
-            ),
-        };
+        self.lp = LiveFilter::new(am_filter(self.bw));
+        self.ssb = LiveFilter::new(ssb_filter(self.demod, self.bw));
         self.am.reset();
         self.agc.reset();
         self.place();
@@ -149,12 +164,21 @@ impl Listener {
         self.bw = bw;
         self.rebuild();
     }
+    /// Another width of the filter, while one listens: the level and the gain go on.
+    pub fn set_width(&mut self, bw: f64) {
+        if bw == self.bw {
+            return;
+        }
+        self.bw = bw;
+        if self.demod == Demod::Am {
+            self.lp.set(am_filter(bw));
+        } else {
+            self.ssb.set(ssb_filter(self.demod, bw));
+        }
+    }
     pub fn reset(&mut self) {
         self.rs.reset();
-        self.lp.reset();
-        self.am.reset();
-        self.ssb.reset();
-        self.agc.reset();
+        self.rebuild();
     }
     /// The audio of the block in `self.audio`.
     pub fn process(&mut self, iq: &[Complex32]) {
@@ -164,7 +188,8 @@ impl Listener {
         self.rs.process(&self.buf, &mut self.low);
         self.audio.clear();
         if self.demod == Demod::Am {
-            self.lp.process(&self.low, &mut self.filt);
+            self.lp
+                .process(&self.low, &mut self.filt, &mut self.part);
             for z in &self.filt {
                 self.pow += z.norm_sqr() as f64;
             }
@@ -172,7 +197,9 @@ impl Listener {
             self.am.process(&self.filt, &mut self.audio);
             self.audio.iter_mut().for_each(|a| *a *= 0.5);
         } else {
-            self.ssb.process(&self.low, &mut self.audio);
+            self.ssb
+                .process(&self.low, &mut self.filt, &mut self.part);
+            self.audio.extend(self.filt.iter().map(|z| z.re));
             for a in &self.audio {
                 self.pow += (*a as f64) * (*a as f64) * 2.0;
             }

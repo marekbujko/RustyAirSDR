@@ -320,4 +320,49 @@ mod dc_tests {
         assert!(matches!(out[1], Command::SetOffset(_)));
         assert!(matches!(out[2], Command::SetGain(None)));
     }
+
+    #[test]
+    fn coalesce_keeps_the_last_value_of_a_setting_that_moves() {
+        let p = |key: &str, value: &str| Command::SetParam {
+            key: key.into(),
+            value: value.into(),
+        };
+        let out = coalesce(vec![
+            p("bandwidth_khz", "8"),
+            Command::SetOffset(1.0),
+            p("bandwidth_khz", "9"),
+            Command::SetOffset(2.0),
+            p("bandwidth_khz", "10"),
+            p("width", "25 kHz"),
+            p("bandwidth_khz", "11"),
+            p("bandwidth_khz", "12"),
+            Command::Start,
+            p("bandwidth_khz", "13"),
+            p("clear", "true"),
+            p("clear", "false"),
+        ]);
+        let text: Vec<String> = out
+            .iter()
+            .map(|c| match c {
+                Command::SetParam { key, value } => format!("{key}={value}"),
+                Command::SetOffset(o) => format!("offset {o}"),
+                Command::Start => "start".into(),
+                _ => "?".into(),
+            })
+            .collect();
+        assert_eq!(
+            text,
+            [
+                "bandwidth_khz=9",
+                "offset 2",
+                "bandwidth_khz=10",
+                "width=25 kHz",
+                "bandwidth_khz=12",
+                "start",
+                "bandwidth_khz=13",
+                "clear=true",
+                "clear=false",
+            ]
+        );
+    }
 }

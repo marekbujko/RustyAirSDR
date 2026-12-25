@@ -48,6 +48,8 @@ pub(super) struct Extras {
     pub sweep: Option<crate::panels::SweepState>,
     /// The tabs of the right panel that each mode has shown (`right_tabs`).
     pub right_tabs: super::right::right_tabs::SeenOutputs,
+    /// The edges of the channel that a pointer moves on the spectrum.
+    pub edges: super::plot_mouse::edges::Edges,
 }
 
 /// A command that a menu, a key or the command palette can run.

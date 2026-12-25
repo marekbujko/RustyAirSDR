@@ -327,6 +327,9 @@ impl Worker {
             dropped: self.shared.dropped.load(Ordering::Relaxed),
             finished: self.finished,
             params: self.params.clone(),
+            listening_offset: self.pipeline.as_ref().and_then(|p| {
+                catch_unwind(AssertUnwindSafe(|| p.rx.listening_offset())).unwrap_or_default()
+            }),
             images: self.images_out.clone(),
             tables: self.tables_out.clone(),
             station: self.station.clone(),
@@ -457,10 +460,28 @@ pub(super) fn coalesce(batch: Vec<Command>) -> Vec<Command> {
             last[k as usize] = Some(i);
         }
     }
-    batch
+    let kept = batch
         .into_iter()
         .enumerate()
         .filter(|(i, c)| kind(c).is_none_or(|k| last[k as usize] == Some(*i)))
-        .map(|(_, c)| c)
-        .collect()
+        .map(|(_, c)| c);
+    // Of the numbers that a slider gives a setting, one after the other, only the last one. Nothing goes past another
+    // setting, because some depend on each other (the `width` and the `bandwidth_khz` of NFM), and a value that is
+    // no number can be an action ("clear", then "false").
+    let number = |v: &str| v.trim().parse::<f64>().is_ok();
+    let mut out: Vec<Command> = Vec::new();
+    for c in kept {
+        if let (
+            Some(Command::SetParam { key: a, value: v }),
+            Command::SetParam { key: b, value: w },
+        ) = (out.last(), &c)
+            && a == b
+            && number(v)
+            && number(w)
+        {
+            out.pop();
+        }
+        out.push(c);
+    }
+    out
 }

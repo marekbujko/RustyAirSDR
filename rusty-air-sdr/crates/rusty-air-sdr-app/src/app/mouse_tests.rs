@@ -8,6 +8,9 @@ use super::*;
 use eframe::App as _;
 use egui::{Event, Modifiers, MouseWheelUnit, PointerButton, Pos2, TouchPhase, pos2, vec2};
 
+#[path = "edge_mouse_tests.rs"]
+mod edges;
+
 struct Rig {
     ctx: egui::Context,
     app: RustyAirSdrApp,

@@ -85,10 +85,35 @@ impl RustyAirSdrApp {
         }
     }
 
-    /// A setting changed in the Settings tab: remember it and send it.
+    /// The user changed a setting (the Settings tab, an edge of the channel on the spectrum): remember it and send it.
     pub(super) fn set_param(&mut self, key: String, value: String) {
-        self.s.params.entry(self.s.mode.0.to_owned()).or_default().insert(key.clone(), value.clone());
-        self.send(Command::SetParam { key, value });
+        let saved = self.s.params.entry(self.s.mode.0.to_owned()).or_default();
+        saved.insert(key.clone(), value.clone());
+        // NFM: a width of the list that was saved before must not win over this one at the next start
+        let custom = key == "bandwidth_khz" && saved.contains_key("width");
+        if custom {
+            saved.insert("width".into(), "custom".into());
+        }
+        // A preset supersedes the pending custom width on both the slider and the marker.
+        if self.s.mode.0 == "nfm" && key == "width" {
+            self.extras.edges.forget_width();
+            self.params.forget("bandwidth_khz");
+        } else {
+            self.extras.edges.sent(self.s.mode, &key, &value);
+        }
+        if self.sent.mode.is_some_and(|m| m != self.s.mode) {
+            // the engine has another mode still: `sync` sends this one with its saved settings
+            return;
+        }
+        if self.send(Command::SetParam { key: key.clone(), value: value.clone() })
+            && let Some(sent) = &mut self.sent.params
+        {
+            // `sync_params` need not send it again
+            sent.insert(key, value);
+            if custom {
+                sent.insert("width".into(), "custom".into());
+            }
+        }
     }
 
     /// Poll the engine for a short while (after a command).
@@ -407,6 +432,9 @@ impl RustyAirSdrApp {
             self.snap = Arc::new(Snapshot::default());
             crate::widgets::sound_output::set_away(&self.egui_ctx, false);
             self.sent.begun = None;
+        }
+        if self.snap.mode == Some(self.s.mode) {
+            self.extras.edges.follow(self.s.mode, &self.snap.params);
         }
     }
 

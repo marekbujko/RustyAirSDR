@@ -185,7 +185,13 @@ fn a_stream_goes_out_as_rtp_and_the_preview_runs() {
     let mut buf = [0u8; 2000];
     let mut seq = None;
     for _ in 0..5 {
-        let n = rx.recv(&mut buf).unwrap();
+        // the end of a program that another test runs can interrupt the wait (a signal)
+        let n = loop {
+            match rx.recv(&mut buf) {
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                r => break r.unwrap(),
+            }
+        };
         assert_eq!(n, 12 + 7 * 188);
         assert_eq!(
             (buf[0], buf[1], buf[12], buf[12 + 188]),

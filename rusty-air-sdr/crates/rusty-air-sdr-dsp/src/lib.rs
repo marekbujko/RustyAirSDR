@@ -23,6 +23,7 @@
 //! | [`channel`] | frequency shift and rate change in one block (the engine's channel) |
 //! | [`condition`] | first pass over a source block: finite samples, peak, DC removal |
 //! | [`demod`] | FM, AM, SSB demodulators, de-emphasis, DC blocker, AGC, squelch |
+//! | [`live`] | a channel filter whose width changes while one listens, without a click |
 //! | [`pll`] | phase-locked loop (pilot, carrier) |
 //! | [`goertzel`] | single-tone detector |
 //! | [`clock`] | Gardner symbol timing recovery |
@@ -42,6 +43,7 @@ pub mod fir;
 pub mod fixed_fft;
 pub mod goertzel;
 pub mod iq_balance;
+pub mod live;
 pub mod nco;
 pub mod noise;
 pub mod pll;
@@ -66,6 +68,7 @@ pub use demod::{Agc, AmDemod, DcBlocker, Deemphasis, FmDemod, Sideband, Squelch,
 pub use fir::{ComplexFir, ComplexTapFir, Fir, FirDecimator, RealFir, Window};
 pub use goertzel::Goertzel;
 pub use iq_balance::IqBalance;
+pub use live::{ChannelFilter, LiveFilter};
 pub use nco::{Mixer, Nco};
 pub use pll::Pll;
 pub use resample::{AudioResampler, Resampler};

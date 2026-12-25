@@ -140,9 +140,12 @@ pub fn mode_band(mode: ModeId) -> (Hz, Hz) {
 
 /// The channel marker with the receiver's own settings: a `bandwidth_khz`
 /// setting gives the width, `low_cut_hz` / `high_cut_hz` give a sideband.
-/// Without them it is [`mode_band`].
+/// Some modes have a width of their own (`channel_width`). Without them it is [`mode_band`].
 pub fn channel_band(mode: ModeId, params: &[rusty_air_sdr_core::Param]) -> (Hz, Hz) {
     let (lo, hi) = mode_band(mode);
+    if let Some(band) = crate::channel_width::of_mode(mode, params, (lo, hi)) {
+        return band;
+    }
     let num = |key: &str| params.iter().find(|p| p.key == key).and_then(|p| p.value.trim().parse::<f64>().ok()).filter(|v| v.is_finite());
     if let Some(khz) = num("bandwidth_khz").filter(|v| *v > 0.0) {
         let c = (lo + hi) / 2.0;

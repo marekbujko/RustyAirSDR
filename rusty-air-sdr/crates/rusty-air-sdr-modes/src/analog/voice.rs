@@ -15,7 +15,9 @@ use rusty_air_sdr_core::{
 };
 use rusty_air_sdr_dsp::fir::lowpass_taps;
 use rusty_air_sdr_dsp::util::{mean_power, power_to_db};
-use rusty_air_sdr_dsp::{Agc, AmDemod, ComplexFir, DcBlocker, Pll, Resampler};
+use rusty_air_sdr_dsp::{
+    Agc, AmDemod, ChannelFilter, ComplexFir, DcBlocker, LiveFilter, Pll, Resampler,
+};
 
 pub(super) const FS: f32 = 48_000.0;
 pub(super) const RATE: u32 = 48_000;
@@ -42,6 +44,10 @@ impl Meter {
             p_all: 0.0,
             p_band: 0.0,
         }
+    }
+    /// The pass band has another width now; the levels go on.
+    pub(super) fn set_band(&mut self, band_hz: f32) {
+        self.band_hz = Meter::new(band_hz).band_hz;
     }
     /// `band_power`: mean power of the block inside the pass band (complex-equivalent).
     pub(super) fn update(&mut self, block: &[Complex32], band_power: f32) {
@@ -108,25 +114,51 @@ const AM_NARROW_BELOW: f32 = 2_000.0;
 /// to about 8 times the width, through the channel filter there (a filter
 /// this narrow at 48 kHz would need tens of thousands of taps) and back up
 /// to 48 kHz, so the rest of the receiver is the same as for a wide channel.
+#[derive(Clone)]
 struct Narrow {
     down: Resampler,
     chan: ComplexFir,
     up: Resampler,
     low: Vec<Complex32>,
     filtered: Vec<Complex32>,
+    /// Samples at 48 kHz for each one at the low rate.
+    factor: usize,
+    delay: f32,
 }
 
 impl Narrow {
     fn new(bw: f32) -> Self {
         let factor = (FS / (8.0 * bw)).floor().max(2.0);
         let rate = FS / factor;
-        Narrow {
+        let mut n = Narrow {
             down: Resampler::new(f64::from(FS), f64::from(rate)),
             chan: ComplexFir::new(lowpass_taps(0.5 * bw / rate, 0.2 * bw / rate)),
             up: Resampler::new(f64::from(rate), f64::from(FS)),
             low: Vec::new(),
             filtered: Vec::new(),
-        }
+            factor: factor as usize,
+            delay: 0.0,
+        };
+        n.delay = n.measured_delay();
+        n
+    }
+
+    /// Input samples that one output depends on (all the filters, with room to spare).
+    fn span(&self) -> usize {
+        (self.chan.taps().len() + 80) * self.factor
+    }
+
+    /// The delay of all the parts: a ramp comes out as the same ramp, later.
+    fn measured_delay(&self) -> f32 {
+        let mut probe = self.clone();
+        let len = self.span();
+        let ramp: Vec<Complex32> = (0..len)
+            .map(|i| Complex32::new(i as f32 - len as f32, 0.0))
+            .collect();
+        let mut out = Vec::new();
+        probe.process(&ramp, &mut out);
+        let last = out.len() as f32 - 1.0 - len as f32;
+        out.last().map_or(0.0, |v| last - v.re)
     }
 
     fn process(&mut self, iq: &[Complex32], out: &mut Vec<Complex32>) {
@@ -134,6 +166,56 @@ impl Narrow {
         self.chan.process(&self.low, &mut self.filtered);
         self.up.process(&self.filtered, out);
     }
+}
+
+/// The channel filter of the AM receiver.
+enum AmFilter {
+    Wide(ComplexFir),
+    Narrow(Box<Narrow>),
+}
+
+impl AmFilter {
+    fn new(bw: f32) -> Self {
+        if bw < AM_NARROW_BELOW {
+            AmFilter::Narrow(Box::new(Narrow::new(bw)))
+        } else {
+            AmFilter::Wide(ComplexFir::new(lowpass_taps(0.5 * bw / FS, 0.2 * bw / FS)))
+        }
+    }
+}
+
+impl ChannelFilter for AmFilter {
+    /// Enough for the narrowest channel (`Narrow::span` at 40 Hz).
+    const HISTORY: usize = 40_960;
+    fn run(&mut self, iq: &[Complex32], out: &mut Vec<Complex32>) {
+        match self {
+            AmFilter::Wide(f) => f.process(iq, out),
+            AmFilter::Narrow(n) => n.process(iq, out),
+        }
+    }
+    fn delay(&self) -> f32 {
+        match self {
+            AmFilter::Wide(f) => f.delay(),
+            AmFilter::Narrow(n) => n.delay,
+        }
+    }
+    fn settle(&self) -> usize {
+        match self {
+            AmFilter::Wide(f) => f.taps().len(),
+            AmFilter::Narrow(n) => n.span(),
+        }
+    }
+    fn group(&self) -> usize {
+        match self {
+            AmFilter::Wide(_) => 1,
+            AmFilter::Narrow(n) => n.factor,
+        }
+    }
+}
+
+/// The corner of the AM DC blocker: the sound of a narrow channel is below bw / 2, so keep most of it.
+fn am_dc_hz(bw: f32) -> f32 {
+    (bw / 8.0).clamp(2.0, 30.0)
 }
 
 /// A setting's number, checked against its range.
@@ -164,9 +246,8 @@ pub(super) fn float_param(key: &str, label: &str, value: f32, min: f32, max: f32
 /// AMSS (the station name in the phase of the carrier) is decoded when present.
 pub struct AmReceiver {
     bandwidth_hz: f32,
-    chan: ComplexFir,
-    /// The channel filter of a narrow channel, in place of `chan`.
-    narrow: Option<Narrow>,
+    chan: LiveFilter<AmFilter>,
+    mix: Vec<f32>,
     am: AmDemod,
     dc: DcBlocker<f32>,
     agc: Agc,
@@ -194,18 +275,12 @@ impl AmReceiver {
     /// AM with a channel this wide, Hz (40 Hz to 20 kHz).
     pub fn with_bandwidth(bandwidth_hz: f32) -> Self {
         let bw = bandwidth_hz.clamp(AM_BW.0, AM_BW.1);
-        let narrow = bw < AM_NARROW_BELOW;
         AmReceiver {
             bandwidth_hz: bw,
-            chan: if narrow {
-                ComplexFir::new(vec![1.0])
-            } else {
-                ComplexFir::new(lowpass_taps(0.5 * bw / FS, 0.2 * bw / FS))
-            },
-            narrow: narrow.then(|| Narrow::new(bw)),
+            chan: LiveFilter::new(AmFilter::new(bw)),
+            mix: Vec::new(),
             am: AmDemod::new(FS),
-            // the sound of a narrow channel is below bw / 2: keep most of it
-            dc: DcBlocker::new(FS, (bw / 8.0).clamp(2.0, 30.0)),
+            dc: DcBlocker::new(FS, am_dc_hz(bw)),
             agc: Agc::new(FS, 0.5, 0.005, 0.5, 100.0),
             pll: Pll::new(FS, 0.0, 30.0, 3_000.0),
             amss: AmssDecoder::new(f64::from(FS)),
@@ -227,10 +302,7 @@ impl Receiver for AmReceiver {
         if iq.is_empty() {
             return;
         }
-        match self.narrow.as_mut() {
-            Some(n) => n.process(iq, &mut self.buf),
-            None => self.chan.process(iq, &mut self.buf),
-        }
+        self.chan.process(iq, &mut self.buf, &mut self.mix);
         self.meter.update(iq, mean_power(&self.buf));
         self.audio.clear();
         for &x in &self.buf {
@@ -307,7 +379,10 @@ impl Receiver for AmReceiver {
             "bandwidth_khz" => {
                 let bw = 1e3 * number(key, value, AM_BW.0 / 1e3, AM_BW.1 / 1e3)?;
                 if bw != self.bandwidth_hz {
-                    *self = AmReceiver::with_bandwidth(bw);
+                    self.bandwidth_hz = bw;
+                    self.chan.set(AmFilter::new(bw));
+                    self.dc.set_cutoff(FS, am_dc_hz(bw));
+                    self.meter.set_band(bw);
                 }
                 Ok(())
             }

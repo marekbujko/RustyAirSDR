@@ -17,6 +17,7 @@
 //! phone draws less than a desktop window.
 
 mod back;
+mod width;
 
 use super::RustyAirSdrApp;
 use crate::format::format_freq;
@@ -429,11 +430,14 @@ impl RustyAirSdrApp {
                 self.run_state_label(ui);
             }
         });
+        self.phone_width(ui);
     }
 
     /// The first row of the phone header.
     fn phone_header_steps(&mut self, ui: &mut Ui, band: Band, vis: Band) {
-        ui.horizontal(|ui| {
+        // egui puts each part in the middle of the height that the row has so far: the full one from the start
+        let h = if self.phone_width_in_header(ui) { TOUCH_H } else { ui.spacing().interact_size.y };
+        ui.allocate_ui_with_layout(vec2(ui.available_width(), h), egui::Layout::left_to_right(egui::Align::Center), |ui| {
             let b = |ui: &mut Ui, text: &str, tip: &str| ui.add(egui::Button::new(text).min_size(vec2(40.0, 34.0))).on_hover_text(tip).clicked();
             if b(ui, "<", "One tuning step down") {
                 self.tune_steps(-1);
@@ -456,8 +460,13 @@ impl RustyAirSdrApp {
             if ui.add_enabled(self.s.zoom > 1.0, egui::Button::new("All").min_size(vec2(40.0, 34.0))).on_hover_text("Show the whole band").clicked() {
                 self.s.zoom = 1.0;
             }
+            let label = format!("BW {}", super::central::hz_text(vis.rate));
+            let width = super::central::text_width(ui, &label).ceil();
+            if self.phone_width_beside(ui, width) || ui.available_width() < width {
+                return;
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.weak(format!("BW {}", super::central::hz_text(vis.rate))).on_hover_text(format!("The radio's centre frequency is {}", format_freq(band.center)));
+                ui.weak(label).on_hover_text(format!("The radio's centre frequency is {}", format_freq(band.center)));
             });
         });
     }

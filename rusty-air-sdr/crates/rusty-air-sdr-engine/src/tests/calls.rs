@@ -40,11 +40,16 @@ impl Receiver for CallRx {
 
 /// The decodes of an engine with a call on the air, after `act` and the next call.
 fn after(act: impl FnOnce(&Engine, &std::sync::atomic::AtomicBool)) -> Vec<String> {
-    first(3, act)
+    let mut once = Some(act);
+    first(3, |e, pulled| {
+        if let Some(act) = once.take() {
+            act(e, pulled);
+        }
+    })
 }
 
-/// The first `n` decodes.
-fn first(n: usize, act: impl FnOnce(&Engine, &std::sync::atomic::AtomicBool)) -> Vec<String> {
+/// The first `n` decodes, with one action per call start.
+fn first(n: usize, mut act: impl FnMut(&Engine, &std::sync::atomic::AtomicBool)) -> Vec<String> {
     let mut src = tone_src(10e3);
     src.realtime = true;
     let (mut f, _) = factories(src.clone(), 0, None);
@@ -59,14 +64,13 @@ fn first(n: usize, act: impl FnOnce(&Engine, &std::sync::atomic::AtomicBool)) ->
     c.source = SourceKind::RtlTcp { host: "none".into(), port: 1 };
     let e = Engine::spawn_with(c, true, f);
     let mut got: Vec<String> = Vec::new();
-    let mut act = Some(act);
     let t0 = Instant::now();
     while got.len() < n && t0.elapsed() < Duration::from_secs(4) {
-        got.extend(e.take_decodes(100).into_iter().map(|d| d.summary));
-        if !got.is_empty()
-            && let Some(act) = act.take()
-        {
-            act(&e, &pulled);
+        for d in e.take_decodes(100) {
+            if d.summary.starts_with("start") {
+                act(&e, &pulled);
+            }
+            got.push(d.summary);
         }
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -133,15 +137,17 @@ fn a_call_ends_when_its_signal_goes_away() {
 
 #[test]
 fn a_call_that_began_in_a_drag_ends_at_a_jump_and_at_rest() {
-    let drag = |e: &Engine, to: Option<Hz>| {
-        for o in [Some(5e3), Some(10e3), to].into_iter().flatten() {
-            assert!(e.send(Command::SetOffset(o)));
-            std::thread::sleep(Duration::from_millis(40));
-        }
-    };
     // the call of before, the one after the first step, and the one on the way: each has its end
     let want = ["start", "end", "start", "end", "start, plan known", "end", "start"];
     for to in [Some(60e3), None] {
-        assert_eq!(first(7, |e, _| drag(e, to)), want, "{to:?}");
+        // The engine can coalesce pending offsets. Move again only once
+        // the call at the preceding offset really exists.
+        let mut drag = [Some(5e3), Some(10e3), to].into_iter().flatten();
+        let got = first(7, |e, _| {
+            if let Some(o) = drag.next() {
+                assert!(e.send(Command::SetOffset(o)));
+            }
+        });
+        assert_eq!(got, want, "{to:?}");
     }
 }

@@ -367,8 +367,7 @@ impl RustyAirSdrApp {
 
     /// The channel marker: the mode's band, or the receiver's own width.
     fn channel_band(&self) -> (Hz, Hz) {
-        let own = self.snap.mode == Some(self.s.mode);
-        crate::format::channel_band(self.s.mode, if own { &self.snap.params } else { &[] })
+        crate::format::channel_band(self.s.mode, &self.channel_params())
     }
 
     fn set_offset(&mut self, offset: Hz) {

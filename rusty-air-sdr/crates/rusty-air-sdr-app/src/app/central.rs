@@ -10,6 +10,7 @@
 //! * Ctrl + wheel (or a pinch): zoom around the pointer;
 //! * Shift + wheel, or a drag with the right or the middle button: pan; at
 //!   the edge of the band such a drag moves the radio's centre frequency;
+//! * a drag of an edge of the channel: the filter gets wider or narrower;
 //! * a drag of the frequency scale: the radio's centre frequency moves;
 //! * when a drag moves the radio the channel stays on its frequency, until it
 //!   comes to the edge of the band (`kept.rs`);
@@ -293,6 +294,7 @@ impl RustyAirSdrApp {
                     super::no_signal::shade_old(ui, out.response.rect, self.rx_state());
                 }
                 let scale = self.freq_scale(ui, &out, axis);
+                self.edge_marks(ui, (out.response.id, out.response.rect), band, axis, true);
                 self.divider(ui, plot_w, full_h);
                 let waterfall = self.waterfall_area(ui, &snap, band, axis, &out);
                 self.drawn = Some(Drawn { axis, max_zoom, scale, plots: [out.response.id, waterfall] });
@@ -368,6 +370,7 @@ impl RustyAirSdrApp {
             let x = axis.x(f);
             painter.line_segment([pos2(x, rect.top()), pos2(x, rect.bottom())], Stroke::new(1.0, marker));
         }
+        self.edge_marks(ui, (id, rect), band, axis, false);
         paint_center_arrow(&painter, rect, axis.x(band.center));
         let handle = self.marker_handle(&painter, rect, axis.x(channel));
         #[cfg(test)]
@@ -420,7 +423,7 @@ impl RustyAirSdrApp {
 }
 
 /// The width of `text` in the weak body font.
-fn text_width(ui: &Ui, text: &str) -> f32 {
+pub(super) fn text_width(ui: &Ui, text: &str) -> f32 {
     let font = egui::TextStyle::Body.resolve(ui.style());
     ui.fonts_mut(|f| f.layout_no_wrap(text.to_owned(), font, egui::Color32::WHITE).size().x)
 }

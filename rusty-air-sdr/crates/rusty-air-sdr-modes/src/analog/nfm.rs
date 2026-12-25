@@ -13,7 +13,7 @@ use rusty_air_sdr_core::{
 };
 use rusty_air_sdr_dsp::fir::lowpass_taps;
 use rusty_air_sdr_dsp::util::{db_to_power, mean_power, power_to_db};
-use rusty_air_sdr_dsp::{Biquad, ComplexFir, Deemphasis, FmDemod};
+use rusty_air_sdr_dsp::{Biquad, ChannelFilter, ComplexFir, Deemphasis, FmDemod, LiveFilter};
 
 /// Butterworth 4th order as two biquads.
 const Q1: f32 = 0.541_196;
@@ -99,13 +99,52 @@ impl NfmConfig {
     }
 }
 
-/// Narrowband FM voice.
-pub struct NfmReceiver {
-    cfg: NfmConfig,
-    chan: ComplexFir,
+/// What depends on the channel width: the channel filter, the discriminator (its level) and the noise filter of the
+/// squelch.
+struct NfmChannel {
+    fir: ComplexFir,
     fm: FmDemod,
     nhp1: Biquad,
     nhp2: Biquad,
+}
+
+impl NfmChannel {
+    fn new(cfg: &NfmConfig) -> Self {
+        let (bw, noise_hz) = (cfg.bandwidth_hz, cfg.noise_hz());
+        NfmChannel {
+            fir: ComplexFir::new(lowpass_taps(0.5 * bw / FS, 0.2 * bw / FS)),
+            fm: FmDemod::new(FS, cfg.deviation_hz()),
+            nhp1: Biquad::highpass(FS, noise_hz, Q1),
+            nhp2: Biquad::highpass(FS, noise_hz, Q2),
+        }
+    }
+    /// The sound, and the noise above it.
+    #[inline]
+    fn demod(&mut self, x: Complex32) -> (f32, f32) {
+        let a = self.fm.process_sample(x);
+        (a, self.nhp2.process_sample(self.nhp1.process_sample(a)))
+    }
+}
+
+impl ChannelFilter for NfmChannel {
+    /// The filter of 1 kHz has 1 036 taps.
+    const HISTORY: usize = 4_096;
+    fn run(&mut self, iq: &[Complex32], out: &mut Vec<Complex32>) {
+        self.fir.process(iq, out);
+    }
+    fn delay(&self) -> f32 {
+        self.fir.delay()
+    }
+    fn settle(&self) -> usize {
+        self.fir.taps().len()
+    }
+}
+
+/// Narrowband FM voice.
+pub struct NfmReceiver {
+    cfg: NfmConfig,
+    chan: LiveFilter<NfmChannel>,
+    mix: Vec<f32>,
     noise: f32,
     power: f32,
     open: bool,
@@ -139,17 +178,14 @@ impl NfmReceiver {
 
     pub fn with_config(cfg: NfmConfig) -> Self {
         let bw = cfg.bandwidth_hz;
-        let noise_hz = cfg.noise_hz();
         // de-emphasis lowers the level: bring 1 kHz back to where it was
         let deemph = (cfg.deemphasis_s > 0.0).then(|| {
             let w = std::f32::consts::TAU * 1_000.0 * cfg.deemphasis_s;
             (Deemphasis::new(FS, cfg.deemphasis_s), (1.0 + w * w).sqrt())
         });
         NfmReceiver {
-            chan: ComplexFir::new(lowpass_taps(0.5 * bw / FS, 0.2 * bw / FS)),
-            fm: FmDemod::new(FS, cfg.deviation_hz()),
-            nhp1: Biquad::highpass(FS, noise_hz, Q1),
-            nhp2: Biquad::highpass(FS, noise_hz, Q2),
+            chan: LiveFilter::new(NfmChannel::new(&cfg)),
+            mix: Vec::new(),
             noise: 1.0,
             power: 0.0,
             open: false,
@@ -181,8 +217,19 @@ impl NfmReceiver {
         self.open
     }
 
-    /// Build the filters again for a new configuration; the squelch state stays.
+    /// Go to a new configuration. Another width alone changes while one listens (`LiveFilter`); anything else builds
+    /// the filters again, and only the squelch state stays.
     fn apply(&mut self, cfg: NfmConfig) {
+        let same_width = NfmConfig {
+            bandwidth_hz: self.cfg.bandwidth_hz,
+            ..cfg.clone()
+        };
+        if same_width == self.cfg {
+            self.chan.set(NfmChannel::new(&cfg));
+            self.meter.set_band(cfg.bandwidth_hz);
+            self.cfg = cfg;
+            return;
+        }
         let (open, gain, hang) = (self.open, self.gain, self.hang);
         *self = NfmReceiver::with_config(cfg);
         (self.open, self.gain, self.hang) = (open, gain, hang);
@@ -211,18 +258,23 @@ impl Receiver for NfmReceiver {
         if iq.is_empty() {
             return;
         }
-        self.chan.process(iq, &mut self.buf);
+        self.chan.process(iq, &mut self.buf, &mut self.mix);
         self.meter.update(iq, mean_power(&self.buf));
         self.audio.clear();
         let k = 1.0 / (0.02 * FS);
         let floor = db_to_power(POWER_FLOOR_DB);
         let level = db_to_power(self.cfg.squelch_db);
         let ramp = 1.0 / (0.005 * FS);
-        for &x in &self.buf {
+        let (now, mut next) = self.chan.pair();
+        for (i, &x) in self.buf.iter().enumerate() {
             let p = x.norm_sqr();
             self.power += ((if p.is_finite() { p } else { 0.0 }) - self.power) * k;
-            let a = self.fm.process_sample(x);
-            let n = self.nhp2.process_sample(self.nhp1.process_sample(a));
+            let (mut a, mut n) = now.demod(x);
+            if let (Some(next), Some(w)) = (next.as_deref_mut(), self.mix.get(i)) {
+                let (a2, n2) = next.demod(x);
+                a += w * (a2 - a);
+                n += w * (n2 - n);
+            }
             self.noise += (n * n - self.noise) * k;
             if !self.noise.is_finite() || !self.power.is_finite() {
                 self.noise = 1.0;

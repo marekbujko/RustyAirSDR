@@ -254,6 +254,7 @@ fn the_samples_of_a_tune_have_the_right_frequency() {
         let mut late = 0;
         for k in 1..=12u32 {
             std::thread::sleep(Duration::from_millis(30)); // some samples wait in the queue
+            wait_for("samples in the queue", || src.buffered() > 0); // also when the server was held up
             let to = 100_000_000.0 + f64::from(k) * 7_000.0;
             assert_eq!(src.start_tune(to).unwrap(), None);
             let (mut old, mut new, mut wrong) = (0, 0, false);

@@ -5,7 +5,9 @@
 //! decodes: its settings (`Snapshot::params`), running text, images and
 //! tables. Every widget id comes from (mode id, key), never from a label.
 
+use crate::channel_width;
 use crate::widgets::empty::Empty;
+use crate::widgets::param_edit::{ParamEdit, typed_number};
 use egui::{RichText, Ui};
 use rusty_air_sdr_core::{ModeId, Param, ParamKind, TableOut, TextOut};
 use std::collections::HashMap;
@@ -24,26 +26,24 @@ pub const MAX_CHANNELS: usize = 32;
 #[derive(Default)]
 pub struct ParamsPanel {
     mode: Option<ModeId>,
-    /// The value last seen in the snapshot, per key.
-    seen: HashMap<String, String>,
-    /// The value in the widget, per key.
-    local: HashMap<String, String>,
+    /// What the widget of each key shows.
+    edits: HashMap<String, ParamEdit>,
     /// Width that the two columns of this mode took, points: in a panel with less, they would lie under the spectrum.
     two_columns: f32,
 }
 
 impl ParamsPanel {
+    /// A preset changed this value before the receiver reported the last slider edit.
+    pub(crate) fn forget(&mut self, key: &str) {
+        self.edits.remove(key);
+    }
+
     /// Draw the settings of `mode`. Returns the settings the user changed
     /// this frame, as (key, value).
     /// `known`: the engine runs this mode, so an empty list means none.
     /// With `limit`, only the first settings are shown (the Simple view).
     pub fn ui(&mut self, ui: &mut Ui, mode: ModeId, params: &[Param], known: bool, limit: Option<usize>) -> Vec<(String, String)> {
-        if self.mode != Some(mode) {
-            self.mode = Some(mode);
-            self.seen.clear();
-            self.local.clear();
-            self.two_columns = 0.0;
-        }
+        self.of_mode(mode);
         let mut changed = Vec::new();
         if params.is_empty() {
             // the engine reports the settings of a receiver it has built
@@ -59,22 +59,18 @@ impl ParamsPanel {
             let shown = limit.unwrap_or(params.len()).min(params.len());
             let mut rows = |ui: &mut Ui| {
                 for p in &params[..shown] {
-                    if self.seen.get(&p.key) != Some(&p.value) {
-                        self.seen.insert(p.key.clone(), p.value.clone());
-                        self.local.insert(p.key.clone(), p.value.clone());
-                    }
-                    let value = self.local.entry(p.key.clone()).or_insert_with(|| p.value.clone());
+                    let edit = self.edits.entry(p.key.clone()).or_insert_with(|| ParamEdit::new(&p.value));
                     let salt = ("param", mode.0, p.key.as_str());
                     if narrow {
                         let lbl = ui.add(egui::Label::new(&p.label).wrap()).on_hover_text(&p.key).id;
-                        if ui.horizontal_wrapped(|ui| param_widget(ui, salt, (&p.label, lbl), &p.kind, value)).inner {
-                            changed.push((p.key.clone(), value.clone()));
+                        if ui.horizontal_wrapped(|ui| param_control(ui, salt, lbl, (mode, p), edit)).inner {
+                            changed.push((p.key.clone(), edit.value.clone()));
                         }
                         ui.add_space(4.0);
                     } else {
                         let lbl = ui.label(&p.label).on_hover_text(&p.key).id;
-                        if param_widget(ui, salt, (&p.label, lbl), &p.kind, value) {
-                            changed.push((p.key.clone(), value.clone()));
+                        if param_control(ui, salt, lbl, (mode, p), edit) {
+                            changed.push((p.key.clone(), edit.value.clone()));
                         }
                         ui.end_row();
                     }
@@ -96,6 +92,64 @@ impl ParamsPanel {
             }
         });
         changed
+    }
+
+    /// The panel is for `mode` now: nothing of another mode is left in it.
+    fn of_mode(&mut self, mode: ModeId) {
+        if self.mode != Some(mode) {
+            self.mode = Some(mode);
+            self.edits.clear();
+            self.two_columns = 0.0;
+        }
+    }
+
+    /// One setting in a row of `width` points, for a place beside the spectrum: the same control as in
+    /// [`ParamsPanel::ui`], with its name before it. `named`: the name is there already, in this widget.
+    pub fn in_row(&mut self, ui: &mut Ui, mode: ModeId, p: &Param, width: f32, named: Option<egui::Id>) -> Option<String> {
+        self.of_mode(mode);
+        let edit = self.edits.entry(p.key.clone()).or_insert_with(|| ParamEdit::new(&p.value));
+        let from = ui.cursor().left();
+        let lbl = named.unwrap_or_else(|| ui.label(&p.label).id);
+        // the slider takes what the name and the number leave
+        ui.spacing_mut().slider_width = (width - (ui.cursor().left() - from) - VALUE_W).max(60.0);
+        param_control(ui, ("width", mode.0, p.key.as_str()), lbl, (mode, p), edit).then(|| edit.value.clone())
+    }
+}
+
+/// Room for the number beside a slider that fills its row, points.
+const VALUE_W: f32 = 62.0;
+
+/// The control of a setting. Returns true when the value is to be sent: while a live setting (`channel_width::is_live`)
+/// is held too, else when the control is let go.
+fn param_control(ui: &mut Ui, id: impl Hash + Copy + std::fmt::Debug, lbl: egui::Id, (mode, p): (ModeId, &Param), edit: &mut ParamEdit) -> bool {
+    let now = ui.input(|i| i.time);
+    let live = channel_width::is_live(mode, &p.key) && matches!(p.kind, ParamKind::Float { .. } | ParamKind::Int { .. });
+    edit.follow(&p.value, now);
+    let hand = param_widget(ui, id, (&p.label, lbl), &p.kind, &mut edit.value, live);
+    if !live {
+        return hand.send;
+    }
+    edit.held = hand.held;
+    (hand.changed || hand.send) && edit.send_live(now)
+}
+
+/// What the user does with a control.
+#[derive(Default)]
+struct Hand {
+    /// The value is ready to be sent.
+    send: bool,
+    /// The value is another one than in the frame before.
+    changed: bool,
+    held: bool,
+}
+
+impl Hand {
+    fn done(send: bool) -> Hand {
+        Hand { send, ..Hand::default() }
+    }
+    fn number(r: &egui::Response) -> Hand {
+        let held = r.dragged() || r.is_pointer_button_down_on();
+        Hand { send: (r.changed() && !r.dragged()) || r.drag_stopped(), changed: r.changed(), held }
     }
 }
 
@@ -127,33 +181,33 @@ pub fn tables_csv(tables: &[Arc<TableOut>]) -> String {
     out
 }
 
-/// One typed widget. Returns true when the value is to be sent.
-fn param_widget(ui: &mut Ui, id: impl Hash + Copy + std::fmt::Debug, (name, lbl): (&str, egui::Id), kind: &ParamKind, value: &mut String) -> bool {
+/// One typed widget. `live`: a typed number counts when it is complete (Enter, or a click elsewhere), so that the "1" of
+/// "12" does not reach the receiver.
+fn param_widget(ui: &mut Ui, id: impl Hash + Copy + std::fmt::Debug, (name, lbl): (&str, egui::Id), kind: &ParamKind, value: &mut String, live: bool) -> Hand {
     match kind {
         ParamKind::Bool => {
             let mut b = value == "true";
             let r = ui.push_id(id, |ui| crate::widgets::named_checkbox(ui, &mut b, name)).inner;
             if r.changed() {
                 *value = b.to_string();
-                return true;
             }
-            false
+            Hand::done(r.changed())
         }
         ParamKind::Int { min, max } => {
             let mut v: i64 = value.trim().parse().unwrap_or(*min);
             let r = ui
                 .push_id(id, |ui| {
                     if slider_span(*min as f64, *max as f64) {
-                        ui.add(egui::Slider::new(&mut v, *min..=*max)).labelled_by(lbl)
+                        ui.add(egui::Slider::new(&mut v, *min..=*max).update_while_editing(!live)).labelled_by(lbl)
                     } else {
-                        ui.add(egui::DragValue::new(&mut v).range(*min..=*max)).labelled_by(lbl)
+                        ui.add(egui::DragValue::new(&mut v).range(*min..=*max).update_while_editing(!live)).labelled_by(lbl)
                     }
                 })
                 .inner;
             if r.changed() {
                 *value = v.to_string();
             }
-            (r.changed() && !r.dragged()) || r.drag_stopped()
+            Hand::number(&r)
         }
         ParamKind::Float { min, max } => {
             let mut v: f64 = value.trim().parse().unwrap_or(*min);
@@ -163,16 +217,18 @@ fn param_widget(ui: &mut Ui, id: impl Hash + Copy + std::fmt::Debug, (name, lbl)
                     if slider_span(*min, *max) {
                         // a range over 100:1 (AM width 0.04 to 20 kHz) needs a log slider to reach its low end
                         let log = *min > 0.0 && *max / *min >= 100.0;
-                        ui.add(egui::Slider::new(&mut v, *min..=*max).logarithmic(log)).labelled_by(lbl)
+                        let s = egui::Slider::new(&mut v, *min..=*max).logarithmic(log).update_while_editing(!live);
+                        ui.add(s.custom_parser(|t| typed_number(name, t))).labelled_by(lbl)
                     } else {
-                        ui.add(egui::DragValue::new(&mut v).range(*min..=*max).speed(speed)).labelled_by(lbl)
+                        let d = egui::DragValue::new(&mut v).range(*min..=*max).speed(speed).update_while_editing(!live);
+                        ui.add(d.custom_parser(|t| typed_number(name, t))).labelled_by(lbl)
                     }
                 })
                 .inner;
             if r.changed() {
                 *value = v.to_string();
             }
-            (r.changed() && !r.dragged()) || r.drag_stopped()
+            Hand::number(&r)
         }
         // a few short choices are buttons (as the C++ "6.25 k / 12.5 k / 25 k")
         ParamKind::Choice(options) if options.len() <= 4 && options.iter().map(String::len).sum::<usize>() <= 36 => {
@@ -186,7 +242,7 @@ fn param_widget(ui: &mut Ui, id: impl Hash + Copy + std::fmt::Debug, (name, lbl)
                 // below its name (a narrow panel) the row may take two lines, in the grid it may not
                 if ui.layout().main_wrap() { ui.horizontal_wrapped(row) } else { ui.horizontal(row) }
             });
-            *value != before
+            Hand::done(*value != before)
         }
         ParamKind::Choice(options) => {
             let before = value.clone();
@@ -199,11 +255,11 @@ fn param_widget(ui: &mut Ui, id: impl Hash + Copy + std::fmt::Debug, (name, lbl)
                 })
                 .response
                 .labelled_by(lbl);
-            *value != before
+            Hand::done(*value != before)
         }
         ParamKind::Text => {
             let r = ui.add(egui::TextEdit::singleline(value).id_salt(id).desired_width(160.0)).labelled_by(lbl);
-            r.lost_focus()
+            Hand::done(r.lost_focus())
         }
     }
 }
