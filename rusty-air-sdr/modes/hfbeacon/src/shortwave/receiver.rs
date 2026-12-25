@@ -287,6 +287,9 @@ impl Receiver for ShortwaveReceiver {
             s.rs.reset();
         }
     }
+    fn listening_offset(&self) -> Option<f64> {
+        Some(self.listen.channel())
+    }
     fn params(&self) -> Vec<Param> {
         let pl = self.router.opts(Dec::Rtty);
         let mut v = vec![

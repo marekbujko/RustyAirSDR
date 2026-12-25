@@ -19,10 +19,25 @@ fn rig(mode: &'static str, sets: &[(&str, &str)], zoom: f32) -> Rig {
     }
     let snap = Arc::make_mut(&mut r.app.snap);
     (snap.mode, snap.params) = (Some(ModeId(mode)), rx.params());
+    snap.listening_offset = rx.listening_offset();
     (r.app.s.zoom, r.app.s.offset, r.app.s.tune_step) = (zoom, 20_000.0, 100.0);
     r.run(vec![]);
     r.run(vec![]);
     r
+}
+
+#[test]
+fn shortwave_edges_and_drag_follow_decoder_pitch_without_changing_the_dial() {
+    use crate::channel_edges::value_at;
+    for (demod, side, sign) in [("usb", Side::High, 1.0), ("lsb", Side::Low, -1.0)] {
+        let r = rig("shortwave", &[("demod", demod), ("channel", "500"), ("rtty", "true")], 64.0);
+        let at = 500.0 - sign * 1500.0;
+        let (lo, hi) = r.app.channel_band();
+        assert_eq!(if sign > 0.0 { hi } else { lo }, at + sign * 2900.0);
+        let edge = value_at(ModeId("shortwave"), &r.app.channel_params(), side, at + sign * 2400.0);
+        assert_eq!(edge, Some(("bandwidth".into(), "2200".into())));
+        assert_eq!(r.app.snap.params.iter().find(|p| p.key == "channel").unwrap().value, "500");
+    }
 }
 
 /// The engine has the settings of the app now.

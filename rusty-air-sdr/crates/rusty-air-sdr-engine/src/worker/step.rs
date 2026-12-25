@@ -326,6 +326,9 @@ impl Worker {
             dropped: self.shared.dropped.load(Ordering::Relaxed),
             finished: self.finished,
             params: self.params.clone(),
+            listening_offset: self.pipeline.as_ref().and_then(|p| {
+                catch_unwind(AssertUnwindSafe(|| p.rx.listening_offset())).unwrap_or_default()
+            }),
             images: self.images_out.clone(),
             tables: self.tables_out.clone(),
             station: self.station.clone(),

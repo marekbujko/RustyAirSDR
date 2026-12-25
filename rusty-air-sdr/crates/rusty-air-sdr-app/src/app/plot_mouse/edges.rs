@@ -106,6 +106,13 @@ impl RustyAirSdrApp {
             return Cow::Borrowed(&[]);
         }
         let mut all = Cow::Borrowed(self.snap.params.as_slice());
+        // A shortwave decoder can shift the audio by its pitch. Only the drawn
+        // and draggable edges use that offset. Keep the user's setting intact.
+        if let Some(hz) = self.snap.listening_offset
+            && let Some(i) = all.iter().position(|p| p.key == "channel")
+        {
+            all.to_mut()[i].value = hz.to_string();
+        }
         if let Some(w) = self.extras.edges.sent.as_ref().filter(|w| w.mode == self.s.mode && Instant::now() < w.until)
             && let Some(i) = all.iter().position(|p| p.key == w.key)
         {
