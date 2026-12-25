@@ -490,3 +490,4 @@ fn generators_are_block_size_independent() {
 mod blend;
 mod general;
 mod settings;
+mod width;

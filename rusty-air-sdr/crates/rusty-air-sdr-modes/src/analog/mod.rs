@@ -4,6 +4,7 @@
 
 pub mod amss;
 mod generator;
+mod live;
 mod nfm;
 pub mod rds;
 mod rds_demod;

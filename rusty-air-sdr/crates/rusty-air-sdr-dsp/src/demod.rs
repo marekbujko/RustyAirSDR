@@ -161,9 +161,18 @@ impl SsbDemod {
     /// Demodulate one sample.
     #[inline]
     pub fn process_sample(&mut self, x: Complex32) -> f32 {
+        self.analytic_sample(x).re
+    }
+    /// Like [`SsbDemod::process_sample`]: the analytic signal, whose real part is the audio.
+    #[inline]
+    pub fn analytic_sample(&mut self, x: Complex32) -> Complex32 {
         let x = if x.finite() { x } else { Complex32::default() };
         let b = self.filter.process_sample(x * self.down.next_sample());
-        (b * self.up.next_sample()).re
+        b * self.up.next_sample()
+    }
+    /// The middle of the pass band (Hz, negative for the lower sideband) and the delay (samples).
+    pub fn centre_and_delay(&self) -> (f64, f32) {
+        (self.up.frequency(), self.filter.delay())
     }
     /// Demodulate a block into `out` (cleared first).
     pub fn process(&mut self, input: &[Complex32], out: &mut Vec<f32>) {
@@ -233,6 +242,10 @@ impl<S: Sample> DcBlocker<S> {
             x1: S::default(),
             y1: S::default(),
         }
+    }
+    /// Change the corner; the state stays.
+    pub fn set_cutoff(&mut self, sample_rate: f32, cutoff_hz: f32) {
+        self.r = Self::new(sample_rate, cutoff_hz).r;
     }
     /// Filter one sample.
     #[inline]
