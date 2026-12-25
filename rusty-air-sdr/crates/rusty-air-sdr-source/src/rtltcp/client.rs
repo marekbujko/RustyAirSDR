@@ -184,6 +184,9 @@ fn stream_loop(sh: &Shared, mut s: TcpStream) -> String {
             Ok(n) => {
                 last_data = Instant::now();
                 sh.queue.push(conv.convert(&buf[..n]));
+                if n < buf.len() {
+                    *lock(&sh.empty_at) = last_data;
+                }
             }
             Err(e)
                 if matches!(
@@ -292,6 +295,7 @@ impl RtlTcpSource {
             ctrl: Mutex::new(Some(ctrl)),
             settings: Mutex::new(settings),
             rtt: Mutex::new(rtt),
+            empty_at: Mutex::new(Instant::now()),
             stop: AtomicBool::new(false),
         });
         shared
