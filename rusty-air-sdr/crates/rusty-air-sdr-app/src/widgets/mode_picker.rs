@@ -82,10 +82,10 @@ fn mode_list(ui: &mut Ui, salt: &str, mode: &mut ModeId, search: &mut String, ne
             ui.weak("No mode matches");
         }
         let at_favs = !part.rows.is_empty();
-        let mut rows = |ui: &mut Ui, defs: Vec<&'static ModeDef>, list: Option<egui::Id>| {
+        let mut rows = |ui: &mut Ui, defs: Vec<&'static ModeDef>, fav: bool| {
             let mut starred = false;
             for d in defs {
-                let (r, s) = starred_row(ui, d, list, |ui| {
+                let (r, s) = starred_row(ui, d, fav_id, fav, |ui| {
                     // the whole row takes the click
                     let b = egui::Button::selectable(*mode == d.info.id, d.info.name).right_text("");
                     let r = ui.add(b.min_size(egui::vec2(ui.available_width(), 0.0)));
@@ -107,13 +107,13 @@ fn mode_list(ui: &mut Ui, salt: &str, mode: &mut ModeId, search: &mut String, ne
         part.begin(ui, true);
         if at_favs {
             ui.label(RichText::new("FAVOURITES").small().strong());
-            rows(ui, std::mem::take(&mut part.rows), Some(part.id));
+            rows(ui, std::mem::take(&mut part.rows), true);
         }
         part.above(ui);
         let mut starred = false;
         for (group, defs) in groups {
             ui.label(RichText::new(group.to_uppercase()).small().strong().color(group_color(group, dark)));
-            starred |= rows(ui, defs, None);
+            starred |= rows(ui, defs, false);
         }
         part.end(ui, starred, picked);
     });
@@ -123,10 +123,11 @@ fn mode_list(ui: &mut Ui, salt: &str, mode: &mut ModeId, search: &mut String, ne
     picked
 }
 
-/// The star of `d` and then its row. A favourite is in the list twice: `list` is for its row among the favourites.
+/// The star of `d` and then its row. A favourite is in the list twice: `fav` is its row among the favourites. `list`: the
+/// favourites of the list that it is in.
 /// Returns the response of the row, and if the star was pressed.
-fn starred_row(ui: &mut Ui, d: &ModeDef, list: Option<egui::Id>, row: impl FnOnce(&mut Ui) -> egui::Response) -> (egui::Response, bool) {
-    ui.push_id((d.info.id.0, list.is_some()), |ui| {
+fn starred_row(ui: &mut Ui, d: &ModeDef, list: egui::Id, fav: bool, row: impl FnOnce(&mut Ui) -> egui::Response) -> (egui::Response, bool) {
+    ui.push_id((d.info.id.0, fav), |ui| {
         ui.horizontal(|ui| {
             // a long name wraps, as it does without the star
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
@@ -193,8 +194,9 @@ pub fn mode_tree(ui: &mut Ui, mode: &mut ModeId, search: &mut String, main: bool
         old.is_some_and(|old| old != *mode)
     });
     let reveal = moved && (main || !ui.data_mut(|d| d.remove_temp::<bool>(other_receiver_id())).is_some_and(|b| b));
-    let row = |ui: &mut Ui, mode: &mut ModeId, d: &'static ModeDef, list: Option<egui::Id>, reveal: bool| -> bool {
-        let (r, starred) = starred_row(ui, d, list, |ui| {
+    let fav_id = egui::Id::unique(("mode-tree-favourites", main));
+    let row = |ui: &mut Ui, mode: &mut ModeId, d: &'static ModeDef, fav: bool, reveal: bool| -> bool {
+        let (r, starred) = starred_row(ui, d, fav_id, fav, |ui| {
             // without a right text the name would be in the middle
             let blurb = blurb_beside(ui, d).unwrap_or_default();
             let b = egui::Button::selectable(*mode == d.info.id, d.info.name).right_text(blurb).min_size(egui::vec2(ui.available_width(), 0.0));
@@ -209,7 +211,7 @@ pub fn mode_tree(ui: &mut Ui, mode: &mut ModeId, search: &mut String, main: bool
         }
         starred
     };
-    let mut part = FavPart::new(ui, egui::Id::unique(("mode-tree-favourites", main)), search);
+    let mut part = FavPart::new(ui, fav_id, search);
     part.begin(ui, main);
     // the mode has a row in the open favourites: no need to look for it in its group
     let mut in_favs = main && part.opened && !part.rows.is_empty();
@@ -223,7 +225,7 @@ pub fn mode_tree(ui: &mut Ui, mode: &mut ModeId, search: &mut String, main: bool
             egui::CollapsingHeader::new(RichText::new(title).strong()).id_salt("mode-tree-favourites").default_open(true).show(ui, |ui| {
                 for d in std::mem::take(&mut part.rows) {
                     in_favs |= *mode == d.info.id;
-                    row(ui, mode, d, Some(part.id), reveal);
+                    row(ui, mode, d, true, reveal);
                 }
             });
         }
@@ -238,7 +240,7 @@ pub fn mode_tree(ui: &mut Ui, mode: &mut ModeId, search: &mut String, main: bool
         }
         header.show(ui, |ui| {
             for d in defs {
-                starred |= row(ui, mode, d, None, reveal && !in_favs);
+                starred |= row(ui, mode, d, false, reveal && !in_favs);
             }
         });
     }

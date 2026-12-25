@@ -198,6 +198,30 @@ fn a_second_click_in_the_favourites_takes_the_removal_back() {
     assert!(am.contains(at), "{am:?} {at:?}");
 }
 
+/// At the top of the list nothing can scroll to make up for a row that goes: the second press hit another mode.
+#[test]
+fn a_favourite_removed_in_its_group_at_the_top_of_the_list_moves_no_row() {
+    let drm = ModeId("drm");
+    for size in [PHONE, DESKTOP] {
+        let mut h = harness(new_app(), size);
+        h.state_mut().0.s.mode = drm;
+        // the only favourite, in a group near the top
+        set_favourite(&h.ctx, drm, true);
+        h.run();
+        h.get_by_label("Modes").click();
+        h.run();
+        let group = |h: &Harness<'static, State>| h.get_all_by_label_contains("Broadcast Radio  ").last().unwrap().rect().top();
+        let at = *rows(&h, &star(drm)).last().unwrap();
+        let was = group(&h);
+        for on in [false, true, false] {
+            click(&mut h, at.center());
+            let favs = crate::widgets::fav_modes::favourites(&h.ctx);
+            assert_eq!(favs.iter().map(|d| d.info.id).collect::<Vec<_>>(), if on { vec![drm] } else { vec![] }, "{size:?}");
+            assert_eq!(group(&h), was, "{size:?}");
+        }
+    }
+}
+
 /// The page kept its place far down, where the user had left it.
 #[test]
 fn the_modes_tab_opens_at_the_favourites() {

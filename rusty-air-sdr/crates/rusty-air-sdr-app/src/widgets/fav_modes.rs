@@ -20,7 +20,7 @@ fn id() -> Id {
     Id::unique("favourite-modes")
 }
 
-/// A favourite, or (with the id of a list) one that was removed in the favourites of that list: its row stays there
+/// A favourite, or (with the id of a list) one that was removed in that list: its row stays in the favourites there
 /// with an empty star until a mode is picked or the list opens again, so a second press takes the removal back and
 /// hits no other mode.
 type Entry = (ModeId, Option<Id>);
@@ -40,7 +40,7 @@ pub fn is_favourite(ctx: &Context, mode: ModeId) -> bool {
     all(ctx).contains(&(mode, None))
 }
 
-/// `list`: the press was in the favourites of this list, where a removed mode keeps its row.
+/// `list`: the press was in this list, where a removed mode keeps its row in the favourites.
 fn set(ctx: &Context, mode: ModeId, on: bool, list: Option<Id>) {
     change(ctx, |v| match v.iter().position(|e| e.0 == mode) {
         Some(i) if on || list.is_some() => v[i].1 = if on { None } else { list },
@@ -94,8 +94,8 @@ pub fn save(ctx: &Context, storage: &mut dyn eframe::Storage) {
     eframe::set_value(storage, KEY, &v);
 }
 
-/// The star before a mode. `list`: the row is among the favourites of this list. True when the user pressed it.
-pub fn star(ui: &mut Ui, def: &ModeDef, list: Option<Id>) -> bool {
+/// The star before a mode. `list`: the favourites of the list that it is in. True when the user pressed it.
+pub fn star(ui: &mut Ui, def: &ModeDef, list: Id) -> bool {
     let on = is_favourite(ui.ctx(), def.info.id);
     let h = ui.spacing().interact_size.y;
     let (rect, resp) = ui.allocate_exact_size(vec2(h.max(22.0), h), Sense::click());
@@ -114,7 +114,7 @@ pub fn star(ui: &mut Ui, def: &ModeDef, list: Option<Id>) -> bool {
     let clicked = resp.clicked();
     resp.on_hover_text(if on { "Remove from the favourites" } else { "Add to the favourites at the top of the list" });
     if clicked {
-        set(ui.ctx(), def.info.id, !on, list);
+        set(ui.ctx(), def.info.id, !on, Some(list));
     }
     clicked
 }
