@@ -92,6 +92,38 @@ fn a_second_click_on_a_star_takes_it_back() {
 }
 
 #[test]
+fn a_second_click_on_a_star_in_the_second_mode_list_takes_it_back() {
+    for size in [PHONE, DESKTOP] {
+        let mut h = harness(new_app(), size);
+        h.state_mut().0.s.second.mode = NFM;
+        h.run();
+        if size == PHONE {
+            h.get_by_label("Radio").click();
+            h.run();
+        }
+        h.get_by_label("Second mode").scroll_to_me();
+        h.run();
+        h.get_by_label("Second mode").click();
+        h.run();
+        h.get_by(|n| n.role() == Role::ComboBox && n.value().is_some_and(|v| v == name(NFM))).click();
+        h.run();
+        // the list opened at the selected mode
+        let play = h.get_by_label("Play its sound").rect();
+        // the tree of the left panel is beside the pop-up
+        let left = if size == PHONE { 0.0 } else { 100.0 };
+        let inside = |h: &Harness<'static, State>| rows(h, &star(NFM)).into_iter().filter(|r| r.left() > left && r.bottom() < play.top()).max_by(|a, b| a.top().total_cmp(&b.top())).unwrap();
+        let at = inside(&h);
+        for on in [true, false] {
+            click(&mut h, at.center());
+            assert_eq!(is_favourite(&h.ctx, NFM), on, "{size:?}");
+            assert_eq!(crate::widgets::fav_modes::favourites(&h.ctx).len(), usize::from(on), "{size:?}");
+            let now = inside(&h);
+            assert!((now.top() - at.top()).abs() < 1.0, "{size:?} {at:?} {now:?}");
+        }
+    }
+}
+
+#[test]
 fn a_search_lists_a_favourite_once() {
     let mut h = harness(new_app(), PHONE);
     set_favourite(&h.ctx, NFM, true);
@@ -132,4 +164,63 @@ fn the_second_mode_list_opens_at_the_favourites() {
         click(&mut h, row.center());
         assert_eq!(h.state().0.s.second.mode, NFM, "{size:?}");
     }
+}
+
+/// Two presses at one place in the favourites removed two modes: the next row moved up under the pointer.
+#[test]
+fn a_second_click_in_the_favourites_takes_the_removal_back() {
+    let mut h = harness(new_app(), PHONE);
+    for m in ["dmr", "nfm", "am"] {
+        set_favourite(&h.ctx, ModeId(m), true);
+    }
+    h.run();
+    h.get_by_label("Modes").click();
+    h.run();
+    let at = rows(&h, &star(NFM))[0].center();
+    click(&mut h, at);
+    assert!(!is_favourite(&h.ctx, NFM) && is_favourite(&h.ctx, ModeId("am")));
+    h.get_by_label("Favourites  2");
+    click(&mut h, at);
+    h.get_by_label("Favourites  3");
+    // the row goes when the pointer leaves
+    click(&mut h, at);
+    h.hover_at(pos2(200.0, 700.0));
+    h.run();
+    let am = rows(&h, &star(ModeId("am")))[0];
+    assert!(am.contains(at), "{am:?} {at:?}");
+}
+
+/// The page kept its place far down, where the user had left it.
+#[test]
+fn the_modes_tab_opens_at_the_favourites() {
+    let mut h = harness(new_app(), PHONE);
+    set_favourite(&h.ctx, NFM, true);
+    h.state_mut().0.s.mode = NFM;
+    h.run();
+    h.get_by_label("Modes").click();
+    h.run();
+    let last = rusty_air_sdr_modes::registry::by_group().last().unwrap().0;
+    h.get_by_label_contains(&format!("{last}  ")).scroll_to_me();
+    h.run();
+    assert!(h.get_by_label("Favourites  1").rect().bottom() < 60.0);
+    h.get_by_label("Spectrum").click();
+    h.run();
+    // the mode changed elsewhere, to a favourite: its row at the top shows it
+    h.state_mut().0.s.mode = DMR;
+    set_favourite(&h.ctx, DMR, true);
+    h.run();
+    h.get_by_label("Modes").click();
+    h.run();
+    let r = h.get_by_label("Favourites  2").rect();
+    assert!(r.top() > 80.0 && r.bottom() < 400.0, "{r:?}");
+}
+
+#[test]
+fn the_palette_has_the_favourites_before_the_other_modes() {
+    let mut h = harness(new_app(), DESKTOP);
+    h.run();
+    let last = rusty_air_sdr_modes::registry::all().last().unwrap().info.id;
+    set_favourite(&h.ctx, last, true);
+    let items = h.state().0.palette_items(&h.ctx);
+    assert_eq!(items.iter().find(|i| i.kind == "Mode").unwrap().name, name(last));
 }

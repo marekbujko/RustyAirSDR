@@ -20,43 +20,81 @@ fn id() -> Id {
     Id::unique("favourite-modes")
 }
 
-/// The favourites, the oldest first: a new one does not move the others.
-fn all(ctx: &Context) -> Arc<Vec<ModeId>> {
+/// A favourite, or (with the id of a list) one that was removed in the favourites of that list: its row stays there
+/// with an empty star until the pointer leaves, so a second press takes the removal back and hits no other mode.
+type Entry = (ModeId, Option<Id>);
+
+/// The entries, the oldest first: a new one does not move the others.
+fn all(ctx: &Context) -> Arc<Vec<Entry>> {
     ctx.data(|d| d.get_temp(id())).unwrap_or_default()
 }
 
+fn change(ctx: &Context, f: impl FnOnce(&mut Vec<Entry>)) {
+    let mut v = (*all(ctx)).clone();
+    f(&mut v);
+    ctx.data_mut(|d| d.insert_temp(id(), Arc::new(v)));
+}
+
 pub fn is_favourite(ctx: &Context, mode: ModeId) -> bool {
-    all(ctx).contains(&mode)
+    all(ctx).contains(&(mode, None))
+}
+
+/// `list`: the press was in the favourites of this list, where a removed mode keeps its row.
+fn set(ctx: &Context, mode: ModeId, on: bool, list: Option<Id>) {
+    change(ctx, |v| match v.iter().position(|e| e.0 == mode) {
+        Some(i) if on || list.is_some() => v[i].1 = if on { None } else { list },
+        Some(i) => drop(v.remove(i)),
+        None if on => v.push((mode, None)),
+        None => {}
+    });
 }
 
 pub fn set_favourite(ctx: &Context, mode: ModeId, on: bool) {
-    let mut v = (*all(ctx)).clone();
-    v.retain(|m| *m != mode);
-    if on {
-        v.push(mode);
-    }
-    ctx.data_mut(|d| d.insert_temp(id(), Arc::new(v)));
+    set(ctx, mode, on, None);
 }
 
 /// The favourites that this start of the app has. A mode of a plugin that is
 /// not there now stays a favourite and comes back with the plugin.
 pub fn favourites(ctx: &Context) -> Vec<&'static ModeDef> {
-    all(ctx).iter().filter_map(|m| registry::get(*m)).collect()
+    rows(ctx, None)
+}
+
+/// The favourites, and the removed ones that still have a row in `list`.
+pub fn rows(ctx: &Context, list: Option<Id>) -> Vec<&'static ModeDef> {
+    all(ctx).iter().filter(|e| e.1.is_none() || e.1 == list).filter_map(|e| registry::get(e.0)).collect()
+}
+
+/// The rows of removed modes in `list` go. True when there were any.
+pub fn drop_removed(ctx: &Context, list: Id) -> bool {
+    let any = all(ctx).iter().any(|e| e.1 == Some(list));
+    if any {
+        change(ctx, |v| v.retain(|e| e.1 != Some(list)));
+    }
+    any
 }
 
 pub fn load(ctx: &Context, storage: &dyn eframe::Storage) {
-    for m in eframe::get_value::<Vec<ModeId>>(storage, KEY).unwrap_or_default() {
-        // a mode can have a new id since the save
-        set_favourite(ctx, registry::lookup(m.0).map_or(m, |d| d.info.id), true);
+    let Some(text) = storage.get_string(KEY) else { return };
+    let values = ron::from_str::<Vec<ron::Value>>(&text).unwrap_or_else(|e| {
+        log::warn!("the favourite modes did not read: {e}");
+        Vec::new()
+    });
+    for v in values {
+        match v {
+            // a mode can have a new id since the save
+            ron::Value::String(m) => set_favourite(ctx, registry::lookup(&m).map_or_else(|| ModeId::intern(&m), |d| d.info.id), true),
+            v => log::warn!("a favourite mode did not read: {v:?}"),
+        }
     }
 }
 
 pub fn save(ctx: &Context, storage: &mut dyn eframe::Storage) {
-    eframe::set_value(storage, KEY, &*all(ctx));
+    let v: Vec<ModeId> = all(ctx).iter().filter(|e| e.1.is_none()).map(|e| e.0).collect();
+    eframe::set_value(storage, KEY, &v);
 }
 
-/// The star before a mode in a list. True when the user pressed it.
-pub fn star(ui: &mut Ui, def: &ModeDef) -> bool {
+/// The star before a mode. `list`: the row is among the favourites of this list. True when the user pressed it.
+pub fn star(ui: &mut Ui, def: &ModeDef, list: Option<Id>) -> bool {
     let on = is_favourite(ui.ctx(), def.info.id);
     let h = ui.spacing().interact_size.y;
     let (rect, resp) = ui.allocate_exact_size(vec2(h.max(22.0), h), Sense::click());
@@ -72,7 +110,7 @@ pub fn star(ui: &mut Ui, def: &ModeDef) -> bool {
     let clicked = resp.clicked();
     resp.on_hover_text(if on { "Remove from the favourites" } else { "Add to the favourites at the top of the list" });
     if clicked {
-        set_favourite(ui.ctx(), def.info.id, !on);
+        set(ui.ctx(), def.info.id, !on, list);
     }
     clicked
 }
@@ -96,24 +134,55 @@ mod tests {
         fn flush(&mut self) {}
     }
 
+    fn ids(ctx: &Context) -> Vec<&'static str> {
+        all(ctx).iter().filter(|e| e.1.is_none()).map(|e| e.0.0).collect()
+    }
+
     #[test]
     fn favourites_keep_their_order_and_come_back_after_a_restart() {
-        let (nfm, am) = (ModeId("nfm"), ModeId("am"));
-        // a plugin that is not there now
-        let gone = ModeId("no-such-plugin-mode");
         let ctx = Context::default();
-        for m in [nfm, gone, am, nfm] {
-            set_favourite(&ctx, m, true);
+        // the second is of a plugin that is not there now
+        for m in ["nfm", "no-such-plugin-mode", "am", "nfm"] {
+            set_favourite(&ctx, ModeId(m), true);
         }
-        assert_eq!(*all(&ctx), [gone, am, nfm]);
+        assert_eq!(ids(&ctx), ["nfm", "no-such-plugin-mode", "am"]);
         let mut mem = Mem::default();
         save(&ctx, &mut mem);
         let next = Context::default();
-        assert!(favourites(&next).is_empty());
         load(&next, &mem);
-        assert_eq!(*all(&next), [gone, am, nfm]);
-        assert_eq!(favourites(&next).iter().map(|d| d.info.id).collect::<Vec<_>>(), [am, nfm]);
-        set_favourite(&next, am, false);
-        assert!(!is_favourite(&next, am) && is_favourite(&next, nfm));
+        assert_eq!(ids(&next), ["nfm", "no-such-plugin-mode", "am"]);
+        assert_eq!(favourites(&next).iter().map(|d| d.info.id.0).collect::<Vec<_>>(), ["nfm", "am"]);
+        set_favourite(&next, ModeId("nfm"), false);
+        assert_eq!(ids(&next), ["no-such-plugin-mode", "am"]);
+    }
+
+    #[test]
+    fn a_removed_favourite_keeps_its_row_only_in_the_list_where_it_was_removed() {
+        let ctx = Context::default();
+        let (here, there) = (Id::unique("here"), Id::unique("there"));
+        for m in ["nfm", "am"] {
+            set_favourite(&ctx, ModeId(m), true);
+        }
+        set(&ctx, ModeId("nfm"), false, Some(here));
+        assert!(!is_favourite(&ctx, ModeId("nfm")));
+        assert_eq!((rows(&ctx, Some(here)).len(), rows(&ctx, Some(there)).len(), favourites(&ctx).len()), (2, 1, 1));
+        let mut mem = Mem::default();
+        save(&ctx, &mut mem);
+        assert!(!mem.0[KEY].contains("nfm"));
+        // back in its old place
+        set(&ctx, ModeId("nfm"), true, Some(here));
+        assert_eq!(ids(&ctx), ["nfm", "am"]);
+        set(&ctx, ModeId("nfm"), false, Some(here));
+        assert!(!drop_removed(&ctx, there) && drop_removed(&ctx, here));
+        assert_eq!(all(&ctx).len(), 1);
+    }
+
+    #[test]
+    fn one_damaged_entry_costs_only_that_entry_and_an_old_id_is_found() {
+        let mut mem = Mem::default();
+        mem.0.insert(KEY.into(), r#"["NFM",5,"dmr"]"#.into());
+        let ctx = Context::default();
+        load(&ctx, &mem);
+        assert_eq!(ids(&ctx), ["nfm", "dmr"]);
     }
 }
