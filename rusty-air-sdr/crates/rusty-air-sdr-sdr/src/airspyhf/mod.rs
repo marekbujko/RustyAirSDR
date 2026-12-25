@@ -114,6 +114,7 @@ pub mod band;
 mod convert;
 pub mod iqbalancer;
 pub mod proto;
+mod retune;
 
 /// Settings read from the arguments.
 #[derive(Debug, Clone, PartialEq)]
@@ -200,6 +201,7 @@ pub struct AirspyHfSource {
     tuner: Tuner,
     center: Hz,
     mix: Arc<Mix>,
+    tune: Option<retune::Tune>,
     att_steps: Vec<f32>,
     has_bias: bool,
     bias_on: bool,
@@ -236,6 +238,7 @@ impl AirspyHfSource {
                 rate: r.rate,
                 tuner: r.tuner,
                 mix: r.mix,
+                tune: None,
                 has_bias: r.has_bias,
                 bias_on: r.bias_on,
             }),
@@ -355,10 +358,23 @@ impl Source for AirspyHfSource {
     }
 
     fn center_frequency(&self) -> Hz {
-        self.center
+        self.tune.as_ref().map_or(self.center, |t| t.old)
+    }
+
+    fn start_tune(&mut self, f: Hz) -> Result<Option<Hz>> {
+        let old = self.center_frequency();
+        self.set_center_frequency(f)?;
+        self.tune = Some(retune::Tune::new(old, &self.reader.feed, transfer_bytes(self.rate as u32) / 4));
+        Ok(None)
+    }
+
+    fn poll_tune(&mut self) -> Option<Result<Hz>> {
+        let feed = &self.reader.feed;
+        self.tune.take_if(|t| t.done(feed)).map(|_| Ok(self.center))
     }
 
     fn set_center_frequency(&mut self, f: Hz) -> Result<Hz> {
+        self.tune = None;
         let (off, moved) = self.tuner.tune(&mut lock(&self.ctl), f)?;
         self.mix.set(off, moved);
         self.center = f;
@@ -385,7 +401,10 @@ impl Source for AirspyHfSource {
     }
 
     fn read(&mut self, out: &mut [Complex32]) -> Result<usize> {
-        self.reader.feed.read(out)
+        match &mut self.tune {
+            Some(t) => t.read(&self.reader.feed, out),
+            None => self.reader.feed.read(out),
+        }
     }
 
     fn is_realtime(&self) -> bool {
@@ -450,3 +469,5 @@ mod fake;
 mod tests;
 
 pub mod vendor;
+#[cfg(test)]
+mod retune_tests;

@@ -155,6 +155,13 @@ impl IqBalancer {
         self.reset = true;
     }
 
+    /// The DC average starts again from the mean of `iq`. The library lets the old one run out.
+    pub fn start_dc(&mut self, iq: &[Complex32]) {
+        if !iq.is_empty() {
+            self.dc = iq.iter().sum::<Complex32>() / iq.len() as f32;
+        }
+    }
+
     /// The correction in use.
     pub fn correction(&self) -> Correction {
         self.now

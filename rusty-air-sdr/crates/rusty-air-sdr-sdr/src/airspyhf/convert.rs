@@ -56,6 +56,8 @@ pub fn converter(
     mix: Arc<Mix>,
 ) -> feed::Converter {
     let mut raw = feed::cs16_converter(32768.0 / gain);
+    // blocks since the LO moved: the first one has the move in it, the second one tells the DC at the new frequency
+    let mut moved = 0u8;
     let mut balancer = zero_if.then(IqBalancer::new);
     let mut phase = 0f64;
     let mut tmp = Vec::new();
@@ -68,7 +70,13 @@ pub fn converter(
         if let Some(iq) = &mut balancer {
             if mix.take_lo_moved() {
                 iq.reset();
+                moved = 2;
             }
+            if moved == 1 {
+                // else the DC of before runs out over some 13 ms, a line at the centre after each tune
+                iq.start_dc(&tmp);
+            }
+            moved = moved.saturating_sub(1);
             for part in tmp.chunks_mut(block.max(1)) {
                 iq.process(part);
             }
