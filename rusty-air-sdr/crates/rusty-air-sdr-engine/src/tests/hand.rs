@@ -159,7 +159,7 @@ fn an_in_band_scan_takes_over_from_a_queued_pan() {
             if let TapEvent::Tuned(t) = ev
                 && t.center == HOME + 20e3 && t.offset == 60e3
             {
-                assert!(ctx.send(Command::SetOffset(-30e3)));
+                assert!(ctx.send(Command::SetOffset(-60e3)));
             }
         }
     }
@@ -168,7 +168,7 @@ fn an_in_band_scan_takes_over_from_a_queued_pan() {
     e.send(Command::SetCenter(HOME + 20e3));
     e.send(Command::SetTuning { center: HOME + 40e3, offset: 40e3 });
     let s = wait_for(&e, WAIT, |s| s.tune_seq > 0 && s.center_done.is_some());
-    assert_eq!((s.center, s.offset), (HOME + 20e3, -30e3));
+    assert_eq!((s.center, s.offset), (HOME + 20e3, -60e3));
     assert_eq!(*tunes.lock().unwrap(), vec![HOME + 20e3]);
 }
 
