@@ -38,7 +38,7 @@ mod finder;
 mod flush;
 mod input;
 mod mix;
-mod moves;
+pub(crate) mod moves;
 mod output;
 mod pipeline;
 mod playback;
