@@ -54,8 +54,6 @@ pub fn move_top(from: &Path, to: &Path, done: &mut Moved, progress: &mut dyn FnM
 
 /// `deep`: with the folders in `from`.
 fn move_dir(from: &Path, to: &Path, deep: bool, done: &mut Moved, progress: &mut dyn FnMut(&Moved)) {
-    // first: the app may have been stopped after the last old file was gone
-    remove_parts(to);
     let Ok(rd) = std::fs::read_dir(from) else {
         return;
     };
@@ -75,17 +73,17 @@ fn move_dir(from: &Path, to: &Path, deep: bool, done: &mut Moved, progress: &mut
             _ => {}
         }
     }
-    let mut renamed = BTreeMap::new();
+    let mut completed = BTreeMap::new();
     for (name, files) in &mut recordings {
         let number_file = with_extension(name, NUMBER);
         files.retain(|f| *f != number_file);
         files.sort();
         match move_recording(files, to, &number_file, &mut taken) {
             Ok(n) => {
+                completed.insert(name.clone(), n);
                 done.moved += files.len();
                 if n > 1 {
                     done.renamed.extend(files.iter().cloned().zip(with_number(files, to, n)));
-                    renamed.extend(files.iter().map(|f| (name_of(f), name_of(&numbered(f, n)))));
                 }
             }
             Err(e) => {
@@ -96,8 +94,16 @@ fn move_dir(from: &Path, to: &Path, deep: bool, done: &mut Moved, progress: &mut
         }
         progress(done);
     }
-    if notes && let Err(e) = move_notes(&from.join(NOTES), &crate::notes_file::notes_file(to), &renamed) {
+    // Keep the number through the notes write. If the app stops here, the old
+    // folder may hold just the number and the note for a renamed recording.
+    if notes && let Err(e) = move_notes(from, &crate::notes_file::notes_file(to), &completed) {
         log::warn!("the notes of {} were not moved: {e}", from.display());
+        done.failed += 1;
+        done.why = e.to_string();
+        return;
+    }
+    for name in completed.keys() {
+        let _ = std::fs::remove_file(with_extension(name, NUMBER));
     }
 }
 
@@ -107,10 +113,6 @@ fn stem(p: &Path) -> String {
     p.file_stem().unwrap_or_default().to_string_lossy().to_lowercase()
 }
 
-fn name_of(p: &Path) -> String {
-    p.file_name().unwrap_or_default().to_string_lossy().into_owned()
-}
-
 /// `p` with `.ext` added (a dot in the name of `p` stays).
 fn with_extension(p: &Path, ext: &str) -> PathBuf {
     let mut s = p.to_path_buf().into_os_string();
@@ -118,37 +120,42 @@ fn with_extension(p: &Path, ext: &str) -> PathBuf {
     s.into()
 }
 
-/// Adds the library notes of the old folder to those of the new one, under
-/// the new names of the files. A note that is there already stays.
-fn move_notes(old: &Path, new: &Path, renamed: &BTreeMap<String, String>) -> Result<()> {
+/// Transfer notes only for recordings that moved. Publish the new notes
+/// first so a failed write or interrupted move can be retried.
+fn move_notes(from: &Path, new: &Path, completed: &BTreeMap<PathBuf, usize>) -> Result<()> {
+    use rusty_air_sdr_store::util::write_atomic;
+    let old = from.join(NOTES);
     let load = |p: &Path| -> Result<BTreeMap<String, String>> { Ok(serde_json::from_str(&std::fs::read_to_string(p)?)?) };
+    let mut pending = load(&old)?;
     let mut all = if new.exists() { load(new)? } else { BTreeMap::new() };
-    for (file, note) in load(old)? {
-        all.entry(renamed.get(&file).cloned().unwrap_or(file)).or_insert(note);
+    let before = pending.len();
+    pending.retain(|file, note| {
+        let path = from.join(file);
+        let Some(&n) = completed.get(&path.with_extension("")) else { return true };
+        let key = numbered(Path::new(file), n).to_string_lossy().into_owned();
+        all.entry(key).or_insert_with(|| note.clone());
+        false
+    });
+    if pending.len() < before {
+        write_atomic(new, serde_json::to_string_pretty(&all)?.as_bytes())?;
     }
-    rusty_air_sdr_store::util::write_atomic(new, serde_json::to_string_pretty(&all)?.as_bytes())?;
-    std::fs::remove_file(old)
-}
-
-/// Removes the copies that a stop of the app left incomplete.
-fn remove_parts(dir: &Path) {
-    let Ok(rd) = std::fs::read_dir(dir) else { return };
-    for p in rd.flatten().map(|e| e.path()).filter(|p| p.to_string_lossy().ends_with(PART)) {
-        let _ = std::fs::remove_file(p);
+    if pending.is_empty() {
+        std::fs::remove_file(old)?;
+    } else if pending.len() < before {
+        write_atomic(&old, serde_json::to_string_pretty(&pending)?.as_bytes())?;
     }
+    Ok(())
 }
 
 /// Moves the files of one recording into `to` and gives the number of its new
 /// name (1: the old name). With an error before the new files are complete,
 /// all old files stay; after that, the next start goes on from `number_file`.
 fn move_recording(files: &[PathBuf], to: &Path, number_file: &Path, taken: &mut HashSet<String>) -> Result<usize> {
+    let mut started = std::fs::read_to_string(number_file).ok().and_then(|t| t.trim().parse().ok());
     let Some(first) = files.first() else {
-        // stopped after the last file
-        std::fs::remove_file(number_file)?;
-        return Ok(1);
+        return started.ok_or_else(|| Error::other("missing recording number"));
     };
     std::fs::create_dir_all(to)?;
-    let mut started = std::fs::read_to_string(number_file).ok().and_then(|t| t.trim().parse().ok());
     // Android does not list the files of an earlier install, and this app cannot read them, but their names are taken
     let is_other = |n: usize| files.iter().zip(with_number(files, to, n)).any(|(a, b)| std::fs::symlink_metadata(&b).is_ok() && !same_content(a, &b));
     // no file has moved under this number yet, and none can
@@ -172,7 +179,7 @@ fn move_recording(files: &[PathBuf], to: &Path, number_file: &Path, taken: &mut 
     let r = finish_move(files, &with_number(files, to, n));
     // nothing was moved in this or an earlier start: the next one looks for a name again
     let untouched = started.is_none() && files.iter().all(|f| f.exists()) && with_number(files, to, n).iter().all(|f| !f.exists());
-    if r.is_ok() || untouched {
+    if untouched {
         let _ = std::fs::remove_file(number_file);
     }
     r.map(|()| n)
@@ -235,8 +242,15 @@ fn rename_all(old: &[PathBuf], new: &[PathBuf]) -> Result<bool> {
 fn copy_all(old: &[PathBuf], new: &[PathBuf]) -> Result<()> {
     // a new name for each try: Android can keep a deleted file's name taken for some time
     let try_id = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-    let parts: Vec<PathBuf> = new.iter().map(|p| with_extension(p, &format!("{try_id}{PART}"))).collect();
-    let copied = old.iter().zip(&parts).try_for_each(|(a, b)| copy(a, b)).and_then(|()| match rename_all(&parts, new)? {
+    // Only files created by this attempt belong to us. Other apps can also
+    // write files with this suffix in the shared destination.
+    let mut parts = Vec::new();
+    let copied = old.iter().zip(new).try_for_each(|(a, b)| {
+        let path = with_extension(b, &format!("{try_id}{PART}"));
+        let file = File::create_new(&path)?;
+        parts.push(path);
+        copy(a, file)
+    }).and_then(|()| match rename_all(&parts, new)? {
         true => Ok(()),
         false => Err(Error::other("the copies could not get their names")),
     });
@@ -257,9 +271,8 @@ fn remove_all(files: &[PathBuf]) {
     }
 }
 
-fn copy(src: &Path, to: &Path) -> Result<()> {
+fn copy(src: &Path, mut o: File) -> Result<()> {
     let mut i = File::open(src)?;
-    let mut o = File::create_new(to)?;
     let want = i.metadata()?.len();
     let n = std::io::copy(&mut i, &mut o)?;
     if n != want {
@@ -300,7 +313,6 @@ fn same_content(a: &Path, b: &Path) -> bool {
 pub fn move_file(from: &Path, to: &Path) -> Result<()> {
     if let Some(dir) = to.parent() {
         std::fs::create_dir_all(dir)?;
-        remove_parts(dir);
     }
     finish_move(&[from.to_path_buf()], &[to.to_path_buf()])
 }
@@ -313,6 +325,8 @@ pub fn free_name(p: &Path, taken: impl Fn(&Path) -> bool) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod retry;
 
     /// An empty folder of this test with `old` and `new` in it.
     fn folders(name: &str) -> (PathBuf, PathBuf, PathBuf) {
@@ -349,17 +363,13 @@ mod tests {
     fn moves_the_files_and_overwrites_none() {
         let (t, old, new) = folders("all");
         write(&old, &[("a.wav", "old"), ("Calls/2026-12-01/c.wav", "call")]);
-        write(&new, &[("a.wav", "new"), ("b.wav.123.moving", "cut")]);
+        write(&new, &[("a.wav", "new")]);
         assert_eq!(run(&old, &new), (2, 0));
         assert_eq!(names(&new), ["Calls", "a.wav", "a_2.wav"]);
         assert_eq!(std::fs::read(new.join("a.wav")).unwrap(), b"new");
         assert_eq!(std::fs::read(new.join("a_2.wav")).unwrap(), b"old");
         assert_eq!(std::fs::read(new.join("Calls/2026-12-01/c.wav")).unwrap(), b"call");
         assert!(!old.exists());
-        // a part that was left is removed, also when the old folder is gone
-        write(&new, &[("c.wav.9.moving", "cut")]);
-        assert_eq!(run(&old, &new), (0, 0));
-        assert_eq!(names(&new), ["Calls", "a.wav", "a_2.wav"]);
         let _ = std::fs::remove_dir_all(&t);
     }
 
@@ -441,7 +451,8 @@ mod tests {
             write(&old, in_old);
             write(&new, in_new);
             assert_eq!(run(&old, &new).1, 0, "state {i}");
-            assert_eq!(names(&new), ["r.sigmf-data", "r_2.sigmf-data", "r_2.sigmf-meta"], "state {i}");
+            let recordings: Vec<_> = names(&new).into_iter().filter(|p| !p.ends_with(PART)).collect();
+            assert_eq!(recordings, ["r.sigmf-data", "r_2.sigmf-data", "r_2.sigmf-meta"], "state {i}");
             assert_eq!(std::fs::read(new.join("r.sigmf-data")).unwrap(), b"other");
             assert_eq!(std::fs::read(new.join("r_2.sigmf-data")).unwrap(), b"iq");
             assert!(!old.exists(), "state {i}");
@@ -465,7 +476,7 @@ mod tests {
             assert_eq!(move_recording(&files, &new, &number_file, &mut HashSet::new()).unwrap(), 2);
             assert_eq!(names(&new), ["r.sigmf-meta", "r_2.sigmf-data", "r_2.sigmf-meta"]);
             assert_eq!(std::fs::read(new.join("r.sigmf-meta")).unwrap(), b"other");
-            assert!(names(&old).is_empty());
+            assert_eq!(std::fs::read_to_string(&number_file).unwrap(), "2");
             let _ = std::fs::remove_dir_all(&t);
         }
     }
