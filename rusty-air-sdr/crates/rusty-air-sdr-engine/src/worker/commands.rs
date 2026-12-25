@@ -70,6 +70,7 @@ impl Worker {
                 if !f.is_finite() {
                     return Flow::Go;
                 }
+                self.end_calls();
                 let old = self.center.replace(f);
                 if self.source.is_none() && old.is_some_and(|c| (c - f).abs() > 0.5) {
                     self.forget_picture();
@@ -97,6 +98,7 @@ impl Worker {
                 if !o.is_finite() {
                     return Flow::Go;
                 }
+                self.end_calls();
                 self.offset = o;
                 self.search.hand_tune();
                 if let Some(p) = self.pipeline.as_mut() {
@@ -133,7 +135,7 @@ impl Worker {
                 }
             }
             Command::Stop => {
-                self.finish_receiver();
+                self.finish_receiver(true);
                 self.running = false;
                 self.close_source();
             }

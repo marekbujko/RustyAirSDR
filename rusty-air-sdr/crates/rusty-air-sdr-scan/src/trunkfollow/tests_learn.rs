@@ -231,3 +231,14 @@ fn an_estimate_is_corrected_and_one_wrong_match_takes_no_carrier() {
     call(&mut f, 11, 425.400e6);
     assert_eq!(f.learner.freq(11), Some((425.400e6, Learnt::Heard)));
 }
+
+/// The end of a call can come when the receiver is at another frequency already (the retune ends the call).
+#[test]
+fn the_end_of_a_call_is_not_its_voice() {
+    let mut f = follower();
+    f.step(&snap(false), &[grant(578, 2, 1391, 1397)], 1.0);
+    f.step(&snap(false), &[voice(2, 1391, 1397, None).field("duration_s", "1.20")], 1.4);
+    assert_eq!(f.last_learnt, None);
+    f.step(&snap(false), &[voice(2, 1391, 1397, None)], 1.6);
+    assert_eq!(f.last_learnt, Some((578, CC)));
+}

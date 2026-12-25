@@ -88,6 +88,11 @@ fn check(d: &[Decode]) {
         has(d, &format!("data packet to LLID {LLID}, SAP 4")),
         "{s:#?}"
     );
+    // the call is told while its voice is heard, and an encrypted one says so
+    let starts: Vec<_> = d.iter().filter(|x| x.fields.contains(&("voice".into(), "on".into()))).collect();
+    assert!(starts.len() >= 3, "{s:#?}");
+    let enc = |x: &Decode| x.fields.contains(&("encrypted".into(), "yes".into()));
+    assert!(starts.iter().all(|x| enc(x) == x.summary.contains(&CALL2.0.to_string())), "{s:#?}");
     let end = d
         .iter()
         .find(|x| {
@@ -222,4 +227,11 @@ fn voice_to_codec_clear_calls_only() {
         "decoded {got}, clear {clear}, encrypted {enc}"
     );
     assert_eq!(rx.voice_frames_decoded(), got);
+}
+
+/// The input goes away in a call: `flush` gives the end of it, with its two ends and its length.
+#[test]
+fn a_call_ends_with_its_input() {
+    let mut g = P25Gen::new(GenOptions::default());
+    crate::common::ends_with_its_input(&mut g, &mut P25Receiver::new(), 48_000);
 }

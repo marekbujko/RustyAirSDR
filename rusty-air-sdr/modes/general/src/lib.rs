@@ -7,6 +7,10 @@
 
 #![allow(clippy::needless_range_loop)]
 
+#[cfg(test)]
+mod call_check;
+#[cfg(test)]
+mod call_tests;
 pub mod cats;
 pub mod common;
 pub mod dstar;

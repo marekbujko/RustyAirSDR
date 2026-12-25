@@ -3,6 +3,7 @@
 
 use super::rx::{FS, M17Rx};
 use super::signal::{M17Gen, test_schedule};
+use crate::call_check::no_starts;
 use crate::common::test_util::{Stretch, run};
 use crate::common::{Rng, noise_var};
 use rusty_air_sdr_core::{Complex32, Decode, Receiver, RxOutput};
@@ -22,6 +23,7 @@ fn decode(snr: f32, cfo: f64, ratio: f64, block: usize, seed: u64) -> (Vec<Decod
 }
 
 fn check(d: &[Decode]) {
+    let d = no_starts(d);
     let s: Vec<&str> = d.iter().map(|x| x.summary.as_str()).collect();
     assert_eq!(d.len(), 4, "{s:#?}");
     assert!(

@@ -139,14 +139,19 @@ fn starred_row(ui: &mut Ui, d: &ModeDef, list: egui::Id, fav: bool, row: impl Fn
     .inner
 }
 
-/// [`mode_picker`] for use inside a pop-up ([`super::inline_list`]). `open` is kept by the caller between frames.
-pub fn mode_picker_inline(ui: &mut Ui, salt: &str, mode: &mut ModeId, search: &mut String, open: &mut bool) -> bool {
+/// The height that [`mode_picker_inline`] adds around its list of modes: the frame, the search box and the line.
+pub fn around_inline(ui: &Ui) -> f32 {
+    let s = ui.spacing();
+    egui::Frame::group(ui.style()).total_margin().sum().y + s.interact_size.y + 6.0 + 3.0 * s.item_spacing.y
+}
+
+/// [`mode_picker`] for use inside a pop-up ([`super::inline_list`]), with a list of at most `height`. `open` is kept by
+/// the caller between frames.
+pub fn mode_picker_inline(ui: &mut Ui, salt: &str, mode: &mut ModeId, search: &mut String, open: &mut bool, height: f32) -> bool {
     let before = *mode;
     let selected = registry::name(*mode);
     inline_list(ui, "Mode", selected, open, |ui, opened| {
         let touch = is_touch(ui);
-        // the rest of the pop-up stays on the screen of a phone
-        let height = if touch { (ui.ctx().content_rect().height() - 440.0).clamp(110.0, 300.0) } else { 260.0 };
         mode_list(ui, salt, mode, search, false, height, touch, opened)
     });
     *mode != before

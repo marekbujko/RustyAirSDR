@@ -87,6 +87,7 @@ impl DpmrRx {
             return;
         }
         if matches!(h.comm_mode, DATA1 | DATA2 | PACKET) {
+            self.end_call(false);
             self.end_data();
             self.data = Some(Data {
                 src: h.own,
@@ -180,14 +181,15 @@ impl DpmrRx {
                 if let Some(c) = &cch
                     && self.call.is_some()
                 {
+                    self.other_call(c);
                     self.id_halves[(c.frame & 3) as usize] = c.id_part;
                     let hv = self.id_halves;
                     let cc = self.cc;
                     if let Some(call) = &mut self.call {
-                        if hv[0] >= 0 && hv[1] >= 0 {
+                        if call.dst < 0 && hv[0] >= 0 && hv[1] >= 0 {
                             call.dst = (i64::from(hv[0]) << 12) | i64::from(hv[1]);
                         }
-                        if hv[2] >= 0 && hv[3] >= 0 {
+                        if call.src < 0 && hv[2] >= 0 && hv[3] >= 0 {
                             call.src = (i64::from(hv[2]) << 12) | i64::from(hv[3]);
                         }
                         if call.cc < 0 {
@@ -195,6 +197,7 @@ impl DpmrRx {
                         }
                     }
                 }
+                self.tell_start();
                 if let Some(call) = &mut self.call
                     && (ok || !self.fly)
                 {
@@ -205,6 +208,29 @@ impl DpmrRx {
             None => {}
         }
         (ok, cch.map(|c| c.frame))
+    }
+
+    /// Another call, when the end of the last one and the header of this one were lost: two superframes, each with its four
+    /// ID parts, name the same two other ends. (The check of a frame has 7 bits: one frame alone can be a wrong one.)
+    fn other_call(&mut self, c: &Cch) {
+        let Some(call) = &mut self.call else { return };
+        if c.frame == 0 {
+            call.parts = [-1; 4];
+        }
+        call.parts[(c.frame & 3) as usize] = c.id_part;
+        if c.frame != 3 {
+            return;
+        }
+        let p = std::mem::replace(&mut call.parts, [-1; 4]).map(i64::from);
+        if p.contains(&-1) || call.src < 0 || call.dst < 0 {
+            return;
+        }
+        let (dst, src) = ((p[0] << 12) | p[1], (p[2] << 12) | p[3]);
+        if (src, dst) == (call.src, call.dst) {
+            call.other = None;
+        } else if call.other.replace((src, dst)) == Some((src, dst)) {
+            self.start_call(src, dst, c.call_type, c.comm_mode, c.emergency, true);
+        }
     }
 
     /// The four AMBE+2 frames of the TCH of the frame at `s`: 144 symbols, hard bits (the first bit of a dibit is 1 below
@@ -271,7 +297,38 @@ impl DpmrRx {
             start_s: self.now(),
             voice: 0,
             late,
+            told: false,
+            parts: [-1; 4],
+            other: None,
         });
+        self.tell_start();
+    }
+    /// The start of the call, at once when its two ends are known (the Calls tab shows the call while it is on the air,
+    /// and its sound belongs to it). The decode with the length comes when it ends.
+    pub(super) fn tell_start(&mut self) {
+        let Some(c) = &mut self.call else { return };
+        if c.told || ((c.src < 0 || c.dst < 0) && c.voice < START_WAIT) {
+            return;
+        }
+        c.told = true;
+        let d = Decode::new(
+            ID,
+            format!(
+                "dPMR call {} -> {} ({}){} starts",
+                id_text(c.src),
+                id_text(c.dst),
+                call_type_name(c.call_type),
+                if c.emergency { ", EMERGENCY," } else { "" }
+            ),
+        )
+        .field("type", "call")
+        .field("src", c.src)
+        .field("dst", c.dst)
+        .field("call_type", call_type_name(c.call_type))
+        .field("cc", c.cc)
+        .field("emergency", c.emergency)
+        .field("voice", "on");
+        self.emit(d);
     }
     pub(super) fn end_call(&mut self, seen: bool) {
         self.voice.end_call();

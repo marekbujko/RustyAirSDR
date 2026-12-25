@@ -236,7 +236,7 @@ fn radio_settings_direct_sampling_and_models() {
         ..RtlUsbConfig::default()
     };
     let (mut s, _tx) = fake_source(FakeChip::R820T, &cfg);
-    assert!(s.controls().rtl);
+    assert!(s.controls().rtl && s.controls().bits == 8);
     assert_eq!(s.sample_rates().len(), RTL_RATES.len());
     // generic dongle at 7.1 MHz: Auto samples the Q input, with a note
     assert!(

@@ -26,6 +26,7 @@ fn feed(tap: &mut Box<dyn Tap>, t: &Tuning, n: usize, blocks: usize) {
         .map(|i| Complex32::new((i as f32 * 0.1).cos() * 0.5, 0.25))
         .collect();
     let mut ctx = TapCtx::default();
+    ctx.bits = 8; // an RTL-SDR: Auto keeps cs8
     for _ in 0..blocks {
         tap.event(
             &TapEvent::Iq {
@@ -92,7 +93,7 @@ fn channel_point_and_cap() {
     let mut r = IqRecorder::new();
     let mut tap = r.tap();
     let o = IqRecOptions {
-        format: IqFormat::CF32,
+        format: Some(IqFormat::CF32),
         point: IqTapPoint::Channel,
         sigmf: false,
         max_bytes: 8 * 2500,
@@ -120,7 +121,7 @@ fn rate_change_ends() {
     r.start(
         &p,
         IqRecOptions {
-            format: IqFormat::CI16,
+            format: Some(IqFormat::CI16),
             sigmf: false,
             ..Default::default()
         },

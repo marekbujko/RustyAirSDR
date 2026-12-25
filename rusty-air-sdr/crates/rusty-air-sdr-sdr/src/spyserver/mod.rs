@@ -394,6 +394,11 @@ impl Source for SpyServerSource {
         true
     }
 
+    /// The bits stay 0 also with 8-bit samples: each message can have another digital gain, which makes other steps.
+    fn controls(&self) -> rusty_air_sdr_core::SourceControls {
+        rusty_air_sdr_core::SourceControls::default()
+    }
+
     fn describe(&self) -> String {
         let i = self.info();
         self.reader.feed.describe(&format!(

@@ -6,7 +6,7 @@
 //! fitted on the sync, zero-crossing bit timing, the header decoded with its FEC and CRC (a damaged header repaired from the callsigns
 //! heard on the channel, never invented), the voice frames (to the user's `ambe` codec plug-in through rusty_air_sdr_core::codec when one
 //! is installed), the slow data (text message, GPS / D-PRS
-//! text, the header resent, squelch code) and the end pattern. One decode per call.
+//! text, the header resent, squelch code) and the end pattern. One decode at the start of a call and one at its end.
 
 use super::*;
 use crate::common::{FmFront, Level, Ring, ls_fit, pearson};
@@ -40,6 +40,8 @@ struct Call {
     header_from_slow: bool,
     header_repaired: bool,
     late: bool,
+    /// The decode of the start was sent: the end will be too.
+    told: bool,
     text: String,
     text_mask: u32,
     gps: String,
@@ -336,6 +338,14 @@ impl Receiver for DstarRx {
         out.decodes.append(&mut self.pending);
         if let Some(a) = self.voice.take_audio() {
             append_audio(&mut out.audio, a);
+        }
+    }
+
+    fn flush(&mut self) -> RxOutput {
+        self.end_tx(false);
+        RxOutput {
+            decodes: std::mem::take(&mut self.pending),
+            ..RxOutput::default()
         }
     }
 

@@ -72,6 +72,40 @@ impl P25p2Rx {
         self.last_act[ci] = self.now();
     }
 
+    /// The start of the call, when it is known who talks to whom and whether it is encrypted (no voice is played before
+    /// that): the Calls tab shows the call while it is on the air, and its sound belongs to it. The decode with the length
+    /// comes when it ends.
+    pub(super) fn tell_start(&mut self, ci: usize) {
+        let c = &mut self.calls[ci];
+        let known = (c.src >= 0 && c.dst >= 0) || c.voice >= START_WAIT;
+        if !c.active || c.told || !c.crypto_known || !known {
+            return;
+        }
+        c.told = true;
+        let who = |v: i64| if v >= 0 { v.to_string() } else { "?".into() };
+        let d = Decode::new(
+            ID,
+            format!(
+                "P25 Phase 2 slot {}: call {} -> {}{}{}{} starts",
+                ci + 1,
+                who(c.src),
+                if c.group { "TG " } else { "" },
+                who(c.dst),
+                if c.emergency { ", EMERGENCY," } else { "" },
+                if c.encrypted { ", encrypted," } else { "" }
+            ),
+        )
+        .field("type", "call")
+        .field("slot", ci + 1)
+        .field("src", c.src)
+        .field("dst", c.dst)
+        .field("group", c.group)
+        .field("encrypted", c.encrypted)
+        .field("emergency", c.emergency)
+        .field("voice", "on");
+        self.emit(d);
+    }
+
     pub(super) fn end_call(&mut self, ci: usize, why: &str) {
         if !self.calls[ci].active {
             return;
@@ -147,6 +181,7 @@ impl P25p2Rx {
         }
         self.calls[ci].voice += 1;
         self.voice_frames += 1;
+        self.tell_start(ci);
         let c = &self.calls[ci];
         if !c.crypto_known || c.encrypted {
             return;
@@ -158,16 +193,34 @@ impl P25p2Rx {
     }
 
     pub(super) fn user_msg(&mut self, ci: usize, svc: i32, dst: i64, src: i64, group: bool) {
+        // 0 is no name: the network does not say who it is
+        let id = |v: i64| if v > 0 { v } else { -1 };
+        let (src, dst) = (id(src), id(dst));
         self.last_act[ci] = self.now();
         if !self.calls[ci].active {
             self.start_call(ci, src, dst, group, None, svc, true);
             return;
         }
         let c = &mut self.calls[ci];
-        if c.src < 0 {
+        let differs = |new: i64, old: i64| new > 0 && old > 0 && new != old;
+        let other = differs(src, c.src) || differs(dst, c.dst);
+        if other && c.told {
+            // another call: the end of the last one and the start of this one were lost (or it was told as a call to a
+            // talkgroup, but is one to a unit). One message alone can be a wrong one
+            if c.other != Some((src, dst, group)) {
+                c.other = Some((src, dst, group));
+                return;
+            }
+            self.end_call(ci, "replaced");
+            // its encryption is not that of the last call
+            self.start_call(ci, src, dst, group, None, svc, true);
+            return;
+        }
+        c.other = None;
+        if c.src <= 0 || other {
             c.src = src;
         }
-        if c.dst < 0 || (!group && c.group) {
+        if c.dst <= 0 || other || (!group && c.group) {
             c.dst = dst;
             c.group = group;
         }
@@ -226,5 +279,77 @@ impl P25p2Rx {
         .field("channel", format!("{}-{}", (ch >> 12) & 15, ch & 0xFFF))
         .field("freq_hz", format!("{f:.0}"));
         self.emit(d);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::call_check::field;
+
+    const LEN: usize = FACCH_AIR_BYTES;
+
+    /// The decodes of the calls of slot 1: which caller, called one, "on" at a start.
+    fn calls(rx: &mut P25p2Rx) -> Vec<(String, String, String)> {
+        let f = |d: &Decode, k| field(d, k).to_owned();
+        rx.out.drain(..).map(|d| (f(&d, "src"), f(&d, "dst"), f(&d, "voice"))).collect()
+    }
+
+    fn row(src: &str, dst: &str, voice: &str) -> (String, String, String) {
+        (src.into(), dst.into(), voice.into())
+    }
+
+    /// A call to one unit has no talkgroup in its MAC_PTT: it is told once, when the called unit is known.
+    #[test]
+    fn a_call_to_a_unit_is_one_call() {
+        let mut rx = P25p2Rx::new();
+        rx.mac_pdu(0, &mac_ptt(LEN, 1234, 0, ALG_CLEAR, 0, None));
+        rx.voice_frame(0, &[0; 72]);
+        assert!(calls(&mut rx).is_empty(), "it is not known yet to whom");
+        rx.mac_pdu(0, &mac_active_uu(LEN, 0, 5678, 1234));
+        rx.voice_frame(0, &[0; 72]);
+        rx.end_call(0, "end");
+        assert_eq!(calls(&mut rx), [row("1234", "5678", "on"), row("1234", "5678", "")]);
+        // the talkgroup of a call that was joined in this way
+        rx.mac_pdu(0, &mac_ptt(LEN, 1234, 0, ALG_CLEAR, 0, None));
+        rx.mac_pdu(0, &mac_active(LEN, 0, 9, 1234));
+        rx.voice_frame(0, &[0; 72]);
+        assert_eq!(calls(&mut rx), [row("1234", "9", "on")]);
+        assert!(rx.calls[0].group);
+    }
+
+    /// A call joined late whose caller the network does not name at first (0) is one call.
+    #[test]
+    fn a_caller_that_is_named_later_is_the_same_call() {
+        let mut rx = P25p2Rx::new();
+        rx.mac_pdu(0, &mac_active(LEN, 0, 9, 0));
+        rx.keyed(0, ALG_CLEAR, 0);
+        for _ in 0..START_WAIT {
+            rx.voice_frame(0, &[0; 72]);
+        }
+        rx.mac_pdu(0, &mac_active(LEN, 0, 9, 1234));
+        rx.end_call(0, "end");
+        assert_eq!(calls(&mut rx), [row("-1", "9", "on"), row("1234", "9", "")]);
+    }
+
+    /// The end of a call and the start of the next one are lost: the user messages name another caller.
+    #[test]
+    fn another_caller_is_another_call() {
+        let mut rx = P25p2Rx::new();
+        rx.mac_pdu(0, &mac_ptt(LEN, 1234, 9, ALG_CLEAR, 0, None));
+        rx.mac_pdu(0, &mac_active(LEN, 0, 9, 1234));
+        // one message with another name is not believed
+        rx.mac_pdu(0, &mac_active(LEN, 0, 9, 42));
+        rx.mac_pdu(0, &mac_active(LEN, 0, 9, 1234));
+        rx.mac_pdu(0, &mac_active(LEN, 0, 9, 42));
+        assert_eq!(calls(&mut rx), [row("1234", "9", "on")]);
+        rx.mac_pdu(0, &mac_active(LEN, 0, 9, 42));
+        assert_eq!(calls(&mut rx), [row("1234", "9", "")]);
+        // whether the new call is encrypted is not known from the last one
+        assert!(rx.calls[0].active && !rx.calls[0].crypto_known);
+        rx.keyed(0, 0x84, 1);
+        rx.voice_frame(0, &[0; 72]);
+        rx.end_call(0, "end");
+        assert_eq!(calls(&mut rx), [row("42", "9", "on"), row("42", "9", "")]);
     }
 }

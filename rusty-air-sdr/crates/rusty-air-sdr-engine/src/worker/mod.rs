@@ -37,6 +37,7 @@ mod finder;
 mod flush;
 mod input;
 mod mix;
+mod output;
 mod pipeline;
 mod playback;
 mod radio;
@@ -45,7 +46,7 @@ pub(crate) mod second;
 mod step;
 mod tell;
 
-use pipeline::dispatch;
+use pipeline::{dispatch, dispatch_iq};
 #[cfg(test)]
 pub(crate) use step::auto_fft_size as step_auto_fft_size;
 use step::{coalesce, describe_kind, fft_size, guarded, panic_text, push_drop_oldest};
@@ -71,9 +72,9 @@ pub(crate) type OpenFn =
 /// Makes the receiver of a mode; None for an unknown mode.
 pub(crate) type RxFn = Box<dyn Fn(ModeId) -> Option<Box<dyn Receiver>> + Send>;
 
-/// Opens the sound card; the error is text for the user.
+/// Opens the sound card, on a thread of its own (output.rs); the error is text for the user.
 pub(crate) type AudioFn =
-    Box<dyn Fn(&str, Arc<AudioCtl>) -> std::result::Result<AudioOut, String> + Send>;
+    Arc<dyn Fn(&str, Arc<AudioCtl>) -> std::result::Result<AudioOut, String> + Send + Sync>;
 
 /// How the engine makes sources and receivers (the tests give fakes).
 pub(crate) struct Factories {
@@ -214,6 +215,11 @@ pub(crate) struct Worker {
     audio: Option<(AudioOut, AudioResampler)>,
     audio_error: Option<String>,
     audio_tried: bool,
+    /// The last open of the output, that it is gone since, and the failed tries to open it again (output.rs).
+    audio_at: Option<Instant>,
+    audio_gone: bool,
+    audio_fails: u32,
+    audio_opening: Option<output::Opening>,
     /// The output asked for (`Command::SetAudioDevice`); "" is the default.
     audio_device: String,
     audio_frames: Vec<crate::audio::Frame>,

@@ -172,7 +172,7 @@ impl RustyAirSdrApp {
         let (prev, next) = (a.next(steps, Some(cur), false, frame), a.next(steps, Some(cur), true, frame));
         let width = WIDTH.min(screen.width() - 24.0);
         let at = callout_pos(part, screen, vec2(width, self.tour.height));
-        dim(ctx, screen, part);
+        dim(ctx, ctx.viewport_rect(), part);
 
         let mut act = Act::default();
         let area = egui::Area::new(Id::unique("tour-callout")).order(Order::Tooltip).fixed_pos(at).show(ctx, |ui| {

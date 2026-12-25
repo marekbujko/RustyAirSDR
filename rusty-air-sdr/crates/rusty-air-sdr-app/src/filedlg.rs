@@ -291,7 +291,7 @@ pub fn list_iq_files(dir: &Path, max: usize) -> Vec<PathBuf> {
     let mut v = list_files(dir, &IQ_EXTENSIONS, usize::MAX);
     v.retain(|p| !(p.extension().is_some_and(|x| x.eq_ignore_ascii_case("sigmf-data")) && rusty_air_sdr_source::sigmf::has_meta(p)));
     v.retain(|p| !p.file_name().is_some_and(|n| is_audio_recording(&n.to_string_lossy())));
-    // a Rewind clip: a .cs8 file with its .sigmf-meta
+    // a Rewind clip: a .cs16 or .cs8 file with its .sigmf-meta
     v.retain(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("sigmf-meta") || x.eq_ignore_ascii_case("sigmf-data")) || std::fs::metadata(p.with_extension("sigmf-meta")).map_or(true, |m| m.len() == 0));
     v.truncate(max);
     v

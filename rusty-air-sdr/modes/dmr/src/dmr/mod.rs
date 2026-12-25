@@ -30,6 +30,9 @@ impl Receiver for DmrReceiver {
     fn voice_active(&self) -> bool {
         DmrReceiver::voice_active(self)
     }
+    fn flush(&mut self) -> RxOutput {
+        DmrReceiver::flush(self)
+    }
     fn reset(&mut self) {
         let (slot, group) = (self.want_slot, self.want_group);
         *self = DmrReceiver::new();
