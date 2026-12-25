@@ -181,3 +181,18 @@ fn the_name_is_level_with_its_slider() {
     let all = h.get_by_label("All").rect();
     assert!((all.center().y - y).abs() < 1.5, "{all:?} beside {y}");
 }
+
+#[test]
+fn the_span_label_leaves_the_zoom_buttons_clear() {
+    for size in [SIZES[0], PHONE] {
+        let h = phone("fm", &[], size);
+        let all = h.get_by_label("All").rect();
+        let span = h.query_by(|n| n.role() == Role::Label && n.value().is_some_and(|v| v.starts_with("BW "))).map(|node| node.rect());
+        if size == PHONE {
+            assert!(span.is_some(), "zoom button {all:?}");
+        }
+        if let Some(r) = span {
+            assert!(r.left() >= all.right(), "{size:?}: {r:?} overlaps {all:?}");
+        }
+    }
+}
