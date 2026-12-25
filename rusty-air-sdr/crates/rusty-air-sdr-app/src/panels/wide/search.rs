@@ -400,8 +400,10 @@ impl Panel for Search {
                                 .pick
                                 .entry(e.id)
                                 .or_insert(e.mode.unwrap_or(ModeId("nfm")));
-                            let mut s = String::new();
+                            let text = egui::Id::unique(("wide-search-pick-text", e.id));
+                            let mut s = ui.data(|d| d.get_temp::<String>(text)).unwrap_or_default();
                             mode_picker(ui, &format!("wide-search-pick-{}", e.id), m, &mut s);
+                            ui.data_mut(|d| d.insert_temp(text, s));
                             if ui
                                 .small_button("Set")
                                 .on_hover_text("Give it this mode")

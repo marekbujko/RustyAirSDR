@@ -16,6 +16,7 @@ pub mod decodes;
 pub mod display_settings;
 pub mod empty;
 pub mod faint_marks;
+pub mod fav_modes;
 pub mod freq_entry;
 pub mod gain_stages;
 pub mod hexview;
