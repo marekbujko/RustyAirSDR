@@ -173,7 +173,7 @@ impl<T: UsbTransfer> RtlSdr<T> {
         let upconvert_freq = if (is_v4 || is_v4l) && freq < 28_800_000 { freq.wrapping_add(28_800_000) } else { freq };
         let lo_freq = upconvert_freq.wrapping_add(self.r82.int_freq);
 
-        let mut rc = self.r82_set_mux(lo_freq);
+        let mut rc = self.r82_set_mux(lo_freq, !is_v4);
         if rc < 0 {
             return rc;
         }
@@ -183,6 +183,11 @@ impl<T: UsbTransfer> RtlSdr<T> {
         }
         rc = self.r82_set_pll(lo_freq);
         if rc < 0 || !self.r82.has_lock {
+            if is_v4 {
+                // no notch code below: the open drain that the C leaves
+                let open_drain = self.r82_set_open_drain(lo_freq);
+                return if rc < 0 { rc } else { open_drain };
+            }
             return rc;
         }
         if is_v4 {

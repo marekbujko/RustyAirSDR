@@ -22,15 +22,18 @@ fn unhex(s: &str) -> Vec<u8> {
 }
 
 /// Replays a golden log: checks each transfer against the next `T` line and answers with the logged result.
+/// The one difference allowed is of an RTL-SDR Blog V4 (`v4`): the C writes its notch register (0x17) before the PLL and
+/// again after it, the Rust driver only after it (the samples of the old frequency are used until the PLL moves).
 struct Replay {
+    v4: bool,
     lines: Vec<String>,
     pos: usize,
     mismatches: Vec<String>,
 }
 
 impl Replay {
-    fn new(log: &str) -> Self {
-        Replay { lines: log.lines().map(|l| l.to_string()).collect(), pos: 0, mismatches: Vec::new() }
+    fn new(log: &str, v4: bool) -> Self {
+        Replay { v4, lines: log.lines().map(|l| l.to_string()).collect(), pos: 0, mismatches: Vec::new() }
     }
 
     fn next_line(&mut self, what: &str) -> Option<String> {
@@ -91,7 +94,11 @@ impl UsbTransfer for Replay {
         let prefix = std::format!("T O {rt:02x} {req:02x} {value:04x} {index:04x} {} {timeout_ms} {} -> ", data.len(), hex(data));
         // an empty payload is logged as two spaces' worth: "len timeout  -> " (the C prints the hex of zero bytes)
         let prefix = if data.is_empty() { prefix.replace("  ->", " ->") } else { prefix };
-        let line = line.replace("  ->", " ->");
+        let mut line = line.replace("  ->", " ->");
+        let first_notch = |l: &str| l.starts_with("T O 40 00 0") && l.contains("4 0610 2 300 17") && l.ends_with("-> 2");
+        if self.v4 && !line.starts_with(&prefix) && first_notch(&line) {
+            line = self.next_line("OUT").unwrap_or_default();
+        }
         if !self.expect_prefix(&line, &prefix) {
             return -1;
         }
@@ -155,9 +162,9 @@ fn pair(arg: &str) -> (i64, Option<i64>) {
 }
 
 /// Runs the command script (the language of ref_harness.c) over the replay; the R lines are checked as they come.
-pub(super) fn run_script(name: &str, cmds: &str, log: &str) {
+pub(super) fn run_script(name: &str, v4: bool, cmds: &str, log: &str) {
     let mut dev: Option<RtlSdr<Replay>> = None;
-    let mut replay = Some(Replay::new(log));
+    let mut replay = Some(Replay::new(log, v4));
     for cmd in cmds.split_whitespace() {
         let (c, arg) = cmd.split_once('=').unwrap_or((cmd, ""));
         if c == "open" {

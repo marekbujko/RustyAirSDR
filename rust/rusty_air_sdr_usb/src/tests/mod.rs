@@ -32,11 +32,11 @@ fn differential_against_original_librtlsdr() {
     for line in scen.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()) {
         let mut p = line.splitn(3, '|');
         let name = p.next().unwrap();
-        let _model = p.next().unwrap();
+        let model = p.next().unwrap();
         let cmds = p.next().unwrap();
         let log = std::fs::read_to_string(dir.join(std::format!("{name}.log"))).unwrap();
         transfers += log.lines().filter(|l| l.starts_with("T ")).count();
-        run_script(name, cmds, &log);
+        run_script(name, model.contains(",blogv4,"), cmds, &log);
         n += 1;
     }
     assert!(n >= 80, "scenarios found: {n}");

@@ -1,23 +1,28 @@
 //! The frequency synthesizer of the R820T / R828D: the tracking filter and input multiplexer for a frequency, and the PLL.
 
-use super::{Chip, XtalCap, FREQ_RANGES};
+use super::{Chip, Range, XtalCap, FREQ_RANGES};
 use crate::rtl::RtlSdr;
 use crate::transfer::UsbTransfer;
 
+/// The proper frequency range for `freq` Hz.
+fn range_of(freq: u32) -> &'static Range {
+    let mhz = freq / 1_000_000;
+    let i = FREQ_RANGES.iter().rposition(|r| r.0 <= mhz).unwrap_or(0);
+    &FREQ_RANGES[i]
+}
+
 impl<T: UsbTransfer> RtlSdr<T> {
-    pub(super) fn r82_set_mux(&mut self, freq: u32) -> i32 {
-        // Get the proper frequency range
-        let freq = freq / 1_000_000;
-        let mut i = 0;
-        while i < FREQ_RANGES.len() - 1 {
-            if freq < FREQ_RANGES[i + 1].0 {
-                break;
-            }
-            i += 1;
-        }
-        let range = &FREQ_RANGES[i];
-        // Open Drain
-        let mut rc = self.r82_write_reg_mask(0x17, range.1, 0x08);
+    /// The open drain as the tracking filter for `freq` wants it.
+    pub(super) fn r82_set_open_drain(&mut self, freq: u32) -> i32 {
+        self.r82_write_reg_mask(0x17, range_of(freq).1, 0x08)
+    }
+
+    /// The tracking filter and the input multiplexer for `freq`. `notch`: false for an RTL-SDR Blog V4, whose notch filters
+    /// hang on the open drain: `r82_set_freq` sets it once the PLL is there (`r82_set_open_drain` when it is not), as the
+    /// samples until then are still used.
+    pub(super) fn r82_set_mux(&mut self, freq: u32, notch: bool) -> i32 {
+        let range = range_of(freq);
+        let mut rc = if notch { self.r82_set_open_drain(freq) } else { 0 };
         if rc < 0 {
             return rc;
         }
