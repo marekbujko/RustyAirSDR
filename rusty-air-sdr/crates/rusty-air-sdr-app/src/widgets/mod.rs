@@ -5,6 +5,8 @@
 
 pub mod about;
 pub mod aircraft;
+pub mod auto_levels;
+pub mod band_edges;
 pub mod band_scan;
 pub mod calls;
 pub mod receiver;
@@ -47,6 +49,8 @@ pub mod waterfall_look;
 pub mod waterfall_rate;
 #[cfg(test)]
 mod waterfall_probe;
+#[cfg(test)]
+pub mod auto_levels_probe;
 pub mod waterfall_scale;
 #[cfg(test)]
 mod more_tests;

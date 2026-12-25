@@ -27,8 +27,11 @@ pub use source::{Options, UsrpSource};
 use std::sync::Mutex;
 
 /// What the user does to get UHD.
-pub const INSTALL_HINT: &str = "Install UHD from Ettus (files.ettus.com/binaries/uhd, or your package manager: \
-     libuhd on Linux, uhd on Homebrew), then run uhd_images_downloader once";
+pub const INSTALL_HINT: &str = rusty_air_sdr_core::maker_lib::here(
+    "Install UHD: the libuhd package, or from Ettus (files.ettus.com/binaries/uhd). Then run uhd_images_downloader once",
+    "Install UHD: brew install uhd. Then run uhd_images_downloader once",
+    "Install UHD from Ettus (files.ettus.com/binaries/uhd). Then run uhd_images_downloader once",
+);
 
 /// The note for a USRP that cannot be used because UHD is missing.
 pub fn install_note(what: &str) -> String {

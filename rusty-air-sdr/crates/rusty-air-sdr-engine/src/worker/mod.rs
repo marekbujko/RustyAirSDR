@@ -153,6 +153,9 @@ pub(crate) struct Worker {
     offset: Hz,
     center: Option<Hz>,
     gain: Option<f32>,
+    /// `SetGain(None)` came for this radio: automatic gain is then set at each
+    /// open too. Else the arguments and the default of the driver rule.
+    auto_gain: bool,
     /// The gain stages the user set one by one (`Command::SetGainStage`), by key.
     stage_gains: std::collections::BTreeMap<String, f32>,
 
@@ -173,6 +176,8 @@ pub(crate) struct Worker {
     pipeline: Option<Pipeline>,
     spectrum: Spectrum,
     spec_out: Vec<f32>,
+    /// `Snapshot::usable` of `spec_out`.
+    usable: Option<(Hz, Hz)>,
     spec_seq: u64,
     /// A new frame waits for the spectrum taps (`spectrum_taps`).
     spectrum_due: bool,

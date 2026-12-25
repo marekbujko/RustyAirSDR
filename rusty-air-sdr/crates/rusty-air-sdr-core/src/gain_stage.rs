@@ -22,6 +22,10 @@ pub struct GainStage {
     pub unit: String,
     /// The value the radio has now.
     pub value: f32,
+    /// The radio's own automatic gain sets this stage, and does not tell the
+    /// value: `value` means nothing.
+    #[serde(default)]
+    pub auto: bool,
 }
 
 impl GainStage {
@@ -34,6 +38,7 @@ impl GainStage {
             step,
             unit: unit.to_owned(),
             value,
+            auto: false,
         }
     }
 

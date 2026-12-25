@@ -4,227 +4,166 @@
 //! The HydraSDR RFOne on the Airspy driver, against a fake radio that
 //! answers as `hydrasdr_shared.c` expects of the firmware.
 
+use super::fake::{Bench, Ev, get, put, requests};
 use super::*;
-use crate::usb::fake::{ChanStream, Log, Req, log_of};
-use std::sync::mpsc;
+use crate::guard;
 
-struct FakeHydra {
-    log: Log,
-    rates: Vec<u32>,
-    caps: Option<u32>,
-    /// (adc bits, data format) of each rate, for CAP_EXTENDED_SAMPLERATES
-    formats: Vec<(u8, u8)>,
-    bws: Vec<u32>,
+const RATES: [u32; 2] = [10_000_000, 2_500_000];
+
+fn off() -> Ev {
+    put(req::RECEIVER_MODE, 0, 0)
 }
 
-impl Control for FakeHydra {
-    fn vendor_in(
-        &mut self,
-        request: u8,
-        value: u16,
-        index: u16,
-        len: usize,
-    ) -> std::result::Result<Vec<u8>, String> {
-        lock(&self.log).push(Req {
-            dir_in: true,
-            request,
-            value,
-            index,
-            data: vec![],
-        });
-        let words = |v: &[u32], n: u16| -> Vec<u8> {
-            if n == 0 {
-                (v.len() as u32).to_le_bytes().to_vec()
-            } else {
-                v.iter()
-                    .take(n as usize)
-                    .flat_map(|r| r.to_le_bytes())
-                    .collect()
-            }
-        };
-        Ok(match request {
-            req::VERSION_STRING_READ => b"HydraSDR RFOne v1.1.0".to_vec(),
-            req::GET_SAMPLERATES if value == 1 => self
-                .rates
-                .iter()
-                .zip(&self.formats)
-                .flat_map(|(r, (b, f))| {
-                    let mut e = r.to_le_bytes().to_vec();
-                    e.extend([*b, *f, 0, 0]);
-                    e
-                })
-                .collect(),
-            req::GET_SAMPLERATES => words(&self.rates, index),
-            hydra::GET_CAPABILITIES => match self.caps {
-                Some(c) if index == 0 => c.to_le_bytes().to_vec(),
-                _ => return Err("stall".into()),
-            },
-            hydra::GET_BANDWIDTHS => words(&self.bws, index),
-            _ => vec![1; len.min(1)],
-        })
-    }
-    fn vendor_out(
-        &mut self,
-        request: u8,
-        value: u16,
-        index: u16,
-        data: &[u8],
-    ) -> std::result::Result<(), String> {
-        lock(&self.log).push(Req {
-            dir_in: false,
-            request,
-            value,
-            index,
-            data: data.to_vec(),
-        });
-        Ok(())
-    }
+fn bias(on: bool) -> Ev {
+    put(hydra::SET_RF_BIAS, 0, u16::from(on))
 }
 
-fn reqs(l: &[Req], r: u8) -> Vec<&Req> {
-    l.iter().filter(|x| x.request == r).collect()
+fn freq(hz: u64) -> Ev {
+    Ev::Out(req::SET_FREQ, 0, 0, hz.to_le_bytes().to_vec())
 }
 
-fn hydra_cfg(args: &str, rate: f64) -> AirspyConfig {
-    let mut c = AirspyConfig::from_args(&Args::parse(args), rate).unwrap();
-    c.board = Board::HydraSdr;
-    c
+/// Firmware that lists its formats and bandwidths. 20 Msps sends 8-bit
+/// samples: not used here.
+fn new_firmware() -> Bench {
+    let b = Bench::new(Board::HydraSdr, &[20_000_000, 10_000_000, 2_500_000]);
+    let mut s = b.now();
+    s.caps = Some(hydra::CAP_EXTENDED_SAMPLERATES | hydra::CAP_BANDWIDTH);
+    s.formats = vec![(8, 0), (12, 0), (12, 0)];
+    s.bandwidths = vec![1_700_000, 6_000_000, 10_000_000, 12_000_000];
+    drop(s);
+    b
 }
 
 #[test]
 fn old_firmware_like_an_airspy_with_its_own_requests() {
-    let log = Log::default();
-    let dev = Box::new(FakeHydra {
-        log: log.clone(),
-        rates: vec![10_000_000, 2_500_000],
-        caps: None,
-        formats: vec![],
-        bws: vec![],
-    });
-    let (_tx, rx) = mpsc::channel();
-    let cfg = hydra_cfg("gain=21,bias=on,freq=1090M", 2.4e6);
-    let mut s =
-        AirspySource::start(dev, Box::new(ChanStream(rx)), "HydraSDR 1234".into(), cfg).unwrap();
+    let b = Bench::new(Board::HydraSdr, &RATES);
+    let (mut s, _tx) = b.start("gain=21,bias=on,freq=1090M", 2.4e6);
     assert_eq!((s.model(), s.sample_rate()), ("RFOne", 2.5e6));
+    let d = s.describe();
     assert!(
-        s.describe()
-            .starts_with("HydraSDR RFOne 1234 (2.5 Msps, gain 21"),
-        "{}",
-        s.describe()
+        d.starts_with("HydraSDR RFOne 1234 (2.5 Msps, gain 21"),
+        "{d}"
     );
-    assert!(s.describe().contains("ANT"));
-    let l = log_of(&log);
-    // the frequency is 64 bits; the bias tee its own request, not a GPIO
-    assert_eq!(
-        reqs(&l, req::SET_FREQ)[0].data,
-        1_090_000_000u64.to_le_bytes()
-    );
-    assert_eq!(reqs(&l, hydra::SET_RF_BIAS)[0].index, 1);
-    assert!(reqs(&l, req::GPIO_WRITE).is_empty());
-    assert_eq!(reqs(&l, hydra::SET_RF_PORT)[0].index, 0);
+    assert!(d.contains("ANT"));
+    let log = b.take_log();
+    // the frequency is 64 bits
+    assert!(log.contains(&freq(1_090_000_000)));
+    assert!(b.now().bias && b.now().port == 0);
     // no bandwidth request to firmware that has none
-    assert!(reqs(&l, hydra::SET_BANDWIDTH).is_empty());
+    assert!(!requests(&log).contains(&(hydra::GET_BANDWIDTHS, guard::Dir::In)));
     s.set_center_frequency(1.7e9).unwrap();
-    assert_eq!(
-        reqs(&log_of(&log), req::SET_FREQ)[1].data,
-        1_700_000_000u64.to_le_bytes()
-    );
+    assert_eq!(b.take_log(), [freq(1_700_000_000)]);
     // its own stage keys, so that its sliders are kept apart from an Airspy's
     let keys: Vec<_> = s.gain_stages().iter().map(|g| g.key.clone()).collect();
     assert_eq!(keys, ["hydrasdr.lna", "hydrasdr.mixer", "hydrasdr.vga"]);
     s.set_gain_stage("hydrasdr.mixer", 3.0).unwrap();
-    assert_eq!(
-        reqs(&log_of(&log), req::SET_MIXER_GAIN)
-            .last()
-            .unwrap()
-            .index,
-        3
-    );
+    assert_eq!(b.take_log(), [get(req::SET_MIXER_GAIN, 3)]);
     assert!(s.set_gain_stage("airspy.lna", 3.0).is_err());
     drop(s);
-    let l = log_of(&log);
-    assert_eq!(reqs(&l, req::RECEIVER_MODE).last().unwrap().value, 0);
-    assert_eq!(reqs(&l, hydra::SET_RF_BIAS).last().unwrap().index, 0);
+    assert_eq!(b.take_log(), [off(), Ev::StreamClosed, bias(false)]);
+}
+
+/// The order of libhydrasdr: the receiver on, the bandwidth, the halt, the
+/// transfers.
+#[test]
+fn start_sequence_of_new_firmware() {
+    let b = new_firmware();
+    // bias on a CABLE input: left off, the bias tee is on ANT only
+    let (mut s, _tx) = b.start("port=cable1,bias=on,freq=100M", 15e6);
+    let want = [
+        off(),
+        get(req::VERSION_STRING_READ, 0),
+        get(hydra::GET_CAPABILITIES, 0),
+        get(req::GET_SAMPLERATES, 0),
+        get(req::GET_SAMPLERATES, 3),
+        Ev::In(req::GET_SAMPLERATES, 1, 3),
+        get(hydra::GET_BANDWIDTHS, 0),
+        get(hydra::GET_BANDWIDTHS, 4),
+        get(req::SET_PACKING, 0),
+        get(req::SET_SAMPLERATE, 1),
+        get(hydra::SET_RF_PORT, 1),
+        freq(100_000_000),
+        get(req::SET_MIXER_AGC, 1),
+        get(req::SET_LNA_AGC, 1),
+        get(req::SET_VGA_GAIN, 5),
+        bias(false),
+        off(),
+        put(req::RECEIVER_MODE, 1, 0),
+        // the narrowest filter that passes 10 Msps
+        get(hydra::SET_BANDWIDTH, 2),
+        Ev::ClearHalt,
+        Ev::Stream(16, 262_144),
+    ];
+    assert_eq!(b.take_log(), want);
+    assert_eq!(s.sample_rate(), 10e6);
+    assert!(s.describe().contains("CABLE1"), "{}", s.describe());
+    // the switch is grey, and on is refused without a request
+    assert!(!s.controls().bias_tee);
+    assert!(s.set_bias_tee(true).is_err());
+    assert!(b.take_log().is_empty());
+    s.set_bias_tee(false).unwrap();
+    assert_eq!(b.take_log(), [bias(false)]);
 }
 
 #[test]
-fn new_firmware_rates_inputs_and_bandwidth() {
-    let log = Log::default();
-    let dev = Box::new(FakeHydra {
-        log: log.clone(),
-        // 20 Msps sends 8-bit samples: not used here
-        rates: vec![20_000_000, 10_000_000, 2_500_000],
-        caps: Some(hydra::CAP_EXTENDED_SAMPLERATES | hydra::CAP_BANDWIDTH),
-        formats: vec![(8, 0), (12, 0), (12, 0)],
-        bws: vec![1_700_000, 6_000_000, 10_000_000, 12_000_000],
-    });
-    let (_tx, rx) = mpsc::channel();
-    // bias on a CABLE input: left off, the bias tee is on ANT only
-    let cfg = hydra_cfg("port=cable1,bias=on", 15e6);
-    let s = AirspySource::start(dev, Box::new(ChanStream(rx)), "HydraSDR".into(), cfg).unwrap();
-    assert_eq!(s.sample_rate(), 10e6);
-    assert!(s.describe().contains("CABLE1"), "{}", s.describe());
-    let l = log_of(&log);
-    assert_eq!(reqs(&l, req::SET_SAMPLERATE)[0].index, 1);
-    assert_eq!(reqs(&l, hydra::SET_RF_PORT)[0].index, 1);
-    assert!(reqs(&l, hydra::SET_RF_BIAS).is_empty());
-    // the narrowest filter that passes 10 Msps, set once streaming
-    let bw = reqs(&l, hydra::SET_BANDWIDTH);
-    assert_eq!(bw.len(), 1);
-    assert_eq!(bw[0].index, 2);
-    let on = l
-        .iter()
-        .position(|r| r.request == req::RECEIVER_MODE && r.value == 1)
-        .unwrap();
-    assert!(
-        l.iter()
-            .position(|r| r.request == hydra::SET_BANDWIDTH)
-            .unwrap()
-            > on
-    );
+fn refused_settings() {
+    // an input that the radio does not take: only ANT may fail (old firmware)
+    for (args, answer, starts) in [
+        ("port=cable1", 1, true),
+        ("port=cable1", 0, false),
+        ("port=ant", 0, true),
+    ] {
+        let b = new_firmware();
+        b.now().port_answer = answer;
+        assert_eq!(
+            b.try_start(args, 2.4e6).0.is_ok(),
+            starts,
+            "{args} {answer}"
+        );
+        assert!(starts || (!b.now().rx && !b.now().bias));
+    }
+    // packed samples would be noise here
+    let b = new_firmware();
+    b.now().refuse = vec![get(req::SET_PACKING, 0)];
+    let e = b.try_start("bias=on", 2.4e6).0.err().unwrap().to_string();
+    assert!(e.contains("HydraSDR: sample packing"), "{e}");
+    assert!(b.take_log().ends_with(&[off(), bias(false)]));
+    // without its bandwidth it runs
+    let b = new_firmware();
+    b.now().refuse = vec![get(hydra::SET_BANDWIDTH, 2)];
+    assert!(b.try_start("", 8e6).0.is_ok());
+    // rates are not made up for this radio
+    let b = Bench::new(Board::HydraSdr, &[]);
+    assert!(b.try_start("", 2.4e6).0.is_err());
 }
 
 #[test]
 fn firmware_with_no_raw_rate_is_an_error() {
-    let dev = Box::new(FakeHydra {
-        log: Log::default(),
-        rates: vec![10_000_000],
-        caps: Some(hydra::CAP_EXTENDED_SAMPLERATES),
-        formats: vec![(16, 1)],
-        bws: vec![],
-    });
-    let (_tx, rx) = mpsc::channel();
-    let e = AirspySource::start(
-        dev,
-        Box::new(ChanStream(rx)),
-        "HydraSDR".into(),
-        hydra_cfg("", 2e6),
-    )
-    .err()
-    .unwrap()
-    .to_string();
+    let b = new_firmware();
+    b.now().formats = vec![(16, 1); 3];
+    let e = b.try_start("", 2e6).0.err().unwrap().to_string();
     assert!(e.contains("HydraSDR library"), "{e}");
     assert!(!e.contains("Airspy"), "{e}");
 }
 
+/// The list of the guard is what the driver sends, and no more.
+#[test]
+fn the_guard_lists_what_the_driver_sends() {
+    let b = new_firmware();
+    drop(b.start("gain=10,bias=on", 2.4e6));
+    assert_eq!(
+        requests(&b.take_log()),
+        guard::tests::listed(&guard::HYDRASDR)
+    );
+}
+
 #[test]
 fn ids_and_arguments() {
-    assert!(hydra::is_hydra_id(0x38af, 0x0001, ""));
-    assert!(hydra::is_hydra_id(
-        0x1d50,
-        0x60a1,
-        "HYDRASDR SN:00000000DEADBEEF"
-    ));
-    assert!(!hydra::is_hydra_id(
-        0x1d50,
-        0x60a1,
-        "AIRSPY SN:0000000000001234"
-    ));
+    let is = |vid, pid, sn| hydra::is_hydra_id(vid, pid, sn);
+    assert!(is(0x38af, 0x0001, ""));
+    assert!(is(0x1d50, 0x60a1, "HYDRASDR SN:00000000DEADBEEF"));
+    assert!(!is(0x1d50, 0x60a1, "AIRSPY SN:0000000000001234"));
     assert!(AirspyConfig::from_args(&Args::parse("port=4"), 1e6).is_err());
-    assert_eq!(
-        AirspyConfig::from_args(&Args::parse("port=CABLE2"), 1e6)
-            .unwrap()
-            .port,
-        2
-    );
+    let c = AirspyConfig::from_args(&Args::parse("port=CABLE2"), 1e6).unwrap();
+    assert_eq!(c.port, 2);
 }

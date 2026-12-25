@@ -87,6 +87,20 @@ impl Worker {
         }
     }
 
+    /// The part of the band between the filter edges that the source tells
+    /// (`SourceControls::usable_hz`), Hz from the centre of the spectrum. The
+    /// filter stays at the radio's own centre: a converter can mirror it, and
+    /// "tune beside" has the radio below the centre by the shift.
+    pub(super) fn usable_now(&self) -> Option<(Hz, Hz)> {
+        let (lo, hi) = self.source.as_ref()?.controls().usable_hz?;
+        let (lo, hi) = (Hz::from(lo), Hz::from(hi));
+        let (lo, hi) = if self.radio.converter.inverts() { (-hi, -lo) } else { (lo, hi) };
+        let shift = self.beside.shift;
+        let (from, to) = crate::valid_span(self.rate, shift);
+        let part = ((lo - shift).max(from), (hi - shift).min(to));
+        (part.1 > part.0).then_some(part)
+    }
+
     /// Mirror the block when the converter mirrors the spectrum.
     pub(super) fn unmirror(&self, block: &mut [Complex32]) {
         if self.radio.converter.inverts() {

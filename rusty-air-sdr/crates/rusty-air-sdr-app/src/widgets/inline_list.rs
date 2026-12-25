@@ -39,7 +39,7 @@ pub(super) fn name_box(ui: &Ui, resp: &egui::Response, name: &str, selected: &st
 }
 
 /// The rows of a list: each is as wide as the list, so that it takes a click beside its name too.
-fn rows(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
+pub(super) fn rows(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
     ui.with_layout(egui::Layout::top_down_justified(egui::Align::LEFT), content);
 }
 

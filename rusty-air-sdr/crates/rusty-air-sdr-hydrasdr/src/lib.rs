@@ -23,18 +23,26 @@ pub mod ffi;
 pub use ffi::Lib;
 
 use rusty_air_sdr_core::Complex32;
+use rusty_air_sdr_core::maker_lib::here;
 use std::ffi::{c_char, c_int, c_void};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 /// How to get libhydrasdr.
-pub const INSTALL_HINT: &str = "install libhydrasdr from https://github.com/hydrasdr/rfone_host \
-     (Linux: build it, or your distribution's hydrasdr package; Windows: put hydrasdr.dll next to the app)";
+pub const INSTALL_HINT: &str = here(
+    "Build it from https://github.com/hydrasdr/rfone_host, or install your distribution's hydrasdr package.",
+    "Build and install it from https://github.com/hydrasdr/rfone_host.",
+    "Put hydrasdr.dll from https://github.com/hydrasdr/rfone_host and the DLLs that came with it next to the app.",
+);
 
 /// How to get libairspy.
-pub const AIRSPY_INSTALL_HINT: &str = "install libairspy (Linux: your distribution's libairspy0 or airspy \
-     package; macOS: brew install airspy; Windows: put airspy.dll and libusb-1.0.dll next to the app)";
+pub const AIRSPY_INSTALL_HINT: &str = here(
+    "Install your distribution's libairspy0 or airspy package.",
+    "Run: brew install airspy.",
+    "Put airspy.dll and the DLLs that came with it next to the app.",
+);
 
 /// How to get this library.
 pub fn install_hint(l: Lib) -> &'static str {
@@ -46,9 +54,7 @@ pub fn install_hint(l: Lib) -> &'static str {
 
 /// Why the library cannot be used, or None when it is loaded.
 pub fn load_problem_of(l: Lib) -> Option<String> {
-    ffi::api(l)
-        .err()
-        .map(|e| format!("{} is not installed ({e}); {}", l.name(), install_hint(l)))
+    ffi::api(l).err().map(str::to_owned)
 }
 
 /// Why libhydrasdr cannot be used, or None when it is loaded.
@@ -104,8 +110,9 @@ pub fn list_of(l: Lib) -> Vec<u64> {
     found
 }
 
-/// The samples of a running stream go to this.
-pub type Sink = Box<dyn FnMut(&[Complex32]) + Send>;
+/// The samples of a running stream go to this, with how many the library lost
+/// before them.
+pub type Sink = Box<dyn FnMut(&[Complex32], u64) + Send>;
 
 struct DevPtr(*mut ffi::Dev);
 // SAFETY: libhydrasdr's handle may be used from any thread, one call at a
@@ -115,6 +122,29 @@ unsafe impl Send for DevPtr {}
 /// The callback's context: the sink, boxed so that its address holds.
 struct Ctx {
     sink: Mutex<Sink>,
+    lib: Lib,
+    /// All that libhydrasdr has told as lost so far.
+    told: AtomicU64,
+}
+
+impl Ctx {
+    fn new(lib: Lib, sink: Sink) -> Ctx {
+        Ctx {
+            sink: Mutex::new(sink),
+            lib,
+            told: AtomicU64::new(0),
+        }
+    }
+
+    /// The samples lost since the last transfer, from what this one tells.
+    fn newly_lost(&self, dropped: u64) -> u64 {
+        match self.lib {
+            Lib::Airspy => dropped,
+            Lib::HydraSdr => {
+                dropped.saturating_sub(self.told.swap(dropped, Ordering::Relaxed))
+            }
+        }
+    }
 }
 
 /// An open RFOne (libhydrasdr) or Airspy (libairspy).
@@ -159,7 +189,7 @@ unsafe extern "C" fn on_samples(t: *mut ffi::Transfer) -> c_int {
             std::slice::from_raw_parts(t.samples as *const Complex32, t.sample_count as usize)
         };
         let mut sink = ctx.sink.lock().unwrap_or_else(|e| e.into_inner());
-        sink(s);
+        sink(s, ctx.newly_lost(t.dropped_samples));
     });
     0
 }
@@ -172,7 +202,7 @@ impl Device {
 
     /// Opens the radio with this serial (0: the first one) through `l`.
     pub fn open_with(l: Lib, serial: u64) -> Result<Device, String> {
-        let api = ffi::api(l).map_err(|e| format!("{} is not installed ({e})", l.name()))?;
+        let api = ffi::api(l)?;
         let mut r = reg(l);
         let mut p: *mut ffi::Dev = std::ptr::null_mut();
         // SAFETY: p receives the handle
@@ -256,22 +286,32 @@ impl Device {
         check(self.api, what, rc)
     }
 
-    /// The three stages by hand (the AGC off).
-    pub fn set_stages(&mut self, lna: u8, mixer: u8, vga: u8) -> Result<(), String> {
-        let a = self.api;
-        self.u8_call("mixer AGC", a.set_mixer_agc, 0)?;
-        self.u8_call("LNA AGC", a.set_lna_agc, 0)?;
-        self.u8_call("VGA gain", a.set_vga_gain, vga.min(15))?;
-        self.u8_call("mixer gain", a.set_mixer_gain, mixer.min(15))?;
-        self.u8_call("LNA gain", a.set_lna_gain, lna.min(14))
+    /// 0..14.
+    pub fn set_lna_gain(&mut self, v: u8) -> Result<(), String> {
+        self.u8_call("LNA gain", self.api.set_lna_gain, v.min(14))
     }
 
-    /// The radio's AGC on the LNA and mixer, the VGA at `vga`.
-    pub fn set_agc(&mut self, vga: u8) -> Result<(), String> {
-        let a = self.api;
-        self.u8_call("VGA gain", a.set_vga_gain, vga.min(15))?;
-        self.u8_call("LNA AGC", a.set_lna_agc, 1)?;
-        self.u8_call("mixer AGC", a.set_mixer_agc, 1)
+    /// 0..15.
+    pub fn set_mixer_gain(&mut self, v: u8) -> Result<(), String> {
+        self.u8_call("mixer gain", self.api.set_mixer_gain, v.min(15))
+    }
+
+    /// 0..15.
+    pub fn set_vga_gain(&mut self, v: u8) -> Result<(), String> {
+        self.u8_call("VGA gain", self.api.set_vga_gain, v.min(15))
+    }
+
+    pub fn set_lna_agc(&mut self, on: bool) -> Result<(), String> {
+        self.u8_call("LNA AGC", self.api.set_lna_agc, u8::from(on))
+    }
+
+    pub fn set_mixer_agc(&mut self, on: bool) -> Result<(), String> {
+        self.u8_call("mixer AGC", self.api.set_mixer_agc, u8::from(on))
+    }
+
+    /// True when the library can switch antenna power.
+    pub fn has_bias(&self) -> bool {
+        self.api.set_rf_bias.is_some()
     }
 
     /// Antenna power on the ANT input.
@@ -279,6 +319,8 @@ impl Device {
         let Some(f) = self.api.set_rf_bias else {
             return Err(format!("{}: this {} has no antenna power", self.api.lib.radio(), self.api.lib.name()));
         };
+        // before the call: also after a failed one it goes off at the end
+        self.bias |= on;
         self.u8_call("antenna power", f, u8::from(on))?;
         self.bias = on;
         Ok(())
@@ -303,9 +345,7 @@ impl Device {
         if self.ctx.is_some() {
             return Ok(());
         }
-        let ctx = Box::into_raw(Box::new(Ctx {
-            sink: Mutex::new(sink),
-        }));
+        let ctx = Box::into_raw(Box::new(Ctx::new(self.api.lib, sink)));
         // SAFETY: an open handle; ctx lives until after stop_rx
         let rc = unsafe { (self.api.start_rx)(self.dev.0, on_samples, ctx as *mut c_void) };
         if rc != 0 {
@@ -374,5 +414,58 @@ impl Drop for Device {
         if spawned.is_ok() && rx.recv_timeout(Duration::from_secs(4)).is_err() {
             log::warn!("{}: {} did not close the radio within 4 s; left to it", self.api.lib.radio(), self.api.lib.name());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The samples lost before each transfer, when the library tells `dropped`.
+    fn lost(lib: Lib, dropped: &[u64]) -> Vec<u64> {
+        let (tx, rx) = mpsc::channel();
+        let ctx = Ctx::new(lib, Box::new(move |_, n| tx.send(n).unwrap()));
+        let mut samples = [Complex32::default(); 4];
+        for &dropped_samples in dropped {
+            let mut t = ffi::Transfer {
+                device: std::ptr::null_mut(),
+                ctx: (&raw const ctx).cast_mut().cast(),
+                samples: samples.as_mut_ptr().cast(),
+                sample_count: 4,
+                dropped_samples,
+                sample_type: ffi::SAMPLE_FLOAT32_IQ,
+            };
+            // SAFETY: ctx and the samples live, with the count told
+            assert_eq!(unsafe { on_samples(&mut t) }, 0);
+        }
+        rx.try_iter().collect()
+    }
+
+    /// libairspy tells what is new, libhydrasdr all since the start.
+    #[test]
+    fn the_sink_hears_of_lost_samples() {
+        assert_eq!(lost(Lib::Airspy, &[0, 8, 0, 4]), [0, 8, 0, 4]);
+        assert_eq!(lost(Lib::HydraSdr, &[0, 8, 8, 12]), [0, 8, 0, 4]);
+    }
+
+    /// The library functions by name, so that a new one is looked at.
+    /// None of them writes the radio's flash, clock chip or tuner registers
+    /// (`spiflash_*`, `si5351c_write`, `r820t_write`, `gpio*_write` ...).
+    #[test]
+    fn only_harmless_library_functions_are_loaded() {
+        let src = include_str!("ffi.rs");
+        let mut names: Vec<&str> = ["req!(\"", "opt!(\""]
+            .iter()
+            .flat_map(|m| src.split(m).skip(1).filter_map(|t| t.split('"').next()))
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        let want = [
+            "close", "error_name", "get_samplerates", "is_streaming", "list_devices", "open", "open_sn",
+            "set_freq", "set_lna_agc", "set_lna_gain", "set_mixer_agc", "set_mixer_gain", "set_rf_bias",
+            "set_rf_port", "set_sample_type", "set_samplerate", "set_vga_gain", "start_rx", "stop_rx",
+            "version_string_read",
+        ];
+        assert_eq!(names, want);
     }
 }

@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 mod amp;
 mod audio;
+mod auto_gain;
 mod band;
 mod breaks;
 mod calls;
@@ -31,6 +32,7 @@ mod old_run;
 mod radio;
 mod search;
 mod taps;
+mod usable;
 
 fn info(id: ModeId) -> &'static rusty_air_sdr_core::ModeInfo {
     registry::info(id).expect("registered mode")

@@ -14,8 +14,7 @@
 //!
 //! The station search of the C++ receiver is in the engine (it needs the
 //! whole capture, `Receiver::station_width`). Fine tuning (AFC, not in the
-//! C++ receiver): the mean of the discriminator is the tuning error; a
-//! carrier more than 3 kHz off asks the engine to move the channel onto it.
+//! C++ receiver): `wfm_afc`.
 //!
 //! Not ported (later work): the multipath equaliser, the
 //! click suppressor, the adjacent-station canceller, SCA/RDS2 subcarriers,
@@ -23,6 +22,7 @@
 
 use super::rds::{RdsDecoder, RdsEvent};
 use super::rds_demod::RdsDemod;
+use super::wfm_afc::Afc;
 use super::wfm_blend::StereoBlend;
 use rusty_air_sdr_core::{
     AudioBlock, Complex32, Decode, Error, Hz, ModeId, Param, ParamKind, Receiver, Result,
@@ -40,13 +40,6 @@ const DECIM: usize = 5;
 const RDS_RATE: f64 = 19_000.0;
 /// Least pilot amplitude (MPX units, 1.0 = 75 kHz) for a lock.
 const PILOT_MIN: f32 = 0.02;
-/// The fine tuning moves the channel when the carrier is this far off (Hz),
-/// up to `AFC_MAX` Hz.
-const AFC_MIN: f32 = 3_000.0;
-const AFC_MAX: f32 = 120_000.0;
-/// Samples between two moves of the fine tuning (the mean of the
-/// discriminator needs about a second to settle).
-const AFC_HOLD: u32 = 240_000;
 /// An FM carrier has a nearly constant envelope; noise alone has a Rayleigh
 /// envelope (standard deviation over mean 0.52).
 const CARRIER_CV: f32 = 0.4;
@@ -83,15 +76,10 @@ pub struct WfmReceiver {
     rds_buf: Vec<Complex32>,
     tmp: Vec<Complex32>,
     tmp2: Vec<Complex32>,
-    /// Fine tuning on, the channel offset (`set_tuning`), samples until the
-    /// next move may be asked.
-    afc: bool,
+    /// Fine tuning.
+    afc: Afc,
     /// Mono: the stereo difference signal is not used (less noise on a weak station).
     mono: bool,
-    offset: Hz,
-    afc_hold: u32,
-    /// Standard deviation over mean of the envelope of the last block.
-    env_cv: f32,
 }
 
 impl Default for WfmReceiver {
@@ -148,11 +136,8 @@ impl WfmReceiver {
             rds_buf: Vec::new(),
             tmp: Vec::new(),
             tmp2: Vec::new(),
-            afc: true,
+            afc: Afc::default(),
             mono: false,
-            offset: 0.0,
-            afc_hold: AFC_HOLD / 2,
-            env_cv: 1.0,
         }
     }
 
@@ -164,24 +149,7 @@ impl WfmReceiver {
     /// True when the channel holds an FM carrier (a nearly constant
     /// envelope) or a locked pilot.
     pub fn carrier(&self) -> bool {
-        self.pilot_locked || self.env_cv < CARRIER_CV
-    }
-
-    /// The fine tuning: a move of the channel onto the carrier, when it is
-    /// off by more than `AFC_MIN`.
-    fn afc_step(&mut self, n: usize) -> Option<RetuneRequest> {
-        self.afc_hold = self.afc_hold.saturating_sub(n as u32);
-        if !self.afc || self.afc_hold > 0 || !self.carrier() {
-            return None;
-        }
-        let cfo = self.carrier_offset_hz();
-        if !(AFC_MIN..=AFC_MAX).contains(&cfo.abs()) {
-            return None;
-        }
-        self.afc_hold = AFC_HOLD;
-        // the mean starts again from the new tuning
-        self.dc = 0.0;
-        Some(RetuneRequest::Offset(self.offset + f64::from(cfo)))
+        self.pilot_locked || self.afc.envelope_cv() < CARRIER_CV
     }
 
     /// Set the de-emphasis time constant in microseconds (50 or 75; 0 = off).
@@ -234,6 +202,8 @@ impl WfmReceiver {
     fn mpx_sample(&mut self, x: Complex32) {
         let fs = FS;
         let y = self.fm.process_sample(x);
+        self.afc.pilot = self.pilot_locked;
+        self.afc.sample(x.norm(), y * 75_000.0);
         self.dc += (y - self.dc) * (1.0 / (0.3 * fs));
         if !self.dc.is_finite() {
             self.dc = 0.0;
@@ -311,17 +281,6 @@ impl Receiver for WfmReceiver {
             return;
         }
         let p = mean_power(iq);
-        let env = iq
-            .iter()
-            .map(|v| v.norm())
-            .filter(|v| v.is_finite())
-            .sum::<f32>()
-            / iq.len() as f32;
-        self.env_cv = if env > 0.0 && p > 0.0 {
-            (p / (env * env) - 1.0).max(0.0).sqrt()
-        } else {
-            1.0
-        };
         let db = power_to_db(p);
         self.level_db = if self.level_db <= -199.0 {
             db
@@ -333,8 +292,8 @@ impl Receiver for WfmReceiver {
         for &x in iq {
             self.mpx_sample(x);
         }
-        if let Some(r) = self.afc_step(iq.len()) {
-            out.retune = Some(r);
+        if let Some(o) = self.afc.take_request() {
+            out.retune = Some(RetuneRequest::Offset(o));
         }
         // Audio
         let mut stereo = std::mem::take(&mut self.stereo_buf);
@@ -439,16 +398,19 @@ impl Receiver for WfmReceiver {
     }
 
     fn reset(&mut self) {
-        let (us, afc, mono, offset) = (self.deemphasis_us(), self.afc, self.mono, self.offset);
+        let (us, mut afc, mono) = (self.deemphasis_us(), self.afc.clone(), self.mono);
+        afc.restart();
         *self = WfmReceiver::new();
         self.set_deemphasis_us(us);
         self.afc = afc;
         self.mono = mono;
-        self.offset = offset;
     }
 
-    fn set_tuning(&mut self, _center: Hz, offset: Hz) {
-        self.offset = offset;
+    fn set_tuning(&mut self, center: Hz, offset: Hz) {
+        if let Some(moved) = self.afc.tuned(center, offset) {
+            // the carrier is this much nearer: the mean need not settle again
+            self.dc -= (moved / 75_000.0) as f32;
+        }
     }
 
     fn station_width(&self) -> Option<Hz> {
@@ -468,7 +430,7 @@ impl Receiver for WfmReceiver {
                 },
                 kind: ParamKind::Choice(vec!["50 us".into(), "75 us".into(), "off".into()]),
             },
-            Param::bool("afc", "Fine tuning (AFC)", self.afc),
+            Param::bool("afc", "Fine tuning (AFC)", self.afc.on),
             Param::bool("mono", "Mono", self.mono),
         ]
     }
@@ -480,11 +442,11 @@ impl Receiver for WfmReceiver {
                 "false" => false,
                 _ => return Err(Error::Format(format!("{key}: \"{value}\""))),
             };
-            *(if key == "afc" {
-                &mut self.afc
+            if key == "afc" {
+                self.afc.set_on(on);
             } else {
-                &mut self.mono
-            }) = on;
+                self.mono = on;
+            }
             return Ok(());
         }
         if key != "deemphasis" {

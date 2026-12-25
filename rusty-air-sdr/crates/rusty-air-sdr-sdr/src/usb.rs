@@ -143,6 +143,15 @@ impl UsbDev {
         })
     }
 
+    /// Clears a halt of bulk IN endpoint `ep`, which must have no stream open.
+    pub fn clear_halt_in(&self, ep: u8) -> Result<()> {
+        use nusb::MaybeFuture;
+        self.iface
+            .endpoint::<nusb::transfer::Bulk, nusb::transfer::In>(ep)
+            .and_then(|mut e| e.clear_halt().wait())
+            .map_err(|e| open_error(&self.name, &format!("cannot reset endpoint {ep:#04x}"), &e.into()))
+    }
+
     /// The sample stream on bulk IN endpoint `ep`: `transfers` transfers of
     /// `size` bytes (rounded to the packet size) kept queued.
     pub fn bulk_in(&self, ep: u8, transfers: usize, size: usize) -> Result<Box<dyn ByteStream>> {

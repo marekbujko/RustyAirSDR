@@ -84,10 +84,16 @@ pub fn install_note(name: &str) -> String {
 }
 
 /// How to get LimeSuite.
-pub const INSTALL_HINT: &str = "Install LimeSuite (Linux: the limesuite package, or build https://github.com/myriadrf/LimeSuite; \
-     Windows: PothosSDR or LimeSuite's installer; macOS: brew install limesuite). The LimeSDR Mini 2.0 needs LimeSuite 23.11 or \
-     newer, or LimeSuiteNG with its legacy API library (limesuiteng-legacyapi). Then look for radios again; RUSTYAIRSDR_LIMESUITE=path \
-     names a library in another place";
+pub const INSTALL_HINT: &str = rusty_air_sdr_core::maker_lib::here(
+    "Install LimeSuite: the limesuite package, or build https://github.com/myriadrf/LimeSuite. The LimeSDR Mini 2.0 needs LimeSuite \
+     23.11 or newer, or LimeSuiteNG with its legacy API library (limesuiteng-legacyapi). Then look for radios again; \
+     RUSTYAIRSDR_LIMESUITE=path names a library in another place",
+    "Install LimeSuite: brew install limesuite. The LimeSDR Mini 2.0 needs LimeSuite 23.11 or newer, or LimeSuiteNG with its legacy \
+     API library (limesuiteng-legacyapi). Then look for radios again; RUSTYAIRSDR_LIMESUITE=path names a library in another place",
+    "Install LimeSuite: PothosSDR or LimeSuite's installer. The LimeSDR Mini 2.0 needs LimeSuite 23.11 or newer, or LimeSuiteNG with \
+     its legacy API library (limesuiteng-legacyapi). Then look for radios again; RUSTYAIRSDR_LIMESUITE=path names a library in \
+     another place",
+);
 
 #[cfg(test)]
 mod tests;

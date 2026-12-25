@@ -59,6 +59,21 @@ fn a_gain_from_a_panel_takes_the_stages_of_this_radio_back() {
     assert_eq!(app.s.stage_gains.keys().collect::<Vec<_>>(), ["airspy.mixer"]);
 }
 
+/// Automatic gain is the default of every radio. Sent at the first start it would take away a gain in the arguments of
+/// the radio, or not, depending on which is first.
+#[test]
+fn automatic_gain_is_sent_only_after_a_gain_by_hand() {
+    let mut app = app_with_stages();
+    app.spawn_engine(false);
+    app.s.gain_auto = true;
+    for (auto, sent) in [(true, None), (false, Some(Some(12.0))), (true, Some(None))] {
+        (app.s.gain_auto, app.s.gain_db, app.last_device_send) = (auto, 12.0, None);
+        app.sync();
+        assert_eq!(app.sent.gain, sent);
+    }
+    app.engine.shutdown();
+}
+
 /// The left panel draws one slider for each stage, with a gain by hand and with automatic gain.
 #[test]
 fn stage_sliders_draw() {
@@ -149,6 +164,36 @@ fn antenna_power_goes_off_for_another_radio() {
     app.apply_source();
     assert!(!app.s.bias_tee);
     assert_eq!((app.s.bias_tee_radio.clone(), app.sent.bias_tee), (None, None));
+}
+
+#[test]
+fn amp_and_antenna_power_go_off_when_the_radio_changed_without_an_engine() {
+    let mut app = app_with_stages();
+    app.sent.source = Some(rtl(0));
+    (app.s.rf_amp, app.s.bias_tee, app.s.bias_tee_radio) = (true, true, Some(rtl(0)));
+    // the source form changed while the engine was gone, then a new engine starts
+    app.s.source.kind = crate::settings::SourceType::TestSignal;
+    app.spawn_engine(false);
+    assert!(!app.s.rf_amp && !app.s.bias_tee);
+    assert_eq!((app.s.bias_tee_radio.clone(), app.sent.rf_amp, app.sent.bias_tee), (None, None, None));
+    // the same radio in a new engine: the user's switch stays
+    app.s.rf_amp = true;
+    app.spawn_engine(false);
+    assert!(app.s.rf_amp);
+    app.engine.shutdown();
+}
+
+/// A stage that the radio's own AGC sets is not pushed to the radio when a panel changes another one.
+#[test]
+fn a_change_of_one_stage_leaves_the_agc_of_the_others() {
+    let mut app = app_with_stages();
+    app.s.gain_auto = false;
+    let mut snap = (*app.snap).clone();
+    snap.gain_stages[0].auto = true;
+    app.snap = Arc::new(snap);
+    let command = rusty_air_sdr_engine::Command::SetGainStage { key: "hackrf.vga".into(), value: Some(30.0) };
+    app.apply_requests(crate::panels::Requests { commands: vec![command], ..Default::default() });
+    assert_eq!(app.s.stage_gains.keys().collect::<Vec<_>>(), ["hackrf.vga"]);
 }
 
 #[test]
